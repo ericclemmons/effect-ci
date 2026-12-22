@@ -1,0 +1,450 @@
+diff --git a/crates/fspy_client_unix/src/lib.rs b/crates/fspy_client_unix/src/lib.rs
+index fc602ba..a44c22c 100644
+--- a/crates/fspy_client_unix/src/lib.rs
++++ b/crates/fspy_client_unix/src/lib.rs
+@@ -10,7 +10,7 @@ use std::{ffi::OsStr, fmt::Debug, os::unix::ffi::OsStrExt as _, path::Path};
+ use allocator_api2::alloc::Allocator;
+ use convert::{ToAbsolutePath, ToAccessMode};
+ use fspy_exec::{ExecResolveConfig, RawExec};
+-use fspy_shared::ipc::{AccessMode, AccessSender};
++use fspy_shared::ipc::{AccessMode, AccessSender, IpcPath, PathAccess};
+ use fspy_shared_unix::{
+     payload::{EncodedPayload, decode_payload_from_env},
+     spawn::handle_exec,
+@@ -107,6 +107,52 @@ impl<'a> Client<'a> {
+         Ok(RawExec::from_exec(exec))
+     }
+ 
++    /// Reports that a symlink to `target` is put at `path`.
++    ///
++    /// # Errors
++    ///
++    /// Returns errors from path resolution.
++    pub fn try_handle_symlink(
++        &self,
++        path: impl ToAbsolutePath,
++        target: &[u8],
++        allocator: impl Allocator,
++    ) -> anyhow::Result<()> {
++        if let (Some(sender), Some(path)) =
++            (&self.ipc_sender, path.to_absolute_path(&allocator)?)
++        {
++            sender.send(&PathAccess::Symlink {
++                path: IpcPath::from_bytes(path.as_units()),
++                target: IpcPath::from_bytes(target),
++            });
++        }
++        Ok(())
++    }
++
++    /// Reports that what is at `from`, not a symlink, moves to `to`.
++    ///
++    /// # Errors
++    ///
++    /// Returns errors from path resolution.
++    pub fn try_handle_rename(
++        &self,
++        from: impl ToAbsolutePath,
++        to: impl ToAbsolutePath,
++        allocator: impl Allocator,
++    ) -> anyhow::Result<()> {
++        if let (Some(sender), Some(from), Some(to)) = (
++            &self.ipc_sender,
++            from.to_absolute_path(&allocator)?,
++            to.to_absolute_path(&allocator)?,
++        ) {
++            sender.send(&PathAccess::Rename {
++                from: IpcPath::from_bytes(from.as_units()),
++                to: IpcPath::from_bytes(to.as_units()),
++            });
++        }
++        Ok(())
++    }
++
+     /// Resolves and reports one intercepted file access.
+     ///
+     /// # Safety
+diff --git a/crates/fspy_preload_linux/src/report.rs b/crates/fspy_preload_linux/src/report.rs
+index 6cd0935..3ae2953 100644
+--- a/crates/fspy_preload_linux/src/report.rs
++++ b/crates/fspy_preload_linux/src/report.rs
+@@ -5,7 +5,7 @@ use core::ptr::with_exposed_provenance;
+ use allocator_api2::{alloc::Allocator, vec::Vec};
+ use fspy_nostd::{CStr, CWD, Thin};
+ use fspy_nostd_alloc::{CString, pooled_bump};
+-use fspy_shared::ipc::{AccessMode, IpcPath};
++use fspy_shared::ipc::{AccessMode, IpcPath, PathAccess};
+ use linux_raw_sys::general::{AT_FDCWD, O_ACCMODE, O_PATH, O_RDWR, O_WRONLY, open_how};
+ use syscalls::Sysno;
+ 
+@@ -81,7 +81,42 @@ unsafe fn path_at(dirfd: i32, path: usize, mode: AccessMode) {
+     path_bytes_at(dirfd, path.as_units(), mode);
+ }
+ 
++/// The length of the link at the start of `path` that the kernel follows for a
++/// process, if something follows it: `/proc/self/cwd/x`, `/proc/1/fd/3/x`,
++/// `/dev/fd/3/x`.
++fn process_link(path: &[u8]) -> Option<usize> {
++    if let Some(rest) = path.strip_prefix(b"/dev/fd/") {
++        return rest.iter().position(|&unit| unit == b'/').map(|end| b"/dev/fd/".len() + end);
++    }
++    let mut at = path.strip_prefix(b"/proc/").map(|_| b"/proc/".len())?;
++    let mut previous: &[u8] = b"";
++    loop {
++        let length = path[at..].iter().position(|&unit| unit == b'/')?;
++        let name = &path[at..at + length];
++        at += length;
++        if name == b"cwd" || name == b"root" || previous == b"fd" {
++            return Some(at);
++        }
++        previous = name;
++        at += 1;
++    }
++}
++
+ fn send(mode: AccessMode, path: &[u8]) {
++    if let Some(length) = process_link(path) {
++        let mut link = Vec::new_in(pooled_bump());
++        link.extend_from_slice(&path[..length]);
++        link.push(0);
++        // SAFETY: `link` ends in a NUL, and lives for the call.
++        let link = unsafe { CStr::<Thin>::from_ptr(link.as_ptr()) };
++        if let Ok(mut real) = fspy_nostd_alloc::fs::readlinkat(pooled_bump(), CWD, link)
++            && !real.starts_with(b"/proc/")
++        {
++            real.extend_from_slice(&path[length..]);
++            send(mode, &real);
++        }
++        return;
++    }
+     if path.starts_with(b"/dev/") || path.starts_with(b"/proc/") || path.starts_with(b"/sys/") {
+         return;
+     }
+@@ -90,6 +125,102 @@ fn send(mode: AccessMode, path: &[u8]) {
+     }
+ }
+ 
++/// Reports what a symlink, rename or hard link puts at a path, which the
++/// record of the path itself does not say: where a symlink leads, or what a
++/// rename moved.
++///
++/// # Safety
++///
++/// `args` must be the arguments the traced program passed for `sysno`.
++unsafe fn moves(sysno: Sysno, args: [usize; 6]) {
++    const RENAME_EXCHANGE: u32 = 2;
++    // SAFETY: the caller passes the traced program's arguments, so a path is
++    // NULL or a C string.
++    let text = |path: usize| {
++        (path != 0)
++            .then(|| unsafe { CStr::<Thin>::from_ptr(with_exposed_provenance(path)) }.count())
++    };
++    let full = |dirfd: i32, path: usize| {
++        let path = text(path)?;
++        let path = path.as_units();
++        // An empty path names `dirfd` itself, which joins as it is.
++        let mut joined = if path.starts_with(b"/") {
++            let mut bytes = Vec::new_in(pooled_bump());
++            bytes.extend_from_slice(path);
++            bytes
++        } else {
++            join_at(pooled_bump(), dirfd, path)?
++        };
++        joined.push(0);
++        Some(joined)
++    };
++    let (from, to, exchange, renamed) = match sysno {
++        #[cfg(target_arch = "x86_64")]
++        Sysno::symlink => {
++            if let (Some(target), Some(link)) = (text(args[0]), full(AT_FDCWD, args[1])) {
++                send_symlink(&link[..link.len() - 1], target.as_units());
++            }
++            return;
++        }
++        Sysno::symlinkat => {
++            if let (Some(target), Some(link)) = (text(args[0]), full(arg_i32(args[1]), args[2])) {
++                send_symlink(&link[..link.len() - 1], target.as_units());
++            }
++            return;
++        }
++        #[cfg(target_arch = "x86_64")]
++        Sysno::rename => (full(AT_FDCWD, args[0]), full(AT_FDCWD, args[1]), false, true),
++        Sysno::renameat => {
++            (full(arg_i32(args[0]), args[1]), full(arg_i32(args[2]), args[3]), false, true)
++        }
++        Sysno::renameat2 => (
++            full(arg_i32(args[0]), args[1]),
++            full(arg_i32(args[2]), args[3]),
++            arg_u32(args[4]) & RENAME_EXCHANGE != 0,
++            true,
++        ),
++        #[cfg(target_arch = "x86_64")]
++        Sysno::link => (full(AT_FDCWD, args[0]), full(AT_FDCWD, args[1]), false, false),
++        Sysno::linkat => {
++            (full(arg_i32(args[0]), args[1]), full(arg_i32(args[2]), args[3]), false, false)
++        }
++        _ => return,
++    };
++    let (Some(from), Some(to)) = (from, to) else { return };
++    put(&from, &to, renamed);
++    if exchange {
++        send(AccessMode::RenameTarget, &from[..from.len() - 1]);
++        put(&to, &from, true);
++    }
++}
++
++/// Reports that `from` is about to be put at `to`. Both end in a NUL.
++fn put(from: &[u8], to: &[u8], renamed: bool) {
++    // SAFETY: `from` ends in a NUL, and lives for the call.
++    let link = unsafe { CStr::<Thin>::from_ptr(from.as_ptr()) };
++    let (from, to) = (&from[..from.len() - 1], &to[..to.len() - 1]);
++    if let Ok(target) = fspy_nostd_alloc::fs::readlinkat(pooled_bump(), CWD, link) {
++        send_symlink(to, &target);
++    } else if !renamed {
++        // What is read at the new path is this file.
++        send(AccessMode::Read, from);
++    } else if let Some(sender) = &runtime().sender {
++        sender.send(&PathAccess::Rename {
++            from: IpcPath::from_bytes(from),
++            to: IpcPath::from_bytes(to),
++        });
++    }
++}
++
++fn send_symlink(path: &[u8], target: &[u8]) {
++    if let Some(sender) = &runtime().sender {
++        sender.send(&PathAccess::Symlink {
++            path: IpcPath::from_bytes(path),
++            target: IpcPath::from_bytes(target),
++        });
++    }
++}
++
+ const fn open_mode(flags: u32) -> AccessMode {
+     // An `O_PATH` open only looks the file up, like `stat`, and the kernel
+     // ignores its access mode.
+@@ -160,4 +291,6 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
+     // SAFETY: the caller passes the traced program's arguments, so `path` is
+     // NULL or a C string.
+     unsafe { path_at(dir, path, mode) };
++    // SAFETY: as above.
++    unsafe { moves(sysno, args) };
+ }
+diff --git a/crates/fspy_preload_macos/src/client.rs b/crates/fspy_preload_macos/src/client.rs
+index cf68901..8c82064 100644
+--- a/crates/fspy_preload_macos/src/client.rs
++++ b/crates/fspy_preload_macos/src/client.rs
+@@ -2,6 +2,7 @@ use std::sync::OnceLock;
+ 
+ use convert::{ToAbsolutePath, ToAccessMode};
+ pub use fspy_client_unix::{Client, convert};
++use fspy_shared::ipc::AccessMode;
+ 
+ static CLIENT: OnceLock<Client<'static>> = OnceLock::new();
+ 
+@@ -21,6 +22,56 @@ pub unsafe fn handle_open(path: impl ToAbsolutePath, mode: impl ToAccessMode) {
+     }
+ }
+ 
++/// Reports what a symlink, rename or hard link puts at a path. `from` and
++/// `to` are a directory descriptor and a path each.
++///
++/// # Safety
++///
++/// The descriptors must be `-1` or valid, and the paths valid C strings.
++pub unsafe fn handle_put(
++    from: (libc::c_int, *const libc::c_char),
++    to: (libc::c_int, *const libc::c_char),
++    renamed: bool,
++) {
++    let Some(client) = global_client() else { return };
++    let mut target = [0u8; libc::PATH_MAX as usize];
++    // SAFETY: the caller passes a valid path, and `target` is writable.
++    let length =
++        unsafe { libc::readlinkat(from.0, from.1, target.as_mut_ptr().cast(), target.len()) };
++    // SAFETY: the caller passes valid descriptors and paths.
++    let (from, to) =
++        unsafe { (convert::PathAt::borrow_raw(from.0, from.1), convert::PathAt::borrow_raw(to.0, to.1)) };
++    let allocator = fspy_nostd_alloc::pooled_bump();
++    if let Ok(length) = usize::try_from(length) {
++        client.try_handle_symlink(to, &target[..length], allocator).unwrap();
++    } else if renamed {
++        client.try_handle_rename(from, to, allocator).unwrap();
++    } else {
++        // What is read at the new path is this file.
++        // SAFETY: the caller passes valid descriptors and paths.
++        unsafe { client.try_handle_open(from, AccessMode::Read, allocator) }.unwrap();
++    }
++}
++
++/// Reports a symlink to `target` made at `link`.
++///
++/// # Safety
++///
++/// `dirfd` must be `-1` or valid, and `target` and `link` valid C strings.
++pub unsafe fn handle_symlink(
++    target: *const libc::c_char,
++    dirfd: libc::c_int,
++    link: *const libc::c_char,
++) {
++    if let Some(client) = global_client() {
++        // SAFETY: the caller passes valid C strings and a valid descriptor.
++        let (target, link) =
++            unsafe { (std::ffi::CStr::from_ptr(target), convert::PathAt::borrow_raw(dirfd, link)) };
++        let allocator = fspy_nostd_alloc::pooled_bump();
++        client.try_handle_symlink(link, target.to_bytes(), allocator).unwrap();
++    }
++}
++
+ #[cfg(not(test))]
+ #[ctor::ctor(unsafe)]
+ fn init_client() {
+diff --git a/crates/fspy_preload_macos/src/interceptions/namespace.rs b/crates/fspy_preload_macos/src/interceptions/namespace.rs
+index bd39c25..e8e4fe0 100644
+--- a/crates/fspy_preload_macos/src/interceptions/namespace.rs
++++ b/crates/fspy_preload_macos/src/interceptions/namespace.rs
+@@ -3,15 +3,14 @@
+ //! path. The path is recorded before the call, so a failed call is recorded
+ //! too: as a mkdir for a mkdir, whose folder may be there already; as a
+ //! rename target for a rename, which may move a whole folder; and as a write
+-//! for a symlink, and for a hard link, always to a file. The source of a
+-//! rename needs no record, and neither does the target of a symlink, which
+-//! is stored as text, not accessed.
++//! for a symlink, and for a hard link, always to a file. A second record says
++//! where a symlink leads, however it came to its path, and what a rename moved.
+ 
+ use fspy_shared::ipc::AccessMode;
+ use libc::{c_char, c_int, mode_t};
+ 
+ use crate::{
+-    client::{convert::PathAt, handle_open},
++    client::{convert::PathAt, handle_open, handle_put, handle_symlink},
+     macros::intercept,
+ };
+ 
+@@ -35,6 +34,8 @@ intercept!(rename: unsafe extern "C" fn(old: *const c_char, new: *const c_char)
+ unsafe extern "C" fn rename(old: *const c_char, new: *const c_char) -> c_int {
+     // SAFETY: new is a valid C string pointer provided by the caller of the interposed function
+     unsafe { handle_open(fspy_nostd::CStr::from_ptr(new.cast()), AccessMode::RenameTarget) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_put((libc::AT_FDCWD, old), (libc::AT_FDCWD, new), true) };
+     // SAFETY: calling the original libc rename() with the same arguments forwarded from the interposed function
+     unsafe { rename::original()(old, new) }
+ }
+@@ -48,6 +49,8 @@ unsafe extern "C" fn renameat(
+ ) -> c_int {
+     // SAFETY: newdirfd is -1 or a valid file descriptor, and new is a valid C string, provided by the caller of the interposed function
+     unsafe { handle_open(PathAt::borrow_raw(newdirfd, new), AccessMode::RenameTarget) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_put((olddirfd, old), (newdirfd, new), true) };
+     // SAFETY: calling the original libc renameat() with the same arguments forwarded from the interposed function
+     unsafe { renameat::original()(olddirfd, old, newdirfd, new) }
+ }
+@@ -62,6 +65,15 @@ unsafe extern "C" fn renamex_np(
+ ) -> c_int {
+     // SAFETY: new is a valid C string pointer provided by the caller of the interposed function
+     unsafe { handle_open(fspy_nostd::CStr::from_ptr(new.cast()), AccessMode::RenameTarget) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_put((libc::AT_FDCWD, old), (libc::AT_FDCWD, new), true) };
++    if flags & libc::RENAME_SWAP != 0 {
++        // SAFETY: as above
++        unsafe {
++            handle_open(PathAt::borrow_raw(libc::AT_FDCWD, old), AccessMode::RenameTarget);
++            handle_put((libc::AT_FDCWD, new), (libc::AT_FDCWD, old), true);
++        };
++    }
+     // SAFETY: calling the original libc renamex_np() with the same arguments forwarded from the interposed function
+     unsafe { renamex_np::original()(old, new, flags) }
+ }
+@@ -78,6 +90,15 @@ unsafe extern "C" fn renameatx_np(
+ ) -> c_int {
+     // SAFETY: newdirfd is -1 or a valid file descriptor, and new is a valid C string, provided by the caller of the interposed function
+     unsafe { handle_open(PathAt::borrow_raw(newdirfd, new), AccessMode::RenameTarget) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_put((olddirfd, old), (newdirfd, new), true) };
++    if flags & libc::RENAME_SWAP != 0 {
++        // SAFETY: as above
++        unsafe {
++            handle_open(PathAt::borrow_raw(olddirfd, old), AccessMode::RenameTarget);
++            handle_put((newdirfd, new), (olddirfd, old), true);
++        };
++    }
+     // SAFETY: calling the original libc renameatx_np() with the same arguments forwarded from the interposed function
+     unsafe { renameatx_np::original()(olddirfd, old, newdirfd, new, flags) }
+ }
+@@ -86,6 +107,8 @@ intercept!(link: unsafe extern "C" fn(old: *const c_char, new: *const c_char) ->
+ unsafe extern "C" fn link(old: *const c_char, new: *const c_char) -> c_int {
+     // SAFETY: new is a valid C string pointer provided by the caller of the interposed function
+     unsafe { handle_open(fspy_nostd::CStr::from_ptr(new.cast()), AccessMode::Write) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_put((libc::AT_FDCWD, old), (libc::AT_FDCWD, new), false) };
+     // SAFETY: calling the original libc link() with the same arguments forwarded from the interposed function
+     unsafe { link::original()(old, new) }
+ }
+@@ -100,6 +123,8 @@ unsafe extern "C" fn linkat(
+ ) -> c_int {
+     // SAFETY: newdirfd is -1 or a valid file descriptor, and new is a valid C string, provided by the caller of the interposed function
+     unsafe { handle_open(PathAt::borrow_raw(newdirfd, new), AccessMode::Write) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_put((olddirfd, old), (newdirfd, new), false) };
+     // SAFETY: calling the original libc linkat() with the same arguments forwarded from the interposed function
+     unsafe { linkat::original()(olddirfd, old, newdirfd, new, flags) }
+ }
+@@ -108,6 +133,8 @@ intercept!(symlink: unsafe extern "C" fn(target: *const c_char, link: *const c_c
+ unsafe extern "C" fn symlink(target: *const c_char, link: *const c_char) -> c_int {
+     // SAFETY: link is a valid C string pointer provided by the caller of the interposed function
+     unsafe { handle_open(fspy_nostd::CStr::from_ptr(link.cast()), AccessMode::Write) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_symlink(target, libc::AT_FDCWD, link) };
+     // SAFETY: calling the original libc symlink() with the same arguments forwarded from the interposed function
+     unsafe { symlink::original()(target, link) }
+ }
+@@ -120,6 +147,8 @@ unsafe extern "C" fn symlinkat(
+ ) -> c_int {
+     // SAFETY: newdirfd is -1 or a valid file descriptor, and link is a valid C string, provided by the caller of the interposed function
+     unsafe { handle_open(PathAt::borrow_raw(newdirfd, link), AccessMode::Write) };
++    // SAFETY: the arguments are the caller's, as above
++    unsafe { handle_symlink(target, newdirfd, link) };
+     // SAFETY: calling the original libc symlinkat() with the same arguments forwarded from the interposed function
+     unsafe { symlinkat::original()(target, newdirfd, link) }
+ }
+diff --git a/crates/fspy_shared/src/ipc/mod.rs b/crates/fspy_shared/src/ipc/mod.rs
+index aafe31a..6548e78 100644
+--- a/crates/fspy_shared/src/ipc/mod.rs
++++ b/crates/fspy_shared/src/ipc/mod.rs
+@@ -123,6 +123,11 @@ pub enum PathAccess<'a> {
+     /// A folder made by `mkdir`, recorded whether or not the call succeeded,
+     /// so the folder may have been there already.
+     Mkdir(&'a IpcPath),
++    /// A symlink made at `path`, and where it leads, as it is stored. A
++    /// rename or hard link of a symlink puts one at its new path too.
++    Symlink { path: &'a IpcPath, target: &'a IpcPath },
++    /// A rename of anything but a symlink, next to its `RenameTarget`.
++    Rename { from: &'a IpcPath, to: &'a IpcPath },
+ }
+ 
+ impl<'a> PathAccess<'a> {
+@@ -134,7 +139,9 @@ impl<'a> PathAccess<'a> {
+             | PathAccess::ReadWrite(path)
+             | PathAccess::ReadDir(path)
+             | PathAccess::RenameTarget(path)
+-            | PathAccess::Mkdir(path) => iter::once(path),
++            | PathAccess::Mkdir(path)
++            | PathAccess::Symlink { path, .. }
++            | PathAccess::Rename { to: path, .. } => iter::once(path),
+         }
+     }
+ 
+@@ -148,6 +155,12 @@ impl<'a> PathAccess<'a> {
+             PathAccess::ReadDir(path) => PathAccess::ReadDir(path.clone_in(bump)),
+             PathAccess::RenameTarget(path) => PathAccess::RenameTarget(path.clone_in(bump)),
+             PathAccess::Mkdir(path) => PathAccess::Mkdir(path.clone_in(bump)),
++            PathAccess::Symlink { path, target } => {
++                PathAccess::Symlink { path: path.clone_in(bump), target: target.clone_in(bump) }
++            }
++            PathAccess::Rename { from, to } => {
++                PathAccess::Rename { from: from.clone_in(bump), to: to.clone_in(bump) }
++            }
+         }
+     }
+ }

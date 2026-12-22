@@ -713,7 +713,7 @@ const readByCode = (workspace: Workspace, path: string, answer: unknown) => Effe
     yield* Effect.logWarning(`${stepId}: not cached: it read '${file}', which may hold a secret: ${secret}`)
   }
   replay.commands.push(ran({ root, silent: true, stdout: "", stderr: "",
-    record: { version: 7, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
+    record: { version: 8, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** Before a step's first own operation: replays the step when its inputs are unchanged. */
@@ -2731,7 +2731,7 @@ const makeRuntime = (
               Trace.restoreOutputs(root, stored)
               Trace.restored(secretWrites, root, stored)
               replayed = true
-              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 7, command: "" } })])
+              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 8, command: "" } })])
               return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
                 Effect.logInfo(`${command} ⚡ cached`).pipe(
                   Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(

@@ -340,10 +340,10 @@ const [folder, out] = process.argv.slice(2), read = file => { try { return fs.re
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
 // A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
 ${linkFollowerSource}
-const follow = linkFollower(fs), own = file => file === root || file.startsWith(root + "/")
+const own = file => file === root || file.startsWith(root + "/")
 // Every path as the real one it led to, and each link on the way.
-const led = list => { const links = [], real = []
-  for (const file of list) if (/^\\/(proc|sys|dev)(\\/|$)/.test(file)) continue; else { const at = follow(file); real.push(at.path); links.push(...at.through) }
+const led = (list, follow) => { const links = [], real = []
+  for (const file of list) if (/^\\/(proc|sys|dev)(\\/|$)/.test(file)) continue; else { const at = follow(file); real.push(...at.paths); links.push(...at.through) }
   return { real, links } }
 const inside = list => [...new Set(list.filter(own).map(file => file.replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")))]
 let untraced = read(folder + "/untraced")?.trim()
@@ -353,7 +353,7 @@ for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
   let reads, readDirs, writes
-  try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map(led) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
+  try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map((list, index) => led(list, index < 2 ? linkFollower(fs, trace) : linkFollower(fs))) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
   scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside(readDirs.real), writes: inside(writes.real),
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }

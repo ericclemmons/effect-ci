@@ -1,4 +1,4 @@
 [toolchain]
-# Stable Rust. fspy needs at least 1.100 (vite-task's rust-version).
-channel = "1.100.1"
+# The Rust that vite-task builds fspy with: its preload library needs `-Z bindeps`.
+channel = "nightly-2026-12-15"
 profile = "minimal"

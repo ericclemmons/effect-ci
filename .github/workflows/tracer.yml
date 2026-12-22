@@ -29,6 +29,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Real x64, as on a host.
+      - run: node --test apps/effect-ci/src/link-reads.test.ts
       - name: Pack the CLI
         working-directory: packages/effect-ci
         run: pnpm pack --pack-destination "$RUNNER_TEMP" && mv "$RUNNER_TEMP"/effect-ci-*.tgz "$RUNNER_TEMP/cli.tgz"
