@@ -615,6 +615,20 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
 };
 Branch.answered = answered as unknown as NonNullable<typeof Branch.answered>;
 
+/** The goals a run was started for; none means the project's own default. */
+const runTargets = (parameters: GitHubCloudflare.WorkflowParameters): ReadonlyArray<string> => parameters.trigger === "remote"
+  ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
+/** What every run needs and none of its steps decide: its first plan and the CLI versions. */
+const planAhead = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const project = projectSelection(parameters);
+  const plan = (project?.root ?? projectRoot(environment)) === "." ? isolatePlanner(environment, parameters)?.(runTargets(parameters), project?.workflow ?? ".agents/ci.ts") : undefined;
+  const versions = cliVersions(environment, parameters);
+  for (const early of [plan, versions]) early?.catch(() => undefined);
+  return { plan, versions };
+};
+/** `planAhead` by the run's instance, from the run's start until its program takes it. */
+const plannedAhead = new Map<string, ReturnType<typeof planAhead>>();
+
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
     const image = GitHubCloudflare.runBuild(parameters);
@@ -628,16 +642,14 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const workspace = GitHubCloudflare.runWorkspaceId(parameters, instanceId);
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
-    const targets = parameters.trigger === "remote"
-      ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
+    const targets = runTargets(parameters);
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
     const planner = isolatePlanner(environment as unknown as Environment, parameters);
-    // Asked now, as every run needs both: beside the steps before the plan, not after them.
-    const ahead = (project?.root ?? root) === "." ? planner?.(targets, project?.workflow ?? ".agents/ci.ts") : undefined;
-    const versions = cliVersions(environment as unknown as Environment, parameters);
-    for (const early of [ahead, versions]) early?.catch(() => undefined);
-    let first = ahead;
+    const { plan, versions } = plannedAhead.get(instanceId) ?? planAhead(environment as unknown as Environment, parameters);
+    // Once: the run again in a CI.image plans in that image.
+    plannedAhead.delete(instanceId);
+    let first = plan;
     const planInIsolate: typeof planner = planner && ((...asked) => {
       // The program's first question is this one; those after it name what failed or an image.
       const early = asked.length === 2 ? first : undefined;
@@ -995,6 +1007,8 @@ export class EffectCIWorkflow extends RunWorkflow {
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
           () => this.#attempt(event, prefixedSteps(step, "build: ")));
       }
+      // Beside the steps before the plan, not after them.
+      plannedAhead.set(event.instanceId, planAhead(environment, event.payload));
       const on = artifactsRepoName(environment, event.payload.repository), { ref } = event.payload;
       if (on && ref && ref === await defaultRef(environment, event.payload)) {
         main = ref;
@@ -1024,6 +1038,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       return result;
     }
     finally {
+      plannedAhead.delete(event.instanceId);
       const environment = this.env as unknown as Environment;
       // A merge-queue run ended, passed or not: its queue moves on now rather than on its next alarm.
       // One that passed says so once its credentials are revoked; its instance reads complete only after it returns.
