@@ -241,6 +241,8 @@ test("an answer says why: the commit passed on its branch or in the queue, or no
   assert.deepEqual(await branch(change), ["test"]);
   const said = await ask(change);
   assert.deepEqual([said?.why, said?.run], ["already passed on feature", artifactsRunId("app", change)]);
+  const squash = await ask(commit({ "app.txt": "v2" }));
+  assert.deepEqual([squash?.why, squash?.run], [said?.why, said?.run], "a squash of that branch");
   await index.setLanded("app", "main", change);
   assert.equal((await why(startLandedRun(environment, workflow, index, "app", "main", change, answered)))?.why, "already passed in the queue");
 });
