@@ -46,7 +46,7 @@ test("interrupted concurrent siblings are skipped, not falsely left queued or ma
   assert.equal(completed, false);
 });
 
-// Before, two of them failing together counted as the optional step's own failure, so the workflow passed.
+// Before, two of them failing together, or one whose error the step wrapped, counted as its own failure: the workflow passed.
 test("an optional step may fail; what it needs may not, one or several together", async () => {
   const fails = (id: string) => CI.step(id, function* () { yield* Effect.fail(new Error(`${id} broke`)) })
   const run = async (body: () => Generator<any, unknown, any>) => {
@@ -59,6 +59,9 @@ test("an optional step may fail; what it needs may not, one or several together"
   assert.deepEqual(await run(function* () { yield* Effect.fail(new Error("its own")) }), ["Success", "warning"])
   assert.deepEqual(await run(function* () { yield* fails("lint") }), ["Failure", "skipped"])
   assert.deepEqual(await run(function* () { yield* CI.all([fails("lint"), fails("types")]) }), ["Failure", "skipped"])
+  assert.deepEqual(await run(function* () { yield* CI.all([CI.all([fails("lint"), fails("types")]), fails("docs")]) }), ["Failure", "skipped"])
+  assert.deepEqual(await run(function* () { yield* fails("lint").pipe(Effect.mapError(() => new Error("no report"))) }), ["Failure", "skipped"])
+  assert.deepEqual(await run(function* () { yield* CI.optional(fails("lint")); yield* Effect.fail(new Error("its own")) }), ["Success", "warning"])
   const together = CI.step("both", function* () { yield* CI.all([fails("lint"), fails("types")]) })
   assert.deepEqual(await run(function* () { yield* together }), ["Failure", "skipped"])
 })

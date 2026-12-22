@@ -435,6 +435,8 @@ export interface RuntimeShape {
     },
   ) => Effect.Effect<void>
   readonly recoverOptional: (stepId: string) => Effect.Effect<boolean>
+  /** `parent` asked for a step that failed, and has to do without. */
+  readonly needed: (parent: string) => void
   readonly execute: (
     stepId: string,
     workspace: Workspace,
@@ -2031,7 +2033,12 @@ const runStep = <A>(
     runtime.receive(parent, id, value)
     return value
     // One it goes on without gave it the failure.
-  }).pipe(Effect.tapError(error => Effect.gen(function* () { (yield* Runtime).receive(yield* CurrentStep, id, failureValue(error)) })))
+  }).pipe(Effect.tapError(error => Effect.gen(function* () {
+    const runtime = yield* Runtime, parent = yield* CurrentStep
+    runtime.receive(parent, id, failureValue(error))
+    // An optional one may fail by itself, not for what it needs.
+    if (!(yield* Asking).optional || runtime.nodes.get(id)?.status === "skipped") runtime.needed(parent)
+  })))
   actionIds.set(effect as object, id)
   actionDefinitions.set(effect as object, definition)
   return effect
@@ -2593,6 +2600,8 @@ const makeRuntime = (
     const afterEdges = new Set<string>()
     const edges = new Set<string>()
     const failureOrigins = new Map<unknown, string>()
+    /** Steps that asked for one that failed and has to pass. */
+    const unmet = new Set<string>()
     const optionalSteps = new Set<string>()
     const usedFields = new Map<string, Set<string>>()
     /** What a step used of the event: itself, through what it depends on, or from the workflow around it. */
@@ -3022,8 +3031,8 @@ const makeRuntime = (
             const error = Cause.squash(cause)
             const origin = failureOrigins.get(error)
             const ran = node.status === "running"
-            // Several steps it needs failed together (`CI.all`): theirs, not its own.
-            const theirs = origin ? origin !== id : error instanceof AggregateError && error.errors.some((each) => (failureOrigins.get(each) ?? id) !== id)
+            // Something it needs failed: theirs, not its own, also when it comes wrapped or with others. A command of its own is its own.
+            const theirs = origin ? origin !== id : unmet.has(id) && !(error instanceof CommandError && error.stepId === id)
             node.status = interrupted || error instanceof StepCanceled || theirs ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
@@ -3244,6 +3253,7 @@ const makeRuntime = (
         if (!node) throw new Error(`Missing plan node for ${stepId}`)
         node.artifacts.push(artifact)
       }),
+      needed: (parent) => { unmet.add(parent) },
       recoverOptional: (stepId) => Effect.gen(function* () {
         const node = nodes.get(stepId)
         if (!node || node.status !== "failed") return false
