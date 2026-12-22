@@ -671,8 +671,8 @@ export const supersededExitCode = 130
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
   // "reads-13": left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
-  // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-13", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  // A forced run's command differs only in its flag, and one behind an approval in its mark: it answers for the same check.
+  JSON.stringify(["reads-13", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, ""), check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -752,9 +752,9 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 
 /** A merge queue run's first look at a check: its own commit's push already ran it, with the same command and image,
  * and given the same variables. What a step does only for some events it reports as a variable, so such a check runs again.
- * Never a check that is granted a secret, or a pass from another commit: that commit's code may have forged it. */
+ * Never a check that is granted a secret, one a person approves in the queue (it, or what it waits for), or a pass from another commit: that commit's code may have forged it. */
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
-  if (!options.pushed || justApproved(check) || Object.keys(check.variables ?? {}).length) return undefined
+  if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
   const pushed = await options.pushed()
   const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run)
   if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused || proven.commit !== check.commit || !pushed.runs.includes(ownRun(proven.run))) return undefined

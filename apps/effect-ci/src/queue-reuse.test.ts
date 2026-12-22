@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
+import { planProgram } from "./plan-runtime.ts";
 import { dispatchArtifactsPush, forcedRun, landedRunId, startLandedRun, startQueueRun } from "./artifacts-push.ts";
 import { commitChecks } from "./commit-checks.ts";
 import { run } from "./standalone-run.test-support.ts";
@@ -358,7 +360,7 @@ const branching = () => {
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
-        const asking = asks && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails ? 1 : 0;
+        const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails ? 1 : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` : "" }; },
           readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
@@ -416,17 +418,17 @@ const landing = () => {
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string> };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string>; readonly plan?: string };
   /** Runs what the host started last: which checks ran. */
-  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], secrets = ["TOKEN"] }: Options = {}) => {
+  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], secrets = ["TOKEN"], plan }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure } = await run({ ...params, ...(force ? { force } : {}) }, {
-      plan: () => JSON.stringify({ plan: { plan: { nodes } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store,
+      plan: () => plan ?? JSON.stringify({ plan: { plan: { nodes } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store,
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
-        const asking = asks && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? 1 : 0;
+        const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? 1 : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` : "" }; },
           readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
@@ -471,6 +473,22 @@ test("the merge queue takes a pass of the push's first run, or of its rerun", as
     assert.deepEqual(await push("feature", revision), ["check-b"]);
     assert.deepEqual(await queue(revision), ["check-b"]);
   });
+});
+
+test("what waits for an approval runs in the queue once a person said yes, though it passed on the branch without a secret", async () => {
+  const step = (id: string): any => CI.step(id, function* (): any { yield* (yield* CI.workspace).exec(id); });
+  const lint = step("lint"), pack = step("pack"), ship = step("ship"), approve: any = CI.step("approve", function* (): any { yield* CI.approval({ title: "Ship?" }); });
+  // `ship` waits for the approval only through `pack`, and `release` asks through a step it uses.
+  const release: any = CI.step("release", function* (): any { yield* approve; yield* (yield* CI.workspace).exec("release"); });
+  const planned = async (module: Record<string, unknown>) => JSON.stringify(await planProgram(module, [], process.cwd()));
+  for (const [plan, behind] of [
+    [await planned({ lint, approve, pack, ship, default: CI.workflow("ci", function* (): any { yield* lint; yield* approve; yield* pack; yield* ship; }) }), ["approve", "pack", "ship"]],
+    [await planned({ lint, approve, release, default: CI.workflow("ci", function* (): any { yield* lint; yield* release; }) }), ["release"]],
+  ] as const) {
+    const { commit, push, queue } = landing(), revision = commit(tree);
+    assert.deepEqual(await push("feature", revision, { plan }), ["lint", ...behind].sort());
+    assert.deepEqual(await queue(revision, { plan }), behind);
+  }
 });
 
 test("the merge queue runs a check itself when the branch's pass may not be of the same thing", async t => {
