@@ -39,7 +39,7 @@ export const markReplaced = <A>(output: A, by: Readonly<Record<string, string>>,
 /** `output` with where each reused check's pass comes from, and why it counts. */
 export const markReused = <A>(output: A, ends: ReadonlyArray<CheckEnd>): A => {
   const nodes = (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes;
-  const reused = new Map(ends.flatMap(({ check, result, from, why }) => result === "reused" && from ? [[check, { from, why }]] : []));
+  const reused = new Map(ends.flatMap(({ check, result, commit, why }) => result === "reused" && commit ? [[check, { commit, why }]] : []));
   return nodes && reused.size ? { ...output, nodes: nodes.map(node => reused.has(String(node.id)) ? { ...node, reused: reused.get(String(node.id)) } : node) } : output;
 };
 /** The commit a finished run left a check to. */

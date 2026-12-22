@@ -146,8 +146,8 @@ command runs traced, so the branch's `BranchCoordinator` supersedes it by
 inputs, as above. The default branch never cancels. A passed check whose reads
 a new commit left alone is reused.
 
-An empty commit reuses the build, so an id the build wrote into its output stays
-the older commit's.
+Same files, same build: a reused build keeps the commit id it was built with, and
+the push says so, as in `reused from 7ffcb8d: only the commit id changed`.
 
 [Host program](../../apps/effect-ci/src/standalone-program.ts#symbol=standaloneProgram "source")
 

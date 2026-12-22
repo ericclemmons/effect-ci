@@ -144,7 +144,8 @@ test("npm scripts and no CI file: an empty commit and a README change start no r
   assert.notEqual(await push(commit({ ".agents/ci.ts": null })), "answered", "and is gone again");
 });
 
-test("a Vite+ project and no CI file: an empty commit and a README change start no run", e2e, async t => {
+// Its build runs /bin/ps, whose reads macOS hides, so there the build rightly runs each time. A host's checks run on Linux.
+test("a Vite+ project and no CI file: an empty commit and a README change start no run", { ...e2e, skip: e2e.skip || process.platform === "darwin" && "macOS hides what its build reads" }, async t => {
   const { commit, change, push } = pushes(t, "vite-react-cloudflare", "pnpm install --lockfile-only --prefer-offline");
   assert.deepEqual(await push(commit()), ["build", "lint", "plan"]);
   assert.equal(await push(commit()), "answered");

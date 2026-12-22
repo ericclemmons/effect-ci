@@ -74,7 +74,7 @@ const reuse = async (t: test.TestContext, check: string, host: Host = {}): Promi
     const root = "/workspace/repository", work = temp(), at = join(work, "repository")
     const asked = { stepId: "check", command: `${host.ships === "approval" ? `${CIInternal.approvalCheckMarker} ` : ""}sh check.sh`, ...(host.ships === "secret" ? { variables: { TOKEN: { secret: true, seen: "sealed" } } } : {}), cwd: root, root, run: sha, commit: sha, interrupt: async () => {} }
     const pass = await reusedResult(options, asked)
-    if (pass) return `${pass.reused.from === commits[0] ? "first" : "another"}: ${pass.reused.why}`
+    if (pass) return `${pass.reused.commit === commits[0] ? "first" : "another"}: ${pass.reused.why}`
     // As WorkspaceContainer.checkout does.
     const here = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: at, stdio: "ignore" })
     mkdirSync(at)
@@ -149,6 +149,8 @@ const changed: Record<string, readonly [string, Host?]> = {
   "for its commit, after a change to a file it read and its revert": ["git rev-parse HEAD; cat README.md", { between: changedReadme, next: revert }],
   "what Turborepo's run summary shows, when a file changed": [summary],
   "what Turborepo's run summary shows, with a secret": [summary, { next: empty, ships: "secret" }],
+  "what is changed, when a tracked file was": [`echo x >> README.md; ${summary}`, { next: empty }],
+  "what is changed, when a tracked file was, and was put back": [`cp README.md .effect-ci/kept; echo x >> README.md; ${summary}; cp .effect-ci/kept README.md`, { next: empty }],
   "what is changed, in another way": ["git diff HEAD~0 --no-ext-diff --no-color", { next: empty }],
   "for its commit, with a secret": ["git rev-parse HEAD", { next: empty, ships: "secret" }],
   "for its commit, with an approval": ["git rev-parse HEAD", { next: empty, ships: "approval" }],

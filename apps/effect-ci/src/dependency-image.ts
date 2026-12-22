@@ -63,7 +63,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
 };
 
 /** What an image is built on, such as a release of Debian, and how it holds its install: one built on another isn't used. */
-export const imageFoundation = (base?: IdentifiedImage) => `v1 ${base ? base.name : managedImage}`;
+export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage}`;
 
 /** The image's name and registry tag, one per repository, key, base image, setup and set of CLI dependencies: repositories never share an image.
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
@@ -103,7 +103,8 @@ ${beforeImageInstall} "$PWD"
 ${projectInstall(install)}
 ${recordImageInstall} "$PWD" '${install}'
 DEPENDENCIES_NODE
-su node -s /bin/sh /workspace/.install.sh
+# What Cloudflare gives a check's command of its image: PATH, and none of the image's other variables (such as NODE_VERSION).
+env -i PATH="$PATH" su node -s /bin/sh /workspace/.install.sh
 rm /workspace/.install.sh
 DEPENDENCIES_INSTALL
 `;

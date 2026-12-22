@@ -13,9 +13,9 @@
  */
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
-import { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit, type GitAnswers } from "./git-inputs.ts"
+import { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessVariables, nothingMore, namesCommit, type GitAnswers } from "./git-inputs.ts"
 
-export { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit, type GitAnswers }
+export { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessVariables, nothingMore, namesCommit, type GitAnswers }
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try {
@@ -105,7 +105,7 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
   const tree = changes.files.size > 0
   for (const [question, answer] of Object.entries(record.answers ?? {}))
-    if (changes.answers?.[question as keyof GitAnswers] !== answer) return `.git, asked for ${question}`
+    if (question !== nothingMore && changes.answers?.[question as keyof GitAnswers] !== answer) return `.git, asked for ${question}`
   // The path itself, or one above it that isn't just a folder: a link that came, went or leads elsewhere
   // changes everything below it, and what a check looked for there in vain may be there now.
   const changed = (path: string): boolean => {

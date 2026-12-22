@@ -164,6 +164,8 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const start = () => {
       const workspace = temporary(), directory = join(workspace, "repository")
       execFileSync("git", ["clone", "-q", origin, directory], { env: clean })
+      // A host's checkout is of a commit, on no branch.
+      execFileSync("git", ["-C", directory, "checkout", "-q", "--detach"], { env: clean })
       const path = (cwd: string, file: string) => (file.startsWith("/") ? file : join(cwd, file)).replace("/workspace", workspace)
       // A Container's paths and Linux's tools, in this folder.
       const execute = (command: string, given: Readonly<Record<string, string>> = {}) => new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {

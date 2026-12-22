@@ -25,22 +25,7 @@ export interface Profile {
   readonly runId: string
   readonly totalS: number
   readonly phases: ReadonlyArray<Phase>
-  readonly reused?: ReadonlyArray<Reused>
 }
-
-/** A check that didn't run: an earlier commit's pass counts. */
-export interface Reused {
-  readonly check: string
-  /** That commit. */
-  readonly from: string
-  readonly why?: string
-}
-const reusedIn = (events: ReadonlyArray<RunEvent>): ReadonlyArray<Reused> => events.flatMap(({ type, stepName, output }) => {
-  if (type !== "step_completed" || !/^(?:[^:["]+:)?check:"/.test(stepName ?? "")) return []
-  const [check, result, from, why] = ["check", "result", "from", "why"].map(name => field(output, name))
-  return result === "reused" && typeof check === "string" && typeof from === "string" ? [{ check, from, ...(typeof why === "string" ? { why } : {}) }] : []
-})
-const reusedLines = (reused: ReadonlyArray<Reused> = []) => reused.map(({ check, from, why }) => `${check}: reused from ${from.slice(0, 7)}${why ? `: ${why}` : ""}`)
 
 const seconds = (ms: number) => Math.round(ms / 100) / 10
 
@@ -89,8 +74,7 @@ export const profileOf = (runId: string, events: ReadonlyArray<RunEvent>): Profi
       endS: seconds(whole.end - t0) })
   }
   planned.sort((a, b) => (a.name === "plan" ? -1 : b.name === "plan" ? 1 : a.startS - b.startS || a.endS - b.endS))
-  const reused = reusedIn(events)
-  return { runId, totalS: seconds(t1 - t0), phases: [...phases, ...planned], ...(reused.length ? { reused } : {}) }
+  return { runId, totalS: seconds(t1 - t0), phases: [...phases, ...planned] }
 }
 
 import type { PushTimes } from "./push-times.ts"
@@ -118,15 +102,18 @@ export interface TimelineRow {
 }
 /** CI, from when the host had the code; without `push`, from when the first run's Workflow is created. */
 export interface Timeline {
+  /** A run on this machine. */
+  readonly local?: true
+  /** Some steps of it, from their first call. */
+  readonly only?: true
   /** Before it, in negative time. */
-  readonly push?: { readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
-  /** By run. */
-  readonly reused?: Readonly<Record<string, ReadonlyArray<Reused>>>
+  readonly push?: { readonly hostOnly?: true; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
   readonly runs: ReadonlyArray<string>; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
 
 /** The call a Workflow step is, and whose. An unknown step keeps its own name. */
 const stepOf = (stepName: string, lines: ReadonlyMap<string, string>): Pick<TimelineRow, "lane" | "where" | "name"> => {
-  const plain = stepName.replace(/-\d+$/, "")
+  // In a project's own image its label comes first.
+  const plain = stepName.replace(/-\d+$/, "").replace(/^[^:["]+:(?=(?:command|file):\[|(?:slot|start|check|pause):")/, "")
   const laneOf = (job: string) => { const lane = JSON.parse(`"${job}"`) as string; return lane === "project workflow" ? "plan" : lane }
   const command = /^(command:\["((?:[^"\\]|\\.)*)",(\d+)\](?:#\d+)?):(.+)$/.exec(plain)
   if (command) {
@@ -225,14 +212,23 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
   const total = (gaps: ReadonlyArray<Interval>) => gaps.reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0)
   const notCovered = (gaps: ReadonlyArray<Interval>) => gaps.map((gap): TimelineRow => ({ runId: "push", lane: "host", where: "worker", name: "not covered", uncovered: true, ...gap }))
   const uncoveredMs = total(gapsIn(rows.filter(covering), 0, totalMs))
-  const kept = Object.fromEntries(runs.flatMap(({ id, events }) => { const own = reusedIn(events); return own.length ? [[id, own]] : [] }))
-  const reused = Object.keys(kept).length ? { reused: kept } : {}
-  if (!push) return { ...reused, runs: runs.map(run => run.id), totalMs, uncoveredMs, rows }
+  if (!push) return { runs: runs.map(run => run.id), totalMs, uncoveredMs, rows }
   // What no run accounts for before the first one starts is in that run; after the last one it is the push's.
   rows.push(...notCovered(gapsIn(runs.length ? [{ startMs: 0, endMs: Math.max(...runs.map(run => run.to)) - t0 }, ...answering] : answering, 0, totalMs)))
   const began = Math.min(0, ...before.map(row => row.startMs)), pushGaps = gapsIn(before, began, 0)
-  return { ...reused, push: { totalMs: -began, uncoveredMs: total(pushGaps), rows: [...before, ...notCovered(pushGaps)].sort(inOrder) },
+  return { push: { ...(push.hostOnly ? { hostOnly: true } : {}), totalMs: -began, uncoveredMs: total(pushGaps), rows: [...before, ...notCovered(pushGaps)].sort(inOrder) },
     runs: runs.map(run => run.id), totalMs, uncoveredMs, rows: [...rows.filter(row => row.runId === "push").sort(inOrder), ...rows.filter(row => row.runId !== "push")] }
+}
+/** The calls of these steps alone, from the first one, in the run where they took longest. */
+export const onlyOf = (timeline: Timeline, lanes: ReadonlySet<string>): Timeline => {
+  const own = timeline.rows.filter(row => lanes.has(row.lane) && !row.uncovered)
+  const spans = timeline.runs.map(runId => { const rows = own.filter(row => row.runId === runId); return { runId, rows, from: Math.min(...rows.map(row => row.startMs)), to: Math.max(...rows.map(row => row.endMs)) } }).filter(({ rows }) => rows.length)
+  if (!spans.length) return { ...(timeline.local ? { local: true } : {}), only: true, runs: [], totalMs: 0, uncoveredMs: 0, rows: [] }
+  const { runId, rows, from, to } = spans.reduce((a, b) => b.to - b.from > a.to - a.from ? b : a)
+  const gaps = gapsIn(rows.filter(row => !row.machine && !row.split), from, to)
+  const all = [...rows, ...gaps.map((gap): TimelineRow => ({ runId, lane: [...lanes][0]!, where: "workflow", name: "not covered", uncovered: true, ...gap }))].sort(inOrder)
+  return { ...(timeline.local ? { local: true } : {}), only: true, runs: [runId], totalMs: to - from, uncoveredMs: gaps.reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0),
+    rows: all.map(row => ({ ...row, startMs: row.startMs - from, endMs: row.endMs - from })) }
 }
 /** A split row first, then what is inside it. */
 const inOrder = (a: TimelineRow, b: TimelineRow) => a.startMs - b.startMs || Number(!!b.split) - Number(!!a.split) || a.endMs - b.endMs
@@ -241,7 +237,7 @@ const inOrder = (a: TimelineRow, b: TimelineRow) => a.startMs - b.startMs || Num
 const colours: Record<Where, number> = { mac: 214, network: 245, worker: 33, "step.do": 37, exec: 208, workflow: 245 }
 
 /** The push, then its runs, as a waterfall, a bar for each call. Those under `leastMs` are counted, not drawn. */
-export const renderTimeline = ({ push, runs, totalMs, uncoveredMs, rows, reused }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
+export const renderTimeline = ({ local, only, push, runs, totalMs, uncoveredMs, rows }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
   const shown = [...push?.rows ?? [], ...rows].filter(row => row.endMs - row.startMs >= leastMs)
   const s = (ms: number) => `${(ms / 1000).toFixed(2)}`.padStart(7)
   const labelOf = (row: TimelineRow) => row.uncovered ? "" : row.where
@@ -256,15 +252,16 @@ export const renderTimeline = ({ push, runs, totalMs, uncoveredMs, rows, reused 
         const start = Math.min(scale(row.startMs), width - 1)
         return `${s(row.startMs)} ${s(row.endMs - row.startMs)}  ${row.lane.padEnd(lanes)}  ${paint(row, labelOf(row).padEnd(8))}  ${nameOf(row).padEnd(names)}  ${" ".repeat(start)}${paint(row, (row.uncovered || row.split ? "░" : "█").repeat(Math.max(1, scale(row.endMs) - start)))}`
       }),
-      ...(small.length ? [`not drawn, each under ${leastMs / 1000} s: ${[covered.length && `${covered.length} calls`, gaps && `${gaps} gaps`].filter(Boolean).join(", ")}`] : []),
+      ...(small.length ? [`not drawn, each under ${leastMs / 1000} s: ${[covered.length && `${covered.length} call${covered.length === 1 ? "" : "s"}`, gaps && `${gaps} gap${gaps === 1 ? "" : "s"}`].filter(Boolean).join(", ")}`] : []),
       ...own.flatMap(({ lane, machine }) => machine ? [`machine of ${lane}: ${[`${machine.cpus} CPUs`, machine.model, `counted in ${machine.cpuMs} ms`, machine.location, machine.size, `started from ${machine.from}`].filter(Boolean).join(", ")}`] : [])]
   }
   const answering = rows.filter(row => row.runId === "push")
-  return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
-    ...(push ? [...table("PUSH", push.rows, -push.totalMs, push.totalMs), `PUSH total: ${(push.totalMs / 1000).toFixed(2)} s, not covered: ${(push.uncoveredMs / 1000).toFixed(2)} s`] : []),
+  return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : only ? "0 = the first of these calls." : local ? "0 = ci started." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
+    ...(push ? [...table("PUSH", push.rows, -push.totalMs, push.totalMs), `PUSH total: ${(push.totalMs / 1000).toFixed(2)} s, not covered: ${(push.uncoveredMs / 1000).toFixed(2)} s`,
+      ...(push.hostOnly ? ["This is the host's part of the push. Git's own isn't measured when it runs a hook or a trace of yours."] : [])] : []),
     ...(answering.length ? table("CI, the host for the push itself", answering, 0, totalMs) : []),
-    ...runs.flatMap(runId => [...table(`run ${runId}`, rows.filter(row => row.runId === runId), 0, totalMs), ...reusedLines(reused?.[runId])]),
-    "", `CI total: ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s`].join("\n")
+    ...runs.flatMap(runId => table(`run ${runId}`, rows.filter(row => row.runId === runId), 0, totalMs)),
+    "", `${only ? "Total" : "CI total"}: ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s`].join("\n")
 }
 
 const pad = (value: string, width: number) => value.padEnd(width)
@@ -283,7 +280,7 @@ export const renderProfile = (profile: Profile, after?: Profile): string => {
     for (const phase of profile.phases)
       lines.push(`${pad(phase.name, width)} ${num(phase.startS)} ${num(phase.prepareS)} ${num(phase.runS)} ${num(phase.endS)}`)
     lines.push(`${pad("total", width)} ${" ".repeat(26)} ${num(profile.totalS)}`)
-    return [`run ${profile.runId}`, ...lines, ...reusedLines(profile.reused)].join("\n")
+    return [`run ${profile.runId}`, ...lines].join("\n")
   }
   const lines = [`${pad("phase", width)}  prepare before → after       run before → after       end before → after`]
   const empty: Phase = { name: "", startS: 0, prepareS: 0, runS: 0, endS: 0 }

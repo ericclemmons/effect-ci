@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import type { HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
@@ -668,9 +669,13 @@ export interface CheckEnd {
   /** Why it was cancelled, reused, or why it installed. */
   readonly why?: string;
   /** The commit whose run a reused check's pass is. */
-  readonly from?: string;
+  readonly commit?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
+  /** The checks it waited for. */
+  readonly after?: ReadonlyArray<string>;
+  /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
+  readonly because?: HostStep["because"];
   /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
   readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
 }
@@ -694,7 +699,7 @@ export interface StandaloneOptions {
   readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
-  readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly from: string; readonly why: string }>;
+  readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly commit: string; readonly why: string }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
    * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
@@ -1102,7 +1107,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
         const reused = yield* Effect.promise(() => options.reuse!(askedCheck(check)).catch(() => false as const));
         if (reused) {
-          yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.from.slice(0, 7)}: ${reused.why}`}`);
+          yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
           saw(check, { result: "reused", ...(reused === true ? {} : reused) });
           return { check: check.target };
         }
@@ -1176,7 +1181,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
-          options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...what,
+          options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...(check.after.length ? { after: check.after } : {}), ...what,
             ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}) });
         }
         if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }

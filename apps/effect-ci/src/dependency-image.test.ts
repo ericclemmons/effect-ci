@@ -236,7 +236,8 @@ test("an install no other commit can have is never used: one that asks for the c
       write(checkout, Object.fromEntries(["package.json", "package-lock.json", "a.txt"].map(path => [path, readFileSync(join(root, "source", path), "utf8")])));
       for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "another"], ["checkout", "-q", "--detach"]]) execFileSync("git", args, { cwd: checkout });
       const used = shell(useImageInstall);
-      assert.equal(used.status, 0, used.output); assert.match(used.output, why, script);
+      assert.equal(used.status, 0, used.output); // macOS hides what its own Git reads from the tracer: that alone is a reason there.
+      assert.match(used.output, process.platform === "darwin" ? new RegExp(`${why.source}|couldn't be traced`) : why, script);
       assert.match(shell(projectInstall(install)).output, /dependencies: installing here/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
@@ -244,13 +245,18 @@ test("an install no other commit can have is never used: one that asks for the c
 
 test("what an install made outside the checkout goes with it, one that changes what was there makes no image, and other variables install again", { skip: !traceBinary() && "no tracer here" }, () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-outside-"))), checkout = join(root, "workspace/repository"), cli = join(root, "cli"), home = join(root, "home"), image = join(root, "image");
-  const { EFFECT_CI_TRACED: _, ...inherited } = process.env;
-  const shell = (text: string, env: object = {}) => { const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, text), "sh", checkout], { cwd: checkout, encoding: "utf8", env: { ...inherited, ...packageCacheEnvironment, PATH: `${cli}:${process.env.PATH}`, HOME: home, ...env } }); return { status, output: stdout + stderr }; };
-  const build = (script: string) => {
+  const PATH = `${cli}:${process.env.PATH}`;
+  // As Cloudflare starts a check's command: of its image's variables it gets PATH only, and otherwise what the host passes.
+  const shell = (text: string, env: object = {}) => { const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, text), "sh", checkout], { cwd: checkout, encoding: "utf8", env: { PATH, ...packageCacheEnvironment, ...env } }); return { status, output: stdout + stderr }; };
+  const build = (prepare: string) => {
     for (const folder of ["workspace", "home", "source"]) rmSync(join(root, folder), { recursive: true, force: true });
-    write(join(root, "source"), { "package.json": manifest({ scripts: { prepare: "node p.js" } }), "package-lock.json": JSON.stringify({ name: "r", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "r", version: "1.0.0" } } }), "p.js": script, "a.txt": "1" });
+    write(join(root, "source"), { "package.json": manifest({ scripts: { prepare: "node p.js" } }), "package-lock.json": JSON.stringify({ name: "r", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "r", version: "1.0.0" } } }), "p.js": prepare, "a.txt": "1" });
     mkdirSync(checkout, { recursive: true }); write(home, { ".profile": "1" });
-    return shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, "npm ci"))![1]!);
+    // As `docker build` runs a RUN line: with every variable the image and its base declare.
+    const [, script, start] = /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE\n(?:#.*\n)*(.*)\n/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, "npm ci"))!;
+    write(root, { "workspace/.install.sh": local(root, script!) });
+    const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, start!.replace("su node -s ", ""))], { encoding: "utf8", env: { PATH, HOME: "/root", NODE_VERSION: "24.20.0", YARN_VERSION: "1.22.22", IMAGE_ONLY: "1" } });
+    return { status, output: stdout + stderr };
   };
   try {
     write(cli, { "effect-ci": "", "image-install-main.js": `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/image-install-main.ts", import.meta.url).href)})` });
@@ -258,7 +264,7 @@ test("what an install made outside the checkout goes with it, one that changes w
     const changes = build("require('fs').appendFileSync(process.env.HOME + '/.profile', '2')");
     assert.notEqual(changes.status, 0); assert.match(changes.output, /the project's install changes .*\.profile, outside its checkout/);
     // It asks which run it is for, and gets no answer: neither here nor in a check.
-    const made = build(`const f = require('fs'), b = process.env.HOME + '/.cache/browser'; f.mkdirSync(b, { recursive: true }); f.writeFileSync(b + '/a', '1'); f.mkdirSync(process.env.HOME + '/.cache/node/pnpm', { recursive: true }); f.writeFileSync('ran.txt', String(process.env.EFFECT_CI_REVISION) + process.env.MODE)`);
+    const made = build(`const f = require('fs'), b = process.env.HOME + '/.cache/browser'; f.mkdirSync(b, { recursive: true }); f.writeFileSync(b + '/a', '1'); f.mkdirSync(process.env.HOME + '/.cache/node/pnpm', { recursive: true }); f.writeFileSync('ran.txt', String(process.env.EFFECT_CI_REVISION) + process.env.MODE + process.env.NODE_VERSION)`);
     assert.equal(made.status, 0, made.output); assert.match(made.output, /change nothing this install read use it/);
     for (const folder of ["workspace", "home"]) { rmSync(join(image, folder), { recursive: true, force: true }); cpSync(join(root, folder), join(image, folder), { recursive: true, verbatimSymlinks: true }); }
     const check = (files: Record<string, string>, env: object = {}, command = "npm ci") => {
@@ -272,7 +278,7 @@ test("what an install made outside the checkout goes with it, one that changes w
       return { output, browser: existsSync(join(home, ".cache/browser")), pnpm: existsSync(join(home, ".cache/node/pnpm")), ran: readFileSync(join(checkout, "ran.txt"), "utf8") };
     };
     const same = check({ "a.txt": "2" });
-    assert.match(same.output, /from the project's image, no install/); assert.deepEqual([same.browser, same.ran], [true, "undefinedundefined"]);
+    assert.match(same.output, /from the project's image, no install/); assert.deepEqual([same.browser, same.ran], [true, "undefinedundefinedundefined"]);
     // Its own install, and nothing of the image's: not even in the home folder.
     const other = check({ "p.js": "require('fs').writeFileSync('ran.txt', 'other')" });
     assert.match(other.output, /installing here: p\.js changed/); assert.deepEqual([other.browser, other.pnpm, other.ran], [false, true, "other"], "a package manager's version stays");
@@ -281,7 +287,7 @@ test("what an install made outside the checkout goes with it, one that changes w
     assert.equal(existsSync(join(home, ".cache/browser")), false);
     assert.match(shell(projectInstall("npm ci")).output, /installing here/);
     const mode = check({}, { MODE: "test" });
-    assert.match(mode.output, /installing here: other variables than for its image: MODE/); assert.equal(mode.ran, "undefinedtest");
+    assert.match(mode.output, /installing here: other variables than for its image: MODE/); assert.equal(mode.ran, "undefinedtestundefined");
     assert.match(check({}, {}, "npm ci --no-audit").output, /installing here: its image has another install/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

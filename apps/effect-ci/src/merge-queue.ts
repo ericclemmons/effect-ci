@@ -9,7 +9,7 @@
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { nothingChanged, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
-  type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+  type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { contains, rebase, writePack } from "./rebase.ts";
 
 const zero = "0".repeat(40);
@@ -29,7 +29,7 @@ export interface QueueEntry {
   built?: string;
   runId?: string;
   /** No check would run for it: `runId` is the earlier green run that answers it. */
-  answered?: { readonly why?: string };
+  answered?: AnsweredBy;
   /** The path it conflicts on with the queue ahead, while it waits for that to land. */
   blocked?: string;
   /** The run ahead that it was told waits for an approval. */
@@ -41,7 +41,7 @@ export interface QueueEntry {
 }
 
 /** Landed (as `landed`, maybe another commit than the one pushed), or refused and why. */
-export type QueueOutcome = { readonly landed: string; /** The branch has no run of it: an earlier one answers. */ readonly answered?: true } | { readonly error: string; readonly runId?: string };
+export type QueueOutcome = { readonly landed: string; /** The branch has no run of it: an earlier one answers. */ readonly answered?: true; /** Which one, when no check ran in the queue either. */ readonly by?: AnsweredBy } | { readonly error: string; readonly runId?: string };
 
 export interface QueueState { readonly entries: QueueEntry[]; readonly done: QueueEntry[] }
 
@@ -98,11 +98,20 @@ export class BranchQueue implements MergeQueue {
   /** One change at a time: a Durable Object's calls interleave at every await. */
   #exclusive<T>(work: (state: QueueState) => Promise<T>): Promise<T> {
     const next = this.#busy.then(async () => {
-      this.#state ??= await this.#store.load() ?? { entries: [], done: [] };
-      const result = await work(this.#state);
-      await this.#store.save(this.#state);
+      const state = await this.#load();
+      const result = await work(state);
+      await this.#store.save(state);
       return result;
     });
+    this.#busy = next.catch(() => undefined);
+    return next;
+  }
+
+  async #load(): Promise<QueueState> { return this.#state ??= await this.#store.load() ?? { entries: [], done: [] }; }
+
+  /** Loads the queue for a push that is on its way. In turn, as everything else, but it changes and saves nothing. */
+  wake(): Promise<void> {
+    const next = this.#busy.then(async () => { await this.#load(); });
     this.#busy = next.catch(() => undefined);
     return next;
   }
@@ -205,7 +214,7 @@ export class BranchQueue implements MergeQueue {
       const none = landedRun && "answered" in landedRun;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
       if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? landedRun.answered?.why ?? nothingChanged : "already checked in the queue"} (${since(asked)})`);
-      finish(entry, { landed: head, ...(none ? { answered: true as const } : {}) });
+      finish(entry, { landed: head, ...(none ? { answered: true as const, ...(entry.answered ? { by: entry.answered } : {}) } : {}) });
     }
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.
