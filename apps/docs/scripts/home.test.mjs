@@ -77,7 +77,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
-  // The built-in places to answer are the terminal and Cloudflare's dashboard; Slack is a layer.
+  // On a host the terminal asks, and its link opens Cloudflare's dashboard; Slack is a layer.
   const asks = landing.slice(landing.indexOf('id="typescript"'), landing.indexOf('id="swappable-layers"'))
   assert.match(asks, /Approve\? \[y\/n, Enter to answer later\] y[^]*?Cloudflare&#39;s dashboard/, "the prompt, then the dashboard")
   const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agent-output"'))

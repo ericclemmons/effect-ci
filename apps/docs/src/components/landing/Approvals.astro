@@ -15,14 +15,14 @@ const tabs = [
   { id: "phone", label: "Phone" },
 ] as const
 // SlackCard.checklistLine while the approval waits.
-const thread = ["1. ✅ lint", "2. ✅ build", "3. ⏳ Ship it? — waiting"]
+const thread = ["1. ✅ install", "2. ✅ lint", "3. ✅ test", "4. ✅ build", "5. ⏳ Ship it? — waiting"]
 ---
 <div class="approvals" data-tabs>
   <div class="tabs" role="tablist" aria-label="Where approvals ask">
     {tabs.map(tab => <button type="button" role="tab" data-tab-for={tab.id} aria-selected={String(tab.id === "slack")}>{tab.label}</button>)}
   </div>
   {tabs.map(tab => <div class="panel" data-tab-panel={tab.id} hidden={tab.id !== "slack"}>
-    <Window title=".agents/ci.ts" light source={{ kind: "illustration", note: "The message each layer posts (slack-card.ts, ntfy.ts)" }}>
+    <Window title=".agents/ci.ts" light>
       <div class="pair">
         <div class="editor"><Code code={code[tab.id]} lang="ts" /></div>
         {tab.id === "slack" && <div class="stage slack">
@@ -35,7 +35,7 @@ const thread = ["1. ✅ lint", "2. ✅ build", "3. ⏳ Ship it? — waiting"]
               {thread.map((line, i) => <p data-at={400 + i * 250}>{line}</p>)}
               <div data-at="1700">
                 <p class="ask">Ship it?</p>
-                <p>Lint and build passed.</p>
+                <p>Deploys dist/ to production.</p>
                 <p class="buttons"><span class="primary">Approve</span><span class="danger">Reject</span></p>
               </div>
             </div>
@@ -45,7 +45,7 @@ const thread = ["1. ✅ lint", "2. ✅ build", "3. ⏳ Ship it? — waiting"]
           <div class="note" data-at="500">
             <p class="app-row"><span class="icon" aria-hidden="true">n</span><b>ntfy</b><time>now</time></p>
             <p class="title">⏸ ci: Ship it?</p>
-            <p class="sum">Lint and build passed.</p>
+            <p class="sum">Deploys dist/ to production.</p>
             <p class="actions"><span>Approve</span><span>Reject</span></p>
           </div>
         </div>}
