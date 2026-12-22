@@ -4108,6 +4108,16 @@ export const packageManagerOf = (
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
 }).pipe(Effect.provideService(OwnLookup, true))
 
+/** A package.json that names no dependency, workspace or install script, without a lockfile: there is nothing to install, so nothing
+ * has to say which package manager would. */
+export const installsNothing = (workspace: Workspace): Effect.Effect<boolean, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as Record<string, object | undefined>
+  if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "workspaces"].some(field => Object.keys(manifest[field] ?? {}).length)) return false
+  if (["preinstall", "install", "postinstall", "prepare"].some(name => Object.hasOwn(manifest.scripts ?? {}, name))) return false
+  for (const file of [...Object.values(lockfileNames).flat(), "pnpm-workspace.yaml"]) if (yield* workspace.exists(file)) return false
+  return true
+}).pipe(Effect.provideService(OwnLookup, true))
+
 /** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again;
  * every other manager's install finds them there. */
 const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
@@ -4193,8 +4203,15 @@ export const fromPackageJson = (manifest: {
     const source = yield* Source
     return yield* source.checkout()
   })
+  /** npm runs the scripts of a project with nothing to install that names no manager. */
+  const managerOf = (workspace: Workspace) => Effect.gen(function* () {
+    const manager = packageManagerOf(workspace)
+    return yield* (yield* installsNothing(workspace)) ? manager.pipe(Effect.orElseSucceed(() => "npm" as const)) : manager
+  })
   const install = step(privateName("install"), function* () {
-    const workspace = yield* checkout, manager = yield* packageManagerOf(workspace)
+    const workspace = yield* checkout
+    if (yield* installsNothing(workspace)) return workspace
+    const manager = yield* packageManagerOf(workspace)
     return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], { [uncached]: true })
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
@@ -4208,7 +4225,7 @@ export const fromPackageJson = (manifest: {
       const workspace = yield* install
       // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
       return yield* tasks.has(name) ? vitePlusRun(workspace, name, true)
-        : workspace.exec(`${yield* packageManagerOf(workspace)} run ${name}`)
+        : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
     }),
   ]))
 
