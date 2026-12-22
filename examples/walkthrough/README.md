@@ -376,7 +376,48 @@ Main stays on the last commit that passed. Undo yours:
 git reset --hard HEAD~1
 ```
 
-## 9. Ship with a human in the loop
+## 9. Push to main at the same time
+
+Pushes to main wait in line. Make three small branches, one with a type error:
+
+```sh
+git switch -c a main
+echo 'export const a = 1;' > src/a.ts
+git add . && git commit -m "feat: Add a"
+git switch -c b main
+echo 'export const b = 2;' > src/b.ts
+git add . && git commit -m "feat: Add b"
+git switch -c bad main
+echo 'export const bad: number = "3";' > src/bad.ts
+git add . && git commit -m "feat: Add bad"
+```
+
+Push all three to main at once, as three people would. Each push writes its own log:
+
+```sh
+git push cloudflare a:main 2> a.log &
+git push cloudflare b:main 2> b.log &
+git push cloudflare bad:main 2> bad.log &
+wait
+```
+
+<!-- Recording to come: a.log, b.log and bad.log, one tab each. -->
+
+Each log says how many are ahead. The host rebases a commit onto the ones ahead
+of it and checks them together, so the checks run at the same time and main still
+moves one commit at a time.
+
+`a` and `b` land. `bad` is refused, with the file and line. The order is whoever
+came first: a commit that was checked on top of `bad` is checked again without it.
+
+The host moved main. Fetch it:
+
+```sh
+git switch main
+git pull
+```
+
+## 10. Ship with a human in the loop
 
 Add a deploy for main that waits for lint and build, then asks you:
 
@@ -471,7 +512,7 @@ When a yes still counts on the next run:
 [replay an approval](../../packages/ci/WORKSPACE.md). To ask after a preview:
 [Ask for approval in the middle of a step](../approval-split).
 
-## 10. Land a green branch
+## 11. Land a green branch
 
 Work on a branch, and push it:
 
@@ -489,13 +530,13 @@ $ git commit -am "feat: Retitle the page"
 $ git push cloudflare retitle
 remote: effect-ci: retitle 275f16d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
 …
-remote: effect-ci: ✓ lint: passed
+remote: effect-ci: ✓ lint: reused
 remote: effect-ci: ✓ build: passed
 remote: effect-ci: ✓ retitle 275f16d: checks passed
 ```
 
-Then land that same commit on main. Its checks already passed, so they don't run
-again. Only main's run asks to ship:
+Only build reads `index.html`, so lint doesn't run. Then land that same commit on
+main. Its checks already passed, so they don't run again. Only main's run asks to ship:
 
 ```console frame="terminal"
 $ git switch main
@@ -514,11 +555,10 @@ Approve? [y/n, Enter to answer later] y
 remote: effect-ci: ✓ 275f16d on main: checks passed
 ```
 
-When others push to main too, commits wait in line, and the host rebases one that
-was built on an older main. [`ci merge`](../../packages/cli/README.md#land-on-main)
+[`ci merge`](../../packages/cli/README.md#land-on-main)
 squashes a whole branch into one commit and lands it.
 
-## 11. Clean up
+## 12. Clean up
 
 One command. It lists what goes, then asks twice: the host, then the site its runs deployed.
 
