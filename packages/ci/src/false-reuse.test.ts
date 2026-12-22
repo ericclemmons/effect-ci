@@ -372,3 +372,14 @@ for (const folder of [".client", ".cache/client"]) test(`a file an install scrip
   assert.equal(reused, false)
   assert.match(output, /id name/)
 })
+
+test("a step that tries to delete, change or enter what isn't there runs again once it is", { skip }, () => {
+  using at = project(["node try.mjs"], { "try.mjs": `import fs from "node:fs"
+for (const [name, call] of Object.entries({ rm: fs.unlinkSync, chmod: at => fs.chmodSync(at, 0o600), chdir: at => process.chdir(at) })) try { call(name); console.log(name, "found") } catch { console.log(name, "missing") }` })
+  at.run()
+  assert.equal(at.run().reused, true)
+  at.write("chmod", "")
+  assert.match(at.run().output, /chmod found/)
+  at.write("rm", "")
+  assert.match(at.run().output, /rm found/)
+})

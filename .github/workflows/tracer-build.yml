@@ -1,0 +1,51 @@
+name: GitHub Actions / Tracer build
+
+# Builds the Linux tracers from this branch's packages/trace, for someone to commit: tracer.yml tests the committed one.
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/tracer-build.yml
+      - packages/trace/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Its glibc is the oldest the tracer starts with.
+    container: debian:bullseye
+    timeout-minutes: 20
+    steps:
+      - name: Install the compilers
+        run: |
+          sed -i 's/deb.debian.org/archive.debian.org/' /etc/apt/sources.list
+          apt-get -o Acquire::Check-Valid-Until=false update -qq
+          apt-get install -yqq git curl ca-certificates gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross > /dev/null
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' packages/trace/rust-toolchain.toml)
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$rust" -t aarch64-unknown-linux-gnu -t x86_64-unknown-none -t aarch64-unknown-none-softfloat
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          sh packages/trace/build.sh linux-x64
+          sh packages/trace/build.sh linux-arm64
+          mkdir -p built/linux-x64 built/linux-arm64
+          cp packages/effect-ci/trace/linux-x64/effect-ci-trace built/linux-x64/
+          cp packages/trace/target/aarch64-unknown-linux-gnu/release/effect-ci-trace built/linux-arm64/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: effect-ci-trace
+          path: built
+          if-no-files-found: error
+          retention-days: 7

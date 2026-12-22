@@ -67,12 +67,13 @@ const project = (t: TestContext, files: Files, install: string | { readonly foun
       assert.equal(installed.exitCode, 0, installed.stdout + installed.stderr)
     }, readFile: async (path: string) => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined }
   }
-  /** The check on `revision`: in the queue, or pushed to a branch. A queued pass lands it. */
-  const run = async (revision: string, branch?: string) => {
+  /** The check on `revision`: in the queue, or pushed to a branch. A queued pass lands it. With `decide`, it doesn't run. */
+  const run = async (revision: string, branch?: string, decide = false) => {
     const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", revision, defaultBranch: "main", environment: "image", changes,
       ...(branch ? { ref: `refs/heads/${branch}`, mainRun: async (run: string) => run.startsWith("main ") } : { ref: undefined, queue: { base: "main" }, landings: async () => landed }) })!, subscribe: async () => async () => {} }
     const check = { ...container(revision), stepId: "test", command: "node a.test.mjs", run: `${branch} ${revision}` }
     if (await reusedResult(options, check)) { if (!branch) landed.unshift(revision); return "reused" }
+    if (decide) return "runs again"
     await check.install()
     const { exitCode } = await runSuperseded(options, check)
     if (exitCode === 0 && !branch) landed.unshift(revision)
@@ -91,7 +92,7 @@ const project = (t: TestContext, files: Files, install: string | { readonly foun
     if (await approvedResult(options, { ...check, command, asked })) return "approved before"
     return `asked, ${(await runSuperseded(options, { ...check, command })).stdout.trim()}`
   }
-  return { first, commit, queue: (revision: string) => run(revision), push: (branch: string, revision: string) => run(revision, branch), deploy }
+  return { first, commit, queue: (revision: string) => run(revision), decide: (revision: string) => run(revision, undefined, true), push: (branch: string, revision: string) => run(revision, branch), deploy }
 }
 
 const skip = { skip: !traceBinary() && "no tracer here" }
@@ -292,4 +293,48 @@ test("a folder an install script empties and removes is an input of every check"
   assert.equal(await queue(first), "passed")
   assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
   assert.equal(await queue(commit({ "q/new.txt": "" })), "failed")
+})
+
+// Each call fails when nothing is there, so a check that makes it knows whether something is.
+const calls: Record<string, readonly [string, only?: string]> = {
+  unlink: [`fs.unlinkSync(at)`], rmdir: [`fs.rmdirSync(at)`], rename: [`fs.renameSync(at, "out")`], link: [`fs.linkSync(at, "out")`],
+  chmod: [`fs.chmodSync(at, 0o600)`], chown: [`fs.chownSync(at, process.getuid(), process.getgid())`], lchown: [`fs.lchownSync(at, process.getuid(), process.getgid())`],
+  utimes: [`fs.utimesSync(at, 1, 1)`], lutimes: [`fs.lutimesSync(at, 1, 1)`], realpath: [`fs.realpathSync.native(at)`], statfs: [`fs.statfsSync(at)`],
+  spawn: [`if (spawnSync("true", { cwd: at }).error) throw 0`], truncate: [`python("os.truncate", at, "0")`], chdir: [`python("os.chdir", at)`], pythonUnlink: [`python("os.unlink", at)`],
+  listxattr: [`python("os.listxattr", at)`, "linux"], getxattr: [`python("os.getxattr", at, "'user.x'")`, "linux"], unlinkat: [`python("(lambda name: os.unlink(name, dir_fd=os.open('.', os.O_RDONLY)))", at)`],
+}
+const tried = Object.entries(calls).filter(([, [, only]]) => !only || only === process.platform).map(([name, [call]]) => [`tried/${name}`, call] as const)
+// `lk` leads nowhere, so only the link itself is there to be found.
+const attempts = `import fs from "node:fs"; import { spawnSync } from "node:child_process"
+const python = (call, at, ...args) => { if (spawnSync("python3", ["-c", "import os; " + call + "(" + ["'" + at + "'", ...args].join(", ") + ")"]).status) throw 0 }
+let found = ""
+${[...tried, ["lk", "fs.readlinkSync(at)"] as const].map(([path, call]) => `try { const at = "${path}"; ${call}; found += at + " " } catch {}`).join("\n")}
+`
+const adds = (path: string): readonly [string, Files] => path === "lk" ? [path, { lk: { link: "nowhere" } }] : /chdir|spawn/.test(path) ? [`${path}/a.txt`, { [`${path}/a.txt`]: "" }] : [path, { [path]: "" }]
+test("a check that tries to remove, change or enter what isn't there runs again when a commit adds it", skip, async t => {
+  const { first, commit, queue, decide } = project(t, { ...base, "tried/a.txt": "", "a.test.mjs": `${attempts} if (found) process.exit(1)` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "tried/a.txt": "2" })), "reused")
+  let last: Files = {}
+  const reused: Array<string> = []
+  for (const path of [...tried.map(([path]) => path), "lk"]) {
+    const [added, files] = adds(path)
+    if (await decide(commit({ ...last, ...files })) === "reused") reused.push(path)
+    last = { [added]: null }
+  }
+  assert.deepEqual(reused, [])
+})
+
+test("an install script that tries to remove a file that isn't there is an input of every check", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "build.mjs": `import fs from "node:fs"; let text = "bad"; try { fs.unlinkSync("tried.txt") } catch { text = "ok" }; fs.writeFileSync("used.json", text)`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "tried.txt": "" })), "failed")
+})
+
+test("a check that tries to remove a folder with files in it runs again when a commit empties it", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "q/a.txt": "", "a.test.mjs": `import fs from "node:fs"; try { fs.rmdirSync("q") } catch (error) { if (error.code === "ENOTEMPTY") process.exit(0) }; process.exit(1)` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "q/a.txt": "2" })), "reused")
+  assert.equal(await queue(commit({ "q/a.txt": null })), "failed")
 })

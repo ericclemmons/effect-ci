@@ -48,10 +48,10 @@ export interface RawTrace {
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 9: what it tried to delete, change or enter is recorded, there or not, and what it read through a link it made, wherever that led: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 8
+  readonly version: 9
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -1034,7 +1034,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 8, command, files, dirs, outputs, folders, replaced }
+  return { version: 9, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -1088,7 +1088,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 8 ? record : undefined
+    return record.version === 9 ? record : undefined
   } catch {
     return undefined
   }

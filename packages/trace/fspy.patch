@@ -65,7 +65,7 @@ index fc602ba..a44c22c 100644
      ///
      /// # Safety
 diff --git a/crates/fspy_preload_linux/src/main.rs b/crates/fspy_preload_linux/src/main.rs
-index 9e87387..7086962 100644
+index 9e87387..2d1ffb6 100644
 --- a/crates/fspy_preload_linux/src/main.rs
 +++ b/crates/fspy_preload_linux/src/main.rs
 @@ -54,6 +54,49 @@ mod launcher {
@@ -118,7 +118,69 @@ index 9e87387..7086962 100644
      }
  
      static STARTUP_BUMP: SyncCell<PageBump> = SyncCell(UnsafeCell::new(page_bump()));
-@@ -220,13 +263,13 @@ mod launcher {
+@@ -88,6 +131,35 @@ mod launcher {
+         Sysno::linkat,
+         Sysno::symlink,
+         Sysno::symlinkat,
++        Sysno::unlink,
++        Sysno::unlinkat,
++        Sysno::rmdir,
++        Sysno::chmod,
++        Sysno::fchmodat,
++        Sysno::fchmodat2,
++        Sysno::chown,
++        Sysno::lchown,
++        Sysno::fchownat,
++        Sysno::utime,
++        Sysno::utimes,
++        Sysno::futimesat,
++        Sysno::utimensat,
++        Sysno::truncate,
++        Sysno::mknod,
++        Sysno::mknodat,
++        Sysno::readlink,
++        Sysno::readlinkat,
++        Sysno::chdir,
++        Sysno::statfs,
++        Sysno::getxattr,
++        Sysno::lgetxattr,
++        Sysno::listxattr,
++        Sysno::llistxattr,
++        Sysno::setxattr,
++        Sysno::lsetxattr,
++        Sysno::removexattr,
++        Sysno::lremovexattr,
++        Sysno::inotify_add_watch,
+         Sysno::execve,
+         Sysno::execveat,
+     ];
+@@ -106,6 +178,25 @@ mod launcher {
+         Sysno::renameat2,
+         Sysno::linkat,
+         Sysno::symlinkat,
++        Sysno::unlinkat,
++        Sysno::fchmodat,
++        Sysno::fchmodat2,
++        Sysno::fchownat,
++        Sysno::utimensat,
++        Sysno::truncate,
++        Sysno::mknodat,
++        Sysno::readlinkat,
++        Sysno::chdir,
++        Sysno::statfs,
++        Sysno::getxattr,
++        Sysno::lgetxattr,
++        Sysno::listxattr,
++        Sysno::llistxattr,
++        Sysno::setxattr,
++        Sysno::lsetxattr,
++        Sysno::removexattr,
++        Sysno::lremovexattr,
++        Sysno::inotify_add_watch,
+         Sysno::execve,
+         Sysno::execveat,
+     ];
+@@ -220,13 +311,13 @@ mod launcher {
          let launcher = unsafe { CStr::<Thin>::from_ptr(with_exposed_provenance(execfn)) };
          let launcher = SliceExt::to_vec_in(launcher.count().as_units(), bump).leak();
          let sender = channel.sender(bump);
@@ -136,18 +198,20 @@ index 9e87387..7086962 100644
              sigsys::set_target_filter();
          }
 diff --git a/crates/fspy_preload_linux/src/report.rs b/crates/fspy_preload_linux/src/report.rs
-index 6cd0935..ae8c859 100644
+index 6cd0935..be3e35b 100644
 --- a/crates/fspy_preload_linux/src/report.rs
 +++ b/crates/fspy_preload_linux/src/report.rs
-@@ -5,7 +5,7 @@ use core::ptr::with_exposed_provenance;
+@@ -5,8 +5,8 @@ use core::ptr::with_exposed_provenance;
  use allocator_api2::{alloc::Allocator, vec::Vec};
  use fspy_nostd::{CStr, CWD, Thin};
  use fspy_nostd_alloc::{CString, pooled_bump};
 -use fspy_shared::ipc::{AccessMode, IpcPath};
+-use linux_raw_sys::general::{AT_FDCWD, O_ACCMODE, O_PATH, O_RDWR, O_WRONLY, open_how};
 +use fspy_shared::ipc::{AccessMode, IpcPath, PathAccess};
- use linux_raw_sys::general::{AT_FDCWD, O_ACCMODE, O_PATH, O_RDWR, O_WRONLY, open_how};
++use linux_raw_sys::general::{AT_FDCWD, AT_REMOVEDIR, O_ACCMODE, O_PATH, O_RDWR, O_WRONLY, open_how};
  use syscalls::Sysno;
  
+ use crate::launcher::runtime;
 @@ -81,15 +81,170 @@ unsafe fn path_at(dirfd: i32, path: usize, mode: AccessMode) {
      path_bytes_at(dirfd, path.as_units(), mode);
  }
@@ -320,7 +384,55 @@ index 6cd0935..ae8c859 100644
  const fn open_mode(flags: u32) -> AccessMode {
      // An `O_PATH` open only looks the file up, like `stat`, and the kernel
      // ignores its access mode.
-@@ -160,4 +315,6 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
+@@ -155,9 +310,54 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
+         Sysno::link | Sysno::symlink => (AT_FDCWD, args[1], AccessMode::Write),
+         Sysno::linkat => (dirfd(2), args[3], AccessMode::Write),
+         Sysno::symlinkat => (dirfd(1), args[2], AccessMode::Write),
++        // These fail when nothing is there, so the program learns whether
++        // something is. Removing a folder also says whether it is empty.
++        #[cfg(target_arch = "x86_64")]
++        Sysno::rmdir => (AT_FDCWD, args[0], AccessMode::ReadDir),
++        Sysno::unlinkat if arg_u32(args[2]) & AT_REMOVEDIR != 0 => {
++            (dirfd(0), args[1], AccessMode::ReadDir)
++        }
++        #[cfg(target_arch = "x86_64")]
++        Sysno::unlink
++        | Sysno::chmod
++        | Sysno::chown
++        | Sysno::lchown
++        | Sysno::utime
++        | Sysno::utimes
++        | Sysno::readlink => (AT_FDCWD, args[0], AccessMode::Read),
++        #[cfg(target_arch = "x86_64")]
++        Sysno::futimesat => (dirfd(0), args[1], AccessMode::Read),
++        Sysno::chdir
++        | Sysno::statfs
++        | Sysno::getxattr
++        | Sysno::lgetxattr
++        | Sysno::listxattr
++        | Sysno::llistxattr
++        | Sysno::setxattr
++        | Sysno::lsetxattr
++        | Sysno::removexattr
++        | Sysno::lremovexattr => (AT_FDCWD, args[0], AccessMode::Read),
++        Sysno::inotify_add_watch => (AT_FDCWD, args[1], AccessMode::Read),
++        Sysno::unlinkat
++        | Sysno::readlinkat
++        | Sysno::fchmodat
++        | Sysno::fchmodat2
++        | Sysno::fchownat
++        | Sysno::utimensat => (dirfd(0), args[1], AccessMode::Read),
++        Sysno::truncate => (AT_FDCWD, args[0], AccessMode::ReadWrite),
++        #[cfg(target_arch = "x86_64")]
++        Sysno::mknod => (AT_FDCWD, args[0], AccessMode::Write),
++        Sysno::mknodat => (dirfd(0), args[1], AccessMode::Write),
+         _ => return,
+     };
++    // Whether the folder is there, besides what is in it.
++    if mode == AccessMode::ReadDir {
++        // SAFETY: as below.
++        unsafe { path_at(dir, path, AccessMode::Read) };
++    }
      // SAFETY: the caller passes the traced program's arguments, so `path` is
      // NULL or a C string.
      unsafe { path_at(dir, path, mode) };
@@ -404,6 +516,101 @@ index cf68901..d8861dd 100644
  #[cfg(not(test))]
  #[ctor::ctor(unsafe)]
  fn init_client() {
+diff --git a/crates/fspy_preload_macos/src/interceptions/change.rs b/crates/fspy_preload_macos/src/interceptions/change.rs
+new file mode 100644
+index 0000000..8551efe
+--- /dev/null
++++ b/crates/fspy_preload_macos/src/interceptions/change.rs
+@@ -0,0 +1,79 @@
++//! Calls that remove, change or ask about what is at a path without opening it. Each
++//! fails when nothing is there, so the path is recorded as a read, before the
++//! call. Removing a folder also says whether it is empty, so that lists it.
++
++use fspy_shared::ipc::AccessMode;
++use libc::{c_char, c_int, c_void, dev_t, gid_t, mode_t, off_t, size_t, ssize_t, timespec, timeval, uid_t};
++
++use crate::{
++    client::{convert::PathAt, handle_open},
++    macros::intercept,
++};
++
++macro_rules! result {
++    () => { c_int };
++    ($result: ty) => { $result };
++}
++
++macro_rules! change {
++    ($name: ident(at $dirfd: ident, $path: ident $(, $arg: ident: $type: ty)*), $modes: expr $(, $result: ty)?) => {
++        intercept!($name: unsafe extern "C" fn(c_int, *const c_char $(, $type)*) -> result!($($result)?));
++        unsafe extern "C" fn $name($dirfd: c_int, $path: *const c_char $(, $arg: $type)*) -> result!($($result)?) {
++            for &mode in $modes {
++                // SAFETY: the descriptor and the path are the caller's, valid for the original function
++                unsafe { handle_open(PathAt::borrow_raw($dirfd, $path), mode) };
++            }
++            // SAFETY: calling the original libc function with the same arguments forwarded from the interposed function
++            unsafe { $name::original()($dirfd, $path $(, $arg)*) }
++        }
++    };
++    ($name: ident($path: ident $(, $arg: ident: $type: ty)*), $modes: expr $(, $result: ty)?) => {
++        intercept!($name: unsafe extern "C" fn(*const c_char $(, $type)*) -> result!($($result)?));
++        unsafe extern "C" fn $name($path: *const c_char $(, $arg: $type)*) -> result!($($result)?) {
++            for &mode in $modes {
++                // SAFETY: the path is the caller's, a valid C string for the original function
++                unsafe { handle_open(PathAt::borrow_raw(libc::AT_FDCWD, $path), mode) };
++            }
++            // SAFETY: calling the original libc function with the same arguments forwarded from the interposed function
++            unsafe { $name::original()($path $(, $arg)*) }
++        }
++    };
++}
++
++const FILE: &[AccessMode] = &[AccessMode::Read];
++const FOLDER: &[AccessMode] = &[AccessMode::Read, AccessMode::ReadDir];
++
++change!(unlink(path), FILE);
++change!(unlinkat(at dirfd, path, flags: c_int), if flags & libc::AT_REMOVEDIR == 0 { FILE } else { FOLDER });
++change!(rmdir(path), FOLDER);
++change!(remove(path), FOLDER);
++change!(chmod(path, mode: mode_t), FILE);
++change!(fchmodat(at dirfd, path, mode: mode_t, flags: c_int), FILE);
++change!(chown(path, owner: uid_t, group: gid_t), FILE);
++change!(lchown(path, owner: uid_t, group: gid_t), FILE);
++change!(fchownat(at dirfd, path, owner: uid_t, group: gid_t, flags: c_int), FILE);
++change!(utimes(path, times: *const timeval), FILE);
++change!(utimensat(at dirfd, path, times: *const timespec, flags: c_int), FILE);
++change!(truncate(path, length: off_t), &[AccessMode::ReadWrite]);
++change!(mkfifo(path, mode: mode_t), &[AccessMode::Write]);
++change!(mknod(path, mode: mode_t, device: dev_t), &[AccessMode::Write]);
++change!(readlink(path, buffer: *mut c_char, size: size_t), FILE, ssize_t);
++change!(readlinkat(at dirfd, path, buffer: *mut c_char, size: size_t), FILE, ssize_t);
++change!(chdir(path), FILE);
++change!(statfs(path, buffer: *mut libc::statfs), FILE);
++change!(statvfs(path, buffer: *mut libc::statvfs), FILE);
++change!(getxattr(path, name: *const c_char, value: *mut c_void, size: size_t, position: u32, options: c_int), FILE, ssize_t);
++change!(listxattr(path, names: *mut c_char, size: size_t, options: c_int), FILE, ssize_t);
++change!(realpath(path, resolved: *mut c_char), FILE, *mut c_char);
++
++// The folder a program is started in, by `posix_spawn`: nothing starts when it isn't there.
++intercept!(posix_spawn_file_actions_addchdir_np: unsafe extern "C" fn(*mut libc::posix_spawn_file_actions_t, *const c_char) -> c_int);
++unsafe extern "C" fn posix_spawn_file_actions_addchdir_np(
++    actions: *mut libc::posix_spawn_file_actions_t,
++    path: *const c_char,
++) -> c_int {
++    // SAFETY: the path is the caller's, a valid C string for the original function
++    unsafe { handle_open(PathAt::borrow_raw(libc::AT_FDCWD, path), AccessMode::Read) };
++    // SAFETY: calling the original libc function with the same arguments forwarded from the interposed function
++    unsafe { posix_spawn_file_actions_addchdir_np::original()(actions, path) }
++}
+diff --git a/crates/fspy_preload_macos/src/interceptions/mod.rs b/crates/fspy_preload_macos/src/interceptions/mod.rs
+index f324558..2246a43 100644
+--- a/crates/fspy_preload_macos/src/interceptions/mod.rs
++++ b/crates/fspy_preload_macos/src/interceptions/mod.rs
+@@ -1,4 +1,5 @@
+ mod access;
++mod change;
+ mod dirent;
+ #[cfg(target_os = "macos")]
+ mod dyld;
 diff --git a/crates/fspy_preload_macos/src/interceptions/namespace.rs b/crates/fspy_preload_macos/src/interceptions/namespace.rs
 index bd39c25..e8e4fe0 100644
 --- a/crates/fspy_preload_macos/src/interceptions/namespace.rs
