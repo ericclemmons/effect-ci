@@ -10,7 +10,7 @@ const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => 
  * Runs in a check's Container once its trace is written, passed or not (a stop for an approval ends in a failure), and rewrites it: every path as the real file or folder it
  * led to, and each link on the way as a read of its own. `followed` says it did. Links are looked at after
  * the run, and where the check's own links led is in its trace: a read below one is a read everywhere it may have led.
- * What stays unknown leaves the trace `incomplete`.
+ * What stays unknown leaves the trace `incomplete`. Then it leaves out what no host lists (`neverListed`).
  */
 const program = String.raw`
 import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"
@@ -36,13 +36,15 @@ const why = () => {
     known.push([path.join(root, name), target.toString()])
   }
   const { links = {} } = JSON.parse(fs.existsSync(installFile) && fs.readFileSync(installFile, "utf8") || "{}")
+  const now = linkFollower(fs)
   for (const [name, to] of Object.entries(links)) {
-    let now
-    try { now = path.relative(root, fs.realpathSync(path.join(root, name))) } catch {}
-    if (now !== to) return "it changed the link '" + name + "'"
+    if (!lstat(path.join(root, name))?.isSymbolicLink() || path.relative(root, now(path.join(root, name)).path) !== to) return "it changed the link '" + name + "'"
     known.push([path.join(root, name), path.join(root, to)])
   }
-  follow = linkFollower(fs, trace, known)
+  // What the same check made here before it stopped to ask for an approval was there for it too.
+  const earlier = fs.readdirSync(path.dirname(file)).filter(name => /^supersede-.*\.json$/.test(name) && name !== path.basename(file)).map(name => JSON.parse(fs.readFileSync(path.join(path.dirname(file), name), "utf8")))
+  const all = field => [...earlier, trace].flatMap(trace => trace[field] ?? [])
+  follow = linkFollower(fs, { links: all("links"), moves: all("moves") }, known)
   const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map(), below = (read, at) => "it read '" + (read.startsWith(root + "/") ? path.relative(root, read) : read) + "' below " + at
   if (trace.links) {
     // What was below these isn't named by the move: everything in the checkout, or a process's own folder.
@@ -114,7 +116,13 @@ else try {
       emptied.add(at)
       if (lstat(path.join(root, at))?.isDirectory()) break
     }
-    Object.assign(trace, { reads: [...new Set([...reads, ...links, ...removed.map(name => path.join(root, name))])], readDirs: [...new Set([...readDirs, ...[...emptied].map(name => path.join(root, name))])], writes, followed: true })
+    // Real paths, so a workspace package linked into node_modules is the package. What the install read stands for the rest there,
+    // the lockfile, the tools' versions and the image for what is outside the checkout. Git's data may be elsewhere.
+    const install = fs.existsSync(installFile) && fs.statSync(installFile).size > 0, cache = root + "/.effect-ci"
+    const packages = name => name.startsWith(root + "/") && name.slice(root.length).split("/").includes("node_modules")
+    const listed = name => name === root || !name.startsWith("/") || (name.startsWith(root + "/") ? !install || !(packages(name) || name === cache || name.startsWith(cache + "/")) : /\/\.git(\/|$)/.test(name))
+    const at = name => path.join(root, name), read = [...new Set([...reads, ...links, ...removed.map(at)])], dirs = [...new Set([...readDirs, ...[...emptied].map(at)])]
+    Object.assign(trace, { reads: read.filter(listed), readDirs: dirs.filter(listed), writes: writes.filter(listed), followed: true, installed: [...read, ...dirs].some(packages) })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
 fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => `${linkFollowerSource}

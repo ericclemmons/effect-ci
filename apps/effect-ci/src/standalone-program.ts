@@ -371,15 +371,27 @@ const led = (list, follow) => { const links = [], real = []
   return { real, links } }
 const inside = list => [...new Set(list.filter(own).map(file => file.replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")))]
 let untraced = read(folder + "/untraced")?.trim()
-const scripts = [], links = {}
+const scripts = [], links = {}, made = new Set()
 for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   const text = read(folder + "/" + name + "/trace.json"), trace = text && JSON.parse(text)
   if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
   let reads, readDirs, writes
   try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map((list, index) => led(list, index < 2 ? linkFollower(fs, trace) : linkFollower(fs))) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
-  const moved = movedFolders(trace, linkFollower(fs, trace))
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), writes: inside(writes.real),
+  // What it read of Git's data there names the commit, under a name that doesn't say so.
+  const moves = linkFollower(fs, trace), data = path.join(root, ".git") + "/"
+  if ((trace.moves ?? []).some(([from]) => moves(from).paths.some(at => (at + "/").startsWith(data) || data.startsWith(at + "/")))) untraced ??= "the install moved Git's data"
+  const moved = movedFolders(trace, moves), went = new Map((trace.moves ?? []).map(([from, to]) => [path.resolve(from), path.resolve(to)]))
+  // Each link it made, and where it is if a folder above it was moved after.
+  for (const [name] of trace.links ?? []) for (let file = path.resolve(name), at = file; at !== path.dirname(at);) {
+    made.add(file)
+    const to = went.get(at)
+    if (to === undefined || made.has(to + file.slice(at.length))) at = path.dirname(at)
+    else at = file = to + file.slice(at.length)
+  }
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), 
+    // Git itself is the one thing outside the checkout that matters: what a check asks it (gitQuestions).
+    writes: [...inside(writes.real), ...trace.writes.filter(file => !trace.folders?.includes(file)).flatMap(file => moves(file).paths).filter(file => "/usr/bin/git/".startsWith(file + "/"))],
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"
@@ -394,6 +406,12 @@ for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--
     if (name.startsWith("@") && fs.statSync(file).isDirectory()) for (const inner of fs.readdirSync(file)) link(path.join(file, inner))
     else link(file)
   }
+// Any other that leads to the project's files: a check that reads through one and removes it, or points it elsewhere, has to run again.
+const now = linkFollower(fs), real = file => { try { return now(file).path } catch { return root } }
+for (const file of made) try {
+  const name = path.relative(root, file), to = real(file)
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() && !(name in links) && own(to) && !to.slice(root.length).split("/").includes("node_modules")) links[name] = path.relative(root, to)
+} catch (error) { if (error.code !== "ENOTDIR") throw error }
 fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), scripts, links }) + "\\n")`,
   "DESCRIBE_END",
   // Without a description, no check counts for another commit.

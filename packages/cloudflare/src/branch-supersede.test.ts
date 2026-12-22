@@ -328,13 +328,17 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   }
 })
 
-test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
+test("what a check wrote is changed by a commit that changes it, and one in node_modules changes every check", () => {
   const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, followed: true, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
   const after = (trace: object, path: string, status = "M") => Supersede.changedInput(of(trace)!, Supersede.changesOf("c0", "c1", [[status, path]]))
-  // Git may track a fixture there; an install is in no commit.
+  // No list names what is there, so a fixture that Git tracks changes them all.
   const fixture = "test/fixtures/node_modules/dep/index.js"
-  assert.equal(after({ reads: [`${root}/${fixture}`] }, fixture), "test/fixtures/node_modules/**")
-  assert.equal(after({ writes: [`${root}/${fixture}`] }, fixture), "test/fixtures/node_modules/**")
+  assert.deepEqual(Object.keys({ ...of({ reads: [`${root}/${fixture}`], writes: [`${root}/node_modules/.vite/x`], readDirs: [`${root}/node_modules`] })!.files }).filter(path => path.includes("node_modules")), [])
+  assert.equal(after({}, fixture), fixture)
+  assert.equal(after({}, ".effect-ci/x"), ".effect-ci/x")
+  // It used what was installed: another package manager's lockfile would change that.
+  assert.equal(after({ installed: true }, "pnpm-lock.yaml", "A"), "pnpm-lock.yaml")
+  assert.equal(after({}, "pnpm-lock.yaml", "A"), undefined)
   // A build that writes too many files to list keeps its reads, and still sees a commit to one of them.
   const built = Array.from({ length: 20_000 }, (_, i) => `${root}/packages/app/dist/assets/generated/module-${i % 90}/chunk-${i}.js`)
   assert.equal(after({ writes: built }, "README.md"), undefined)
@@ -435,7 +439,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
-  const attempt = (await feature.latest(JSON.stringify(["reads-13", "image", "check-b", "node check.mjs b", root]), "run2"))!
+  const attempt = (await feature.latest(JSON.stringify(["reads-15", "image", "check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -565,7 +569,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
-  assert.equal((await main.latest(JSON.stringify(["reads-13", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  assert.equal((await main.latest(JSON.stringify(["reads-15", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")

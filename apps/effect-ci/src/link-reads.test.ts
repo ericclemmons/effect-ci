@@ -200,6 +200,58 @@ for (const [install, lock, dependency, folder] of [
   assert.equal(await queue(commit(breaks)), "failed")
 })
 
+for (const [name, script, check] of [
+  ["removes", "ln -s config gen", `fs.unlinkSync("gen")`],
+  ["points elsewhere", "ln -s config gen", `fs.unlinkSync("gen"); fs.symlinkSync("app", "gen")`],
+  ["removes, to the whole checkout", "ln -s . self && ln -s self/config gen", `fs.unlinkSync("gen"); fs.unlinkSync("self")`],
+  ["removes, made in a folder it moved", "mkdir tmp && ln -s ../config tmp/to && mv tmp made && ln -s made/to gen", `fs.unlinkSync("gen"); fs.rmSync("made", { recursive: true })`],
+  ["removes deep in node_modules", "mkdir -p node_modules/.cache/x && ln -s ../../../config node_modules/.cache/x/to && ln -s node_modules/.cache/x/to gen", `fs.unlinkSync("gen"); fs.rmSync("node_modules/.cache", { recursive: true })`],
+] as const) test(`a link the install makes, that a check reads through and ${name}: a commit that breaks what it led to never lands on an earlier pass`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, ".gitignore": "node_modules\n.effect-ci\ngen\nself\nmade\n", "a.test.mjs": `${reads("gen/limits.json")}; ${check}` }, script)
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a check that only reads through a link the install makes is reused, until what it leads to changes", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, ".gitignore": "node_modules\n.effect-ci\ngen\n", "a.test.mjs": reads("gen/limits.json") }, "ln -s config gen")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a deploy that reads through a link it made before it asked for approval, and removes it, asks again when what it led to changed", skip, async t => {
+  const { first, commit, deploy } = project(t, { ...base,
+    "a.test.mjs": `import fs from "node:fs"; if (!process.env.APPROVED) { fs.symlinkSync("config", "made"); process.exit(4) }; const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made"); console.log("shipped", text)` })
+  assert.equal(await deploy(first), "asked, shipped ok")
+  assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
+})
+
+test("a file Git tracks in a node_modules folder: a commit that changes it runs every check", skip, async t => {
+  const fixture = "test/fixtures/node_modules/dep/index.js"
+  const { first, commit, queue } = project(t, { ...base, ".gitignore": "/node_modules\n.effect-ci\n", [fixture]: "ok", "a.test.mjs": reads(fixture) })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ [fixture]: "bad" })), "failed")
+})
+
+test("a check that puts its project's file in node_modules and reads it there depends on that file", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module" }), "package-lock.json": JSON.stringify({ name: "x", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.0" } } }),
+    "a.test.mjs": `import fs from "node:fs"; fs.mkdirSync("node_modules/made", { recursive: true }); fs.copyFileSync("config/limits.json", "node_modules/made/limits.json"); ${reads("node_modules/made/limits.json").slice(24)}` }, "npm ci")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+for (const [name, install] of [
+  ["Git's data", "mv .git kept && cat kept/refs/heads/* > made.txt && mv kept .git"],
+  ["Git's refs", "mv .git/refs kept && cat kept/heads/* > made.txt && mv kept .git/refs"],
+  ["Git's data, by way of a link", "ln -s \"$PWD\" /tmp/link-$$ && mv /tmp/link-$$/.git kept && cat kept/refs/heads/* > made.txt && mv kept .git && rm /tmp/link-$$"],
+] as const) test(`an install script that moves ${name}, reads the commit there and moves it back: no pass counts for another commit`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "a.test.mjs": reads("made.txt") }, install)
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({})), "passed")
+})
+
 test("an install script that reads through a link makes every check depend on what it leads to", skip, async t => {
   const { first, commit, queue } = project(t, { ...base, "app/config": { link: "../config" }, "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "mkdir -p node_modules && cp app/config/limits.json node_modules/built" } }),
     "package-lock.json": JSON.stringify({ name: "x", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.0" } } }), "a.test.mjs": reads("node_modules/built") }, "npm ci")
