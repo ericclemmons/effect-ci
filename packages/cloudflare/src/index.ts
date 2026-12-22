@@ -15,7 +15,7 @@ import {
 } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
-import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
+import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, imageInstallName, restoredBaseline, useImageInstall } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
 import { execLine, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
@@ -43,7 +43,7 @@ import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
   BranchState, approvedResult, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
-  type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
+  type Because, type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
 class RunnerOperationError extends Error {
@@ -863,7 +863,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       console.info("[workspace] setup", { ms: setupMs, startMs: await up, image: imageProvisioned ? "provisioned" : "fresh" })
       // The image already had everything (a baked image): starting it beats restoring a snapshot.
       // A snapshot of an image with baked node_modules restores slower than the image starts.
-      const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker]).then(run => run.output())).exitCode === 0
+      const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker, "-o", "-f", `/workspace/${imageInstallName}`]).then(run => run.output())).exitCode === 0
       if (provisioned && (baked || setupMs < provisionedByImageMs)) {
         if (!imageProvisioned) await provisioned.decline(provisionedByImage).catch(() => undefined)
       } else if (provisioned && !this.provisioning) {
@@ -1366,15 +1366,21 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       }
 
       lap("checkout")
-      // A cache snapshot is transport, not the next run's source workspace. Keep
-      // only the declared cache directories; stale outputs and dependencies go away.
-      // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
-      // kept only when this checkout has that exact lockfile, so its install has nothing to do.
-      const baked = (await this.spans.time("exec", "sha256sum <lockfile>", () => this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker]))).exitCode === 0
-      if (baked) ms.baked = 1
-      const clean = await this.spans.time("exec", "git clean -ffdx", () => this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths)))
-      if (clean.exitCode !== 0) {
-        throw new Error(clean.stderr || clean.stdout || "git clean failed")
+      // The project's image: its install stays when this commit's would do the same (image-install.ts).
+      const image = await this.spans.time("exec", "use the image's install", () => this.run(["sh", "-c", useImageInstall, "sh", targetDirectory, ...cachePaths]))
+      if (image.exitCode === 0) console.info("[checkout]", image.stderr.trim())
+      else {
+        if (image.exitCode !== 3) console.warn("[checkout] the image's install isn't used", image.stderr.slice(-500))
+        // A cache snapshot is transport, not the next run's source workspace. Keep
+        // only the declared cache directories; stale outputs and dependencies go away.
+        // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
+        // kept only when this checkout has that exact lockfile, so its install has nothing to do.
+        const baked = (await this.spans.time("exec", "sha256sum <lockfile>", () => this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker]))).exitCode === 0
+        if (baked) ms.baked = 1
+        const clean = await this.spans.time("exec", "git clean -ffdx", () => this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths)))
+        if (clean.exitCode !== 0) {
+          throw new Error(clean.stderr || clean.stdout || "git clean failed")
+        }
       }
       lap("clean")
     } finally {

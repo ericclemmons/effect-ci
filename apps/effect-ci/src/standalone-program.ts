@@ -11,6 +11,7 @@ import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
+import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -223,15 +224,16 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
  * push with the short-lived registry credential only that step receives. */
 export const imageBuildProgram = (required: IdentifiedImage) => buildAndPush(required.image, buildCommand(required), required.name);
 
-/** `command` builds `effect-ci/<image>` from the run's checkout; then the push, as `tag`. */
-export function buildAndPush(image: string, command: string, tag = image) {
+/** `command` builds `effect-ci/<image>` from the run's checkout, given what installs its project; then the push, as `tag`. */
+export function buildAndPush(image: string, command: string | ((install: string) => string), tag = image) {
   const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
   });
   const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    return yield* repository.exec(command, { [CIInternal.uncached]: true });
+    const text = typeof command === "string" ? command : command(CI.lockedInstall[yield* CI.packageManagerOf(repository)]);
+    return yield* repository.exec(text, { [CIInternal.uncached]: true });
   });
   const push = CI.step(`push ${image}`, function* () {
     const repository = yield* build;
@@ -287,6 +289,8 @@ export interface PlannedCheck {
 type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs" | "approval">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
+  /** The checks that wait for it, maybe through others; undefined when what comes next can change. */
+  readonly later?: ReadonlyArray<PlannedCheck> | undefined;
 };
 
 interface PlanNodeShape {
@@ -333,13 +337,6 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
-/** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
- * commands that run the project's own install scripts from its checkout. */
-export const dependencyMarker = "/workspace/.effect-ci-dependencies";
-/** The exit status of those commands when the check must install after all. */
-export const needsInstall = 75;
-export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
-
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
  * manager reads: the trace does. */
@@ -361,8 +358,7 @@ const traceInstall = [
   // Whether it starts here is known first, so a tracer that is gone afterwards was ended by the install.
   "  if [ -x /usr/local/bin/effect-ci-trace ] && EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $e $o/probe /bin/sh -c : >/dev/null 2>&1; then",
   "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $e $o/trace.json /bin/sh -c \"$1\"; c=$?",
-  // `dependencyScripts` ran to its end and asks for an install after it.
-  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
+  `    if [ $c -eq 0 ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
   // On Linux the tracer ended everything it left. Elsewhere that may still write, and its trace is over.
   "      [ -d /proc/self ] || ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F' || touch $o/running",
   "      return $c",
@@ -435,10 +431,7 @@ const chooseNode = (folder: string) => [
   "own=$(command -v node)", findProjectNode, "r=; if [ -f \"$p\" ]; then",
   `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
   `  v=$("$own" --version); ${useProjectNode}`,
-  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
-  // Without its marker, node_modules isn't the image's: a committed file can keep the folder there.
-  `    ${dropInstalled}; rm -f ${dependencyMarker}; r="its image has another Node.js"`,
-  "  fi",
+  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then if [ -f ${keptInstall} ]; then r="its image has another Node.js"; else ${dropInstalled}; fi; fi`,
   `  node --version > ${installedNode}`,
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
 ].join("\n");
@@ -446,9 +439,20 @@ const chooseNode = (folder: string) => [
 /** For a project with nothing to install: `projectInstall` still gives it the Node.js it names. */
 const noInstall = ":";
 
-/** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
- * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
- * image whose build saw just what its key covers can be known to hold the same result. */
+/** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
+const keptInstall = `/workspace/${keptInstallName}`;
+
+/** An install doesn't know which run it is for, in an image's build or in a check: a script that asks gets no answer
+ * (steps have `CI.env`). All other variables are compared, but for a shell's own, where the task cache is, the build's one
+ * setting and the host's own certificate. */
+const installVariables = [
+  // The user's own, as for its steps: a host's commands may start with another.
+  "[ ! -w /home/node ] || export HOME=/home/node",
+  "for n in $(env | sed -nE 's/^((EFFECT_CI|GITHUB|CLOUDFLARE)_[A-Za-z0-9_]*)=.*/\\1/p') USER LOGNAME MAIL SHELL HOSTNAME TERM; do unset \"$n\"; done",
+  `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=|^NODE_EXTRA_CA_CERTS=/etc/cloudflare/' | LC_ALL=C sort > /workspace/${installVariablesName}`,
+].join("\n");
+
+/** `install`, unless the checkout kept the one its image holds: then that install's record is the check's. */
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
@@ -458,19 +462,21 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
   chooseNode(folder),
-  // The host computed this commit's key and started its image: nothing to install. The project's own
-  // scripts read its source, so they run on this checkout, never from the image.
-  `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
-  `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
-  `    s=$(date +%s%3N); traced "sh ${dependencyScripts}" >&2; r=$?`,
-  "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; describe; exit 0; }",
-  `    [ $r -eq ${needsInstall} ] || exit $r`,
-  "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
-  // pnpm 11 links it only in an install that starts from nothing.
-  `    ${dropInstalled}`,
-  "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
+  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-}",
+  installVariables,
+  `if [ -f ${keptInstall} ]; then`,
+  `  [ "$(cat ${keptInstall})" = ${shellQuote(install)} ] || r="\${r:-its image has another install}"`,
+  // Names only: a value may be private.
+  `  n=$(LC_ALL=C comm -3 ${keptInstall}.variables /workspace/${installVariablesName} | tr -d '\\t' | cut -d= -f1 | sort -u | tr '\\n' ' ')`,
+  `  [ -z "$n" ] || r="\${r:-other variables than for its image: $n}"`,
+  "  if [ -z \"${r:-}\" ]; then",
+  `    cp ${keptInstall}.json $t.json; echo "dependencies: from the project's image, no install" >&2; exit 0`,
+  "  fi",
+  `  git clean -ffdxq --exclude=/.effect-ci; xargs -0 rm -rf -- < ${keptInstall}.outside; rm -f ${keptInstall}`,
   "fi",
-  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2"]),
+  `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
+  "[ -z \"$k\" ] || d=\"${r:-the project's image didn't start}\"",
+  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${d:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",
@@ -688,8 +694,9 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -727,6 +734,14 @@ export interface StandaloneOptions {
   /** An earlier Container's plan, when nothing it read changed: this run plans with no Container. */
   readonly keptPlan?: () => Promise<RunPlan | undefined>;
 }
+
+/** The checks that wait for `check`, maybe through others. Undefined after a failure, or when one could change what comes next. */
+const checksAfter = (check: PlannedCheck & Pick<CheckMarks, "failed">, all: ReadonlyMap<string, PlannedCheck>): ReadonlyArray<PlannedCheck> | undefined => {
+  const checks = [...all.values()], later = new Set([check.stepId]);
+  if (check.failed?.length || checks.some(({ recovers }) => recovers)) return undefined;
+  for (let count = 0; count !== later.size;) { count = later.size; for (const other of checks) if (other.after.some(id => later.has(id))) later.add(other.stepId); }
+  return checks.filter(({ stepId }) => stepId !== check.stepId && later.has(stepId));
+};
 
 /** A command as the host's reuse question names it (`options.reuse`). */
 export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
@@ -849,6 +864,15 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
     "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
 
+  /** A check as the host's reuse question names it. */
+  const askedCheck = (check: PlannedCheck): AskedCommand =>
+    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted !== undefined, [], check), cwd: checkDirectory, secrets: check.secrets });
+  const allReused = async (checks: ReadonlyArray<PlannedCheck> | undefined) => {
+    if (!checks || !options.reuse) return false;
+    for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
+    return true;
+  };
+
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
@@ -892,8 +916,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           const next = nextApproval(approved, request);
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
-          if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
+          // What waits for it would be reused too: nothing new ships. Else only the same files count.
+          if (check && marks.stepId && options.approved && !force && (yield* Effect.promise(async () => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets,
+            sameFiles: marks.followed === true && !await allReused(marks.later), later: marks.later?.map(askedCheck) }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
@@ -1073,8 +1098,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd: checkDirectory, secrets: check.secrets }).catch(() => false))) {
+        if (yield* Effect.promise(() => options.reuse!(askedCheck(check)).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
           saw(check, { result: "reused" });
           return { check: check.target };
@@ -1085,7 +1109,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
         const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
-        return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
+        return yield* runGoals(workspace, [check.target], true, check.secrets, { ...check, later: checksAfter(check, all) }).pipe(
           Effect.as({ check: check.target }),
           Effect.tapError(error => Effect.sync(() => {
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);

@@ -37,12 +37,13 @@ export const testHost = group("host");
 export const testApps = group("apps");
 export const testSetup = group("setup");
 
-const shards = [1, 2] as const
+// Three shards: on a runner of its own each of two took about 8 minutes, the other checks at most 2.5.
+const shards = [1, 2, 3] as const
 const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/test.ts rest ${shard}/${shards.length}`, { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" }));
-export const [test1, test2] = tests;
+export const [test1, test2, test3] = tests;
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 // A smoke test after each release (afterRelease, below), not a check on every change: they hold up no
@@ -51,9 +52,10 @@ export const oraclesTraced = CI.step("oracles traced", function* () {
   const workspace = yield* install;
   yield* workspace.exec("node scripts/oracles.ts traced");
 }, { timeout: "30 minutes", checkpoint: "command" });
-const oracles = shards.map(shard => CI.step(`oracles ${shard} of ${shards.length}`, function* () {
+const oracleShards = [1, 2] as const
+const oracles = oracleShards.map(shard => CI.step(`oracles ${shard} of ${oracleShards.length}`, function* () {
   const workspace = yield* install;
-  yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${shards.length}`, { trace: false });
+  yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${oracleShards.length}`, { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" }));
 export const [oracles1, oracles2] = oracles;
 

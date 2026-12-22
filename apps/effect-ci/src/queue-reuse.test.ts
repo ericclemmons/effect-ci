@@ -106,11 +106,11 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
-  const plan = JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
-    ...behind.map((id, index) => ({ id, target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}) }))]) });
+  const plan = JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [], secrets: behind.length ? [] : ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
+    ...behind.map((id, index) => ({ id, secrets: id.endsWith("deploy") ? ["TOKEN", "CLOUDFLARE_API_TOKEN"] : [], target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}), ...(id.startsWith("always") ? { always: true } : {}) }))]) });
   let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
-  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
+  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, broken = "", exits = 0,
     ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined,
     /** On a host with dependency images: the commit's own is ready, or its checks install. */
     dependencies = undefined as "image" | "install" | undefined } = {}) => {
@@ -131,8 +131,8 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         if (behind.includes(stepId)) return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
-          execute: async () => { did.push(stepId); return { exitCode: 0, stdout: "", stderr: "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/${stepId}.txt`], readDirs: [], writes: [] }) });
+          execute: async () => { did.push(stepId); return { exitCode: stepId === broken ? 1 : 0, stdout: "", stderr: "" }; },
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: stepId === broken ? 1 : 0, incomplete: null, followed: true, reads: [`${root}/${stepId}.txt`], readDirs: [], writes: [] }) });
         // As the CLI does: the decision counts only for the request it was given for.
         const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
@@ -201,7 +201,7 @@ test("main asks again when anything the person approved may differ", async t => 
 });
 
 // `yield* approve; yield* build; yield* deploy`: `approve` read nothing that changed, but what it approved did.
-test("an approval in a step of its own is asked for every commit, whatever comes behind it", async t => {
+test("an approval in a step of its own is asked again when what comes behind it changed", async t => {
   const main = async (behind: ReadonlyArray<string>) => { const push = approvals([], [], behind); await push({ ...files, "deploy.txt": "1" }); return push; };
   const next = { ...files, "deploy.txt": "2" }, asked = "passed: asked 1, ran deploy";
   assert.equal(await (await main(["deploy"]))(next), asked);
@@ -210,6 +210,43 @@ test("an approval in a step of its own is asked for every commit, whatever comes
     const push = await main(["deploy"]);
     assert.equal(await push(next), asked);
     assert.equal(await push(next, { rerun: true }), "passed: asked 0, ran nothing");
+  });
+  const quiet = "passed: asked 0, ran nothing", first = { ...files, "deploy.txt": "1" }, readme = { ...first, "readme.txt": "2" };
+  await t.test("not again when nothing new would ship: an empty commit, or a file none of them read", async () => {
+    const push = await main(["build", "deploy"]);
+    assert.equal(await push(first), quiet, "an empty commit");
+    assert.equal(await push(readme), quiet);
+    assert.equal(await push({ ...readme, "deploy.txt": "2" }), asked);
+  });
+  await t.test("again when something else shipped in between", async () => {
+    const push = await main(["deploy"]);
+    assert.equal(await push(next), asked);
+    assert.equal(await push(first), asked, "back on the first content");
+  });
+  await t.test("a deploy that failed ships again: only the same files count", async () => {
+    for (const [changed, result] of [[first, "passed: asked 0, ran deploy"], [readme, asked]] as const) {
+      const push = approvals([], [], ["deploy"]);
+      assert.equal(await push(first, { broken: "deploy" }), "failed: asked 1, ran deploy");
+      assert.equal(await push(changed), result);
+    }
+  });
+  await t.test("a deploy that always runs: only the same files count", async () => {
+    const push = await main(["always deploy"]);
+    assert.equal(await push(first), "passed: asked 0, ran always deploy");
+    assert.equal(await push(readme), "passed: asked 1, ran always deploy");
+  });
+  for (const [what, changed] of [["secret", { token: "two" }], ["account", { account: "f".repeat(32) }]] as const) await t.test(`again when the ${what} of the deploy changed, on an empty commit`, async () => {
+    for (const behind of [["deploy"], ["build", "deploy"], ["always deploy"]]) {
+      const deploy = behind.at(-1)!, again = `passed: asked 1, ran ${deploy}`;
+      const push = await main(behind);
+      assert.equal(await push(first, { ...changed, answer: "rejected" }), "failed: asked 1, ran nothing");
+      assert.equal(await push(first, changed), again);
+      assert.equal(await push(first, changed), deploy === "deploy" ? quiet : "passed: asked 0, ran always deploy", "once");
+      assert.equal(await push(first), again, "and back");
+      const failed = approvals([], [], behind);
+      await failed(first, { broken: deploy });
+      assert.equal(await failed(first, changed), again, "after a failed deploy");
+    }
   });
   await t.test("a refusal stays one", async () => {
     const push = await main(["build", "deploy"]);
@@ -421,18 +458,19 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 /** A commit from its branch's push through the merge queue to main, each run started as the host starts it. check-b is granted a secret. */
 /** `project`: its dependency image, on a host that has them. */
 const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }) => {
-  const { commit, artifacts } = repository(), landed: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
+  const { commit, artifacts } = repository(), landed: string[] = [], slots: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const store = { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
-    runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image } };
+    runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image },
+    acquire: async (_run: string, step: string) => { slots.push(step); return true; } };
   const binding = { get: async () => ({ ...await artifacts.get("app"), info: async () => ({ defaultBranch: "main", remote: url }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}) };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
   /** Runs what the host started last: which checks ran. */
-  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], secrets = ["TOKEN"], plan, no }: Options = {}) => {
+  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure } = await run({ ...params, ...(force ? { force } : {}) }, {
@@ -444,7 +482,7 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
         const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? CIInternal.checkExit.own : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${no ? `${CIInternal.approvalUndoMarker}["undo"]\n` : ""}` : "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/${reads}`], readDirs: [], writes: [] }) });
       },
     }, id);
     ended.set(id, failure ? "errored" : "complete");
@@ -452,6 +490,11 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
   return {
     commit, landed, artifacts,
+    /** The checks that asked for one of the host's Containers since the last time. */
+    slots: () => slots.splice(0).sort(),
+    /** Why the checks of `revision` ran that say so, in any of the host's runs. */
+    because: async (revision: string) => Object.fromEntries((await Promise.all([...branches.values()].map(async one => [...(await one.storage.list<any>({ prefix: "attempt:" })).values()]))).flat()
+      .filter(attempt => attempt.commit === revision && attempt.because).map(({ step, because }) => [JSON.parse(step)[1], because])),
     push: async (name: string, revision: string, options?: Options) => {
       const before = created.length;
       await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, after: revision } }, environment, workflow, store as never);
@@ -471,6 +514,56 @@ test("the merge queue takes what the commit's own push passed, and main takes it
   assert.deepEqual(await land(revision), [], "both passed in the queue");
   const next = commit({ ...tree, "readme.txt": "2" });
   assert.deepEqual(await queue(next), [], "a later commit, from what landed");
+});
+
+// `ci merge` squashes the branch into one new commit, which no branch was ever pushed.
+test("the merge queue takes what a branch passed for the commit that squashes it", async t => {
+  type Options = Parameters<ReturnType<typeof landing>["push"]>[2];
+  const readme = { ...tree, "readme.txt": "2" };
+  for (const name of ["feature", "another-name"]) await t.test(`from ${name}: only the check with a secret runs`, async () => {
+    const { commit, push, queue, land } = landing(), squash = commit(tree);
+    assert.deepEqual(await push(name, commit(tree)), both);
+    assert.deepEqual(await queue(squash), ["check-b"]);
+    assert.deepEqual(await land(squash), []);
+  });
+  for (const [name, options] of [
+    ["it asked Git for the commit", { reads: ".git/HEAD" }],
+    ["it asked Git for the history", { reads: ".git/logs/HEAD" }],
+    ["it read which commit it is on", { names: ["EFFECT_CI_REVISION"] }],
+    ["it read which branch it is on", { names: ["GITHUB_REF"] }],
+    ["it asks for an approval", { asks: true }],
+  ] as ReadonlyArray<readonly [string, Options]>) await t.test(`not when ${name}`, async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree), options);
+    assert.deepEqual(await queue(commit(tree), options), both);
+  });
+  await t.test("not when main moved, so the files differ", async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree));
+    assert.deepEqual(await queue(commit(readme)), both);
+  });
+  await t.test("not from a run started by hand", async () => {
+    const { commit, byHand, queue } = landing();
+    assert.deepEqual(await byHand("feature", commit(tree)), both);
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
+  await t.test("not when the branch's last commit took the pass from other files", async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree));
+    assert.deepEqual(await push("feature", commit(readme)), []);
+    assert.deepEqual(await queue(commit(readme)), both);
+  });
+  await t.test("not when the last commit with these files failed", async () => {
+    const { commit, push, queue } = landing();
+    await push("feature", commit(tree));
+    await push("other", commit(tree), { fails: "check-a" });
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
+  await t.test("not when a queued commit with these files never landed", async () => {
+    const { commit, queue } = landing();
+    await queue(commit(tree));
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
 });
 
 // `MergeQueue: test`, and main only deploys: `test` is never a check of main's own.
@@ -647,6 +740,27 @@ test("a no undoes the deploy before it, unless a newer commit landed while it wa
   }
 });
 
+// GitHub holds the merge button: the PR's job pushes GitHub's test merge commit to gh/pr-<n> (again on every update,
+// with --force), then main's push brings GitHub's own merge commit or a squash: a new commit with the same files.
+test("main's push after a GitHub merge takes what the pull request's last push passed", async t => {
+  const none = { secrets: [] }, readme = { ...tree, "readme.txt": "2" }, first = { ...tree, "app.txt": "first" };
+  await t.test("no check starts", async () => {
+    const { commit, push, queue, land, slots } = landing();
+    assert.deepEqual(await push("gh/pr-1", commit(first), none), both, "the PR's first version");
+    assert.deepEqual(await push("gh/pr-1", commit(tree), none), both, "its update, other files");
+    assert.deepEqual(slots(), [...both, ...both].sort());
+    const merged = commit(tree);
+    assert.deepEqual(await queue(merged, none), [], "the merge commit or the squash");
+    assert.deepEqual(await land(merged, none), []);
+    assert.deepEqual(slots(), [], "so main's place in front of the branches keeps no Container from them");
+  });
+  await t.test("main moved after the PR's last check: they run", async () => {
+    const { commit, push, queue } = landing();
+    await push("gh/pr-1", commit(tree), none);
+    assert.deepEqual(await queue(commit(first), none), both);
+  });
+});
+
 test("a pass counts whether the project's dependencies came from its image or an install, when both are the same", async t => {
   const installs = { "package.json": JSON.stringify({ name: "app", engines: { node: "24" } }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n" };
   const files = { ...tree, ...installs }, none = { secrets: [] };
@@ -717,6 +831,34 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await queue(first, none), both);
     await land(first, none);
     assert.deepEqual(await queue(commit({ ...files, ...change }), none), both);
+  });
+  await t.test("a check that runs again says which input changed, never that the image did", async () => {
+    const { commit, queue, land, ready, because } = project(), first = commit(files), run = async (change: object, options: object = {}) => {
+      const next = commit({ ...files, ...change });
+      assert.deepEqual(await queue(next, { ...none, ...options }), both);
+      const { "check-a": a, "check-b": b } = await because(next);
+      assert.deepEqual(a, b);
+      return a;
+    };
+    await queue(first, none);
+    await land(first, none);
+    assert.deepEqual(await because(first), { "check-a": { reason: "first-run" }, "check-b": { reason: "first-run" } }, "nothing ran before it");
+    await ready(first);
+    const unread = commit({ ...files, "readme.txt": "unread" });
+    assert.deepEqual(await queue(unread, none), []);
+    assert.deepEqual(await because(unread), {}, "nothing ran, so there is no reason why");
+    assert.deepEqual(await run({ "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# changed\n` }), { reason: "inputs-changed", files: ["pnpm-lock.yaml"] });
+    const scripts = { "package.json": JSON.stringify({ name: "app", engines: { node: "24" }, scripts: { test: "true" } }) };
+    assert.deepEqual(await run({ ".node-version": "26", ...scripts }), { reason: "inputs-changed", files: [".node-version", "package.json"] }, "an install reads package.json whole");
+    assert.deepEqual(await run({ "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) }), { reason: "inputs-changed", files: ["package.json"] });
+    assert.deepEqual(await run({ "yarn.lock": "" }), { reason: "inputs-changed", files: ["yarn.lock"] });
+    const { "pnpm-lock.yaml": _, ...unlocked } = files, keyless = commit(unlocked);
+    assert.deepEqual(await queue(keyless, none), both);
+    assert.equal((await because(keyless))["check-a"], undefined, "no key: as when the host can't read it in time");
+    assert.deepEqual(await run({ "app.txt": "2" }), { reason: "inputs-changed", files: ["app.txt"] });
+    assert.deepEqual(await run({}, { version: "1.2.4" }), { reason: "setting-changed", name: "effect-ci", from: "1.2.3", to: "1.2.4" });
+    assert.deepEqual(await run({ "readme.txt": "2" }, { force: true }), { reason: "forced" });
+    assert.deepEqual(await run({ "readme.txt": "3" }, { always: true }), { reason: "always" });
   });
   await t.test("another CLI, --force, and CI.always run", async () => {
     const { commit, queue, land, ready } = project(), first = commit(files), next = () => commit({ ...files, "readme.txt": "2" });
