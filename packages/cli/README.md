@@ -394,6 +394,9 @@ Enter leaves the run waiting: answer later on its run page, from another
 terminal, or in Slack. The push keeps following it; main already moved, so
 Ctrl-C undoes nothing.
 
+Main doesn't ask again while nothing changed: the same question, already approved,
+and the same files, image and secrets as when the step last ran. A run you start by hand always asks.
+
 A local `ci run` asks `Approve? [y/N]`. It can't wait, so Enter rejects.
 Without a terminal it fails unless a variable answers. Each approval's id is
 its title: `CI.approval({ title: "Ship it?" })` is `SHIP_IT`, answered by

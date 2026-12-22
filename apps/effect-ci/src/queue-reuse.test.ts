@@ -100,11 +100,11 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
   let runs = 0;
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
-    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey } = {}) => {
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined } = {}) => {
     const revision = commit(files);
     let asked = 0, shipped = 0;
     if (lands) landed.splice(late ? 1 : 0, 0, revision);
-    const { failure, output } = await run({ repository: url, revision, ref }, {
+    const { failure, output } = await run({ repository: url, revision, ref, ...(force ? { force } : {}), ...(schedule ? { schedule } : {}) }, {
       plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
@@ -133,14 +133,68 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
   };
 };
 const files = { "app.txt": "1", "readme.txt": "1", "ship.txt": "1", "pnpm-lock.yaml": "1" };
-const ran = "passed: asked 1, shipped 1";
+const ran = "passed: asked 1, shipped 1", again = "passed: asked 0, shipped 0";
 
-test("an approved step always runs: a yes never counts an older pass, from before something else shipped", async t => {
+test("main doesn't ask again when the same request was approved and nothing the step read changed since", async () => {
+  const push = approvals();
+  assert.equal(await push(files), ran);
+  assert.equal(await push({ ...files, "readme.txt": "2" }), again, "it read nothing that changed");
+  assert.equal(await push({ ...files, "readme.txt": "3" }), again, "and again, from the reused pass");
+  assert.equal(await push({ ...files, "readme.txt": "4" }, { force: true }), ran, "a run by hand asks");
+  assert.equal(await push({ ...files, "readme.txt": "5" }), again);
+});
+
+test("main asks again when anything the person approved may differ", async t => {
+  const next = { ...files, "readme.txt": "2" };
+  type Options = Parameters<ReturnType<typeof approvals>>[1];
+  const changes: ReadonlyArray<readonly [string, typeof files, Options]> = [
+    ["a file it read", { ...files, "app.txt": "2" }, {}],
+    ["a file only the part after the approval reads", { ...files, "ship.txt": "2" }, {}],
+    ["a package version", { ...files, "pnpm-lock.yaml": "2" }, {}],
+    ["the image or the CLI in it", next, { version: "1.2.4" }],
+    ["the question", next, { title: "Ship 2.0?" }],
+    ["a secret it declares", next, { token: "two" }],
+    ["the account it deploys to", next, { account: "f".repeat(32) }],
+    ["a commit that didn't land", next, { lands: false }],
+    ["a scheduled run", next, { schedule: { cron: "0 0 * * *", scheduledTime: 1 } }],
+  ];
+  for (const [name, changed, options] of changes) await t.test(name, async () => {
+    const push = approvals();
+    assert.equal(await push(files), ran);
+    assert.equal(await push(changed, options), ran);
+  });
+  await t.test("a push after an approved scheduled run", async () => {
+    const push = approvals();
+    assert.equal(await push(files, { schedule: { cron: "0 0 * * *", scheduledTime: 1 } }), ran);
+    assert.equal(await push(next), ran);
+  });
+  // An older yes never outlives what came after it, back on its content or on the newer one.
+  for (const [name, options, result] of [
+    ["was rejected", { answer: "rejected" }, /^failed: asked 1, shipped 0/], ["timed out", { answer: "timeout" }, /^failed: asked 1, shipped 0/],
+    ["was approved, then failed", { ends: "fails" }, /^failed: asked 1/], ["was approved, then stopped", { ends: "stops" }, /^failed: asked 1/],
+  ] as ReadonlyArray<readonly [string, Options, RegExp]>) for (const changed of [{ ...files, "app.txt": "2" }, next]) await t.test(`the last request ${name}, ${changed === next ? "on the same inputs" : "on other inputs"}`, async () => {
+    const push = approvals();
+    assert.equal(await push(files), ran);
+    assert.match(await push(changed, { ...options, ...(changed === next ? { token: "two" } : {}) }), result);
+    assert.equal(await push(files), ran, "the first content again");
+  });
+});
+
+test("an approval never counts from a commit that didn't land, or on another branch", async () => {
+  const unlanded = approvals();
+  assert.equal(await unlanded(files, { lands: false }), ran);
+  assert.equal(await unlanded({ ...files, "readme.txt": "2" }), ran);
+  const feature = approvals();
+  for (const readme of ["1", "2"]) assert.equal(await feature({ ...files, "readme.txt": readme }, { ref: "refs/heads/feature" }), ran);
+});
+
+test("a yes never counts an older pass, from before something else shipped", async t => {
   for (const [name, a, b] of [["the same question", "Ship it?", "Ship it?"], ["a question that names the version", "Ship A?", "Ship B?"]] as const) await t.test(name, async () => {
     const push = approvals();
     assert.equal(await push(files, { title: a }), ran);
     assert.equal(await push({ ...files, "app.txt": "2" }, { title: b }), ran);
     assert.equal(await push(files, { title: a }), ran, "B is what shipped last");
+    assert.equal(await push({ ...files, "readme.txt": "2" }, { title: a }), again, "and now A is");
   });
   await t.test("a refusal in between", async () => {
     const push = approvals();

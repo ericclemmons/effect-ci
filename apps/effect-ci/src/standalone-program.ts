@@ -237,7 +237,7 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Pick<PlannedCheck, "untraced" | "always">;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always">>;
 
 interface PlanNodeShape {
   readonly id: string;
@@ -533,6 +533,9 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  /** Whether the check's last approved pass counts for this commit: `command` is its command once this
+   * same request is approved, `asked` the one that just stopped to ask. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -653,6 +656,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
       // In another image than the host chose, nothing is reused and nothing it proves is recorded.
       `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
+      // An approval of a scheduled run never counts for a push: the step may do something else there.
+      ...(approved.length && options.event && options.event._tag !== "Push" ? [`: ${options.event._tag};`] : []),
       ...(reporting ? [`rm -f ${evidenceFile};`, `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
@@ -662,6 +667,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       "$r run", ...goals, ...flags,
       "--format=text"].join(" ");
 
+  /** The folder a check's command runs in. */
+  const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
   const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}) => {
@@ -702,6 +709,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           const request = approvalRequestOf(error)!;
           const next = nextApproval(approved, request);
           if (!next) return yield* Effect.fail(error);
+          // The step's last run asked the same and was approved, and nothing it read changed since.
+          if (check && marks.stepId && options.approved && !force &&
+            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets }).catch(() => false)))) {
+            yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
+            return target;
+          }
           // The container may stop while the run waits; keep the installed checkout.
           const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
           held.push(saved.handle);
@@ -830,8 +843,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
         const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
-        const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd, secrets: check.secrets }).catch(() => false))) {
+        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd: checkDirectory, secrets: check.secrets }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
           saw(check, { result: "reused" });
           return { check: check.target };
