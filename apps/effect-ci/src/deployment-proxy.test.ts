@@ -175,3 +175,54 @@ test("a registry login the host already holds authenticates Docker's dummy one, 
   assert.equal((await proxy.fetch(new Request("https://example.com/", { headers: { authorization: dummy } }))).status, 403,
     "the login is added only for Cloudflare's registry");
 });
+
+test("a host's deploy marks only the Workers it makes, with its last deployment, and a mark that fails never fails the deploy", async () => {
+  // A Cloudflare account: `theirs` existed before the host; `failing` refuses the mark.
+  const scripts = new Map<string, { tags: string[]; deployments: string[] }>([["theirs", { tags: [], deployments: ["d0"] }], ["failing", { tags: ["effect-ci-host-shop"], deployments: ["d0"] }]]);
+  let next = 0;
+  const timed: string[] = [];
+  const upstream = async (request: Request): Promise<Response> => {
+    const path = new URL(request.url).pathname.replace("/client/v4/accounts/account", ""), [, name, rest = ""] = /^\/workers\/scripts\/([^/]+)(\/.*)?$/.exec(path) ?? [];
+    const ok = (result: unknown) => Response.json({ success: true, result });
+    if (!name) return ok({});
+    const script = scripts.get(name);
+    if (request.method === "GET") return !script ? new Response("", { status: 404 })
+      : rest === "/deployments" ? ok({ deployments: script.deployments.map((id, index) => ({ id, created_on: `2026-12-22T00:00:0${index}Z` })) }) : ok({ tags: script.tags });
+    if (rest === "/script-settings" && request.method === "PATCH") {
+      if (name === "failing") return new Response("", { status: 500 });
+      script!.tags = (await request.json() as { tags: string[] }).tags; return ok({});
+    }
+    if (rest) return ok({});
+    // An upload: a new deployment, and its tags as the upload says (none).
+    const now = script ?? { tags: [], deployments: [] };
+    now.tags = []; now.deployments.push(`d${++next}`); scripts.set(name, now);
+    return ok({ id: name });
+  };
+  const deploy = async (name: string, method = "PUT", rest = "") => {
+    const proxy = new DeploymentProxy("account", "host-token", upstream, undefined, { host: "shop", time: async (name, work) => { timed.push(name); return work(); } });
+    const response = await proxy.fetch(new Request(`https://api.cloudflare.com/client/v4/accounts/account/workers/scripts/${name}${rest}`, { method, headers: { authorization: `Bearer ${deploymentToken}` }, body: "x" }));
+    assert.equal(response.status, 200);
+  };
+  await deploy("site");
+  assert.deepEqual(scripts.get("site")!.tags, ["effect-ci-host-shop", "effect-ci-deployment-d1"]);
+  // Its own time in --profile.
+  assert.deepEqual(timed, ["deploy proxy: is the live site the host's", "deploy proxy: mark the live site"]);
+  // The next run's deploy: the host's own mark from before, so it is still the host's.
+  await deploy("site");
+  assert.deepEqual(scripts.get("site")!.tags, ["effect-ci-host-shop", "effect-ci-deployment-d2"]);
+  // Someone deploys it by hand; a host run that then only sets a secret or uploads a version claims nothing.
+  scripts.get("site")!.deployments.push("by-hand");
+  await deploy("site", "PUT", "/secrets");
+  await deploy("site", "POST", "/versions");
+  assert.deepEqual(scripts.get("site")!.tags, ["effect-ci-host-shop", "effect-ci-deployment-d2"]);
+  // Alchemy's state store is never a live site, even when a project's deploy makes it.
+  await deploy("alchemy-state-store");
+  assert.deepEqual(scripts.get("alchemy-state-store")!.tags, []);
+  await deploy("theirs");
+  assert.deepEqual(scripts.get("theirs")!.tags, []);
+  await deploy("failing");
+  // A host without its name marks nothing.
+  const proxy = new DeploymentProxy("account", "host-token", upstream);
+  await proxy.fetch(new Request("https://api.cloudflare.com/client/v4/accounts/account/workers/scripts/plain", { method: "PUT", headers: { authorization: `Bearer ${deploymentToken}` }, body: "x" }));
+  assert.deepEqual(scripts.get("plain")!.tags, []);
+});

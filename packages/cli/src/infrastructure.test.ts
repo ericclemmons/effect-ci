@@ -226,7 +226,7 @@ test("teardown lists what setup created and deletes it only with --yes", async (
   const previous = process.env.EFFECT_CI_WORKER_NAME
   try {
     assert.deepEqual(await teardown(["--name", "scratch"]), ["Host scratch would remove:", "  delete Host", "  delete Access", "",
-      "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "", "Delete them:", "  ci teardown --name scratch --yes"])
+      "Kept: Artifacts repositories (your pushed code).", "", "Delete them:", "  ci teardown --name scratch --yes"])
     const removed = await teardown(["--name", "scratch", "--yes"])
     assert.equal(removed[0], "Removed git credential.https://scratch.me.workers.dev.helper")
     assert.equal(removed[1], "Removed host scratch:")
@@ -235,6 +235,29 @@ test("teardown lists what setup created and deletes it only with --yes", async (
     assert.equal(calls.length, 2)
   } finally { if (previous === undefined) delete process.env.EFFECT_CI_WORKER_NAME; else process.env.EFFECT_CI_WORKER_NAME = previous }
   assert.equal(teardownText({ host: "effect-ci", removed: false, plan: [] }), "Nothing recorded for host effect-ci in ~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account).")
+})
+
+test("at a terminal, teardown asks about the host, then about its live sites, keeping them unless told", async () => {
+  for (const [answers, expected] of [[[true, false], "keep"], [[true, true], "delete"], [[false], undefined]] as const) {
+    const asked: string[] = [], calls: Array<{ confirm: boolean; apps?: string | undefined }> = [], lines: string[] = []
+    await runTeardown(["--name", "scratch"], { source, format: "text" }, {
+      interactive: true,
+      ask: async question => { asked.push(question); return answers[asked.length - 1] ?? false },
+      destroy: async (_source, { confirm, apps }) => {
+        calls.push({ confirm, apps })
+        return { host: "scratch", projects: [], removed: confirm, deleted: confirm, plan: [{ action: "delete", resource: "Host" }],
+          apps: [{ name: "walkthrough", proven: true, durableObjects: 1 }, { name: "blog", proven: false, why: "deployed by someone else after the host's last deploy", durableObjects: 0 }],
+          ...confirm ? { appsDeleted: apps === "delete" ? ["walkthrough"] : [], ...apps ? { appsChoice: apps } : {} } : {} }
+      },
+      removeHelpers: () => [], unlink: () => false, log: line => lines.push(...line.split("\n")),
+    })
+    assert.deepEqual(asked, ["Delete host scratch?", ...answers[0] ? ["Delete this live site too (walkthrough)?"] : []])
+    assert.deepEqual(calls, [{ confirm: false, apps: undefined }, ...expected ? [{ confirm: true, apps: expected }] : []])
+    assert.ok(lines.includes("  walkthrough (its 1 Durable Object class and all their data go with it)"), lines.join("\n"))
+    assert.ok(lines.includes("  blog: deployed by someone else after the host's last deploy"), lines.join("\n"))
+    if (expected === "delete") assert.ok(lines.includes("Deleted the live sites host scratch deployed:"))
+    if (expected === "keep") assert.ok(lines.includes("Kept live, deployed by host scratch:"))
+  }
 })
 
 test("teardown names the Artifacts commands for the repositories it keeps", () => {
@@ -271,17 +294,15 @@ test("setup in a terminal builds the project's image once signed in; its failure
   const before = process.env.EFFECT_CI_DEPENDENCY_IMAGES
   t.after(() => { if (before === undefined) delete process.env.EFFECT_CI_DEPENDENCY_IMAGES; else process.env.EFFECT_CI_DEPENDENCY_IMAGES = before })
   const built: string[] = []
-  // Off, as a host is unless its owner turned them on: not asked for, and not a word about it.
-  for (const off of ["", "0"]) {
-    process.env.EFFECT_CI_DEPENDENCY_IMAGES = off
-    const { lines } = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
-    assert.deepEqual(built, [])
-    assert.ok(lines.includes("Next:"))
-    assert.doesNotMatch(lines.join("\n"), /image/i)
-  }
-  // The deploy reads the host's own setting when this terminal has none.
+  // Off: not asked for, and not a word about it. The deploy reads the host's own setting when this terminal has none.
   delete process.env.EFFECT_CI_DEPENDENCY_IMAGES
-  const signedIn = await setup([], { deploy: async () => { process.env.EFFECT_CI_DEPENDENCY_IMAGES = "1"; return deployed }, projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  const { lines } = await setup([], { deploy: async () => { process.env.EFFECT_CI_DEPENDENCY_IMAGES = "0"; return deployed }, projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  assert.equal(built.length, 0)
+  assert.ok(lines.includes("Next:"))
+  assert.doesNotMatch(lines.join("\n"), /image/i)
+  // On, unless its owner turned them off.
+  delete process.env.EFFECT_CI_DEPENDENCY_IMAGES
+  const signedIn = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
   assert.deepEqual(built, [url])
   assert.ok(signedIn.lines.indexOf("building the image") > signedIn.lines.findIndex(line => line.startsWith("Signing in")))
   const failed = await setup([], { projectImage: async () => { throw new Error("no git") } })
