@@ -882,7 +882,7 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   const planned = (goals: ReadonlyArray<string> = [], exported: object = targets) => plannedChecks({ plan: { plan: { nodes } }, targets: exported }, goals);
   assert.deepEqual(planned(), [
     { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
-    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [], followed: true },
     // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
     { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
     { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },

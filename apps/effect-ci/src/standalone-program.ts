@@ -242,6 +242,8 @@ export interface PlannedCheck {
   readonly stepId: string;
   /** Checks that run before this one: the project ordered them (`after`). */
   readonly after: ReadonlyArray<string>;
+  /** Other checks wait for it. What it asks approval for is also what they do, which its own inputs don't tell. */
+  readonly followed?: true;
   readonly optional: boolean;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
@@ -255,7 +257,7 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always">>;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "followed">>;
 
 interface PlanNodeShape {
   readonly id: string;
@@ -491,7 +493,7 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
   const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id)));
   if (!leaves.length || leaves.some(id => !names.has(id))) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
-  return leaves.map(id => {
+  const checks = leaves.map((id): PlannedCheck => {
     const own = closure(id);
     const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !own.has(node)));
     const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
@@ -503,6 +505,7 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
       ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, own),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
+  return checks.map(check => checks.some(other => other.after.includes(check.stepId)) ? { ...check, followed: true as const } : check);
 };
 
 const named = (refs: ReadonlyArray<string>) => refs.map(ref => ref.replace(/^refs\/(heads|tags)\//, "")).join(" or ");
@@ -628,8 +631,8 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -807,7 +810,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
           if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets }).catch(() => false)))) {
+            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
