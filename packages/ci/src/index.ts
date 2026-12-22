@@ -36,7 +36,7 @@ import {
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
-import { makeDemandOrder } from "./demand-order.ts"
+import { makeDemandOrder, type Use as DemandUse } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
@@ -235,6 +235,10 @@ export interface PlanNode {
   readonly loose?: ReadonlyArray<string>
   /** Dependencies this event never runs here: every use this step makes of them is behind a gate that doesn't hold. */
   readonly skips?: ReadonlyArray<string>
+  /** What came before it that it also uses itself, so `after` leaves it out. What waits for this step may not be able to count on that use. */
+  readonly ahead?: ReadonlyArray<string>
+  /** What came before it that it also uses itself, but only after something that had to wait for it: run by itself, it would get there too late. */
+  readonly late?: ReadonlyArray<string>
   /** This step asked for it first, itself asked for by the next one: it started no earlier than they did. */
   readonly within?: ReadonlyArray<string>
   /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
@@ -406,7 +410,9 @@ export interface RuntimeShape {
   readonly cache: Cache.Cache<string, unknown, unknown, Runtime>
   readonly addDependency: (parent: string, child: string) => Effect.Effect<void>
   /** Records that `parent`'s current sequence yields `child`: a dependency, and an order after what it yielded before. */
-  readonly demand: (parent: string, child: string, live?: boolean) => Effect.Effect<void>
+  readonly demand: (parent: string, child: string, ask?: Ask) => Effect.Effect<void>
+  /** What each step asked for, in order. */
+  readonly bodies: ReadonlyMap<string, ReadonlyArray<Demand>>
   /** What first asked for each step that runs. */
   readonly firstBy: ReadonlyMap<string, string>
   /** Gives each step no use reached the order its skipped uses had. */
@@ -435,6 +441,8 @@ export interface RuntimeShape {
     },
   ) => Effect.Effect<void>
   readonly recoverOptional: (stepId: string) => Effect.Effect<boolean>
+  /** `parent` asked for a step that failed, and has to do without. */
+  readonly needed: (parent: string) => void
   readonly execute: (
     stepId: string,
     workspace: Workspace,
@@ -530,6 +538,14 @@ interface Ask {
   /** This run's event meets the conditions. */
   readonly live: boolean
   readonly optional: boolean
+}
+/** One time a step asks for another: what it had finished by then, and how many commands it had run. */
+interface Demand {
+  readonly id: string
+  readonly ask: Ask
+  readonly use: DemandUse
+  readonly completed: ReadonlyArray<DemandUse>
+  readonly commands: number
 }
 const plainAsk: Ask = { conditions: [], live: true, optional: false }
 const Asking = Context.Reference<Ask>("@effect-ci/Asking", { defaultValue: () => plainAsk })
@@ -2016,7 +2032,7 @@ const runStep = <A>(
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
-    yield* runtime.demand(parent, id, runtime.mode !== "plan" || (yield* Asking).live)
+    yield* runtime.demand(parent, id, runtime.mode === "plan" ? yield* Asking : plainAsk)
     for (const dependency of dependencies) {
       yield* runtime.addDependency(id, dependency)
     }
@@ -2031,7 +2047,12 @@ const runStep = <A>(
     runtime.receive(parent, id, value)
     return value
     // One it goes on without gave it the failure.
-  }).pipe(Effect.tapError(error => Effect.gen(function* () { (yield* Runtime).receive(yield* CurrentStep, id, failureValue(error)) })))
+  }).pipe(Effect.tapError(error => Effect.gen(function* () {
+    const runtime = yield* Runtime, parent = yield* CurrentStep
+    runtime.receive(parent, id, failureValue(error))
+    // An optional one may fail by itself, not for what it needs.
+    if (!(yield* Asking).optional || runtime.nodes.get(id)?.status === "skipped") runtime.needed(parent)
+  })))
   actionIds.set(effect as object, id)
   actionDefinitions.set(effect as object, definition)
   return effect
@@ -2593,6 +2614,8 @@ const makeRuntime = (
     const afterEdges = new Set<string>()
     const edges = new Set<string>()
     const failureOrigins = new Map<unknown, string>()
+    /** Steps that asked for one that failed and has to pass. */
+    const unmet = new Set<string>()
     const optionalSteps = new Set<string>()
     const usedFields = new Map<string, Set<string>>()
     /** What a step used of the event: itself, through what it depends on, or from the workflow around it. */
@@ -2651,7 +2674,9 @@ const makeRuntime = (
     const order = makeDemandOrder()
     /** By what asked: what a use the event skips would have started after. It counts only when no use holds. */
     const skippedOrder = new Map<string, Map<string, ReadonlyArray<string>>>()
+    const liveSkipped = new Set<string>()
     const firstBy = new Map<string, string>()
+    const bodies = new Map<string, ReadonlyArray<Demand>>()
     const completedRollbacks: Array<{
       readonly primaryId: string
       readonly rollbackId: string
@@ -3022,7 +3047,9 @@ const makeRuntime = (
             const error = Cause.squash(cause)
             const origin = failureOrigins.get(error)
             const ran = node.status === "running"
-            node.status = interrupted || error instanceof StepCanceled || (origin && origin !== id) ? "skipped" : "failed"
+            // Something it needs failed: theirs, not its own, also when it comes wrapped or with others. A command of its own is its own.
+            const theirs = origin ? origin !== id : unmet.has(id) && !(error instanceof CommandError && error.stepId === id)
+            node.status = interrupted || error instanceof StepCanceled || theirs ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
             const started = node.status === "failed" && !ran ? startedOnce(id) : Effect.void
@@ -3109,12 +3136,16 @@ const makeRuntime = (
           timestamp: new Date().toISOString(),
         })
       }),
-      demand: (parent, child, live = true) => order.demand(child, live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
-        Effect.tap(({ before, holds, first }) => Effect.sync(() => {
+      demand: (parent, child, ask = plainAsk) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
+        Effect.tap(({ before, holds, first, use, completed }) => Effect.sync(() => {
+          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, use, completed, commands: nodes.get(parent)?.commands.length ?? 0 }])
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
-            return void skippedOrder.set(parent, all.has(child) ? all : all.set(child, before))
+            // A use the event skips counts only until one it doesn't.
+            if (!all.has(child) || (ask.live && !liveSkipped.has(`${parent}->${child}`))) { all.delete(child); all.set(child, before) }
+            if (ask.live) liveSkipped.add(`${parent}->${child}`)
+            return void skippedOrder.set(parent, all)
           }
           if (first) firstBy.set(child, parent)
           for (const id of before) afterEdges.add(`${child}->${id}`)
@@ -3126,6 +3157,7 @@ const makeRuntime = (
         Effect.andThen(runtime.addDependency(parent, child)),
       ),
       firstBy,
+      bodies,
       settleOrder: () => { for (const all of skippedOrder.values()) for (const [id, before] of all) if (order.mark(id)) for (const other of before) afterEdges.add(`${id}->${other}`) },
       root: order.root,
       receive: (stepId, from, value) => {
@@ -3242,6 +3274,7 @@ const makeRuntime = (
         if (!node) throw new Error(`Missing plan node for ${stepId}`)
         node.artifacts.push(artifact)
       }),
+      needed: (parent) => { unmet.add(parent) },
       recoverOptional: (stepId) => Effect.gen(function* () {
         const node = nodes.get(stepId)
         if (!node || node.status !== "failed") return false
@@ -3647,13 +3680,66 @@ const toPlan = (
 
   // An ordering edge that a dependency or another path already implies adds nothing.
   const firm = new Map([...dependencies].map(([id, all]) => [id, all.filter((dependency) => !mayMiss(id, dependency))] as const))
-  const before = (id: string) => [...(firm.get(id) ?? []), ...(after.get(id) ?? [])]
-  const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
-    from === to || (!seen.has(from) && seen.add(from) &&
-      // One that may fail says nothing about what it ran.
-      (isOptional(from) ? after.get(from) ?? [] : before(from)).some((next) => reaches(next, to, seen)))
-  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) ||
-    before(id).some((other) => other !== target && reaches(other, target))
+  /** One use of it may have let it fail: what comes after it may not count on its pass. */
+  const mayFail = (id: string) => runtime.optionalSteps.has(id) && asksOf(id).some((ask) => ask.optional)
+  /** `to` passed by the time `from` ended. What a step uses passed only if the step did, and what's ahead of it did either way. */
+  const reaches = (from: string, to: string, passed: boolean, seen = new Set<string>()): boolean => {
+    const key = `${passed} ${from}`
+    if (from === to) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    return (passed ? firm.get(from) ?? [] : []).some((next) => reaches(next, to, true, seen)) ||
+      (after.get(from) ?? []).some((next) => reaches(next, to, !mayFail(next), seen))
+  }
+  const uses = (id: string, target: string) => (firm.get(id) ?? []).some((other) => other !== target && reaches(other, target, true))
+  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) || uses(id, target) ||
+    (after.get(id) ?? []).some((other) => other !== target && reaches(other, target, !mayFail(other)))
+  const ahead = (id: string) => [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).includes(target) || uses(id, target)).sort()
+
+  /** All that has to pass before `id` starts. */
+  const awaited = new Map<string, ReadonlySet<string>>()
+  const awaits = (id: string): ReadonlySet<string> => {
+    let found = awaited.get(id)
+    if (found) return found
+    const all = new Set<string>()
+    const visit = (from: string) => { for (const step of [from, ...within(from)]) for (const target of after.get(step) ?? []) if (!all.has(target)) { all.add(target); visit(target) } }
+    visit(id)
+    awaited.set(id, found = all)
+    return found
+  }
+  /** Runs `id` by itself, as a check does, and finds what it reaches only after something that waits for it. */
+  const late = (id: string): ReadonlyArray<string> => {
+    const uses = new Set<string>(), found = new Set<string>(), did = new Map<string, { readonly passed: ReadonlySet<string>; readonly result: ReadonlySet<string> }>()
+    const visit = (from: string) => { if (!uses.has(from)) { uses.add(from); for (const { id: used, ask } of runtime.bodies.get(from) ?? []) if (ask.live) visit(used) } }
+    visit(id)
+    /** What passed once `step` has, when `passed` had before it. */
+    const run = (step: string, passed: ReadonlySet<string>): ReadonlySet<string> => {
+      // Beside another (`CI.all`), or after one it went on without, this use may be the first: only what passed before every use counts.
+      const known = did.get(step)
+      if (known) {
+        if ([...known.passed].every((other) => passed.has(other))) return known.result
+        passed = new Set([...known.passed].filter((other) => passed.has(other)))
+      }
+      const works = (now: ReadonlySet<string>) => { for (const target of awaits(step)) if (uses.has(target) && target !== step && !now.has(target) && !within(target).includes(id)) found.add(target) }
+      const gained = new Map<DemandUse, ReadonlySet<string>>(), all = new Set(passed)
+      let commands = 0
+      for (const demand of runtime.bodies.get(step) ?? []) if (demand.ask.live) {
+        if (demand.commands > commands) works(all)
+        commands = demand.commands
+        const now = new Set([...passed, ...demand.completed.flatMap((other) => [...gained.get(other) ?? []])])
+        const gain = run(demand.id, now)
+        // What it goes on without may have failed.
+        gained.set(demand.use, demand.ask.optional ? now : new Set([...now, ...gain]))
+        for (const other of gained.get(demand.use)!) all.add(other)
+      }
+      works(all)
+      const result = new Set([...all, step])
+      did.set(step, { passed, result })
+      return result
+    }
+    run(id, new Set())
+    return [...found].sort()
+  }
 
   return {
     workflowId,
@@ -3674,6 +3760,8 @@ const toPlan = (
       ...(isRequired(node.id) ? { required: true as const } : {}),
       ...(loose(node.id).length ? { loose: loose(node.id) } : {}),
       ...(skips(node.id).length ? { skips: skips(node.id) } : {}),
+      ...(ahead(node.id).length ? { ahead: ahead(node.id) } : {}),
+      ...(late(node.id).length ? { late: late(node.id) } : {}),
       ...(within(node.id).length ? { within: within(node.id) } : {}),
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
@@ -3920,6 +4008,11 @@ export const packageManagerOf = (
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
 })
 
+/** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again;
+ * every other manager's install finds them there. */
+const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
+  manager === "npm" && !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE)
+
 /**
  * The install a ready workspace runs: the manager's locked install when the project has
  * a lockfile, else a plain install. No package.json: nothing to install.
@@ -3928,6 +4021,7 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
   Effect.gen(function* () {
     if (!(yield* workspace.exists("package.json"))) return undefined
     const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
+    if (npmInstalled(manager)) return undefined
     for (const file of lockfileNames[manager]) {
       if (yield* workspace.exists(file)) return lockedInstall[manager]
     }
@@ -4000,8 +4094,8 @@ export const fromPackageJson = (manifest: {
     return yield* source.checkout()
   })
   const install = step(privateName("install"), function* () {
-    const workspace = yield* checkout
-    return yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { [uncached]: true })
+    const workspace = yield* checkout, manager = yield* packageManagerOf(workspace)
+    return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], { [uncached]: true })
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.

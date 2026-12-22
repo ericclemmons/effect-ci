@@ -11,7 +11,7 @@
  * - The layer holds node_modules only: no source, no package store, no credentials. */
 import type { IdentifiedImage } from "./host-images.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
-import { hostImageName } from "@effect-ci/ci/internal";
+import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { projectNodeHome } from "@effect-ci/ci/project-node";
 import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, managedImage, needsInstall, standaloneSetup, useProjectNode } from "./standalone-program.ts";
 
@@ -30,6 +30,8 @@ export interface Dependencies {
   readonly inputs: ReadonlyArray<string>;
   /** Programs of workspace packages that aren't in the commit: no image links them (see projectScripts). */
   readonly builtPrograms: ReadonlyArray<string>;
+  /** Has a `file:` directory: every pnpm install copies those again (see projectScripts). */
+  readonly copies: boolean;
   /** The CLI the image is built with. Not in the key: it changes no install. */
   readonly cliVersion: string;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
@@ -346,8 +348,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v5", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
-    manager, lockfile, scripts, builtPrograms, cliVersion, ...(base ? { base } : {}),
+  return { key: await hex(JSON.stringify(["v6", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
+    manager, lockfile, scripts, builtPrograms, copies: local.directories.length > 0, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
       ...wanted.filter(path => !missing.has(path) && !wanted.some(other => path.startsWith(`${other}/`)))] };
@@ -368,14 +370,18 @@ const nodeModulesMarker = "/workspace/.effect-ci-node-modules";
 /** Cloudflare refuses a layer with over 100,000 hard links. */
 const maximumHardLinks = 90_000;
 
+const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci" };
+
 /** What `dependencyScripts` holds: the project's own install scripts, run from its checkout. A program one
  * of them built isn't linked in the image: exit 75, and the check installs. */
-export const projectScripts = ({ manager, scripts, builtPrograms }: Pick<Dependencies, "manager" | "scripts" | "builtPrograms">): string => ["set -e",
+export const projectScripts = ({ manager, scripts, builtPrograms, copies }: Pick<Dependencies, "manager" | "scripts" | "builtPrograms" | "copies">): string => ["set -e",
+  // pnpm 11 runs a new checkout's scripts in the first `pnpm install`, though everything is there; pnpm 12 runs none.
+  // After this one, a check's own runs none in either: what a script reads of Git's HEAD would count as the check's,
+  // and no other commit could reuse its pass. Not with a `file:` directory: it would lose what its scripts built.
+  ...(manager === "pnpm" && scripts.length && !copies ? [`${installs.pnpm} --ignore-scripts`] : []),
   // Each script alone: the list already has its pre and post scripts.
   ...scripts.map(({ directory, script }) => `(cd './${directory}' && ${manager === "pnpm" ? "pnpm --config.verify-deps-before-run=false --config.enable-pre-post-scripts=false" : "npm --ignore-scripts"} run '${script}')`),
   ...(scripts.length ? builtPrograms.map(path => `[ ! -e './${path}' ] || exit ${needsInstall}`) : [])].join("\n");
-
-const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci" };
 
 /** The image: the host's tools, then one layer with the commit's node_modules. The key's inputs, all
  * the build is given of the checkout (writtenBuildCommand), are mounted for that one command, never copied
@@ -396,6 +402,8 @@ install -d -o node -g node /workspace /workspace/repository
 cat > /workspace/.install.sh <<'DEPENDENCIES_NODE'
 set -eu
 export HOME=/home/node CI=true
+# As in a check's own commands: pnpm removes and downloads again a node_modules made with another store.
+export ${Object.entries(packageCacheEnvironment).map(([name, value]) => `${name}=${value}`).join(" ")}
 cp -R /mnt/source/. /workspace/repository/
 cd /workspace/repository
 # The Node.js the project names, kept in the image.
@@ -436,10 +444,11 @@ DEPENDENCIES_INSTALL
 };
 
 
-/** Why a host builds no dependency images, if it can't, from the environment its deploy gives it: that always
- * names a workspace image, the managed one unless the owner chose another. */
-export const noDependencyImages = (host: { readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
-  (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
+/** Why a host neither builds nor uses dependency images, if it doesn't, from the environment its deploy gives it: that
+ * always names a workspace image, the managed one unless the owner chose another. Off until a check from one is faster. */
+export const noDependencyImages = (host: { readonly EFFECT_CI_DEPENDENCY_IMAGES?: string | undefined; readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
+  host.EFFECT_CI_DEPENDENCY_IMAGES !== "1" ? "dependency images are off on this host"
+    : (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
     : containersApi ? undefined : "this host has no Containers token to build images with";
 
 /** What a repository's dependency image is now (Host object, `#dependencies/<repo>`). */

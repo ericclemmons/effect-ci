@@ -266,6 +266,8 @@ interface PlanNodeShape {
   readonly loose?: ReadonlyArray<string>;
   readonly skips?: ReadonlyArray<string>;
   readonly within?: ReadonlyArray<string>;
+  readonly ahead?: ReadonlyArray<string>;
+  readonly late?: ReadonlyArray<string>;
   readonly dependencies: ReadonlyArray<string>;
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
@@ -498,16 +500,21 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   const proven = (id: string) => ends.some(end => byId.get(end)!.optional !== true && closure(end, true).has(id));
   const missing = requested.filter(id => byId.get(id)!.required === true && !ends.includes(id) && !proven(id));
   const leaves = [...ends, ...missing.filter(id => !missing.some(other => other !== id && closure(other, true).has(id)))];
+  /** What `id` uses itself, but too late in its own run: it waits for them too, and they are checks of their own. */
+  const lateOf = (id: string) => (byId.get(id)?.late ?? []).filter(step => requested.includes(step));
   /** The steps `id` waits for. The plan gives a step only the nearest ones before it: one this event skips stands for all it yields and waits for itself.
    * One an earlier step uses first waits for what's ahead of that step. */
   const waits = (id: string): ReadonlySet<string> => {
-    const firm = closure(id, true), found = new Set<string>(), seen = new Set<string>();
-    const wait = (nodes: Iterable<string>) => { for (const node of nodes) for (const before of byId.get(node)?.after ?? []) if (!firm.has(before) && !seen.has(before)) {
+    const firm = closure(id, true), found = new Set(lateOf(id)), seen = new Set<string>();
+    const wait = (nodes: Iterable<string>) => { for (const node of nodes) for (const before of [...byId.get(node)?.after ?? [], ...byId.get(node)?.ahead ?? []]) if (!firm.has(before) && !seen.has(before)) {
       seen.add(before);
       const stands = skipped(before) ? closure(before) : [before];
       for (const step of stands) if (!firm.has(step) && requested.includes(step)) found.add(step);
-      // Nor does an optional check that runs it say what's ahead of it passed.
-      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) wait(closure(before));
+      // Nor does an optional check that runs it say that it passed, or what's ahead of it: what it uses may be a check that must.
+      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) {
+        for (const step of closure(before)) if (!firm.has(step) && leaves.includes(step)) found.add(step);
+        wait(closure(before));
+      }
     } };
     wait([...closure(id), ...byId.get(id)?.within ?? []]);
     return found;
@@ -519,7 +526,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   // `yield* test; yield* deploy; yield* smoke`, where `smoke` uses `test`: `deploy` can't wait for `smoke`, so `test` is a check too.
   for (let count = -1; count !== leaves.length;) {
     count = leaves.length;
-    const late = leaves.flatMap(id => [...waits(id)].filter(node => runsOf(id, node).some(other => other !== node && follows(other, id))));
+    const late = leaves.flatMap(id => [...waits(id)].filter(node => !leaves.includes(node) && (lateOf(id).includes(node) || runsOf(id, node).some(other => follows(other, id)))));
     leaves.push(...new Set(late));
   }
   if (leaves.some(id => follows(id, id))) return undefined;

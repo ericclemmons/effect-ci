@@ -41,7 +41,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    maxRuns: 20, runContainers: 20, maxContainers: 20, deployRefs: "refs/heads/main",
+    maxRuns: 20, runContainers: 20, maxContainers: 20,
   });
   assert.deepEqual(
     hostProfile({
@@ -54,7 +54,7 @@ test("standalone is the default deployment, with its own configurable identity; 
       EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
     { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
-      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20, deployRefs: "refs/heads/main" },
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20 },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
@@ -96,15 +96,16 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
 const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
   encoding: "utf8", env: { ...process.env, CI: "", EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
   stdio: ["ignore", "pipe", "pipe"],
-}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string };
+}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string; dependencyImages?: string };
 
-test("a host deployed with its defaults builds dependency images; one whose owner chose an image doesn't", () => {
+test("a host builds dependency images only when its owner turned them on, and not with an image of its own", () => {
   const why = (env: Record<string, string>) => {
-    const { image, tokenEnv } = compileStack(env);
-    return noDependencyImages({ EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
+    const { image, dependencyImages, tokenEnv } = compileStack(env);
+    return noDependencyImages({ EFFECT_CI_DEPENDENCY_IMAGES: dependencyImages, EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
   };
-  assert.equal(why({}), undefined);
-  assert.equal(why({ EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
+  assert.equal(why({}), "dependency images are off on this host");
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1" }), undefined);
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
 });
 
 test("a plain setup creates no user API tokens: one account token reaches only the Containers API", () => {
@@ -962,9 +963,18 @@ test("a check started late still waits for what's ahead of the step that used it
 });
 
 test("a deploy never starts before its approval, wherever else the workflow uses it", async () => {
-  const workflows = ["yield* nightly.pipe(night); yield* approve; yield* deploy", "yield* approve; yield* release; yield* deploy", "yield* approve; yield* canary; yield* deploy", "yield* approve; yield* tells; yield* again",
-    "yield* approve; yield* CI.all([CI.optional(again), deploy.pipe(night)]); yield* deploy"];
-  for (const workflow of workflows) for (const title of ["Later?", "No?", "a failing test"]) {
+  // How often the yes ships: each check that uses the deploy runs it again in its own Container.
+  const workflows = {
+    "yield* nightly.pipe(night); yield* approve; yield* deploy": 1,
+    "yield* approve; yield* release; yield* deploy": 1,
+    "yield* approve; yield* canary; yield* deploy": 2,
+    "yield* approve; yield* tells; yield* again": 3,
+    "yield* approve; yield* CI.all([CI.optional(again), deploy.pipe(night)]); yield* deploy": 2,
+    // These ask again after they shipped. A check that asks starts over with the answer.
+    "yield* approve; yield* shipsFirst": 2,
+    "yield* approve; yield* asksAgain; yield* deploy": 3,
+  };
+  for (const [workflow, ships] of Object.entries(workflows)) await Promise.all(["Later?", "No?", "a failing test"].map(async title => {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
     try {
       mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
@@ -979,18 +989,19 @@ export const canary = CI.step("canary", function* () { yield* CI.optional(deploy
 export const notify = CI.step("notify", run("true"))
 export const tells = CI.step("tells", function* () { yield* CI.optional(deploy); yield* notify })
 export const again = CI.step("again", function* () { yield* deploy; yield* run("true")() })
+export const asksAgain = CI.step("asksAgain", function* () { yield* canary; yield* approve })
+export const shipsFirst = CI.step("shipsFirst", function* () { yield* deploy; yield* approve })
 export default CI.workflow("ci", function* () { ${workflow} })
 `);
       const { failure, asked, answered } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }),
         undefined, undefined, undefined, { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main" });
-      assert.deepEqual(asked, title === "a failing test" ? [] : [title], workflow);
+      assert.deepEqual([...new Set(asked)], title === "a failing test" ? [] : [title], workflow);
       assert.equal(failure === undefined, title === "Later?", `${workflow}, ${title}: ${failure}`);
       const times = existsSync(shipped) ? readFileSync(shipped, "utf8").trim().split("\n").map(Number) : [];
-      // Each check that uses the deploy runs it again in its own Container.
-      assert.equal(times.length, title !== "Later?" ? 0 : workflow.includes("tells") ? 3 : /canary|optional/.test(workflow) ? 2 : 1, `${workflow}, ${title}`);
+      assert.equal(times.length, title === "Later?" ? ships : 0, `${workflow}, ${title}`);
       assert.ok(times.every(time => time >= Math.floor(answered[0]! / 1000)), `${workflow}: shipped before the yes`);
     } finally { rmSync(project, { recursive: true, force: true }); rmSync(shipped, { force: true }); }
-  }
+  }));
 });
 
 test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", () => {
