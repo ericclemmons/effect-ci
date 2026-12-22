@@ -70,6 +70,19 @@ export const lockedProjects = (manager: DependencyManager, lockfile: string): Re
   return [...new Set([...importers.matchAll(/^ {2}(?! )(.+?):(?: \{\})?$/gm)].map(match => match[1]!.replace(/^(['"])(.*)\1$/, "$2")))];
 };
 
+/** Below this many packages an install is quicker than an image is worth. Live (2026-12-22): 100 packages install in
+ * ~5 s and 932 in ~18 s, and a machine's first start took 19 s and 69 s from an image, 11-17 s without one. */
+export const smallInstall = 200;
+
+/** How many packages a lockfile installs, without those for some platforms only: each is listed once per platform. */
+export const lockedPackages = (manager: DependencyManager, lockfile: string): number => {
+  if (manager === "npm") return Object.entries((JSON.parse(lockfile) as { packages?: Record<string, { os?: unknown; cpu?: unknown; link?: unknown }> }).packages ?? {})
+    .filter(([path, { os, cpu, link }]) => path.includes("node_modules/") && !os && !cpu && !link).length;
+  // pnpm 11+ writes its own version's packages first, in a YAML document of their own.
+  const packages = /^packages:\n((?:[ \t].*\n|\n)*)/m.exec(`${lockfile.replace(/\r\n/g, "\n").split(/^---$/m).at(-1)}\n`)?.[1] ?? "";
+  return packages.split(/^ {2}(?=\S)/m).filter(entry => /^ {4}resolution:/m.test(entry) && !/^ {4}(?:os|cpu):/m.test(entry)).length;
+};
+
 /** pnpm's `link:` to a folder that is no workspace project: an install links its programs, and the build doesn't get it. */
 export const linkedFolder = (lockfile: string, projects: ReadonlyArray<string>): string | undefined => {
   let importer: string | undefined;
@@ -184,7 +197,7 @@ const normalize = (path: string) => {
 const npmrcCredential = /_auth|_password|username|\$\{|:\/\/[^/\s]*@/i;
 
 /** The key of `revision`'s dependencies, for a project at the repository's root. */
-export const dependencyKey = async (source: DependencySource, revision: string, cliVersion: string, base?: IdentifiedImage): Promise<DependencyKey> => {
+export const dependencyKey = async (source: DependencySource, revision: string, cliVersion: string, base?: IdentifiedImage, fewest = smallInstall): Promise<DependencyKey> => {
   const commit = await source.readCommit(revision);
   if (!commit) return { reason: "the commit isn't readable yet" };
   const trees = new Map<string, Promise<ReadonlyArray<{ readonly name: string; readonly type: string; readonly hash: string }>>>();
@@ -220,6 +233,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   if (locked === undefined) return { reason: `${lockfile} isn't readable` };
   // npm 6 and older: it doesn't say which packages have an install script, or where the project's own are.
   if (manager === "npm" && !(JSON.parse(locked) as { packages?: unknown }).packages) return { reason: `${lockfile} is from npm 6 or older (lockfileVersion 1)` };
+  const count = lockedPackages(manager, locked);
+  if (count < fewest) return { reason: `its ${count} packages install in seconds, sooner than an image is worth` };
   const projects = [...new Set([".", ...lockedProjects(manager, locked)])].sort();
   if (projects.some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
     return { reason: "a workspace project's directory is outside the repository or has an unusual name" };
