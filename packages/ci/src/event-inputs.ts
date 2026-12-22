@@ -79,6 +79,10 @@ export const watchEvent = (event: Event, read: (field: string) => void): Event =
       if (typeof name === "string") read(name)
       return Reflect.has(target, name)
     },
+    getOwnPropertyDescriptor: (target, name) => {
+      if (typeof name === "string") read(name)
+      return Reflect.getOwnPropertyDescriptor(target, name)
+    },
     ownKeys: target => {
       read("*")
       return Reflect.ownKeys(target)

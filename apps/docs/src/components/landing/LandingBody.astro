@@ -507,7 +507,7 @@ const eventRuns = [
   <ul class="explain" slot="pitch">
     <li><b>▸</b> Your laptop can run lint too. Laptop runs are never signed.</li>
     <li><b>✓</b> The host checks your branch itself. It signs receipts only for passes in the merge queue.</li>
-    <li><b>⇢</b> A pass on a branch never counts for <code>main</code>: the queue checks the commit that lands.</li>
+    <li><b>⇢</b> A pass on another commit of your branch never counts for <code>main</code>: the queue checks the commit that lands.</li>
   </ul>
   <Terminal title="laptop, branch, then main" source={{ kind: "illustration", note: "Receipts are host-only (check-receipts.ts)" }} lines={[
     "$ ci run lint",
