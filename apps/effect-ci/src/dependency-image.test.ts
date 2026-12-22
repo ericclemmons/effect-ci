@@ -122,20 +122,26 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), "pnpm-lock.yaml": lock().replace("link:../@scope/lib", "link:../../vendor/lib") }, /links a folder that is no workspace project/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
-  // A dependency's install script may read a file the image build isn't given (Puppeteer's .puppeteerrc.cjs).
+  // Settings that allow a dependency's install script in a way the host can't name it.
   const allows = (yaml: string) => ({ ...project(), "pnpm-workspace.yaml": `packages: ['packages/**']\n${yaml}` });
   for (const [files, reason] of [
-    [allows("allowBuilds:\n  esbuild: true\n  puppeteer: true\n"), /puppeteer's install script/],
-    [allows("onlyBuiltDependencies:\n- esbuild\n- 'puppeteer'\n"), /puppeteer's install script/],
+    [allows("onlyBuiltDependencies:\n- 'puppeteer*'\n"), /can't tell which install scripts "puppeteer\*" allows/],
+    [{ ...allows("allowBuilds:\n  puppeteer: true\n"), "pnpm-lock.yaml": `${lock()}\n  dep@https://codeload.github.com/a/b/tar.gz/c:\n    resolution: {gitHosted: true, tarball: https://codeload.github.com/a/b/tar.gz/c}\n` }, /puppeteer's install script .* comes from Git/],
     [allows("allowBuilds: { puppeteer: true }\n"), /doesn't read/],
     [allows("onlyBuiltDependencies: [puppeteer]\n"), /doesn't read/],
     [allows("dangerouslyAllowAllBuilds: true\n"), /doesn't read/],
     [allows("neverBuiltDependencies:\n  - esbuild\n"), /doesn't read/],
     [allows("configDependencies:\n  '@pnpm/plugin-trusted-deps': 0.1.0+sha512-x\n"), /doesn't read/],
     [{ ...project(), ".npmrc": "dangerously-allow-all-builds=true\n" }, /doesn't read/],
-    [edit("package.json", manifest => { manifest.pnpm = { onlyBuiltDependencies: ["puppeteer"] }; }), /puppeteer's install script/],
     [edit("package.json", manifest => { manifest.packageManager = "pnpm@9.15.0"; }), /before version 10/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
+  // One that may read a file the image build isn't given (Puppeteer's .puppeteerrc.cjs) runs in each check instead.
+  for (const files of [allows("allowBuilds:\n  esbuild: true\n  puppeteer: true\n  sharp: false\n"), allows("onlyBuiltDependencies:\n- esbuild\n- 'puppeteer'\n"),
+    edit("package.json", manifest => { manifest.pnpm = { onlyBuiltDependencies: ["esbuild", "puppeteer@24.0.0"] }; })]) {
+    const { builds } = await built(files);
+    assert.deepEqual([builds?.image, builds?.check], [["esbuild"], ["puppeteer"]]);
+  }
+  assert.equal((await built(allows("allowBuilds:\n  esbuild: true\n"))).builds, undefined);
   await built(allows("allowBuilds:\n  # a comment\n  esbuild: true\n  '@swc/core@1.2.3': true\n  puppeteer: false\ncatalog:\n  x: 1\n"));
   // Better Auth and Drizzle name Prisma as an optional peer: only one that is installed counts.
   await built({ ...project(), "pnpm-lock.yaml": `${lock()}\n  better-auth@1.7.30:\n    resolution: {integrity: sha512-x}\n    peerDependencies:\n      '@prisma/client': ^7.0.0\n    peerDependenciesMeta:\n      '@prisma/client':\n        optional: true\n` });
@@ -147,10 +153,9 @@ test("a project whose install needs a credential, or another package manager, is
   }
   // nx's script is known by version: the older ones run the project's own plugins.
   const nx = (...versions: ReadonlyArray<string>) => ({ ...allows("allowBuilds:\n  nx: true\n"), "pnpm-lock.yaml": `${lock()}\n${versions.map(version => `  nx@${version}:\n    resolution: {integrity: sha512-x}\n`).join("\n")}` });
-  for (const version of ["21.3.8", "23.2.1", "24.1.1"]) await built(nx(version));
+  for (const version of ["21.3.8", "23.2.1", "24.1.1"]) assert.equal((await built(nx(version))).builds, undefined);
   for (const versions of [["20.8.4"], ["21.3.7"], ["24.1.2"], ["23.2.1-beta.0"], ["https://example.com/nx.tgz"], ["23.2.1", "19.8.4"]]) {
-    const result = await keyOf(nx(...versions));
-    assert.match("reason" in result ? result.reason : `baked ${versions}`, /nx's install script/);
+    assert.deepEqual((await built(nx(...versions))).builds?.check, ["nx"], String(versions));
   }
   const { "packages/app/package.json": _manifest, ...unreadable } = project();
   const behindLink = await keyOf(unreadable);
@@ -162,10 +167,12 @@ test("a project whose install needs a credential, or another package manager, is
     "packages/app/package.json": JSON.stringify({ name: "app", bin: "./cli.js" }) };
   const locks = (path: string, version?: string) => keyOf({ ...npm, "packages/app/package.json": JSON.stringify({ name: "app" }),
     "package-lock.json": JSON.stringify({ packages: { "": { hasInstallScript: true }, "packages/app": {}, [path]: { hasInstallScript: true, version } } }) });
-  assert.deepEqual(await locks("node_modules/puppeteer"), { reason: "puppeteer's install script may read the project's own files" });
-  assert.ok("key" in await locks("packages/app/node_modules/@swc/core"));
-  assert.ok("key" in await locks("node_modules/nx", "23.2.1"));
-  assert.deepEqual(await locks("node_modules/nx", "20.8.4"), { reason: "nx's install script may read the project's own files" });
+  for (const [path, version, check] of [["node_modules/puppeteer", undefined, ["puppeteer"]], ["packages/app/node_modules/@swc/core", undefined, undefined],
+    ["node_modules/nx", "23.2.1", undefined], ["node_modules/nx", "20.8.4", ["nx"]]] as const) {
+    const result = await locks(path, version);
+    assert.ok("key" in result, JSON.stringify(result));
+    assert.deepEqual(result.builds?.check, check, path);
+  }
   const program = await keyOf(npm);
   assert.match("reason" in program ? program.reason : "baked", /isn't committed as executable/);
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });

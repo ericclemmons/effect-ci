@@ -2,7 +2,7 @@
 // removed the image's node_modules and downloaded it again, and none was reused for another commit. Here the image's
 // own install, the host's step and the real CLI run one after another, with the settings the host gives each command.
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -28,8 +28,27 @@ const storage = () => {
 }
 const types: Readonly<Record<string, string>> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink" }
 
+/** A registry with `@local/reader`, whose install script writes what the project's settings.txt says, and `@local/other`, with a
+ * script no project here allows. Its own process: the test waits for each command it runs. */
+const registry = async (t: { after: (clean: () => void) => void }, base: string) => {
+  for (const [name, postinstall] of [["reader", "node -e \"fs.writeFileSync('out.mjs', 'export default ' + fs.readFileSync(process.env.INIT_CWD + '/settings.txt'))\""], ["other", "node -e 1"]] as const) {
+    mkdirSync(join(base, name)); writeFileSync(join(base, name, "package.json"), JSON.stringify({ name: `@local/${name}`, version: "1.0.0", scripts: { postinstall } }))
+    execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", base], { cwd: join(base, name), stdio: "ignore" })
+  }
+  const server = spawn(process.execPath, ["-e", `const fs = require("node:fs"), http = require("node:http"), { createHash } = require("node:crypto")
+    http.createServer((request, response) => {
+      const name = /reader|other/.exec(request.url)[0], tarball = fs.readFileSync("local-" + name + "-1.0.0.tgz"), { port } = request.socket.address()
+      if (request.url.endsWith(".tgz")) return response.end(tarball)
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({ name: "@local/" + name, "dist-tags": { latest: "1.0.0" }, time: { created: "2020-01-01T00:00:00.000Z", modified: "2020-01-01T00:00:00.000Z", "1.0.0": "2020-01-01T00:00:00.000Z" }, versions: { "1.0.0": {
+        ...JSON.parse(fs.readFileSync(name + "/package.json")), hasInstallScript: true, dist: { tarball: "http://127.0.0.1:" + port + "/@local/" + name + "/-/" + name + "-1.0.0.tgz", integrity: "sha512-" + createHash("sha512").update(tarball).digest("base64") } } } }))
+    }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })`], { cwd: base, stdio: ["ignore", "pipe", "inherit"] })
+  t.after(() => server.kill())
+  return new Promise<string>(resolve => server.stdout.once("data", port => resolve(`http://127.0.0.1:${String(port).trim()}/`)))
+}
+
 const kinds = { image: "a check keeps the image's node_modules", program: "a check has the program a workspace package's own install script builds",
-  folder: "a check keeps the image's copy of a file: folder", none: "without an image, a check keeps what the host installed" }
+  folder: "a check keeps the image's copy of a file: folder", reader: "a check has what a dependency's install script made of the project's own files", none: "without an image, a check keeps what the host installed" }
 for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"], ["npm", "11.0.0"]] as const) test(`${manager} ${version}: ${kinds[kind]}, runs no install script, and another commit reuses its pass`, { skip: !traceBinary() && "no tracer here" }, async t => {
   const program = kind === "program"
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-kept-"))), origin = join(base, "origin")
@@ -40,29 +59,33 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
     git("add", "-A"); git("commit", "-qm", "c", "--allow-empty")
     return git("rev-parse", "HEAD")
   }
+  const local = kind === "reader" ? await registry(t, base) : undefined
   mkdirSync(origin); git("init", "-q", "-b", "main")
   // `prepare` as Husky and Vite+ write it: it asks Git for a setting, and Git reads HEAD to find the repository.
   commit({ "package.json": JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", packageManager: `${manager}@${version}`,
-    dependencies: { ms: manager === "pnpm" ? "catalog:" : "2.1.3", ...(program ? { lib: manager === "pnpm" ? "workspace:*" : "1.0.0" } : {}), ...(kind === "folder" ? { folder: "file:./folder" } : {}) }, ...(manager === "npm" ? { workspaces: ["lib"] } : {}), scripts: { preinstall: "echo preinstall >> ran.log", prepare: "git config --get core.hooksPath || true; echo prepare >> ran.log; cp AGENTS.md agents.txt", own: "node a.mjs" } }),
+    dependencies: { ms: manager === "pnpm" ? "catalog:" : "2.1.3", ...(program ? { lib: manager === "pnpm" ? "workspace:*" : "1.0.0" } : {}), ...(kind === "folder" ? { folder: "file:./folder" } : {}), ...(local ? { "@local/reader": "1.0.0", esbuild: "0.25.0" } : {}) }, ...(manager === "npm" ? { workspaces: ["lib"] } : {}), scripts: { preinstall: "echo preinstall >> ran.log", prepare: "git config --get core.hooksPath || true; echo prepare >> ran.log; cp AGENTS.md agents.txt", own: "node a.mjs" } }),
     // With an override from the catalog, pnpm 11 doesn't take its shortcut in a new checkout: it goes through the whole install.
-    ...(manager === "pnpm" ? { "pnpm-workspace.yaml": "packages: [lib]\ncatalog:\n  ms: 2.1.3\noverrides:\n  ms: 'catalog:'\n" } : {}),
+    ...(manager === "pnpm" ? { "pnpm-workspace.yaml": `packages: [lib]\n${local ? "allowBuilds:\n  '@local/reader': true\n  esbuild: true\n" : ""}catalog:\n  ms: 2.1.3\noverrides:\n  ms: 'catalog:'\n` } : {}),
     // An install script's output that the check reads.
     "lib/package.json": JSON.stringify({ name: "lib", version: "1.0.0", ...(program ? { bin: { "lib-program": "built.mjs" } } : {}),
       scripts: { postinstall: "node -e \"fs.writeFileSync('built.mjs', '#!/usr/bin/env node\\nexport default 1', { mode: 0o755 })\"" } }),
     ...(kind === "folder" ? { "folder/package.json": JSON.stringify({ name: "folder", version: "1.0.0" }) } : {}),
+    ...(local ? { ".npmrc": `@local:registry=${local}\n`, "settings.txt": "'one'" } : {}),
     "fixtures/a/node_modules/dep/index.mjs": "1", "AGENTS.md": "1", "readme.md": "1", ".gitignore": "agents.txt\nnode_modules\n!/fixtures/*/node_modules\n.effect-ci\nbuilt.mjs\nran.log\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
-    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}${manager} run own && node fixtures/a/node_modules/dep/index.mjs && cmp AGENTS.md agents.txt") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}${manager} run own && node fixtures/a/node_modules/dep/index.mjs && cmp AGENTS.md agents.txt${local ? " && node -p '\\\"made \\\" + fs.readFileSync(\\\"node_modules/@local/reader/out.mjs\\\")' && node_modules/.bin/esbuild --version" : ""}") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
   execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "ignore" })
   const first = commit({})
   const source = { readCommit: async (revision: string) => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
     readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [meta, name] = line.split("\t") as [string, string]; return { name, type: types[meta.split(" ")[0]!]!, hash: meta.split(" ")[2]! } }),
     readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)) } as unknown as DependencySource
-  const image = await dependencyKey(source, first, "1.0.0")
+  let image = await dependencyKey(source, first, "1.0.0")
   assert.ok("key" in image, JSON.stringify(image))
   const { EFFECT_CI_TRACED: _, ...inherited } = process.env, objects = new Map<string, BranchState>()
   const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(name)! } as unknown as DurableObjectNamespace
 
+  let printed = ""
   const push = async (revision: string) => {
+    assert.ok("key" in image)
     const root = "/workspace/repository", check = { stepId: "test", root, cwd: root, commit: revision, run: `run ${revision}`,
       command: `EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json '${process.execPath}' '${bin}' run test --format=text` }
     const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", ref: "refs/heads/topic", revision, defaultBranch: "main", environment: "image",
@@ -95,6 +118,7 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
     const { exitCode, stdout, stderr } = await runSuperseded(options, { ...check, interrupt: async () => {}, execute: async command => shell(command, host),
       readFile: async path => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined })
     assert.equal(exitCode, 0, stdout + stderr)
+    printed = stdout
     assert.ok(file() === kept, `the check replaced node_modules: ${stdout}${stderr}`)
     // The host's step ran them: here, what they read of Git's HEAD would count as the check's.
     assert.equal(ran(), scripts, `the check ran install scripts: ${stdout}${stderr}`)
@@ -107,4 +131,18 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
   const other = commit({ "AGENTS.md": "2" })
   assert.deepEqual(await dependencyKey(source, other, "1.0.0"), image)
   assert.equal(await push(other), "passed")
+  if (!local) return
+  assert.match(printed, /made export default 'one'/)
+  const settings = commit({ "settings.txt": "'two'" })
+  assert.deepEqual(await dependencyKey(source, settings, "1.0.0"), image)
+  assert.equal(await push(settings), "passed", "another commit's file: never the pass, or the output, of the one before")
+  assert.match(printed, /made export default 'two'/)
+  if (manager !== "pnpm") return
+  // pnpm 11+ fails an install with a script no one allowed or denied. An image must not hide that.
+  const manifest = JSON.parse(readFileSync(join(origin, "package.json"), "utf8"))
+  writeFileSync(join(origin, "package.json"), JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, "@local/other": "1.0.0" } }))
+  execFileSync("pnpm", ["install", "--lockfile-only", "--no-frozen-lockfile"], { cwd: origin, stdio: "ignore" })
+  const undecided = commit({})
+  image = await dependencyKey(source, undecided, "1.0.0")
+  await assert.rejects(push(undecided), /no one allowed or denied the install scripts of @local\/other@1\.0\.0/)
 })

@@ -20,6 +20,8 @@ import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, ma
 export const dependencyBase = "node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600";
 
 export type DependencyManager = "pnpm" | "npm";
+/** Dependencies with an install script, by name; `denied`: the project's settings say it doesn't run. */
+export interface DependencyBuilds { readonly image: ReadonlyArray<string>; readonly check: ReadonlyArray<string>; readonly denied: ReadonlyArray<string> }
 /** `key` and the install that produces it, or why this commit's dependencies aren't put in an image. */
 export interface Dependencies {
   readonly key: string;
@@ -33,6 +35,9 @@ export interface Dependencies {
   readonly builtPrograms: ReadonlyArray<string>;
   /** Has a `file:` directory: every pnpm install copies those again (see projectScripts). */
   readonly copies: boolean;
+  /** Set when a dependency's install script may read the project's files: none runs with the image's install, then
+   * those in `image` run there, and those in `check` on each check's own checkout, before the project's scripts. */
+  readonly builds?: DependencyBuilds;
   /** The CLI the image is built with. Not in the key: it changes no install. */
   readonly cliVersion: string;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
@@ -202,29 +207,38 @@ const knownNx = (version: unknown) => {
   return at >= 21_003_008 && at <= 24_001_001;
 };
 
-/** Why an install may run a dependency's script that isn't known: npm's lockfile lists the packages with one;
- * pnpm runs those its settings allow. `settings` is pnpm-workspace.yaml, `npmrcs` every .npmrc. */
-export const unknownInstallScript = (manager: DependencyManager, lockfile: string, settings: string, npmrcs: ReadonlyArray<string>, root: string): string | undefined => {
-  const unknown = (name: string, versions: ReadonlyArray<unknown>) => knownInstallScripts.has(name) || name === "nx" && versions.every(knownNx) ? undefined : `${name}'s install script may read the project's own files`;
+/** The dependencies whose install script an install runs, or why the host can't tell: npm's lockfile lists the packages
+ * with one; pnpm runs those its settings allow. `settings` is pnpm-workspace.yaml, `npmrcs` every .npmrc. */
+export const dependencyBuilds = (manager: DependencyManager, lockfile: string, settings: string, npmrcs: ReadonlyArray<string>, root: string): DependencyBuilds | { readonly reason: string } => {
+  const known = (name: string, versions: ReadonlyArray<unknown>) => knownInstallScripts.has(name) || name === "nx" && versions.every(knownNx);
+  /** `name` is what the package manager calls it, `known` whether its script reads nothing of the project. */
+  const sorted = (builds: ReadonlyArray<{ readonly name: string; readonly known: boolean }>, denied: ReadonlyArray<string> = []) => {
+    const odd = builds.find(({ name }) => !/^(?:@[\w.~-]+\/)?[\w.~][\w.~-]*$/.test(name));
+    if (odd) return { reason: `the host can't tell which install scripts "${odd.name}" allows` };
+    const check = new Set(builds.filter(({ known }) => !known).map(({ name }) => name));
+    return { check: [...check].sort(), image: [...new Set(builds.map(({ name }) => name))].filter(name => !check.has(name)).sort(), denied };
+  };
   if (manager === "npm") {
     const packages = Object.entries((JSON.parse(lockfile) as { packages?: Record<string, { name?: unknown; version?: unknown; hasInstallScript?: unknown }> }).packages ?? {});
     // The project's own packages have no node_modules in their path, and neither do `file:` directories: projectScripts runs the former's.
-    return packages.filter(([path, { hasInstallScript }]) => hasInstallScript && path.includes("node_modules/"))
-      .map(([path, { name, version }]) => unknown(typeof name === "string" ? name : path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length), [version])).find(Boolean);
+    return sorted(packages.filter(([path, { hasInstallScript }]) => hasInstallScript && path.includes("node_modules/")).map(([path, { name, version }]) => {
+      const folder = path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+      return { name: folder, known: known(typeof name === "string" ? name : folder, [version]) };
+    }));
   }
   const manifest = JSON.parse(root) as { packageManager?: unknown; devEngines?: { packageManager?: unknown }; pnpm?: { onlyBuiltDependencies?: unknown; allowBuilds?: unknown } };
   const pinned = manifest.packageManager ?? manifest.devEngines?.packageManager;
   if (pinned !== undefined && !(Number(/\d+/.exec(typeof pinned === "string" ? pinned : String((pinned as { version?: unknown }).version))?.[0]) >= 10))
-    return "pnpm before version 10 runs every dependency's install script";
+    return { reason: "pnpm before version 10 runs every dependency's install script" };
   const lines = settings.replace(/\r\n/g, "\n").split("\n").filter(line => !/^\s*(?:#|$)/.test(line));
-  const allowed: string[] = [], rest: string[] = [];
+  const allowed: string[] = [], denied: string[] = [], rest: string[] = [];
   let block = "";
   for (const line of lines) {
     if (/^\S/.test(line) && !(block === "onlyBuiltDependencies" && line.startsWith("- "))) block = /^(allowBuilds|onlyBuiltDependencies):\s*(?:#.*)?$/.exec(line)?.[1] ?? "";
     else if (block) {
       const [, , name, value] = (block === "allowBuilds" ? /^\s+(["']?)([^"'\s]+)\1:\s+(true|false)\s*(?:#.*)?$/ : /^\s*-\s+(["']?)([^"'\s]+)\1\s*(?:#.*)?$/).exec(line) ?? [];
-      if (!name) return "its list of allowed install scripts isn't readable";
-      if (value !== "false") allowed.push(name);
+      if (!name) return { reason: "its list of allowed install scripts isn't readable" };
+      (value === "false" ? denied : allowed).push(name);
       continue;
     }
     if (!block) rest.push(line);
@@ -232,10 +246,11 @@ export const unknownInstallScript = (manager: DependencyManager, lockfile: strin
   const { onlyBuiltDependencies = [], allowBuilds = {}, ...others } = manifest.pnpm ?? {};
   // Any other way to allow one: all of them, a list in a file or on one line, or a plugin that changes the settings.
   if (/(?:allow-?all|only-?built|never-?built|allow)-?(?:builds|dependencies)|config-?dependencies/i.test([...rest, ...npmrcs, JSON.stringify(others)].join("\n"))
-    || !Array.isArray(onlyBuiltDependencies)) return "its settings allow install scripts in a way this host doesn't read";
-  allowed.push(...onlyBuiltDependencies.map(String), ...Object.entries(allowBuilds as object).filter(([, value]) => value !== false).map(([name]) => name));
+    || !Array.isArray(onlyBuiltDependencies)) return { reason: "its settings allow install scripts in a way this host doesn't read" };
+  allowed.push(...onlyBuiltDependencies.map(String));
+  for (const [name, value] of Object.entries(allowBuilds as object)) (value === false ? denied : allowed).push(name);
   const nx = [...lockfile.matchAll(/^ {2}['"]?nx@([^:('"\s]+)/gm)].map(match => match[1]);
-  return allowed.map(name => unknown(name.replace(/(?<=.)@[\d.]+$/, ""), nx)).find(Boolean);
+  return sorted(allowed.map(entry => entry.replace(/(?<=.)@[\d.]+$/, "")).map(name => ({ name, known: known(name, nx) })), denied.map(entry => entry.replace(/(?<=.)@[\d.]+$/, "")).sort());
 };
 
 const normalize = (path: string) => {
@@ -312,12 +327,16 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
   if (manager === "pnpm" && /shared-?workspace-?lockfile/i.test(options)) return { reason: "its packages may have a lockfile each (sharedWorkspaceLockfile)" };
   if (manager === "pnpm" && (/modules-?dir\b/i.test(options) || /node-?linker["']?\s*[:=]\s*["']?pnp\b/i.test(options)))
     return { reason: "its settings put dependencies outside node_modules" };
-  const script = unknownInstallScript(manager, locked, settings, texts.map(({ npmrc }) => npmrc ?? ""), texts.find(({ path }) => path === ".")!.manifest!);
-  if (script) return { reason: script };
+  const dependencies = dependencyBuilds(manager, locked, settings, texts.map(({ npmrc }) => npmrc ?? ""), texts.find(({ path }) => path === ".")!.manifest!);
+  if ("reason" in dependencies) return dependencies;
+  const builds = dependencies.check.length ? dependencies : undefined;
+  // Without install scripts, a package from Git isn't built either, and nothing builds it later.
+  if (builds && /"resolved": "git|gitHosted: true|type: git\b|codeload\.github\.com/.test(locked)) return { reason: `${builds.check[0]}'s install script may read the project's own files, and another dependency comes from Git` };
   const link = manager === "pnpm" ? linkedFolder(locked, projects) : undefined;
   if (link !== undefined) return { reason: `it links a folder that is no workspace project (link:${link})` };
   const local = localDependencies(manager, locked);
   if (!local) return { reason: "a `file:` dependency in its lockfile isn't readable" };
+  if (builds && manager === "npm" && local.directories.length) return { reason: `${builds.check[0]}'s install script may read the project's own files, and another dependency is a folder of the project` };
   if (local.directories.some(path => projects.includes(path))) return { reason: "a workspace project is installed as a copy (injected)" };
   const manifests = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : JSON.parse(manifest) as Manifest }));
   if (manifests.some(({ manifest }) => manifest?.directories?.bin)) return { reason: "a workspace project lists its programs with directories.bin" };
@@ -355,8 +374,8 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v6", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
-    manager, lockfile, scripts, builtPrograms, copies: local.directories.length > 0, cliVersion, ...(base ? { base } : {}),
+  return { key: await hex(JSON.stringify(["v6", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms, ...(builds ? [builds] : [])])),
+    manager, lockfile, scripts, builtPrograms, copies: local.directories.length > 0, ...(builds ? { builds } : {}), cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
       ...wanted.filter(path => !missing.has(path) && !wanted.some(other => path.startsWith(`${other}/`)))] };
@@ -381,9 +400,11 @@ const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm inst
 
 /** What `dependencyScripts` holds: the project's own install scripts, run from its checkout. A program one
  * of them built isn't linked in the image: exit 75, and the check installs. */
-export const projectScripts = ({ manager, scripts, builtPrograms, copies }: Pick<Dependencies, "manager" | "scripts" | "builtPrograms" | "copies">): string => ["set -e",
+export const projectScripts = ({ manager, scripts, builtPrograms, copies, builds }: Pick<Dependencies, "manager" | "scripts" | "builtPrograms" | "copies" | "builds">): string => ["set -e",
   // Not relative to the folder of the script it runs: npm keeps its logs there.
   ...(manager === "npm" ? [`export npm_config_cache="$PWD/${packageCacheEnvironment.npm_config_cache}"`] : []),
+  // Left out of the image: what these read of the project counts here, on this commit's files.
+  ...(builds ? [`${manager} rebuild ${builds.check.join(" ")}`] : []),
   // pnpm 11 runs a new checkout's scripts in the first `pnpm install`, though everything is there; pnpm 12 runs none.
   // After this one, a `pnpm run` in a check installs nothing, so it runs none either: what a script reads of Git's
   // HEAD would count as the check's, and no other commit could reuse its pass. With a `file:` directory, every
@@ -393,11 +414,19 @@ export const projectScripts = ({ manager, scripts, builtPrograms, copies }: Pick
   ...(manager === "pnpm" && copies ? [] : scripts).map(({ directory, script }) => `(cd './${directory}' && ${manager === "pnpm" ? "pnpm --config.verify-deps-before-run=false --config.enable-pre-post-scripts=false" : "npm --ignore-scripts"} run '${script}')`),
   ...(scripts.length ? builtPrograms.map(path => `[ ! -e './${path}' ] || exit ${needsInstall}`) : [])].join("\n");
 
+/** The image's install, without the scripts that run in each check. */
+const imageInstall = ({ manager, builds }: Dependencies, flags = "") => !builds ? `${installs[manager]}${flags}` : [`${installs[manager]} --ignore-scripts${flags}`,
+  ...(builds.image.length ? [`${manager} rebuild ${builds.image.join(" ")}`] : []),
+  // pnpm 11+ fails an install that has a script no one allowed or denied. Without scripts it doesn't, so no image: the check's own install says it.
+  ...(manager === "pnpm" ? [`[ "$(pnpm --version | cut -d. -f1)" -lt 11 ] || [ "$(pnpm config get strictDepBuilds)" = false ] || node -e '${undecided}' ${[...builds.image, ...builds.check, ...builds.denied].join(" ")}`] : [])].join("\n");
+const undecided = `const fs = require("node:fs"), { pendingBuilds = [] } = JSON.parse(fs.readFileSync("node_modules/.modules.yaml", "utf8")), decided = process.argv.slice(1)
+const left = pendingBuilds.filter(id => id !== "." && !fs.existsSync(id + "/package.json") && !decided.some(name => id.startsWith(name + "@")))
+if (left.length) { console.error("no one allowed or denied the install scripts of " + left.join(", ")); process.exit(1) }`;
+
 /** The image: the host's tools, then one layer with the commit's node_modules. The key's inputs, all
  * the build is given of the checkout (writtenBuildCommand), are mounted for that one command, never copied
  * into a layer. Copies of a package pnpm keeps for different peers stay hard-linked to one file. */
 export const dependencyDockerfile = (options: Dependencies): string => {
-  const install = installs[options.manager];
   return `FROM ${options.base ? `effect-ci/${options.base.image}
 USER root` : dependencyBase}
 RUN <<'DEPENDENCIES_SETUP'
@@ -426,13 +455,13 @@ node -e 'const fs = require("node:fs"); for (const path of ${JSON.stringify(opti
 added=""
 for path in /home/node/.npm /home/node/.cache/pnpm /home/node/.cache/node /home/node/.config/pnpm; do [ -e "$path" ] || added="$added $path"; done
 ${options.manager === "pnpm" ? 'store="$(pnpm store path)"; [ -e "$store" ] || added="$added $store"' : ""}
-${install}
+${imageInstall(options)}
 ${options.manager === "pnpm" ? `# The copies of one file share it. Too many links for one layer: every copy its own file.
 case "$added" in *"$store"*) rm -rf "$store";; esac
 if [ "$(find . -type f -links +1 | wc -l)" -gt ${maximumHardLinks} ]; then
   # Not one the project committed, in a file: directory.
   find . -name node_modules -type d -prune ! -exec test -e /mnt/source/{} ';' -exec rm -rf {} +
-  ${install} --package-import-method=copy
+  ${imageInstall(options, " --package-import-method=copy")}
 fi` : ""}
 echo "${options.lockfile} $(sha256sum ${options.lockfile} | cut -c1-64)" > ${nodeModulesMarker}
 cat > ${dependencyScripts} <<'DEPENDENCIES_SCRIPTS'

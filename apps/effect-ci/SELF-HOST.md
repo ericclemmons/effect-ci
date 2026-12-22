@@ -321,7 +321,7 @@ that starts from the image is not yet faster than one that installs.
   `file:` dependencies, a workspace package's programs, or an Effect CI version with other dependencies. The build sees only
   these files.
 - **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
-  its own checkout.
+  its own checkout. So does a dependency's install script that may read your files (Puppeteer, Cypress).
 - **Each check says which it did:** `dependencies: from the project's image, no install`, or
   `dependencies: installing here:` and why.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
@@ -331,8 +331,9 @@ that starts from the image is not yet faster than one that installs.
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
-  - a dependency with an install script the host doesn't know (Puppeteer, Cypress): it may read your
-    own files. esbuild, sharp and others that don't are fine
+  - a dependency with such a script, beside one from Git, or with npm beside a `file:` folder
+  - pnpm settings that allow install scripts in a way the host can't read, such as a pattern
+  - with pnpm 11 or later, an install script that no one allowed or denied: pnpm fails that install
   - pnpm before version 10
   - `ignore-scripts`, a lockfile per package, or dependencies outside `node_modules`
   - npm workspace programs that aren't committed as executable, and symbolic links to install files
