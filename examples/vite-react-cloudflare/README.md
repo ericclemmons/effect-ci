@@ -10,33 +10,55 @@ for the workflow you write later. It lints, type-checks and builds clean.
 ```sh
 pnpx tiged ericclemmons/effect-ci/examples/vite-react-cloudflare my-app
 cd my-app
+pnpm pkg set name=my-app
 pnpm install
 git init --initial-branch=main
 git add .
 git commit -m "feat: Create the app"
 ```
 
+The name in `package.json` is also the Worker's name, so it's the page's address.
+
 Then continue the walkthrough at [step 3](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#3-zero-config-tasks).
 
 ## Run its CI on your own host
 
-Deploy an Effect CI host to your Cloudflare account (no clone, no Docker), then
-push the app to it:
+You need the Workers Paid plan. No clone, no Docker:
 
 ```sh
 npm i -g cf effect-ci
 cf auth login
-ci setup
-ci login https://effect-ci-my-app.<subdomain>.workers.dev
-git remote add origin https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git
-git push --set-upstream origin main
+ci setup --deploy-from-main
+ci push
 ```
 
-Setup deploys the `effect-ci` release this app installed. The push runs lint and
-build in a container on your host.
+Setup deploys the host, signs you in and adds the Git remote `cloudflare`. The
+push runs lint and build on your host, and main moves when they pass.
 
-To deploy after you approve it, see [step 9](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#9-ship-with-a-human-in-the-loop).
-To delete the host, see [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
+## Deploy it
+
+Copy the walkthrough's workflow. Its deploy waits for lint and build, then asks you:
+
+```sh
+curl -fsSL --create-dirs -o .agents/ci.ts https://raw.githubusercontent.com/ericclemmons/effect-ci/main/examples/demo/tutorial/ci.walkthrough.ts
+git add .agents/ci.ts
+git commit -m "ci: Ship with approval"
+ci push
+```
+
+Answer `y`, and the app is live at `https://my-app.<subdomain>.workers.dev`. No
+token to copy: `--deploy-from-main` gives each run on main its own, for 30 minutes.
+[Step 9](https://github.com/ericclemmons/effect-ci/blob/main/examples/demo/README.md#9-ship-with-a-human-in-the-loop) explains the workflow.
+
+## Remove it
+
+```sh
+cf workers delete my-app
+ci teardown          # lists what it would delete
+ci teardown --yes
+```
+
+Teardown keeps the code you pushed. See [Remove the host](../../apps/effect-ci/SELF-HOST.md#remove-the-host).
 
 ## What is in it
 

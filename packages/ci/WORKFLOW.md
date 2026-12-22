@@ -4,41 +4,51 @@
 prerequisites; each handler says which goals to reach and in what order. Export
 it as the default from `.agents/ci.ts`.
 
-This workflow tests and builds a Worker in parallel, then deploys the build on a
-manual run:
+This workflow checks a Worker on every push. On `main` it also deploys the
+build, then checks the live Worker:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
 
 ```console
-$ EFFECT_CI_EVENT=workflow_dispatch effect-ci plan
+$ effect-ci plan
 
-CI plan: effect-ci-workers-deploy-fixture
+CI plan: my-worker
 Environment: development
 
 ○ install
   $ npm ci
 ○ build depends on install
   $ npm run build
+○ deploy depends on build
+  secrets: CLOUDFLARE_API_TOKEN
+  $ npm run deploy
+○ lint depends on install
+  $ npm run lint
 ○ test depends on install
   $ npm test
-○ deploy after build, test
-  $ npm run deploy
+○ smoke depends on deploy after lint, test
+  $ npm run smoke
 ```
 
 ```mermaid
 flowchart LR
   step_install["install"]
   step_build["build"]
-  step_test["test"]
   step_deploy["deploy"]
+  step_lint["lint"]
+  step_test["test"]
+  step_smoke["smoke"]
   step_install --> step_build
+  step_build --> step_deploy
+  step_install --> step_lint
   step_install --> step_test
-  step_build -.-> step_deploy
-  step_test -.-> step_deploy
+  step_deploy --> step_smoke
+  step_lint -.-> step_smoke
+  step_test -.-> step_smoke
 ```
 
 A solid edge is a dependency: `build` yields `CI.workspace` in its definition. A
-dotted edge is order: `deploy` waits for the `CI.all` before it.
+dotted edge is order: `smoke`, and the deploy it asks for, wait for the `CI.all` before it.
 
 ## Choose work from the event
 
@@ -68,7 +78,7 @@ The run's name is the project's: the `name` in its `package.json`.
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source")
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-7}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {3}")
 
 Always handle `MergeQueue` with your checks. The host's protected `main` lands
 a commit only after its `MergeQueue` run passes. A run there that reaches no
@@ -142,7 +152,7 @@ after the first passes:
 ```console
 $ effect-ci --workflow .agents/ci/in-order.ts plan
 
-CI plan: effect-ci-workers-deploy-fixture
+CI plan: my-worker
 Environment: development
 
 ○ install
@@ -160,20 +170,20 @@ same order. A record works too: `CI.all({ test: test(), build: build() })`
 returns `{ test, build }`. Whatever you yield next waits for all of them, so
 the result can gate a deploy:
 
-[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=deploy "source {2}")
+[`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source {2}")
 
-`CI.all` lets every action finish, then fails with every failure. Here `test`
-and `build` both fail, and `deploy` never starts:
+`CI.all` lets every action finish, then fails with every failure. Here `lint`
+and `test` both fail, and `deploy` never starts:
 
 ```console
 $ effect-ci run
 …
+lint failed
 1 test failed
-build failed
 …
 Error [CI_WORKFLOW_FAILED]: 2 steps failed:
+  Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'lint'
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'test'
-  Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'build'
 ```
 
 Two options change this:
@@ -183,8 +193,8 @@ yield* CI.all(checks, { failFast: true }) // stop the others at the first failur
 yield* CI.all(checks, { concurrency: 2 }) // run at most two at a time
 ```
 
-Shared prerequisites run once, however many actions yield them. Here `test`
-and `build` both yield `CI.workspace`, and `npm ci` runs once. To start a
+Shared prerequisites run once, however many actions yield them. Here `lint`,
+`test` and `build` all yield `CI.workspace`, and `npm ci` runs once. To start a
 definition's prerequisites together, yield them with `CI.all`:
 
 [Prerequisites in parallel](../../test/fixtures/demo/.agents/ci/actions.ts#symbol=test "source {3}")
@@ -248,10 +258,11 @@ name. On your machine, `schedule` does nothing; run the nightly work yourself:
 
 ```console
 $ effect-ci list
-Workflow: effect-ci-workers-deploy-fixture
+Workflow: my-worker
 Run commands:
   effect-ci run  (whole workflow)
   effect-ci run build
+  effect-ci run lint
   effect-ci run nightly
   effect-ci run test
 $ effect-ci run nightly
@@ -261,6 +272,7 @@ Environment: development
 
 ✓ install
 ✓ build depends on install
+✓ lint depends on install
 ✓ test depends on install
 ```
 

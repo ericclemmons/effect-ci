@@ -10,6 +10,8 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { traceBinary } from "@effect-ci/ci/trace";
+import * as CIInternal from "@effect-ci/ci/internal";
+import { plannedSteps } from "./plan.test-support.ts";
 import { answer, run, type Platform } from "./standalone-run.test-support.ts";
 
 type Files = Readonly<Record<string, string | null>>;
@@ -69,16 +71,20 @@ const superseded = (options: any, { stepId, command, root, cwd, supersede }: any
 
 /** `check-a` and `check-b` read their own folder, and check-a the variables `names`; ci.ts plans them, in the sandbox
  * or (`container`) in a Container, where the plan is traced. */
-const host = (t: TestContext, { names = [], always = false, secret = false, container = false }: { readonly names?: ReadonlyArray<string>; readonly always?: boolean; readonly secret?: boolean; readonly container?: boolean } = {}) => {
+const host = (t: TestContext, { names = [], always = false, secret = false, container = false, optional = false, whole = false }: { readonly names?: ReadonlyArray<string>; readonly always?: boolean; readonly secret?: boolean; readonly container?: boolean; readonly optional?: boolean; readonly whole?: boolean } = {}) => {
   const { origin, commit, artifacts } = repository(t);
-  const planned = JSON.stringify({ plan: { plan: { nodes: ["check-a", "check-b"].map(id => ({ id, target: id, dependencies: [], after: [], ...(secret && id === "check-a" ? { secrets: ["TOKEN"] } : {}), ...(always && id === "check-a" ? { always: true } : {}) })) } } });
-  const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async () => ({ needed: [], ...(container ? { refusals: ["asks for something it can't have"] } : { refusals: [], planned }) }) }) }) };
-  return { commit, push: hostOf(artifacts, { LOADER }, (revision, wrote = { plan: "" }) => ({ plan: () => wrote.plan, onLaunch: async (launch, options) => {
+  const nodes = ["check-a", "check-b"].map(id => ({ id, target: id, dependencies: [], after: [], ...(secret && id === "check-a" ? { secrets: ["TOKEN"] } : {}), ...(always && id === "check-a" ? { always: true } : {}) }));
+  const { plan } = plannedSteps(nodes);
+  /** `optional`: the workflow passes without check-b. `whole`: it asks for other steps each time, so it runs whole. */
+  const planOf = (checks: ReadonlyArray<object>) => JSON.stringify({ plan: { plan: { ...plan, next: { ...plan.next, ...(whole ? { varies: true } : {}), checks } } } });
+  const planned = planOf(plan.next.checks.map(check => ({ ...check, ...(optional && check.id === "check-b" ? { recovers: "own" } : {}) }))), after = planOf(plan.next.checks.slice(0, 1));
+  const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async (...[, , , , , failed]: ReadonlyArray<any>) => ({ needed: [], ...(container ? { refusals: ["asks for something it can't have"] } : { refusals: [], planned: failed.length ? after : planned }) }) }) }) };
+  return { commit, push: hostOf(artifacts, { LOADER }, (revision, wrote = { plan: "" }) => ({ plan: name => name.includes("plan after") ? after : wrote.plan, onLaunch: async (launch, options) => {
     const { stepId, root } = launch, plan = stepId === "project workflow";
     if (!launch.supersede) return;
     return superseded(options, launch, {
       // check-b fails on a commit that has b/red.txt.
-      execute: async () => (plan && (wrote.plan = planned), { exitCode: stepId === "check-b" && spawnSync("git", ["cat-file", "-e", `${revision}:b/red.txt`], { cwd: origin }).status === 0 ? 1 : 0, stdout: "", stderr: plan ? `planned ${createHash("sha256").update(planned).digest("hex")}\n` : "" }),
+      execute: async () => (plan && (wrote.plan = planned), { exitCode: stepId.startsWith("check-b") && spawnSync("git", ["cat-file", "-e", `${revision}:b/red.txt`], { cwd: origin }).status === 0 ? CIInternal.checkExit.own : 0, stdout: "", stderr: plan ? `planned ${createHash("sha256").update(planned).digest("hex")}\n` : "" }),
       readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(stepId === "check-a" ? names : []) : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n"
         : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [plan ? `${root}/.agents/ci.ts` : `${root}/${stepId.at(-1)}/input.txt`], readDirs: [], writes: [] }) });
   } })) };
@@ -132,6 +138,10 @@ test("npm scripts and no CI file: an empty commit and a README change start no r
   assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
   assert.deepEqual(await push(change("app/index.js", "// changed\n")), ["build", "lint", "test"], "planned with no Container");
   assert.deepEqual(await push(change("package.json", "\n")), ["build", "lint", "plan", "test"]);
+  const ci = 'import * as CI from "@effect-ci/ci"\nconst one = CI.step("one", function* () { yield* (yield* CI.workspace).exec("cat app/index.js") })\nexport default CI.workflow("ci", function* () { yield* one })\n';
+  assert.deepEqual(await push(commit({ ".agents/ci.ts": ci })), ["one", "plan"], "a ci.ts appears");
+  assert.equal(await push(commit()), "answered");
+  assert.notEqual(await push(commit({ ".agents/ci.ts": null })), "answered", "and is gone again");
 });
 
 test("a Vite+ project and no CI file: an empty commit and a README change start no run", e2e, async t => {
@@ -181,4 +191,18 @@ test("red runs before the first green one: a Container plans each, and the next 
   await push(commit({ ...red, "b/input.txt": "2" }), { red: true });
   await push(commit({ "b/red.txt": null }));
   assert.equal(await push(commit()), "answered");
+});
+
+for (const container of [false, true]) test(`planned in ${container ? "a Container" : "the sandbox"}: a green run that went on without a failed check answers nothing`, async t => {
+  const { commit, push } = host(t, { container, optional: true }), all = container ? ["check-a", "check-b", "plan"] : ["check-a", "check-b"];
+  assert.deepEqual(await push(commit({ ...files, "b/red.txt": "" })), container ? [...all, "plan after check-b"] : all);
+  assert.deepEqual(await push(commit()), container ? ["check-b", "plan", "plan after check-b"] : ["check-b"], "what failed runs again");
+  assert.deepEqual(await push(commit({ "b/red.txt": null })), container ? ["check-b", "plan"] : ["check-b"]);
+  assert.equal(await push(commit()), "answered", "once nothing fails");
+});
+
+for (const container of [false, true]) test(`planned in ${container ? "a Container" : "the sandbox"}: a workflow that runs whole answers nothing`, async t => {
+  const { commit, push } = host(t, { container, whole: true });
+  await push(commit(files));
+  assert.notEqual(await push(commit()), "answered");
 });

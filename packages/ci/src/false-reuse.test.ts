@@ -48,7 +48,7 @@ export default CI.on({ Push: () => step })
       })
       const output = result.stdout + result.stderr
       assert.equal(result.status, 0, output)
-      return { reused: /step ⚡ cached/.test(output), output }
+      return { reused: /step ⚡ reused/.test(output), output }
     },
     [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
   }

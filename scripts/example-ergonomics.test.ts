@@ -5,6 +5,7 @@ import { resolve } from "node:path"
 import { readFileSync } from "node:fs"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Redacted from "effect/Redacted"
 import { build } from "../examples/node-pnpm/.agents/ci/actions.ts"
 
 const cli = (args: string[]) => {
@@ -30,7 +31,7 @@ test("root recipe shortcuts execute or plan rather than silently printing help",
   for (const [name, command] of entries) assert.match(String(command), /\beffect-ci\b.*\b(?:run|plan)\b/, name)
 })
 
-for (const recipe of ["customize-container", "ordered-deploy", "workers-deploy", "d1-migration"]) {
+for (const recipe of ["customize-container", "ordered-deploy", "d1-migration"]) {
   test(`${recipe} runs the group only for PRs, main pushes and manual runs`, async () => {
     const { default: workflow } = await import(`../examples/${recipe}/.agents/ci.ts`)
     for (const [event, runs] of [
@@ -54,6 +55,32 @@ for (const recipe of ["customize-container", "ordered-deploy", "workers-deploy",
     }
   })
 }
+
+test("workers-deploy checks every push and pull request, and deploys only a push to main", async () => {
+  const { default: workflow } = await import("../examples/workers-deploy/.agents/ci.ts")
+  const github = { provider: "github" } as const, checks = ["npm run build", "npm run lint", "npm test"]
+  for (const [event, expected] of [
+    [{ _tag: "Push", raw: github, ref: "refs/heads/main", branch: "main" }, [...checks, "npm run deploy", "npm run smoke"]],
+    [{ _tag: "Push", raw: github, ref: "refs/heads/topic", branch: "topic" }, checks],
+    [{ _tag: "Push", raw: github, ref: "refs/tags/main" }, checks],
+    [{ _tag: "PullRequest", raw: github, ref: "refs/heads/main", branch: "main" }, checks],
+    [{ _tag: "MergeQueue", raw: github, base: "main" }, checks],
+    [{ _tag: "Schedule", raw: github, ref: "refs/heads/main", branch: "main" }, checks],
+    [{ _tag: "Dispatch", raw: github, ref: "refs/heads/main", branch: "main" }, []],
+  ] as const) {
+    const commands: string[] = []
+    await CI.runPromise(workflow, {
+      output: "silent", event, secrets: { allowEnv: ["CLOUDFLARE_API_TOKEN"], resolve: () => Effect.succeed(Redacted.make("fixture")) },
+      source: { checkout: Effect.sync(() => CI.Workspace.local(resolve("examples/workers-deploy"))) },
+      executor: { supportsEnv: true, execute: request => {
+        commands.push(request.command)
+        return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" })
+      } },
+    })
+    assert.deepEqual(commands.filter(command => command !== "npm ci").sort(), [...expected].sort(), JSON.stringify(event))
+    if (expected.length > 3) assert.deepEqual(commands.slice(-2), ["npm run deploy", "npm run smoke"])
+  }
+})
 
 test("the pnpm recipe exposes useful goals, not its internal setup", () => {
   const result = cli(["list"])

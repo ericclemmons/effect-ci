@@ -9,6 +9,7 @@ packages:
   - "!examples/vite-react-cloudflare"
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
+  - examples/supersede-by-inputs/worker
 
 catalog:
   typescript: 7.1.1-rc

@@ -471,8 +471,8 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
   const event = planEvent(parameters.trigger === "remote" ? { revision: parameters.revision, ...(parameters.ref ? { ref: parameters.ref } : {}),
     ...(parameters.queue ? { queue: parameters.queue } : {}), ...(parameters.schedule ? { schedule: parameters.schedule } : {}),
     ...(parameters.event ? { event: parameters.event } : {}) } : {});
-  return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters)) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
-    image, loader, artifacts, repo, revision: parameters.revision });
+  return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters), failed?: ReadonlyArray<CIInternal.FailedCheck>) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
+    image, failed, loader, artifacts, repo, revision: parameters.revision });
 };
 
 /** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
@@ -518,7 +518,7 @@ const replacedChecks = new WeakMap<object, Replaced>();
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
 
 /** How each attempt was planned and what it asked, by the attempt's own parameters (kept-plan.ts). */
-const plans = new WeakMap<object, { plan?: RunPlan; readonly asked: Map<string, AskedCommand> }>();
+const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> }>();
 /** The branch a push's run is on, when its next push may be answered from this one: the default branch and its queue always run. */
 const keptBranch = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
   const repo = artifactsRepoName(environment, parameters.repository);
@@ -875,7 +875,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const imageContents = await step.do("identify the image", () => identifyContents(this.env as unknown as Environment, event.payload, event.instanceId));
       const payload = { ...event.payload, imageContents } as unknown as GitHubCloudflare.WorkflowParameters;
       checkEnds.set(payload, end => { ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
-      const planned: { plan?: RunPlan; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
+      const planned: { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
       plans.set(payload, planned);
       const result = await super.run({ ...event, payload }, step).catch((error: unknown) => {
         const ask = imageAsks.get(payload);

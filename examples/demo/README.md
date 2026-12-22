@@ -212,17 +212,17 @@ Access. It needs the Workers Paid plan:
 
 ```sh
 cf auth login
-ci setup
+ci setup --deploy-from-main
 ```
 
-Setup deploys the `effect-ci` release you installed. It also creates the host's API credentials, including
-a long-lived issuer that gives each run on `main` its own 30-minute deploy token,
-which never enters the container
+Setup deploys the `effect-ci` release you installed, signs you in, and adds the
+Git remote `cloudflare`. `--deploy-from-main` gives each run on `main` its own
+30-minute deploy token, which never enters the container
 ([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
 
 ## 6. Log in
 
-You, or anyone on your team, sign in to the host once:
+Setup signed you in. Anyone else on your team does it once:
 
 ```console frame="terminal"
 $ ci login https://effect-ci-my-app.<subdomain>.workers.dev
@@ -231,19 +231,11 @@ Signed in to https://effect-ci-my-app.<subdomain>.workers.dev. Next: git push (o
 ```
 
 `ci login` makes `ci` Git's credential helper for the host, so plain Git works
-([how](../../packages/cli/README.md#push-to-your-host)). Your new repository has
-no remote yet, so make the host its `origin`:
-
-```sh
-git remote add origin https://effect-ci-my-app.<subdomain>.workers.dev/git/walkthrough.git
-```
-
-In a repository whose `origin` is somewhere else, skip this: `ci push` adds a
-`cloudflare` remote for the host.
+([how](../../packages/cli/README.md#push-to-your-host)).
 
 ## 7. Run CI on push
 
-The first `ci run` left an empty `.agents/ci.ts`. Fill it in. `CI.workspace` is
+Create `.agents/ci.ts`. `CI.workspace` is
 this run's checkout with dependencies installed, once per run. `CI.all` runs
 lint and build side by side on it:
 
@@ -298,7 +290,7 @@ follows main's own run:
 ```console frame="terminal"
 $ git add .
 $ git commit -m "ci: Lint and build"
-$ git push --set-upstream origin main
+$ git push --set-upstream cloudflare main
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (nothing yet)
 remote: effect-ci: main <commit>: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
@@ -598,8 +590,8 @@ remote: effect-ci: ✓ 376f4ef on main: checks passed
 Main gets one commit, named after the branch, listing its commits:
 
 ```console frame="terminal"
-$ git fetch origin main
-$ git log -1 --format='%h %s%n%b' origin/main
+$ git fetch cloudflare main
+$ git log -1 --format='%h %s%n%b' cloudflare/main
 376f4ef retitle
 * feat: Retitle the page
 ```
