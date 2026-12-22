@@ -1,5 +1,26 @@
+diff --git a/crates/fspy/src/macos/mod.rs b/crates/fspy/src/macos/mod.rs
+index 616ae2d..47c1b59 100644
+--- a/crates/fspy/src/macos/mod.rs
++++ b/crates/fspy/src/macos/mod.rs
+@@ -3,7 +3,7 @@ mod macos_artifacts;
+ use std::io;
+ 
+ use fspy_exec::ExecResolveConfig;
+-use fspy_shared::ipc::{IpcStr, PathAccess};
++use fspy_shared::ipc::{IpcPath, IpcStr, PathAccess};
+ use fspy_shared_unix::{
+     payload::{Payload, encode_payload},
+     probe::{PROBE_DIRFD, PROBE_FLAGS, PROBE_MODE, PROBE_REPLY},
+@@ -92,6 +92,7 @@ impl SpyImpl {
+             |path| sender.send(&PathAccess::Read(path.into())),
+         )
+         .map_err(|err| SpawnError::Injection(err.into()))?;
++        sender.send(&PathAccess::Started(IpcPath::from_bytes(&exec.program)));
+         drop(sender);
+         command.set_exec(exec);
+         command.env("FSPY", "1");
 diff --git a/crates/fspy_client_unix/src/lib.rs b/crates/fspy_client_unix/src/lib.rs
-index fc602ba..a44c22c 100644
+index fc602ba..3dba4f4 100644
 --- a/crates/fspy_client_unix/src/lib.rs
 +++ b/crates/fspy_client_unix/src/lib.rs
 @@ -10,7 +10,7 @@ use std::{ffi::OsStr, fmt::Debug, os::unix::ffi::OsStrExt as _, path::Path};
@@ -11,10 +32,37 @@ index fc602ba..a44c22c 100644
  use fspy_shared_unix::{
      payload::{EncodedPayload, decode_payload_from_env},
      spawn::handle_exec,
-@@ -107,6 +107,52 @@ impl<'a> Client<'a> {
+@@ -104,9 +104,79 @@ impl<'a> Client<'a> {
+         handle_exec(&mut exec, config, &self.encoded_payload, |path| {
+             self.send(AccessMode::Read, path);
+         })?;
++        // The `sed` of every bin shim npm and pnpm write reads only what is piped to it.
++        let shim = exec.program.as_slice() == b"/usr/bin/sed"
++            && exec.args.len() == 3
++            && *exec.args[1] == *b"-e"
++            && *exec.args[2] == *br"s,\\,/,g";
++        if let Some(sender) = &self.ipc_sender
++            && !shim
++        {
++            sender.send(&PathAccess::Started(IpcPath::from_bytes(&exec.program)));
++        }
          Ok(RawExec::from_exec(exec))
      }
  
++    /// Reports that `program`, which `handle_exec` reported, didn't start.
++    pub fn handle_failed(&self, program: &std::ffi::CStr) {
++        if let Some(sender) = &self.ipc_sender {
++            sender.send(&PathAccess::Failed(IpcPath::from_bytes(program.to_bytes())));
++        }
++    }
++
++    /// Reports that this library is in `program`.
++    pub fn handle_loaded(&self, program: &std::ffi::CStr) {
++        if let Some(sender) = &self.ipc_sender {
++            sender.send(&PathAccess::Loaded(IpcPath::from_bytes(program.to_bytes())));
++        }
++    }
++
 +    /// Reports that a symlink to `target` is put at `path`.
 +    ///
 +    /// # Errors
@@ -328,7 +376,7 @@ index 6cd0935..ae8c859 100644
 +    unsafe { moves(sysno, args) };
  }
 diff --git a/crates/fspy_preload_macos/src/client.rs b/crates/fspy_preload_macos/src/client.rs
-index cf68901..d8861dd 100644
+index cf68901..b29bc76 100644
 --- a/crates/fspy_preload_macos/src/client.rs
 +++ b/crates/fspy_preload_macos/src/client.rs
 @@ -2,6 +2,7 @@ use std::sync::OnceLock;
@@ -404,6 +452,22 @@ index cf68901..d8861dd 100644
  #[cfg(not(test))]
  #[ctor::ctor(unsafe)]
  fn init_client() {
+@@ -36,5 +95,15 @@ fn init_client() {
+         static_cell::StaticCell::new();
+     let bump: &'static fspy_nostd_alloc::PageBump = BUMP.init(fspy_nostd_alloc::page_bump());
+     let client = Client::from_env(current.envs(), bump);
++    let mut program = [0u8; 4096];
++    let mut size = 4096u32;
++    #[expect(deprecated, reason = "the mach2 crate has the same function")]
++    // SAFETY: `program` is writable for `size` bytes.
++    let found = unsafe { libc::_NSGetExecutablePath(program.as_mut_ptr().cast(), &raw mut size) } == 0;
++    if found
++        && let Ok(program) = std::ffi::CStr::from_bytes_until_nul(&program)
++    {
++        client.handle_loaded(program);
++    }
+     CLIENT.set(client).unwrap();
+ }
 diff --git a/crates/fspy_preload_macos/src/interceptions/namespace.rs b/crates/fspy_preload_macos/src/interceptions/namespace.rs
 index bd39c25..e8e4fe0 100644
 --- a/crates/fspy_preload_macos/src/interceptions/namespace.rs
@@ -513,11 +577,57 @@ index bd39c25..e8e4fe0 100644
      // SAFETY: calling the original libc symlinkat() with the same arguments forwarded from the interposed function
      unsafe { symlinkat::original()(target, newdirfd, link) }
  }
+diff --git a/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs b/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs
+index 0f93b83..02a0770 100644
+--- a/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs
++++ b/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs
+@@ -58,7 +58,15 @@ fn handle_exec(
+         }
+     };
+     // SAFETY: raw_command's strings and arrays live in `allocator`, which outlives the call
+-    unsafe { execve::original()(raw_command.prog, raw_command.argv, raw_command.envp) }
++    let failed =
++        unsafe { execve::original()(raw_command.prog, raw_command.argv, raw_command.envp) };
++    // SAFETY: `__error` gives this thread's errno
++    let errno = unsafe { *libc::__error() };
++    // SAFETY: as above
++    client.handle_failed(unsafe { std::ffi::CStr::from_ptr(raw_command.prog) });
++    // SAFETY: as above
++    unsafe { *libc::__error() = errno };
++    failed
+ }
+ 
+ intercept!(execve(64): unsafe extern "C" fn(
+diff --git a/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs b/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs
+index e6a26fe..e23b6d8 100644
+--- a/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs
++++ b/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs
+@@ -46,14 +46,18 @@ unsafe fn handle_posix_spawn(
+     // SAFETY: the caller's pointers are forwarded unchanged, and raw_command's
+     // strings and arrays live in `arena`, which outlives the call
+     unsafe {
+-        original(
++        let error = original(
+             pid,
+             raw_command.prog,
+             file_actions,
+             attrp,
+             raw_command.argv.cast(),
+             raw_command.envp.cast(),
+-        )
++        );
++        if error != 0 {
++            client.handle_failed(std::ffi::CStr::from_ptr(raw_command.prog));
++        }
++        error
+     }
+ }
+ 
 diff --git a/crates/fspy_shared/src/ipc/mod.rs b/crates/fspy_shared/src/ipc/mod.rs
-index aafe31a..25b8828 100644
+index aafe31a..43e10cc 100644
 --- a/crates/fspy_shared/src/ipc/mod.rs
 +++ b/crates/fspy_shared/src/ipc/mod.rs
-@@ -123,6 +123,15 @@ pub enum PathAccess<'a> {
+@@ -123,6 +123,23 @@ pub enum PathAccess<'a> {
      /// A folder made by `mkdir`, recorded whether or not the call succeeded,
      /// so the folder may have been there already.
      Mkdir(&'a IpcPath),
@@ -530,25 +640,39 @@ index aafe31a..25b8828 100644
 +    /// `asked` is that program, its arguments and the names of the variables
 +    /// that steer it, each ended by a NUL, with an empty one between.
 +    GitRead { path: &'a IpcPath, asked: &'a IpcPath, listed: bool },
++    /// macOS: a program that was started.
++    Started(&'a IpcPath),
++    /// macOS: a start in `Started` that failed, so nothing ran.
++    Failed(&'a IpcPath),
++    /// macOS: a program that the preload library is in. Of a started one
++    /// without it nothing is known: the system keeps libraries out of its own
++    /// programs and out of hardened ones.
++    Loaded(&'a IpcPath),
  }
  
  impl<'a> PathAccess<'a> {
-@@ -134,7 +143,10 @@ impl<'a> PathAccess<'a> {
+@@ -134,7 +151,13 @@ impl<'a> PathAccess<'a> {
              | PathAccess::ReadWrite(path)
              | PathAccess::ReadDir(path)
              | PathAccess::RenameTarget(path)
 -            | PathAccess::Mkdir(path) => iter::once(path),
 +            | PathAccess::Mkdir(path)
++            | PathAccess::Started(path)
++            | PathAccess::Failed(path)
++            | PathAccess::Loaded(path)
 +            | PathAccess::Symlink { path, .. }
 +            | PathAccess::Rename { to: path, .. }
 +            | PathAccess::GitRead { path, .. } => iter::once(path),
          }
      }
  
-@@ -148,6 +160,17 @@ impl<'a> PathAccess<'a> {
+@@ -148,6 +171,20 @@ impl<'a> PathAccess<'a> {
              PathAccess::ReadDir(path) => PathAccess::ReadDir(path.clone_in(bump)),
              PathAccess::RenameTarget(path) => PathAccess::RenameTarget(path.clone_in(bump)),
              PathAccess::Mkdir(path) => PathAccess::Mkdir(path.clone_in(bump)),
++            PathAccess::Started(path) => PathAccess::Started(path.clone_in(bump)),
++            PathAccess::Failed(path) => PathAccess::Failed(path.clone_in(bump)),
++            PathAccess::Loaded(path) => PathAccess::Loaded(path.clone_in(bump)),
 +            PathAccess::Symlink { path, target } => {
 +                PathAccess::Symlink { path: path.clone_in(bump), target: target.clone_in(bump) }
 +            }
