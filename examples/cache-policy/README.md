@@ -47,8 +47,8 @@ effect-ci run
 effect-ci run
 ```
 
-The first build creates cached output. The next reports a hit. Change
-`app/src/input.txt` to invalidate it.
+The first run builds. The next run reuses the build: it prints the first run's
+output again, then `↺ build  reused`. Change `app/src/input.txt` to rebuild.
 
 ## Compare with GitHub Actions
 
