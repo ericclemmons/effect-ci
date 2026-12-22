@@ -295,15 +295,15 @@ test("a program macOS hides from the tracer is never reused, and says why", { sk
 })
 
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {
-  // Two commands read different text, so no one checkout stands for the step.
-  using read = project(["cat in.txt > a.txt", { js: "writeFileSync('in.txt', 'two')" }, "cat in.txt > b.txt"], { "in.txt": "one" })
+  // Two commands read different text, so no one checkout stands for the step. Someone else's edit: Node's own fs doesn't report it.
+  using read = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('in.txt', 'two')" }, "cat in.txt > b.txt"], { "in.txt": "one" })
   assert.match(read.run().output, /step: not cached: 'in\.txt' changed while it ran/)
   read.write("in.txt", "one")
   assert.equal(read.run().reused, false)
   // An edit to what the first command wrote, seen by the second, or by none.
-  using written = project(["cat in.txt > a.txt", { js: "writeFileSync('a.txt', 'mine')" }, "cat a.txt"], { "in.txt": "one" })
+  using written = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('a.txt', 'mine')" }, "cat a.txt"], { "in.txt": "one" })
   assert.match(written.run().output, /step: not cached: 'a\.txt' changed while it ran/)
-  using last = project(["cat in.txt > a.txt", { js: "writeFileSync('a.txt', 'mine')" }], { "in.txt": "one" })
+  using last = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('a.txt', 'mine')" }], { "in.txt": "one" })
   assert.match(last.run().output, /step: not cached: 'a\.txt' changed while it ran/)
 })
 
@@ -321,16 +321,28 @@ test("a file a step removes stays removed: a tracked one ends its reuse, its own
   assert.equal(own.run().reused, false)
 })
 
-test("a file a step reads under another name, moved or hard-linked there, is an input", { skip }, () => {
-  // Git tracks neither: another step made it.
-  using moved = project(["mv dist/a.txt b.txt && cat b.txt"], { "in.txt": "in\n", ".gitignore": "dist\nb.txt\n.effect-ci\n" })
-  mkdirSync(join(moved.root, "dist"))
-  moved.write("dist/a.txt", "one")
-  moved.run()
-  moved.write("dist/a.txt", "two")
-  const second = moved.run()
+test("a file a step reads through a link it makes and removes is an input", { skip }, () => {
+  using at = project(["ln -s in.txt out.txt && cat out.txt && rm out.txt"], { "in.txt": "one" })
+  at.run()
+  assert.equal(at.run().reused, true)
+  at.write("in.txt", "two")
+  const second = at.run()
   assert.equal(second.reused, false, second.output)
   assert.match(second.output, /two/)
+})
+
+test("a file no commit has that a step reads where it moved it is an input", { skip }, () => {
+  using at = project(["mv dist/a.txt b.txt && cat b.txt"], { "in.txt": "in\n", ".gitignore": "dist\nb.txt\n.effect-ci\n" })
+  mkdirSync(join(at.root, "dist"))
+  at.write("dist/a.txt", "one")
+  at.run()
+  at.write("dist/a.txt", "two")
+  const second = at.run()
+  assert.equal(second.reused, false, second.output)
+  assert.match(second.output, /two/)
+})
+
+test("a step that hard-links a file of the project isn't reused", { skip }, () => {
   using linked = project(["ln in.txt out.txt && cat out.txt && rm out.txt"], { "in.txt": "one" })
   assert.match(linked.run().output, /not cached: 'in\.txt' changed while it ran/)
 })

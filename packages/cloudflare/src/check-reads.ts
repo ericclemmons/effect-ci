@@ -86,6 +86,8 @@ const unexplained = (root: string, trace: Pick<RawTrace, "reads" | "readDirs">, 
   const unknown = (path: string | undefined, folder: boolean) => {
     if (path === undefined || path === ".effect-ci" || path.startsWith(".effect-ci/cache")) return false
     if (files.has(path) || (folder && listed.has(path))) return true
+    // All in a folder it moved.
+    if (path.endsWith("/**") && [...files, ...folders].some(one => one.startsWith(path.slice(0, -2)))) return true
     for (let at = path; at; at = at.slice(0, Math.max(0, at.lastIndexOf("/")))) if (folders.has(at)) return true
     return false
   }

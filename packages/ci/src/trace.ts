@@ -32,16 +32,20 @@ export interface RawTrace {
   readonly writes: ReadonlyArray<string>
   /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
   readonly folders?: ReadonlyArray<string>
+  /** Each link it made, or moved, with the text in it: where the link led. */
+  readonly links?: ReadonlyArray<readonly [string, string]>
+  /** Each folder it moved, from and to. */
+  readonly moves?: ReadonlyArray<readonly [string, string]>
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
 }
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 7
+  readonly version: 8
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -291,6 +295,9 @@ export const ensureStateDirectory = (root: string): void => {
   mkdirSync(recordsDirectory(root), { recursive: true })
   const ignore = join(root, ".effect-ci", "cache", ".gitignore")
   if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
+  // It may make ~/.config: a command that lists the home folder (Bun lists every folder above the project) would
+  // see it appear between its first two runs. A host traces this process, and no check may depend on its Container's key.
+  if (!tracedEnvironment()) keyed("")
 }
 
 /**
@@ -601,32 +608,6 @@ export interface Before {
   readonly index: string | null
   /** The file system's time then, in ms. */
   readonly at: number
-  /** Each file by what stays the same when it is moved. */
-  readonly identities: ReadonlyMap<string, string>
-}
-
-const identity = (stats: Stats) => `${stats.dev} ${stats.ino} ${stats.birthtimeMs}`
-
-/**
- * Files that were there before and that the trace doesn't name: moved, hard-linked or given other rights by the run (their
- * status changed, their content didn't). It may have read one under its new name. Someone's edit meanwhile isn't one.
- */
-const movedFiles = (root: string, before: Before, writes: ReadonlySet<string>): ReadonlyArray<string> => {
-  const found = new Set<string>()
-  for (const path of before.files.keys()) if (!writes.has(path)) try {
-    const now = lstatSync(join(root, path))
-    if (now.ctimeMs > before.at && now.mtimeMs <= before.at) found.add(path)
-  } catch { /* Gone: found below, where it went. */ }
-  const look = (path: string): void => {
-    try {
-      const now = lstatSync(join(root, path))
-      if (now.isDirectory()) return readdirSync(join(root, path)).forEach(name => look(`${path}/${name}`))
-      const was = before.identities.get(identity(now))
-      if (was !== undefined && was !== path) found.add(was)
-    } catch { /* The run removed it again. */ }
-  }
-  for (const path of writes) look(path)
-  return [...found]
 }
 
 /** Every file and folder of the checkout, without installed dependencies, Git's and Effect CI's own state. */
@@ -671,13 +652,11 @@ export const beforeRun = (root: string): Before => {
   // file isn't recorded. Without Git nothing says which files are the project's, so the limit holds for all.
   let unread = 256 * 1024 * 1024
   for (const path of found) files.set(path, (staged && tracked.has(path)) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
-  const identities = new Map<string, string>()
-  for (const path of found) try { identities.set(identity(lstatSync(join(root, path))), path) } catch { /* Gone since. */ }
   const clock = join(ensureCacheDirectory(root), `clock-${randomUUID()}`)
   writeFileSync(clock, "")
   const at = statSync(clock).ctimeMs
   rmSync(clock)
-  return { files, folders, tracked, index: staged && sha256(staged), at, identities }
+  return { files, folders, tracked, index: staged && sha256(staged), at }
 }
 
 /** Whether a path is there, a dangling link too. */
@@ -947,6 +926,22 @@ export const valueHoldsSecret = (secrets: SecretWrites, root: string, value: unk
   return undefined
 }
 
+/** `trace` with everything its reads may have led to through the links the command made: they may be gone by now. */
+const throughOwnLinks = (root: string, trace: RawTrace, before: Before): RawTrace => {
+  if (!trace.links?.length && !trace.moves?.length) return trace
+  const real = realpathSync(root), known: Array<readonly [string, string]> = []
+  if (trace.moves?.length) for (const path of before.files.keys()) if (lstatSync(join(real, path), { throwIfNoEntry: false })?.isSymbolicLink()) known.push([join(real, path), readlinkSync(join(real, path))])
+  const follow = linkFollower({ lstatSync, readlinkSync }, trace, known)
+  const all = (paths: ReadonlyArray<string>) => [...new Set(paths.flatMap(path => {
+    const led = isAbsolute(path) && !machine.test(path) ? follow(path).paths : []
+    return led.length > 1 ? [path, ...led.map(one => one === real || one.startsWith(`${real}/`) ? root + one.slice(real.length) : one)] : [path]
+  }))]
+  // Everything in a folder that was moved may have been read or listed where it went.
+  const moved = (trace.moves ?? []).flatMap(([from]) => follow(from).paths.map(path => `${relative(real, path)}/`))
+  const within = (paths: Iterable<string>) => moved.length === 0 ? [] : [...paths].filter(path => moved.some(folder => `${path}/`.startsWith(folder))).map(path => join(root, path))
+  return { ...trace, reads: [...all(trace.reads), ...within(before.files.keys())], readDirs: [...all(trace.readDirs), ...within(before.folders)] }
+}
+
 /**
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
@@ -958,12 +953,12 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
     return undefined
   }
-  const inputs = tracedInputs(root, cwd, trace, before)
+  const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   // One the run rewrote or removed is what it was before.
-  for (const path of new Set([...inputs.files, ...movedFiles(root, before, writes)])) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
+  for (const path of inputs.files) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
   for (const path of inputs.dirs) dirs[path] = listing(root, path)
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
   // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.
@@ -1030,7 +1025,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 7, command, files, dirs, outputs, folders, replaced }
+  return { version: 8, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -1058,6 +1053,17 @@ export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "
   return undefined
 }
 
+/** What the workflow's own code read or listed, as an input; undefined for what says nothing about the project. */
+export const codeInput = (root: string, kind: "file" | "folder", path: string): Pick<TraceRecord, "files" | "dirs"> | undefined => {
+  let absolute = path
+  try { absolute = join(realpathSync(dirname(path)), basename(path)) } catch { /* Its folder is missing too. */ }
+  const git = gitPaths(root).name(absolute), below = inside(root, absolute)
+  const name = git !== undefined ? git || undefined : absolute === root ? "" : below ?? (absolute.startsWith(`${root}/`) || machine.test(absolute) ? undefined : absolute)
+  if (name === undefined) return undefined
+  if (kind === "folder") return { files: {}, dirs: { [name]: listing(root, name) } }
+  return name === "" ? undefined : { files: { [name]: fileDigest(root, name) }, dirs: {} }
+}
+
 /** Writes the stored outputs back into the checkout. */
 export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs" | "folders">): void => {
   for (const path of record.folders ?? []) mkdirSync(join(root, path), { recursive: true })
@@ -1073,7 +1079,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 7 ? record : undefined
+    return record.version === 8 ? record : undefined
   } catch {
     return undefined
   }

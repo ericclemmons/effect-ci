@@ -35,9 +35,20 @@ import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 export { hideEventVariables, startedWith } from "./event-inputs.ts"
+export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
-/** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
-export const stepDefinitions = new WeakMap<object, string>()
+/** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
+export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
+/** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
+export const exportNames = new WeakMap<object, string>()
+/** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */
+export const nameSteps = (module: Readonly<Record<string, unknown>>): void => {
+  for (const [name, value] of Object.entries(module)) {
+    if (!isStep(value)) continue
+    const { id, definition } = stepDefinitions.get(value)!
+    if (!exportNames.has(definition) || name === id) exportNames.set(definition, name)
+  }
+}
 
 export class WorkflowPlanError extends Error {
   readonly _tag = "WorkflowPlanError"
@@ -169,6 +180,14 @@ export const approvalRequestMarker = "::effect-ci-approval-request::"
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
 
+/** The names of the host images a run builds, each cut from a SHA-256: a project's `CI.image`, and its
+ * dependency image. Who makes a name and who recognizes one (`isHostImageName`) both read them here. */
+const hostImageDigits = { image: 12, dependencies: 40 } as const
+export type HostImageKind = keyof typeof hostImageDigits
+export const hostImageName = (kind: HostImageKind, sha256: string): string => `${kind}-${sha256.slice(0, hostImageDigits[kind])}`
+export const isHostImageName = (kind: HostImageKind, value: unknown): value is string =>
+  typeof value === "string" && new RegExp(`^${kind}-[0-9a-f]{${hostImageDigits[kind]}}$`).test(value)
+
 /** The host image name for a Dockerfile: from what the image is built from, so
  * the host's deploy (which finds every `CI.image` in a project's workflows) and
  * the run agree without configuration. With `context` (the Dockerfile's
@@ -181,7 +200,7 @@ export const imageName = (dockerfile: string | Uint8Array, context?: string): st
     imageInputs(typeof dockerfile === "string" ? dockerfile : new TextDecoder().decode(dockerfile), context)
   for (const [path, content] of inputs)
     hash.update(`\0${path}\0${content === undefined ? "missing" : createHash("sha256").update(content).digest("hex")}`)
-  return `image-${hash.digest("hex").slice(0, 12)}`
+  return hostImageName("image", hash.digest("hex"))
 }
 
 /** The image name for the Dockerfile at `path`, built with its directory as the context. */
@@ -239,6 +258,16 @@ export const StepCacheRoot = Context.Reference<() => string | undefined>(
  */
 export const WorkflowModule = Context.Reference<() => string | undefined>(
   "@effect-ci/WorkflowModule",
+  { defaultValue: () => () => undefined },
+)
+
+/**
+ * Why a step can't be reused for a variable: its source uses one the workflow's code changes while it runs,
+ * such as one another step sets. The step isn't reused: what it would hold isn't known, and a reused step sets nothing.
+ * The CLI, which can parse the workflow's files, provides it.
+ */
+export const ChangedVariable = Context.Reference<(source: string) => string | undefined>(
+  "@effect-ci/ChangedVariable",
   { defaultValue: () => () => undefined },
 )
 
@@ -308,7 +337,7 @@ export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown,
   typeof value === "object" && value !== null && stepDefinitions.has(value)
 
 /** The id of a step `isStep` recognizes. */
-export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)
+export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)?.id
 
 /** Identifies action factories exported as direct CLI targets. */
 

@@ -6,11 +6,12 @@
 // branch is protected: its push is parked on a candidate ref and joins the
 // branch's merge queue (merge-queue.ts), which stacks it on the commits ahead of
 // it and lands it once it passed; otherwise Git reports
-// `! [remote rejected] main -> main (<reason>)`.
+// `! [remote rejected] main -> main (<reason>)`. A new repository's default branch is its
+// project's (`protectedBranch`), and no push changes it.
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
-import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+import { branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
@@ -162,6 +163,48 @@ const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/gi
 
 export const isGitRoute = (pathname: string) => route.test(pathname);
 
+/** The repository, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
+const existing = (binding: Artifacts, repo: string): Promise<ArtifactsRepo | undefined> => {
+  const code = (error: unknown) => (error as { readonly code?: unknown } | undefined)?.code;
+  return retryInternal(async () => {
+    try {
+      const repository = await binding.get(repo);
+      await repository.info();
+      return repository;
+    } catch (error) {
+      if (typeof code(error) === "string" && code(error) !== "NOT_FOUND") throw error;
+      return undefined;
+    }
+  }, 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
+};
+
+/** What a repository without a ref tells a push. */
+const emptyRepository = concat(pkt("# service=git-receive-pack\n"), flush,
+  pkt(`${zero} capabilities^{}\0report-status side-band-64k delete-refs ofs-delta atomic quiet object-format=sha1 agent=effect-ci\n`), flush);
+
+/** The default branch of a repository its first push creates, protected from then on: the project's own, which `ci push`
+ * names (packages/cli/src/push.ts); else `main` or `master` when the push brings it; else `main`. Never another branch
+ * because it came first: the project's real one would be left without checks, for good. */
+const protectedBranch = (updates: ReadonlyArray<RefUpdate>, project: string | null): string => {
+  // What Artifacts takes as a default branch; Git allows more (`fix#12`).
+  if (project && /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(project) && !project.includes("..") && !/[/.]$/.test(project)) return project;
+  return ["main", "master"].find(name => updates.some(({ ref, after }) => ref === `refs/heads/${name}` && after !== zero)) ?? "main";
+};
+
+/** Answers a push that asks nothing of a repository that doesn't exist, and creates none. */
+const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>) => {
+  const headers = { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" };
+  if (!updates.length) return new Response(new Uint8Array(), { headers });
+  const answer = report("ok", updates.map(({ ref }) => ({ ref })));
+  if (!capabilities.includes("side-band-64k")) return new Response(answer, { headers });
+  return new Response(concat(band(2, encoder.encode("effect-ci: nothing has landed yet: the first push installs, and the commit it lands builds the project's image\n"), 65520),
+    band(1, answer, 65520), flush), { headers });
+};
+
+/** The default branch a push created the repository with; `guessed` when it may not be the project's, `other` what the
+ * pusher's clone calls the default instead, `refused` the project's own when no repository can have it. */
+interface Made { readonly branch: string; readonly guessed: boolean; readonly other?: string; readonly refused?: string }
+
 /** GET info/refs and POST git-upload-pack / git-receive-pack for /git/<repo>.git. */
 export async function gitEndpoint(request: Request, host: GitHost): Promise<Response> {
   const url = new URL(request.url);
@@ -172,13 +215,29 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
       (suffix === "/info/refs") !== (request.method === "GET"))
     return new Response("Smart HTTP only (git-upload-pack, git-receive-pack)\n", { status: 400 });
   const binding = host.environment.ARTIFACTS;
-  let repository: ArtifactsRepo;
-  try { repository = await binding.get(repo); await repository.info(); }
-  catch {
+  let repository = await existing(binding, repo);
+  let made: Made | undefined, body: Uint8Array | undefined;
+  /** The project's default branch, as `ci push` knows it: `?master` is a guess, `?main develop` one that the pusher's
+   * clone doesn't share. `?`, or `? master` with what the clone says: create nothing. */
+  const named = request.headers.get("effect-ci-default-branch"), asks = /^\?( |$)/.test(named ?? "");
+  const [project, other] = (named ?? "").replace("?", "").trim().split(" ");
+  if (!repository) {
     if (service !== "git-receive-pack") return new Response(`Repository ${repo} not found\n`, { status: 404 });
-    // The first push creates the repository; its default branch is the one protected.
-    await binding.create(repo, { setDefaultBranch: "main" });
-    repository = await binding.get(repo);
+    // Its default branch is set only when it is created, and what the push brings isn't known yet.
+    // `ci push` asks first, then comes back with the project's default branch. Git would print a body.
+    if (asks) return new Response(null, { status: 404 });
+    if (request.method === "GET") return new Response(emptyRepository, { headers: { "content-type": "application/x-git-receive-pack-advertisement", "cache-control": "no-cache" } });
+    body = new Uint8Array(await request.arrayBuffer());
+    const { updates, capabilities } = parseReceivePack(body);
+    // Git probes a large push with an empty request first; `ci setup` may come before the first push.
+    if (updates.every(({ ref }) => ref.startsWith(setupRefs))) return noRepository(updates, capabilities);
+    const branch = protectedBranch(updates, project || null);
+    // One creation wins. A push that comes second is one to an existing repository, whose branch is set.
+    const failed = await binding.create(repo, { setDefaultBranch: branch }).then(() => undefined, (error: unknown) => ({ error }));
+    repository = await existing(binding, repo);
+    if (!repository) throw failed?.error ?? Error(`Repository ${repo} was not created`);
+    if (!failed) made = { branch, guessed: named ? named.startsWith("?") || branch !== project : !updates.some(({ ref }) => ref === `refs/heads/${branch}`),
+      ...(other ? { other } : {}), ...(project && branch !== project ? { refused: project } : {}) };
   }
   using artifacts = repository;
   const { remote, defaultBranch } = await artifacts.info();
@@ -203,7 +262,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
       ?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   }
-  return forwardPush(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}` });
+  return forwardPush(body ?? new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}`, ...(made ? { made } : project ? { project } : {}) });
 }
 
 /** What receive-pack answers for the other refs of an atomic push that failed. */
@@ -233,6 +292,10 @@ async function forward(context: { readonly repo: string; readonly remote: string
 async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
+  /** The default branch, when this push created the repository with it. */
+  readonly made?: Made;
+  /** What the pusher's project calls its default branch, in a repository that exists. */
+  readonly project?: string;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
   const received = Date.now();
@@ -277,6 +340,11 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
 
   const finish = async (progress: (line: string) => void) => {
     budget.lines.forEach(progress);
+    if (context.made) {
+      progress(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
+      if (context.made.guessed) progress(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
+        : `If your project's main branch is ${context.made.other ? `${context.made.other}, as this clone says` : "another, such as master"}, push that one first, to a new repository name`}`);
+    }
     // Beside the run's start, not before it: the pusher's checks don't wait on it.
     const tasks: Promise<void>[] = [context.revoke().then(() => undefined, error => console.warn("[git] token not revoked", String(error)))];
     // From the whole upload to a queued run: no Workflow step covers it.
@@ -298,6 +366,16 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
     updates.filter(update => !held.includes(update)).forEach(runBranch);
+    // A project on `master`, in a repository whose default branch is `main`: without a word, nothing would ever land.
+    const branches = updates.filter(({ ref, after }) => ref.startsWith("refs/heads/") && ref !== protectedRef && after !== zero && !results.get(ref));
+    // One the pusher's clone calls the default is told so on every push: its red commits move it.
+    const theirs = context.project !== defaultBranch && branches.some(({ ref }) => ref === `refs/heads/${context.project}`);
+    if (branches.length && (!gated.length || theirs) && !context.made?.guessed) tasks.push((async () => {
+      if (gated.length || await branchHead(context.environment, repo, defaultBranch) !== zero)
+        return theirs ? progress(`${context.project} isn't protected, so failing commits move it too: this repository's protected branch is ${defaultBranch}, and that can't be changed later. To protect ${context.project}, push it first, to a new repository name`) : undefined;
+      const pushed = branches[0]!.ref.slice(11);
+      progress(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
+    })().catch(error => console.warn("[git] default branch not read", String(error))));
     // `ci setup`: build the project's image, and say so until it is ready.
     for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
       tasks.push((async () => {

@@ -316,7 +316,8 @@ jobs:
       - name: Trace with the fresh build
         env:
           EFFECT_CI_TRACE: ${{ github.workspace }}/packages/trace/target/release/effect-ci-trace
-        run: node --test examples/traced-cache/verification/traced-cache.test.ts packages/ci/src/trace.test.ts packages/cli/src/nested-trace.test.ts
+        # One file at a time: Bun lists the home folder above the checkout, and the other tests' npm and effect-ci add to it.
+        run: node --test --test-concurrency=1 examples/traced-cache/verification/traced-cache.test.ts packages/ci/src/trace.test.ts packages/cli/src/nested-trace.test.ts
       - name: Trace with the committed linux-x64 binary
         if: runner.arch == 'X64'
         env:

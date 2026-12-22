@@ -106,8 +106,6 @@ export const deployHost = CI.step("deploy host", function* () {
   yield* CI.image(new URL("./ci/deploy-host.Dockerfile", import.meta.url));
   for (const name of hostSecrets) yield* CI.env(name);
   const workspace = (yield* install).directory("apps/effect-ci");
-  // The host's own install leaves the plan sandbox's SDK out (apps/effect-ci/package.json postinstall).
-  yield* workspace.exec("node scripts/plan-sdk.mjs");
   return yield* workspace.exec([
     'CI=true EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare',
     'CLOUDFLARE_API_TOKEN="$HOST_DEPLOY_TOKEN" EFFECT_CI_TOKEN_ISSUER="$HOST_TOKEN_ISSUER"',
