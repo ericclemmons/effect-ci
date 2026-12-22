@@ -4220,16 +4220,21 @@ export const lockedInstall = {
   bun: "bun install --frozen-lockfile",
 } as const
 
-/** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
-export const fromPackageJson = (manifest: {
+interface PackageManifest {
   readonly name?: string
   readonly scripts?: Readonly<Record<string, string>>
-}, options: {
-  readonly tasks?: ReadonlyArray<string>
+}
+/** The names a manifest's type knows: an imported package.json's own scripts, or any name when it's read at run time. */
+type ScriptName<M extends PackageManifest> = M extends { readonly scripts?: infer S } ? keyof NonNullable<S> & string : never
+type ScriptSteps<Name extends string> = { readonly [Key in Name]: Effect.Effect<Workspace, unknown, Runtime | CurrentStep> }
+
+/** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
+export const fromPackageJson = <M extends PackageManifest, Task extends string = never>(manifest: M, options: {
+  readonly tasks?: ReadonlyArray<Task>
   /** Local Vite+ prerequisites, used only to describe the plan. Vite+ executes them. */
   readonly taskDependencies?: Readonly<Record<string, ReadonlyArray<string>>>
 } = {}) => {
-  const tasks = new Set(options.tasks)
+  const tasks = new Set<string>(options.tasks)
   const scripts = Object.keys(manifest.scripts ?? {})
   const duplicate = scripts.find(name => tasks.has(name))
   if (duplicate) throw new Error(`Task ${duplicate} is defined in both package.json and Vite+ run.tasks`)
@@ -4277,7 +4282,15 @@ export const fromPackageJson = (manifest: {
 
   return {
     requiresTarget: true,
-    steps,
+    /** One step for each name. Another name throws: `ci run` checks no types, and `undefined` says nothing. */
+    steps: new Proxy(steps, {
+      get: (known, name) => {
+        // JavaScript itself looks for these two on any object.
+        if (typeof name === "string" && !(name in known) && name !== "then" && name !== "toJSON")
+          throw new WorkflowPlanError(`package.json has no script "${name}". It has: ${names.join(", ")}`)
+        return Reflect.get(known, name)
+      },
+    }) as ScriptSteps<ScriptName<M> | Task>,
     /** Shared preparation for trusted runner-added checks; not a CLI target. */
     checkout,
     workflow: workflow(manifest.name ?? "ci", function* () {
