@@ -13,9 +13,9 @@
  */
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
-import { answeredByHost, gitQuestions, harmlessVariables, namesCommit, type GitAnswers } from "./git-inputs.ts"
+import { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit, type GitAnswers } from "./git-inputs.ts"
 
-export { answeredByHost, gitQuestions, harmlessVariables, namesCommit, type GitAnswers }
+export { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit, type GitAnswers }
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try {

@@ -14,6 +14,12 @@ export const gitQuestions = {
   // Never for a check that read more of Git's history, or one that ships something: see `changesFor`.
   "its commit": ["rev-parse", "HEAD"],
 } as const satisfies Readonly<Record<string, ReadonlyArray<string>>>
+/** Other ways to ask the same, as Turborepo does for its run summary: what each one asks, and Git's arguments, exactly. */
+export const gitPhrases: ReadonlyArray<{ readonly asks: ReadonlyArray<keyof typeof gitQuestions>; readonly arguments: ReadonlyArray<string> }> = [
+  { asks: ["its commit", "its branch"], arguments: ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"] },
+  // What the check itself changed. It reads the index too, which counts by itself.
+  { asks: ["its files"], arguments: ["-c", "diff.autoRefreshIndex=false", "diff", "HEAD", "--no-ext-diff", "--no-color"] },
+]
 /** Those whose answer a record leaves empty: a host tells from the two commits whether it is the same one. */
 export const answeredByHost: ReadonlyArray<string> = ["its top folder", "its files", "its commit"] satisfies ReadonlyArray<keyof typeof gitQuestions>
 /** The variables that don't change an answer. */

@@ -103,6 +103,8 @@ const reuse = async (t: test.TestContext, check: string, host: Host = {}): Promi
 }
 
 const origin = "git config --get remote.origin.url", branch = "git rev-parse --abbrev-ref HEAD"
+// As `turbo run --summarize` asks: the commit and branch, then what is changed.
+const summary = "GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD --symbolic-full-name HEAD; GIT_OPTIONAL_LOCKS=0 git -c diff.autoRefreshIndex=false diff HEAD --no-ext-diff --no-color"
 const empty = (git: Git) => { git("commit", "-q", "--allow-empty", "-m", "empty") }
 const changedReadme = (git: Git, at: string) => { writeFileSync(join(at, "README.md"), "between"); git("commit", "-qam", "between") }
 const revert = (git: Git) => { git("revert", "--no-edit", "HEAD") }
@@ -127,6 +129,7 @@ const same: Record<string, readonly [string, Host?]> = {
   "its commit, two empty commits later": ["git rev-parse HEAD", { between: empty, next: empty }],
   "its commit, on an empty commit in a whole checkout": ["git rev-parse HEAD", { next: empty, fetch: "whole" }],
   "all that Turborepo asks, which reads the index": ["cd folder; git rev-parse --show-cdup; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD^{tree}; cat ../.git/index >/dev/null", { next: empty }],
+  "what Turborepo's run summary shows": [`${summary}; cat .git/index >/dev/null`, { next: empty }],
   "both, in a whole checkout": [`${origin}; ${branch}`, { fetch: "whole" }],
 }
 for (const [name, [check, host]] of Object.entries(same))
@@ -144,6 +147,9 @@ const changed: Record<string, readonly [string, Host?]> = {
   "for its origin, which changed, on an empty commit": [origin, { origin: "https://host.example/moved", next: empty }],
   "for its commit, on one with another file it read": ["git rev-parse HEAD; cat README.md"],
   "for its commit, after a change to a file it read and its revert": ["git rev-parse HEAD; cat README.md", { between: changedReadme, next: revert }],
+  "what Turborepo's run summary shows, when a file changed": [summary],
+  "what Turborepo's run summary shows, with a secret": [summary, { next: empty, ships: "secret" }],
+  "what is changed, in another way": ["git diff HEAD~0 --no-ext-diff --no-color", { next: empty }],
   "for its commit, with a secret": ["git rev-parse HEAD", { next: empty, ships: "secret" }],
   "for its commit, with an approval": ["git rev-parse HEAD", { next: empty, ships: "approval" }],
   "for its commit, and its message": ["id=$(git rev-parse HEAD); git log -1 --format=%B $id", { next: empty }],

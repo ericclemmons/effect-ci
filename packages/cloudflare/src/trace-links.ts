@@ -1,4 +1,4 @@
-import { answeredByHost, gitQuestions, harmlessVariables, namesCommit } from "@effect-ci/ci/supersede"
+import { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit } from "@effect-ci/ci/supersede"
 import { linkFollower } from "@effect-ci/ci/trace"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
@@ -83,14 +83,15 @@ const answersOf = () => {
   const usual = [HOME + "/.gitconfig", (XDG_CONFIG_HOME || HOME + "/.config") + "/git/config"]
   if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
   try { if (/^include/im.test(execFileSync(git, ["config", "--list", "--name-only"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))) return putBack(byGit) } catch { return putBack(byGit) }
+  // What it asked: one of the questions, or a phrase that asks one or more of them.
   const answers = {}, asks = ({ asked: [program, ...args], variables }) => program !== git || variables.some(name => !harmlessVariables.includes(name)) ? undefined
-    : Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))
+    : phrases.find(phrase => JSON.stringify(phrase.arguments) === JSON.stringify(args))?.asks
   // With the commit's name, anything else that reads Git's history finds its message, its author and what came before it.
   const history = byGit.some(read => !asks(read)) || [...trace.reads, ...trace.readDirs].some(name => follow(path.resolve(name)).paths.some(at => /^\.git\/objects(\/|$)/.test(data(at) ?? "")))
   putBack(byGit.filter(read => {
-    const question = asks(read), { path: name } = read
-    if (!question || question === "its commit" && history) return true
-    try { answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, questions[question], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
+    const asked = asks(read), { path: name } = read
+    if (!asked || asked.includes("its commit") && history) return true
+    try { for (const question of asked) answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, questions[question], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
     const at = data(path.resolve(name))
     return !at || !(at === ".git/HEAD" || namesCommit(at))
   }))
@@ -121,7 +122,7 @@ else try {
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
 fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => `${linkFollowerSource}
-const questions = ${JSON.stringify(gitQuestions)}, answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}`)
+const questions = ${JSON.stringify(gitQuestions)}, phrases = [...Object.keys(questions).map(question => ({ asks: [question], arguments: questions[question] })), ...${JSON.stringify(gitPhrases)}], answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}`)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 /** Follows the links in `trace`, whatever the check's own result was. `commit` is a shell word: what was checked out when it started. */
