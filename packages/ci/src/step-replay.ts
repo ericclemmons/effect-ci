@@ -35,7 +35,7 @@ export interface StepRecord {
   /** 12: an install's packages count only while they are as it left them. As in 11, its commands saw CI=true, and Git data, files outside the checkout, installed files, every listed folder,
    * what it used of the event and what other steps gave it are recorded, and nothing else changed a file while it
    * ran. Older records may hide an input, so they never replay. */
-  readonly version: 12
+  readonly version: 13
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -160,7 +160,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 12 ? record : undefined
+    return record.version === 13 ? record : undefined
   } catch {
     return undefined
   }
@@ -235,7 +235,7 @@ export interface ApprovedWork {
   readonly known: boolean
 }
 interface ApprovalRecord extends ApprovedWork {
-  readonly version: 1
+  readonly version: 2
   /** The files the person approved, when Git knows them. */
   readonly tree?: string
 }
@@ -260,7 +260,7 @@ export const approvalStore = (root: string, workflowFile: string) => {
   const read = (name: string | undefined): ApprovalRecord | undefined => {
     try {
       const record = JSON.parse(readFileSync(join(directory, `${name}.json`), "utf8")) as ApprovalRecord
-      return record.version === 1 ? record : undefined
+      return record.version === 2 ? record : undefined
     } catch {
       return undefined
     }
@@ -280,7 +280,7 @@ export const approvalStore = (root: string, workflowFile: string) => {
     /** Call only after an approval, before what it lets the run do: a refusal is never written. */
     remember: (request: ApprovalIdentity, event: Event): void => {
       const name = key(request), files = tree()
-      if (name) write(name, { version: 1, event: EventInputs.recordEvent(event, ["*"]), reads: [], known: false, ...(files ? { tree: files } : {}) })
+      if (name) write(name, { version: 2, event: EventInputs.recordEvent(event, ["*"]), reads: [], known: false, ...(files ? { tree: files } : {}) })
     },
     /** What the run did after it, once it ended. */
     did: (request: ApprovalIdentity, work: ApprovedWork): void => {

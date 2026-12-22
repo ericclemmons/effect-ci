@@ -51,7 +51,7 @@ export interface TraceRecord {
   /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 8
+  readonly version: 9
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -602,36 +602,6 @@ const changedGit = (root: string, trace: RawTrace): string | undefined => {
   return changed && `it changes Git's '${changed}'`
 }
 
-/** The macOS system programs fspy swaps for ones it can trace (its spawn/macos.rs). */
-const tracedSystemPrograms = new Set(`
-  sh bash [ arch b2sum base32 base64 basename basenc cat chgrp chmod chown chroot cksum comm cp csplit cut date dd
-  df dir dircolors dirname du echo env expand expr factor false fmt fold groups hashsum head hostid hostname id
-  install join kill link ln logname ls md5sum mkdir mkfifo mknod mktemp more mv nice nl nohup nproc numfmt od paste
-  pathchk pinky pr printenv printf ptx pwd readlink realpath rm rmdir seq sha1sum sha224sum sha256sum sha384sum
-  sha512sum shred shuf sleep sort split stat stdbuf stty sum sync tac tail tee test timeout touch tr true truncate
-  tsort tty uname unexpand uniq unlink uptime users vdir wc who whoami yes`.trim().split(/\s+/))
-
-/** The one use of `sed` in every bin shim npm and pnpm write: it turns the shim's own path around. */
-const shimSed = "sed -e 's,\\\\,/,g'"
-
-/**
- * A program the run started that macOS hides from the tracer: it strips the tracer from its own
- * programs (`git`, `grep`, `tar`), so what one read is unknown. Linux traces system calls and hides none.
- */
-const hiddenProgram = (trace: RawTrace): string | undefined => {
-  if (process.platform !== "darwin") return undefined
-  const hidden = trace.reads.filter(path => {
-    const program = /^\/(?:usr\/)?(?:bin|sbin|libexec)\/(.+)$/.exec(path)?.[1]
-    if (program === undefined || (tracedSystemPrograms.has(program) && !path.includes("sbin/"))) return false
-    // A shell looks for a program in every folder of PATH: only the one that exists ran.
-    try { return statSync(path).isFile() } catch { return false }
-  })
-  const shim = () => trace.reads.some(path => /\/(node_modules\/\.bin|bin)\/[^/]+$/.test(path) && (() => {
-    try { return statSync(path).size < 65_536 && readFileSync(path, "utf8").includes(shimSed) } catch { return false }
-  })())
-  return hidden.find(path => path !== "/usr/bin/sed" || !shim())
-}
-
 /** Why a finished run can't be cached, or undefined when it can. `install`: its command, when no secret was given to it. */
 export const uncacheable = (root: string, trace: RawTrace, before?: Before, install?: string): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
@@ -641,8 +611,6 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before, inst
   const cache = notInstalls(written)
   const installs = written.filter(path => isInstalledDependency(path) && !cache(path))
   if (installs.length > 0 && !(install && startsOver.test(install) && installs.every(path => !before?.tracked.has(packagesFolder(path))))) return "it installs dependencies"
-  const hidden = hiddenProgram(trace)
-  if (hidden) return `it ran ${hidden}, whose reads macOS hides (one from Homebrew is traced)`
   const git = changedGit(root, trace)
   if (git) return git
   // The tracer doesn't see a removal, and a replay wouldn't repeat it.
@@ -1085,7 +1053,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 8, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
+  return { version: 9, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
 }
 
 /**
@@ -1139,7 +1107,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 8 ? record : undefined
+    return record.version === 9 ? record : undefined
   } catch {
     return undefined
   }
