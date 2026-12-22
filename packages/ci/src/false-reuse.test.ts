@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -96,6 +96,24 @@ test("a later command's rewrite of a file an earlier one wrote is not an input, 
   assert.equal(at.read("own.txt"), "IN\n")
   at.write("own.txt", "mine\n")
   assert.equal(at.run().reused, false)
+})
+
+test("without Git, what is past the 256 MB read before a command is still an input: a change runs the step again", { skip }, () => {
+  using at = project([node("f.writeFileSync('out.txt',f.readFileSync('in.txt','utf8'))"), upper], { "in.txt": "one\n", "own.txt": "one\n" })
+  rmSync(join(at.root, ".git"), { recursive: true })
+  // Takes no disk, and more to read than the limit; found before the files the step reads.
+  at.write("a.bin", "")
+  truncateSync(join(at.root, "a.bin"), 300 * 1024 * 1024)
+  at.run()
+  for (const [path, text] of [["in.txt", "two\n"], ["own.txt", "mine\n"], ["in.txt", "three\n"]] as const) {
+    at.write(path, text)
+    const { reused, output } = at.run()
+    assert.equal(reused, false)
+    // Which file it names depends on which ones the limit left unread: those never match.
+    assert.match(output, /cache miss, '(in|own|out)\.txt' changed/)
+  }
+  assert.equal(at.read("out.txt"), "three\n")
+  assert.equal(at.read("own.txt"), "MINE\n", "the edit was formatted, not replaced by the old output")
 })
 
 test("a rewritten file that was there before the step and is gone now runs the step again", { skip }, () => {
