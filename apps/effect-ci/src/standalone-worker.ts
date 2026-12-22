@@ -468,8 +468,8 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
   const event = planEvent(parameters.trigger === "remote" ? { revision: parameters.revision, ...(parameters.ref ? { ref: parameters.ref } : {}),
     ...(parameters.queue ? { queue: parameters.queue } : {}), ...(parameters.schedule ? { schedule: parameters.schedule } : {}),
     ...(parameters.event ? { event: parameters.event } : {}) } : {});
-  return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters), failed?: ReadonlyArray<CIInternal.FailedCheck>) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
-    image, failed, loader, artifacts, repo, revision: parameters.revision });
+  return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters), ended?: ReadonlyArray<CIInternal.EndedStep>) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
+    image, ended, loader, artifacts, repo, revision: parameters.revision });
 };
 
 /** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
@@ -561,17 +561,19 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         },
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
-          return !!supersede && !!await Cloudflare.reusedResult(supersede,
-            { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: instanceId, commit: parameters.revision });
+          return !!supersede && await Cloudflare.reusedResult(supersede,
+            { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: instanceId, commit: parameters.revision }) || false;
         },
         // A scheduled run always asks: its step may do something else than on a push.
         ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
-          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameCommit: check.sameCommit, cwd: check.cwd,
-            variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
+          return !!supersede && await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameCommit: check.sameCommit, cwd: check.cwd,
+            variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision }) || false;
         } }),
         replaced: async stepId => replacedCommit(await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId), stepId),
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
+        gave: (parameters as { readonly gave?: ReadonlyArray<CIInternal.EndedStep> }).gave ?? [],
+        forget: async stepIds => { await Promise.allSettled(stepIds.map(stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).forgetTexts())); },
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
@@ -873,7 +875,7 @@ export class EffectCIWorkflow extends RunWorkflow {
         }).catch((): DependencyChoice => { console.warn("[dependencies]", { revision: event.payload.revision, reason: tooSlow }); return { reason: tooSlow }; });
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;
-      const started = { ...event, payload: { ...event.payload, checked: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
+      const started = { ...event, payload: { ...event.payload, checked: undefined, gave: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
         (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
         // An image whose content wasn't readable has a name of this run alone: no later run could use one built on it.

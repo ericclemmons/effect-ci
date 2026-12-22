@@ -19,7 +19,7 @@ const hostEvidenceFile = ".git/effect-ci-host-evidence.jsonl";
 /** The CLI's `CI_APPROVAL_UNAVAILABLE` exit (ExitCode.approval). */
 const approvalExitCode = 4;
 /** The CLI's exit code when the step it was asked for failed itself, and not what it needs. */
-const ownFailureExitCode = 5, prerequisiteFailureExitCode = 7;
+const { own: ownFailureExitCode, prerequisite: prerequisiteFailureExitCode, shared: sharedStateExitCode } = CIInternal.checkExit;
 const maxApprovals = 16;
 const text = (value: unknown, limit: number) => typeof value === "string" && value.trim() !== "" ? value.slice(0, limit) : undefined;
 
@@ -258,6 +258,11 @@ export interface PlannedCheck {
   readonly looks?: true;
   /** Steps only its Container runs, and the workflow asks for: it fails with them (`--needs`). */
   readonly needs?: ReadonlyArray<string>;
+  /** Steps with secrets whose text it takes: only it gets that, and no earlier pass stands in for it, nor for the check that gave it. */
+  readonly takes?: ReadonlyArray<string>;
+  /** The workflow makes it as it runs, so it holds what earlier steps returned: `before` are those. */
+  readonly made?: true;
+  readonly before?: ReadonlyArray<string>;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
   /** It runs a `CI.always` step, prerequisites included: no earlier pass stands in for it. */
@@ -270,9 +275,9 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs">> & {
-  /** The run's checks that failed: the workflow may ask for a step without an export only then. */
-  readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs" | "made" | "before" | "takes">> & {
+  /** The run's steps that ended: the workflow may ask for a step without an export only then, or make it with what they returned. */
+  readonly ended?: ReadonlyArray<CIInternal.EndedStep>;
 };
 
 interface PlanNodeShape {
@@ -284,7 +289,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
-  readonly unsure?: boolean;
+  readonly made?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
@@ -483,34 +488,45 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   return split && "checks" in split ? split.checks : undefined;
 };
 /** The checks, whether the workflow passes once they do, and every step it asks for. */
-export interface NextChecks { readonly checks: ReadonlyArray<PlannedCheck>; readonly passes: boolean; readonly asked: ReadonlyArray<string> }
+export interface NextChecks { readonly checks: ReadonlyArray<PlannedCheck>; readonly passes: boolean; readonly asked: ReadonlyArray<string>;
+  /** What each step may return, as planned; and why the code failed here, when what they really return may change that. */
+  readonly values?: StepValues; readonly unclear?: string;
+  /** Of the code itself, as its steps' own processes see it (packages/ci plan-checks.ts); and whether a step declares a secret. */
+  readonly order?: string; readonly secrets?: true }
+/** What steps returned, by the project's own ids. */
+export type StepValues = Readonly<Record<string, CIInternal.Given>>;
 /** A workflow that can't be split: the steps it makes as it runs, and whether one step runs all the others. */
-interface Whole { readonly made: ReadonlyArray<string>; readonly sets: ReadonlyArray<string>; readonly unsure: ReadonlyArray<string>; readonly varies: boolean; readonly alone: boolean }
+interface Whole { readonly made: ReadonlyArray<string>; readonly sets: ReadonlyArray<string>; readonly unknown: ReadonlyArray<string>; readonly varies: boolean; readonly alone: boolean }
 export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whole | undefined => {
   const plan = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown; readonly next?: CIInternal.PlanChecks } } } | undefined)?.plan?.plan;
   if (planFailure(planned) !== undefined || !Array.isArray(plan?.nodes) || !Array.isArray(plan.next?.checks)) return undefined;
-  const byId = new Map((plan.nodes as ReadonlyArray<PlanNodeShape>).map(node => [node.id, node] as const)), { checks: next, passes, asked } = plan.next;
+  const byId = new Map((plan.nodes as ReadonlyArray<PlanNodeShape>).map(node => [node.id, node] as const)), { checks: next, passes, asked, values, unclear, order } = plan.next;
   const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && targetName.test(target) ? target : undefined; };
   const made = next.filter(({ id }) => !targetOf(id) && byId.get(id)?.inline === true).map(({ id }) => id);
-  // A value only a run knows may decide what comes after it (`if (changed) yield* approve`), so only a run asks for that.
-  const unsure = [...byId.values()].filter(node => node.unsure && !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
+  const unknown = plan.next.unknown ?? [];
   const varies = plan.next!.varies === true;
   // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
   const sets = [...byId.values()].filter(node => node.sets && !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
-  if (varies || made.length || unsure.length || sets.length || (!next.length && !asked.length)) {
+  if (varies || made.length || unknown.length || sets.length || (!next.length && !asked.length)) {
     const steps = [...byId.values()].filter(node => !node.rollbackFor && !isSkipped(node, event)).map(({ id }) => id);
     // One step that runs all the others holds what it would as a check of its own.
-    return { made, sets, unsure, varies, alone: !varies && !unsure.length && next.some(({ runs }) => steps.every(id => runs.includes(id))) };
+    return { made, sets, unknown, varies, alone: !varies && !unknown.length && next.some(({ runs }) => steps.every(id => runs.includes(id))) };
   }
-  const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
+  const taken = new Set(next.flatMap(({ takes = [] }) => takes));
+  const before = (id: string, all = new Set<string>()): ReadonlySet<string> => {
+    for (const other of next.find(check => check.id === id)?.after ?? []) if (!all.has(other)) before(other, all.add(other));
+    return all;
+  };
+  const checks = next.map(({ id, after, runs, recovers, looks, needs, takes }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}), ...(takes ? { takes } : {}),
+    ...([id, ...needs ?? []].some(each => byId.get(each)?.made) ? { made: true as const, before: [...before(id)].flatMap(other => [other, ...next.find(check => check.id === other)?.runs ?? []]) } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
-    ...(runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
+    ...(runs.some((node: string) => byId.get(node)?.always === true || taken.has(node)) || takes ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
     ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
-  return { passes, asked: asked.map(hostStep), checks: checks.map(check => checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { ...check, followed: true as const } : check) };
+  return { passes, asked: asked.map(hostStep), ...(values ? { values } : {}), ...(unclear === undefined ? {} : { unclear }), ...(order === undefined ? {} : { order }), ...(planSecrets(planned, event).length ? { secrets: true as const } : {}), checks: checks.map(check => checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { ...check, followed: true as const } : check) };
 };
 /** The host's step for one of the project's: renamed only when it clashes with the host's own. */
 const hostStep = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
@@ -538,7 +554,7 @@ export const skippedSteps = (planned: unknown, event?: CI.Event): ReadonlyArray<
 export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ readonly message: string }> {}
 /** A plan's request for another image, and the checks that passed before it: they needn't run again there.
  * `replaced` are those left to a commit that landed later, and that commit: nothing after them runs. */
-export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string>; readonly replaced: Replaced }
+export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string>; readonly replaced: Replaced; readonly gave?: ReadonlyArray<CIInternal.EndedStep> }
 /** Checks a run left to a commit that landed later and passed them first, each with that commit. */
 export type Replaced = Readonly<Record<string, string>>
 /** The commit that replaced `stepId`. A step may be called `constructor`, which every object has. */
@@ -564,6 +580,8 @@ export const nothingChecked = (planned: unknown, event?: CI.Event): PlanFailed |
 /** What the workflow's own code decides by why a check failed, which only that check's Container knew. */
 const looksAt = (ids: ReadonlyArray<string>) => `ci.ts looks at why ${quoted(ids)} failed, and a host only knows that ${ids.length > 1 ? "they" : "it"} did: nothing that comes next ran. ` +
   "Look at it inside a step, or go on without looking: Effect.catch(() => …)";
+const goesBy = (unknown: ReadonlyArray<string>) => `ci.ts itself goes by ${unknown.join(" and ")}, which a host can't tell it. Look at that inside the step, and return true or false: ` +
+  'const changed = yield* build; if (changed) yield* approve';
 const quoted = (names: ReadonlyArray<string>) => names.map(name => `"${name}"`).join(", ").replace(/, ([^,]*)$/, " and $1");
 /** A workflow that can't be split runs in one Container, where every step could read every secret another declares, the
  * deploy token too. So it doesn't run: the message names the steps, and what to change. */
@@ -574,13 +592,10 @@ export const sharedSecrets = (planned: unknown, event?: CI.Event): PlanFailed | 
   if (!secrets.length || "checks" in split || split.alone) return undefined;
   const nodes = (planned as { readonly plan: { readonly plan: { readonly nodes: ReadonlyArray<PlanNodeShape> } } }).plan.plan.nodes;
   const holders = nodes.filter(node => !isSkipped(node, event) && node.secrets?.length).map(({ id }) => id);
-  const { made, sets, unsure, varies } = split, asks = unsure.some(id => nodes.some(node => node.id === id && node.kind === "approval"));
-  const why = asks ? "The approval in the workflow itself may show what an earlier step returned, and for now a host can't know that before it runs. Until it can, ask in a step of its own that yields that step: " +
-      "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"
-    : sets.length ? `The step ${quoted(sets.slice(0, 1))} sets ${nodes.find(({ id }) => id === sets[0])!.sets}, which it didn't make, and only the Container it runs in sees that. Set it and use it inside one step: ` +
+  const { made, sets, unknown, varies } = split;
+  const why = sets.length ? `The step ${quoted(sets.slice(0, 1))} sets ${nodes.find(({ id }) => id === sets[0])!.sets}, which it didn't make, and only the Container it runs in sees that. Set it and use it inside one step: ` +
       'export const release = CI.step("release", function* () { let changed = false; …; if (changed) yield* approve; yield* deploy })'
-    : unsure.length ? `An earlier step returns a value to the workflow, and for now a host can't know before it runs whether that changes what comes next (${quoted(unsure)}). Until it can, use the value inside a step: ` +
-      'export const release = CI.step("release", function* () { const v = yield* version; if (v) yield* approve; yield* deploy })'
+    : unknown.length ? goesBy(unknown)
     : varies ? "Run a second time, the workflow asks for other steps, or it takes too long, so a host can't tell what comes first. Keep nothing between runs at the top of ci.ts, and race no steps: do that inside a step"
     : !made.length ? "This host can't tell which of the workflow's steps run for this event"
     : `The workflow makes ${quoted(made)} while it runs, so ${made.length > 1 ? "they" : "it"} can't run in a Container of ${made.length > 1 ? "their" : "its"} own. ` +
@@ -662,6 +677,8 @@ export const installedBy = (printed: string): Pick<CheckEnd, "dependencies" | "w
 /** A check its host cancelled for a newer commit: `supersededExitCode` in packages/cloudflare. */
 const replacedExitCode = 130;
 
+/** Whether an earlier pass counts, and what its steps returned. */
+export type Passed = boolean | { readonly gave?: CIInternal.StepsGave };
 export interface StandaloneOptions {
   /** The event the project sees: planned checks whose `CI.when` it fails are not forked. */
   readonly event?: CI.Event;
@@ -672,10 +689,10 @@ export interface StandaloneOptions {
   readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
-  readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  readonly reuse?: (check: CheckCommand) => Promise<Passed>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<Passed>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -690,6 +707,10 @@ export interface StandaloneOptions {
   readonly checkout?: CI.Workspace;
   /** The checks that passed before the run started again in its CI.image (`ImageAsk.checked`): they don't run again. */
   readonly checked?: ReadonlyArray<string>;
+  /** What those returned (`ImageAsk.gave`). */
+  readonly gave?: ReadonlyArray<CIInternal.EndedStep>;
+  /** Forgets the texts these steps gave others: the run is over. */
+  readonly forget?: (stepIds: ReadonlyArray<string>) => Promise<void>;
   /** The checks it left to a commit that landed later before it started again (`ImageAsk.replaced`). */
   readonly alreadyReplaced?: Replaced;
   /** Called with every check the run left to a commit that landed later, those that follow one included. */
@@ -703,8 +724,8 @@ export interface StandaloneOptions {
   readonly versions?: () => Promise<CliVersions | undefined>;
   /** Plans the project with no Container (plan-isolate.ts): planScript's output and what it read, or
    * why it can't (the host then plans in a Container, and the run says so). `image`: as if in that one.
-   * `failed`: the checks that failed, for what comes next. */
-  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, image?: string, failed?: ReadonlyArray<CIInternal.FailedCheck>) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
+   * `ended`: the steps that ended, for what comes next. */
+  readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, image?: string, ended?: ReadonlyArray<CIInternal.EndedStep>) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
 }
 
 export interface SandboxPlan {
@@ -808,25 +829,28 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
-      ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
+      // One the workflow makes as it runs is another command with other values.
+      ...(marks.byId && goneBy(marks).length ? [`EFFECT_CI_ENDED_CHECKS=${shellQuote(JSON.stringify(goneBy(marks)))}`] : []),
       "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
       "--format=text"].join(" ");
+
+  const goneBy = ({ ended = [], made, before = [] }: CheckMarks) => ended.filter(step => !("given" in step) || (made && before.includes(step.id))).sort((a, b) => a.id < b.id ? -1 : 1);
 
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}) => {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}, heard: (gave: CIInternal.StepsGave) => void = () => {}) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks, heard), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks) => Effect.gen(function* () {
+    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks, heard: (gave: CIInternal.StepsGave) => void) => Effect.gen(function* () {
     // Evidence from receipts this host signed and verified. The CLI reads it once at
     // startup, before any project module, and reuses a check only when
     // this checkout still has every input it names. A check's command is the same on
@@ -847,7 +871,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // while it waits, and restored to run again with that one step approved.
     // Rejection fails the run.
     const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, any> =>
-      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets }).pipe(Effect.catchIf(
+      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets, ...(check ? {
+        [CIInternal.runSoFar]: { goals: targets, ended: marks.ended ?? [], takes: (marks.takes ?? []).flatMap(id => { const from = gaveBy.get(id); return from === undefined ? [] : [{ id, from }]; }) },
+        [CIInternal.commandPrinted]: ({ gave }) => { if (gave) heard(gave); } } : {}) }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
@@ -855,8 +881,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           const next = nextApproval(approved, request);
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
-          if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
+          const earlier = check && marks.stepId && options.approved && !force &&
+            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)));
+          if (earlier) {
+            if (earlier !== true && earlier.gave) heard(earlier.gave);
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
@@ -890,14 +918,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   });
 
   const fanOut = options.containers !== undefined;
-  /** Plans in `workspace`, the project's folder of `repository`: planScript's output. `failed`: the checks that failed. */
-  const planCommandIn = (goals: ReadonlyArray<string>, repository: CI.Workspace, failed: ReadonlyArray<CIInternal.FailedCheck> = []) => {
+  /** Plans in `workspace`, the project's folder of `repository`: planScript's output. `ended`: the steps that ended. */
+  const planCommandIn = (goals: ReadonlyArray<string>, repository: CI.Workspace, ended: ReadonlyArray<CIInternal.EndedStep> = []) => {
     // The plan goes in the repository's own `.git`, above a monorepo project's directory.
     const written = root === "." ? planFile : `${root.split("/").map(() => "..").join("/")}/${planFile}`;
     const planFlags = flags.filter(flag => flag.startsWith("--workflow")).join(" ");
     // As the host workspace, as each check's `effect-ci run` is: a local run's `git status`
     // reads every file, and the traced plan would depend on the whole tree.
-    const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify(failed))}`,
+    const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_ENDED_CHECKS=${shellQuote(JSON.stringify(ended))}`,
       `node --input-type=module > ${written} <<'EFFECT_CI_PLAN' || true\n${planScript}\nEFFECT_CI_PLAN`].join(" ");
     return (workspace: CI.Workspace) => Effect.gen(function* () {
       yield* workspace.exec(`rm -f ${written}; ${planCommand}`, { [CIInternal.uncached]: true });
@@ -925,7 +953,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (image && imaged) {
         const whole = yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", image).catch(() => ({ refused: "" })));
         const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, options.event);
-        if (before.length) return { checks: before, image: asked as string };
+        const values = before.length && !("refused" in whole) ? (splitPlan(whole.planned, options.event) as NextChecks).values : undefined;
+        if (before.length) return { checks: before, image: asked as string, ...(values ? { values } : {}) };
       }
       if (imageAsked(isolated.planned)) return { image: imageAsked(isolated.planned)! };
       const failure = planFailure(isolated.planned);
@@ -988,6 +1017,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
   const checks = new Map<string, Effect.Effect<unknown, unknown, any>>();
+  /** The host's step that ran each of the project's steps whose value the workflow got. */
+  const gaveBy = new Map<string, string>();
   /** What each check that ran here did, for `ended`. */
   const seen = new Map<string, Partial<CheckEnd>>();
   /** The checks whose own step failed, or refused its approval: what it needs passed. */
@@ -995,11 +1026,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** Those where something they need failed. Any other end isn't one the code can go on from: it crashed, was cancelled, its
    * Container was lost, or a step failed that the workflow asks for before it. */
   const prerequisiteFailures = new Set<string>();
+  /** Those that did something the workflow's code goes by, besides what they returned. */
+  const shares = new Set<string>();
   const saw = (check: PlannedCheck, what: Partial<CheckEnd>) => { seen.set(check.stepId, { ...seen.get(check.stepId), ...what }); };
+  interface CheckEnded { readonly check: string; readonly replaced?: string; readonly gave?: CIInternal.StepsGave }
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
+    const step = CI.step<CheckEnded>(check.stepId, function* () {
       const already = replacedCommit(options.alreadyReplaced, check.stepId);
       if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
@@ -1012,10 +1046,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
         const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd: checkDirectory, secrets: check.secrets }).catch(() => false))) {
+        const earlier = yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd: checkDirectory, secrets: check.secrets }).catch(() => false));
+        if (earlier) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
           saw(check, { result: "reused" });
-          return { check: check.target };
+          return { check: check.target, ...(earlier !== true && earlier.gave ? { gave: earlier.gave } : {}) };
         }
       }
       if ((yield* CI.executionMode) === "plan") { if (!options.checkout) yield* checkout; return { check: check.target }; }
@@ -1023,9 +1058,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
         const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
-        return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
-          Effect.as({ check: check.target }),
+        let gave: CIInternal.StepsGave | undefined;
+        return yield* runGoals(workspace, [check.target], true, check.secrets, check, told => { gave = told; }).pipe(
+          Effect.map((): CheckEnded => ({ check: check.target, ...(gave ? { gave } : {}) })),
           Effect.tapError(error => Effect.sync(() => {
+            if (error instanceof CI.CommandError && error.exitCode === sharedStateExitCode) shares.add(check.stepId);
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);
             if (error instanceof CI.CommandError && error.exitCode === prerequisiteFailureExitCode) prerequisiteFailures.add(check.stepId);
             // The host's own words for a check it cancelled (branch-supersede.ts).
@@ -1042,21 +1079,27 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     checks.set(check.stepId, action = step);
     return action;
   };
-  /** What the workflow asks for once these checks failed: its code runs again with them failed. */
-  const nextChecks = (failed: ReadonlyArray<CIInternal.FailedCheck>) => Effect.gen(function* () {
+  /** The whole workflow, in a Container of its own. */
+  const wholeStep = "whole workflow";
+  const runWhole = CI.step(wholeStep, () => Effect.ensuring(Effect.gen(function* () {
+    const repository = options.checkout ?? (yield* checkout), goals = yield* goalsOf(root === "." ? repository : repository.directory(root));
+    yield* runGoals(yield* install(repository), goals, false, []);
+  }), Effect.promise(() => options.releaseCheck?.(wholeStep).catch(() => undefined) ?? Promise.resolve())));
+  /** What the workflow asks for once these steps ended: its code runs again, with what they returned, or failed. */
+  const nextChecks = (ended: ReadonlyArray<CIInternal.EndedStep>) => Effect.gen(function* () {
     const sandboxed = root !== "." || !options.planInIsolate ? undefined
-      : yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", undefined, failed).catch(() => ({ refused: "" })));
-    const stepId = `plan after ${failed.map(({ id }) => id).join(", ")}`;
+      : yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", undefined, ended).catch(() => ({ refused: "" })));
+    const stepId = `plan after ${ended.map(({ id }) => id).join(", ")}`;
     const planned = sandboxed && !("refused" in sandboxed) ? sandboxed.planned : yield* CI.step<unknown>(stepId, () => Effect.ensuring(Effect.gen(function* () {
       const repository = options.checkout ?? (yield* checkout), unInstalled = root === "." ? repository : repository.directory(root);
-      const planIn = planCommandIn(yield* goalsOf(unInstalled), repository, failed), plan = yield* planIn(unInstalled);
+      const planIn = planCommandIn(yield* goalsOf(unInstalled), repository, ended), plan = yield* planIn(unInstalled);
       return splitPlan(plan, options.event) ? plan : yield* planIn(yield* install(repository));
     }), Effect.promise(() => options.releaseCheck?.(stepId).catch(() => undefined) ?? Promise.resolve())));
     const failure = planFailure(planned);
     if (failure !== undefined) return yield* planFailed(failure);
     const next = splitPlan(planned, options.event), looked = (planned as { readonly plan: { readonly plan: { readonly next?: CIInternal.PlanChecks } } }).plan.plan.next?.looked;
     if (looked?.length) return yield* new PlanFailed({ message: looksAt(looked) });
-    if (!next || !("checks" in next)) return yield* new PlanFailed({ message: `after ${failed.map(({ id }) => id).join(" and ")} failed, ci.ts ${next && next.made.length ? `makes a step while it runs, so it can't run in a Container of its own: ${next.made.join(", ")}` : "asks for other steps each time it runs, so a host can't tell what comes next"}` });
+    if (!next || !("checks" in next)) return yield* new PlanFailed({ message: next && next.unknown.length ? goesBy(next.unknown) : `after ${ended.map(({ id }) => id).join(" and ")}, ci.ts ${next && next.made.length ? `makes a step while it runs, so it can't run in a Container of its own: ${next.made.join(", ")}` : "asks for other steps each time it runs, so a host can't tell what comes next"}` });
     return next;
   });
   return {
@@ -1068,8 +1111,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // A run that started before the host was updated keeps its stored plan, which says nothing about what comes after a failure.
       if (planned.checks && !image && !planned.asked && (yield* CI.executionMode) !== "plan")
         return yield* new PlanFailed({ message: "the host was updated while this run was going, and it can't read the plan the older version made: push again" });
+      const ended: Array<CIInternal.EndedStep> = [...options.gave ?? []];
       const ask = (checked: ReadonlyArray<string>, replaced: Replaced = {}) => Effect.suspend(() => {
-        options.askImage?.({ message: image!, checked, replaced });
+        const gave = ended.filter(step => "given" in step);
+        options.askImage?.({ message: image!, checked, replaced, ...(gave.length ? { gave } : {}) });
         return Effect.fail(new PlanImageRequired({ message: image! }));
       });
       if (image && !planned.checks) return yield* ask([]);
@@ -1077,56 +1122,118 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // Those that passed in the run's first image, before it started again in this one.
       const passed = new Set(options.checked), started = new Set<string>(), failed: Array<CIInternal.FailedCheck> = [];
       const planning = (yield* CI.executionMode) === "plan", replaced: Record<string, string> = {}, errors: Array<Cause.Cause<unknown>> = [];
-      const slots = yield* Semaphore.make(Math.max(1, options.containers ?? defaultRunContainers));
-      let next = planned, lost = false;
-      const runCheck = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>) => Effect.gen(function* () {
-        const exit = yield* Effect.exit(slots.withPermits(1)(checkAction(check, all)));
-        const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } : undefined, own = ownFailures.has(check.stepId);
+      const slots = yield* Semaphore.make(Math.max(1, options.containers ?? defaultRunContainers)), turn = yield* Semaphore.make(1);
+      let next = planned, lost = false, stuck = false, whole = false;
+      /** How many times a check ended as the plan didn't say, and up to which of them the plan goes by. */
+      let news = 0, known = 0;
+      /** Until the plan goes by all of them, nothing starts. An older one is never put in the place of a newer. */
+      const replan = turn.withPermits(1)(Effect.gen(function* () {
+        if (known === news || stuck) return;
+        const upTo = news, now = yield* Effect.exit(nextChecks([...ended]));
+        known = upTo;
+        if (Exit.isSuccess(now)) next = now.value;
+        else { errors.unshift(now.cause); next = { ...next, passes: false }; stuck = true; }
+      }));
+      const asPlanned = (id: string, given: CIInternal.Given) => CIInternal.sameGiven(given, next.values && Object.hasOwn(next.values, id) ? next.values[id] : CIInternal.nothing);
+      const current = () => next.checks!.filter(check => !options.checked?.includes(check.stepId)).map(check => ({ ...check, after: check.after.filter(id => !options.checked?.includes(id)), ...(ended.length ? { ended: [...ended] } : {}) }));
+      const mayStart = (check: PlannedCheck) => known === news && !stuck && check.after.every(id => passed.has(id));
+      const runCheck = (stepId: string) => Effect.gen(function* () {
+        // Decided once it has its turn: what ended meanwhile may have changed it, or what comes before it.
+        let check!: PlannedCheck;
+        const exit = yield* Effect.exit(slots.withPermits(1)(Effect.suspend((): Effect.Effect<unknown, unknown, any> => {
+          const all = new Map(current().map(check => [check.stepId, check] as const)), now = all.get(stepId);
+          if (!now || !mayStart(now)) { started.delete(stepId); return Effect.undefined; }
+          return checkAction(check = now, all);
+        })));
+        if (!check) return;
+        let value = Exit.isSuccess(exit) ? exit.value as CheckEnded : undefined, cause = Exit.isFailure(exit) ? exit.cause : undefined;
+        const own = ownFailures.has(check.stepId);
+        // A value nobody knows is never taken for the planned one.
+        const gave = value?.gave?.values, untold = value && !value.replaced && !planning && [check.id ?? check.stepId, ...check.needs ?? []].find(id => next.values && Object.hasOwn(next.values, id) && !(gave && Object.hasOwn(gave, id)));
+        if (untold) {
+          value = undefined;
+          saw(check, { result: "failed" });
+          cause = Cause.fail(new PlanFailed({ message: `"${untold}" passed, but the host lost what it returned, so it can't tell what comes next: push again` }));
+        }
+        // With what it returned, its own process and the host's plan have to ask for the same.
+        if (value?.gave && !planning && !image && Object.entries(gave!).some(([id, given]) => !asPlanned(id, given))) {
+          const plan = yield* Effect.exit(nextChecks([...value.gave.ended.filter(step => !Object.hasOwn(gave!, step.id)), ...Object.entries(gave!).map(([id, given]) => ({ id, given }))]));
+          if (Exit.isSuccess(plan) && plan.value.order !== value.gave.order) {
+            value = undefined;
+            shares.add(check.stepId);
+            saw(check, { result: "failed" });
+            cause = Cause.fail(new PlanFailed({ message: `"${check.id}" did something besides what it returned that ci.ts goes by, such as a file it wrote, and only the Container it ran in sees that. Return it from the step instead` }));
+          }
+        }
+        if (!value && shares.has(check.stepId)) {
+          stuck = true;
+          // In one process the code sees it. Not beside a secret, nor after a step that must run once.
+          whole ||= !next.secrets && !next.checks!.some(({ stepId, always }) => always && started.has(stepId));
+          if (whole) seen.set(check.stepId, { result: "cancelled", why: "ci.ts goes by more than it returned, so the whole workflow runs in one Container" });
+        }
         // The workflow's code says whether it goes on without it.
-        const typed = !value && seen.get(check.stepId)?.result !== "cancelled" && (own || prerequisiteFailures.has(check.stepId)), recovers = typed && (check.recovers === "any" || (check.recovers === "own" && own));
+        const typed = !value && !untold && !shares.has(check.stepId) && seen.get(check.stepId)?.result !== "cancelled" && (own || prerequisiteFailures.has(check.stepId)), recovers = typed && (check.recovers === "any" || (check.recovers === "own" && own));
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
           options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...what,
             ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}) });
         }
-        if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }
+        if (value) {
+          if (value.replaced) replaced[check.stepId] = value.replaced;
+          // One that another check runs too gives the workflow what that one's own run returned.
+          for (const [id, given] of Object.entries(gave ?? {})) if (!planning && (id === check.id || (next.asked?.includes(hostStep(id)) && !next.checks!.some(other => other.id === id)))) {
+            ended.push({ id, given });
+            gaveBy.set(id, check.stepId);
+            if (!asPlanned(id, given)) news++;
+          }
+          // Before it counts as passed, so nothing after it starts from what was only planned.
+          if (!image) yield* replan;
+          passed.add(check.stepId);
+          return;
+        }
         // What comes first in this image runs again in the next one, where its failure counts.
         if (image && recovers) return;
-        errors.push((exit as Exit.Failure<unknown, unknown>).cause);
-        failed.push({ id: check.id ?? check.stepId, own, ...(typed ? {} : { stuck: true as const }) });
+        errors.push(cause!);
+        const end = { id: check.id ?? check.stepId, own, ...(typed ? {} : { stuck: true as const }) };
+        failed.push(end);
+        ended.push(end);
+        // Not a failure of the run: the whole workflow says that.
+        if (whole) return yield* CI.optional(checkAction(check, new Map(current().map(check => [check.stepId, check] as const)))).pipe(Effect.asVoid);
         if (!recovers) {
           lost = true;
           if (check.looks && seen.get(check.stepId)?.result !== "cancelled") yield* Effect.logWarning(looksAt([check.id ?? check.stepId]));
           return;
         }
-        const count = failed.length, now = yield* Effect.exit(nextChecks([...failed]));
-        if (Exit.isFailure(now)) { errors.unshift(now.cause); next = { ...next, passes: false }; return; }
-        // Another failed meanwhile: what comes after both is on its way.
-        if (count === failed.length) next = now.value;
+        news++;
+        yield* replan;
+        if (stuck) return;
         // Shows it as a warning.
-        yield* CI.optional(checkAction(check, all));
+        yield* CI.optional(checkAction(check, new Map(current().map(check => [check.stepId, check] as const))));
       });
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       const go: Effect.Effect<void, unknown, any> = Effect.suspend(() => {
-        const checks = next.checks!.filter(check => !options.checked?.includes(check.stepId)).map(check => ({ ...check, after: check.after.filter(id => !options.checked?.includes(id)), ...(failed.length ? { failed: [...failed] } : {}) }));
-        const ready = checks.filter(check => !started.has(check.stepId) && check.after.every(id => passed.has(id)));
+        const ready = current().filter(check => !started.has(check.stepId) && mayStart(check));
         for (const check of ready) started.add(check.stepId);
-        const all = new Map(checks.map(check => [check.stepId, check] as const));
-        return Effect.forEach(ready, check => runCheck(check, all).pipe(Effect.andThen(go)), { concurrency: "unbounded", discard: true });
+        return Effect.forEach(ready, check => runCheck(check.stepId).pipe(Effect.andThen(go)), { concurrency: "unbounded", discard: true });
       });
-      yield* go;
+      if (!image && ended.some(step => "given" in step && !CIInternal.sameGiven(step.given, next.values?.[step.id] ?? CIInternal.nothing))) { news++; yield* replan; }
+      yield* go.pipe(Effect.ensuring(Effect.promise(() => options.forget?.([...new Set(gaveBy.values())]).catch(() => undefined) ?? Promise.resolve())));
       if (!planning) for (const check of next.checks!) if (!started.has(check.stepId) && !passed.has(check.stepId)) {
         const before = check.after.find(id => !passed.has(id));
-        options.ended?.({ check: check.stepId, result: "cancelled", why: before && failed.some(({ id }) => hostStep(id) === before) ? `${before} failed` : `${before} was cancelled` });
+        options.ended?.({ check: check.stepId, result: "cancelled", why: !before ? "what comes next isn't known" : failed.some(({ id }) => hostStep(id) === before) ? `${before} failed` : `${before} was cancelled` });
+      }
+      if (whole) {
+        yield* Effect.logInfo("a step changes what ci.ts goes by: the whole workflow runs in one Container");
+        return yield* runWhole;
       }
       if (image) {
         if (errors.length) return yield* Effect.failCause(errors[0]!);
         return yield* ask(next.checks!.map(check => check.stepId).filter(stepId => passed.has(stepId) && !replacedCommit(replaced, stepId)), replaced);
       }
       if (!planning) {
-        if (lost || !next.passes || next.checks!.some(({ stepId }) => !passed.has(stepId))) return yield* errors.length ? Effect.failCause(errors[0]!) : planFailed("its workflow doesn't pass");
+        if (lost || !next.passes || next.checks!.some(({ stepId }) => !passed.has(stepId))) return yield* errors.length ? Effect.failCause(errors[0]!) : planFailed(next.unclear ?? "its workflow doesn't pass");
         const other = [...started].find(id => !next.asked!.includes(id));
         if (other) return yield* new PlanFailed({ message: `ci.ts asked for "${other}" and, with the same results, a second time didn't: it can't depend on the time, or on chance` });
       }

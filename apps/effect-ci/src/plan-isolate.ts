@@ -14,7 +14,7 @@
 // sucrase and es-module-lexer, bundled into one ESM module by scripts/plan-sdk.mjs.
 import { parse, transform } from "./ts-strip.generated.js";
 import { planSdkModules, planSdkSpecifiers } from "./plan-sdk.generated.ts";
-import { contextSources, type FailedCheck } from "@effect-ci/ci/internal";
+import { contextSources, type EndedStep } from "@effect-ci/ci/internal";
 import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
@@ -98,14 +98,14 @@ import { planProgram } from "./sdk/runtime.js";
 // A plan is its result: what it prints would go to the host's own logs.
 for (const method of ["debug", "error", "info", "log", "trace", "warn"]) console[method] = () => {};
 export class Planner extends WorkerEntrypoint {
-  async plan(goals, cwd, event, image, files, failed) {
+  async plan(goals, cwd, event, image, files, ended) {
     provide(cwd, files);
     // What started the run is hidden from ci.ts, as the CLI hides it: planProgram gets it instead.
     enter(cwd, { EFFECT_CI_IMAGE: image });
     let answer;
     try {
       ${project}
-      answer = { planned: JSON.stringify(await planProgram(project, goals, cwd, event, failed)) };
+      answer = { planned: JSON.stringify(await planProgram(project, goals, cwd, event, ended)) };
     } catch (error) { answer = { failed: String(error?.message ?? error) }; }
     return { ...answer, needed: takeNeeded(), refusals: takeRefusals() };
   }
@@ -158,8 +158,8 @@ export const planInIsolate = async (options: {
   readonly event?: EventSpec;
   /** The image the run is in (EFFECT_CI_IMAGE): a workflow that names another asks for it. */
   readonly image?: string;
-  /** The run's checks that failed, for what comes next. */
-  readonly failed?: ReadonlyArray<FailedCheck>;
+  /** The run's steps that ended, for what comes next. */
+  readonly ended?: ReadonlyArray<EndedStep>;
 }): Promise<IsolatePlan | PlanRefused> => {
   try { return await evaluate(options); }
   catch (error) { return { refused: error instanceof Error ? error.message : String(error) }; }
@@ -271,8 +271,8 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
       limits: { cpuMs: 2_000, subRequests: 0 },
     });
     const planner = worker.getEntrypoint("Planner") as unknown as {
-      plan(goals: ReadonlyArray<string>, cwd: string, event: EventSpec | undefined, image: string, files: Readonly<Record<string, CommitEntry>>, failed: ReadonlyArray<FailedCheck>): Promise<Answer> };
-    const answer = await planner.plan([...goals], options.cwd, options.event, image, files, options.failed ?? []);
+      plan(goals: ReadonlyArray<string>, cwd: string, event: EventSpec | undefined, image: string, files: Readonly<Record<string, CommitEntry>>, ended: ReadonlyArray<EndedStep>): Promise<Answer> };
+    const answer = await planner.plan([...goals], options.cwd, options.event, image, files, options.ended ?? []);
     // It read something not sent: only a plan that saw all it asked for counts.
     const needed = answer.needed.filter(path => !files[path]);
     if (needed.length) { await Promise.all(needed.map(read)); continue; }

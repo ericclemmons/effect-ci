@@ -24,12 +24,15 @@ import type { RawTrace } from "@effect-ci/ci/trace"
 import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, summarizeReads, summaryOf, tooManyFiles } from "./check-reads.ts"
 import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
 import { followTrace } from "./trace-links.ts"
+import type { StepReport } from "./step-report.ts"
 import { sharedKey } from "./shared-key.ts"
 
 export interface CheckResult {
   readonly exitCode: number
   readonly stdout: string
   readonly stderr: string
+  /** What its steps returned (step-report.ts), never a text from one with a secret. */
+  readonly gave?: StepReport["gave"]
 }
 
 /** What a check was given, by name: its secrets, and the plain variables it read. Each value only as the
@@ -132,6 +135,7 @@ const capped = (result: CheckResult): CheckResult => ({
   exitCode: result.exitCode,
   stdout: result.stdout.length > outputLimit ? result.stdout.slice(-outputLimit) : result.stdout,
   stderr: result.stderr.length > outputLimit ? result.stderr.slice(-outputLimit) : result.stderr,
+  ...(result.gave ? { gave: result.gave } : {}),
 })
 
 /** A run asks whether the one before it still runs as it starts to wait, and tells everyone waiting. */
@@ -661,9 +665,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-12": left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-13": says what its steps returned, left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-12", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-13", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>

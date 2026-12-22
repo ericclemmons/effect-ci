@@ -1,4 +1,4 @@
-import type { FailedCheck } from "@effect-ci/ci/internal";
+import type { EndedStep } from "@effect-ci/ci/internal";
 import { planInIsolate, type IsolatePlan, type PlanRefused } from "./plan-isolate.ts";
 import type { CommitEntry } from "./plan-files.ts";
 import { runEventName, type RunEventSource } from "./deploy-credentials.ts";
@@ -93,13 +93,13 @@ export const workflowManifest = async (options: {
   readonly event?: EventSpec | undefined;
   /** The CI.image the run is in; none is the host's default. */
   readonly image?: string | undefined;
-  /** The run's checks that failed, for what comes next. */
-  readonly failed?: ReadonlyArray<FailedCheck> | undefined;
+  /** The run's steps that ended, for what comes next. */
+  readonly ended?: ReadonlyArray<EndedStep> | undefined;
 }): Promise<WorkflowManifest | PlanRefused> => {
   const started = Date.now();
   using repository = await options.artifacts.get(options.repo);
   const plan = await planInIsolate({ loader: options.loader, read: await artifactsFiles(repository, options.revision), workflowPath: options.workflowPath,
-    goals: options.goals, cwd: options.cwd, ...(options.event ? { event: options.event } : {}), ...(options.image ? { image: options.image } : {}), ...(options.failed ? { failed: options.failed } : {}) });
+    goals: options.goals, cwd: options.cwd, ...(options.event ? { event: options.event } : {}), ...(options.image ? { image: options.image } : {}), ...(options.ended ? { ended: options.ended } : {}) });
   console.info("[phase] manifest", { revision: options.revision, ms: Date.now() - started,
     ...("refused" in plan ? { refused: plan.refused } : { reads: plan.reads.length, ...plan.timings }) });
   return "refused" in plan ? plan : { ...plan, on: (plan.planned as { on?: WorkflowManifest["on"] }).on ?? {} };

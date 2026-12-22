@@ -5,7 +5,9 @@
  * multi-minute RPC or polls a result while the check runs.
  */
 
+import type { RunSoFar } from "@effect-ci/ci/internal"
 import type { CheckVariables } from "./branch-supersede.ts"
+import type { StepReport } from "./step-report.ts"
 
 /** What a Container's Durable Object needs to run one command and report it to its run. */
 export interface CheckLaunch {
@@ -17,6 +19,8 @@ export interface CheckLaunch {
   readonly cwd: string
   readonly stepId: string
   readonly root: string
+  /** The check it runs says what its steps returned. `takes`: the Object each text it takes is kept in. */
+  readonly soFar?: Pick<RunSoFar, "goals" | "ended"> & { readonly takes: ReadonlyArray<{ readonly id: string; readonly from: string }> }
   /** Supersede this command by inputs on the run's branch (branch-supersede.ts). The Object builds
    * the branch's options from `context`, the host's own run description (`checkSupersede`). */
   readonly supersede?: { readonly run: string; readonly commit: string; readonly variables?: CheckVariables | undefined; readonly context: unknown }
@@ -24,7 +28,7 @@ export interface CheckLaunch {
 
 /** The completion event's payload: the command's result, or why there is none. */
 export type CheckOutcome =
-  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true }
+  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly gave?: StepReport["gave"]; readonly truncated?: true; readonly outOfMemory?: true }
   /** `reason`: what is known of why, for the person who pushed. `neverStarted`: surely nothing of the command ran. */
   | { readonly error: string; readonly reason?: string; readonly outOfMemory?: true; readonly neverStarted?: true }
 
@@ -40,7 +44,7 @@ const outputLimit = 256 * 1024
 const tail = (text: string): [string, boolean] =>
   text.length <= outputLimit ? [text, false] : [`… (${text.length - outputLimit} characters cut)\n${text.slice(-outputLimit)}`, true]
 
-export const checkOutcome = (result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly outOfMemory?: true }): CheckOutcome => {
+export const checkOutcome = (result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly gave?: StepReport["gave"]; readonly outOfMemory?: true }): CheckOutcome => {
   const [stdout, cutOut] = tail(result.stdout), [stderr, cutErr] = tail(result.stderr)
-  return { exitCode: result.exitCode, stdout, stderr, ...(cutOut || cutErr ? { truncated: true as const } : {}), ...(result.outOfMemory ? { outOfMemory: true as const } : {}) }
+  return { exitCode: result.exitCode, stdout, stderr, ...(result.gave ? { gave: result.gave } : {}), ...(cutOut || cutErr ? { truncated: true as const } : {}), ...(result.outOfMemory ? { outOfMemory: true as const } : {}) }
 }

@@ -7,7 +7,8 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkEndLines, eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, sharedSecrets, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { readReport, reportEnvironment, reportPlace } from "../../../packages/cloudflare/src/step-report.ts";
+import { type StepValues, checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, sharedSecrets, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
@@ -481,13 +482,14 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void,
   stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {},
-  stdout: (stepId: string) => string = () => "", rerun?: CI.RunOptions["rerun"]) => {
+  stdout: (stepId: string) => string = () => "", rerun?: CI.RunOptions["rerun"],
+  returned: (stepId: string) => StepValues = stepId => ({ [stepId]: { kind: "workspace" } })) => {
   let runCheckouts = 0;
   const asked: string[] = [], answered: number[] = [];
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
-  const copies = new Map<string, string>();
+  const copies = new Map<string, string>(), texts = new Map<string, Readonly<Record<string, string>>>();
   const checkout = (stepId: string, cwd: string) => {
     let copy = copies.get(stepId);
     if (!copy) {
@@ -516,7 +518,9 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
       },
       executor: {
         ...(prepareStep ? { prepareStep } : {}),
-        execute: ({ command, stepId, workspace, ...request }) => Effect.promise(() => new Promise(resolve => {
+        execute: ({ command, stepId, workspace, soFar, ...request }) => Effect.promise(() => new Promise(resolve => {
+          const place = soFar && reportPlace(join(tmpdir(), `effect-ci-report-${crypto.randomUUID()}`));
+          const told = place ? reportEnvironment(place, soFar!, soFar!.takes.length ? Object.fromEntries(soFar!.takes.map(({ id, from }) => [id, texts.get(from)![id]!])) : undefined) : {};
           const started = Date.now();
           // As the host does (standalone-worker.ts): a command gets only the secrets it is granted.
           const secrets = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? [];
@@ -524,14 +528,16 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
           if (code !== undefined) {
             commands.push({ stepId, command, started, ended: started, secrets });
-            return resolve({ exitCode: code, stdout: stdout(stepId), stderr: stderr(stepId) });
+            return resolve({ exitCode: code, stdout: stdout(stepId), stderr: stderr(stepId), ...(code === 0 ? { gave: { values: returned(stepId), ended: [], order: "" } } : {}) });
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
-            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...event, ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
+            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...event, ...granted, ...told, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
             commands.push({ stepId, command, started, ended: Date.now(), secrets });
-            resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
+            const report = place && !error && existsSync(place.path) ? readReport(readFileSync(place.path, "utf8"), place) : undefined;
+            if (place) { rmSync(place.path, { force: true }); if (report) texts.set(stepId, report.sealed); }
+            resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr, ...(report ? { gave: report.gave } : {}) });
           });
         })),
       },

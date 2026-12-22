@@ -32,6 +32,7 @@ import { cliVersion } from "./version.ts"
 import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
 import { changedVariables } from "./changed-variables.ts"
+import { endedSteps, hostCheck, runGoals } from "./host-run.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
@@ -61,12 +62,14 @@ export const ExitCode = {
   providerUnavailable: 3,
   approval: 4,
   /** On a host: the step asked for failed itself. What it needs passed, so an optional one may fail like this. */
-  ownFailure: 5,
+  ownFailure: CIInternal.checkExit.own,
   /** On a host: a step the workflow asks for before this one failed (`--needs`). */
-  neededFailure: 6,
+  neededFailure: CIInternal.checkExit.needed,
   /** On a host: what the step needs failed, not the step. The codes above and this one say that it failed as code can
    * go on from: a crash (a plain `throw`) stays 1, as whatever else ends the process. */
-  prerequisiteFailure: 7,
+  prerequisiteFailure: CIInternal.checkExit.prerequisite,
+  /** On a host: the step did something the workflow's code goes by, besides what it returned. */
+  sharedState: CIInternal.checkExit.shared,
 } as const
 
 type ExitCode = typeof ExitCode[keyof typeof ExitCode]
@@ -1039,12 +1042,6 @@ const selectedWorkflow = (
     .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
-/** On a host: the run's checks that failed so far. The workflow may ask for a step only then. */
-const failedChecks = (): ReadonlyArray<CIInternal.FailedCheck> | undefined => {
-  const text = process.env.EFFECT_CI_FAILED_CHECKS
-  return text === undefined ? undefined : JSON.parse(text) as ReadonlyArray<CIInternal.FailedCheck>
-}
-
 /** The workflow's own step `id`, for this run's event: found by planning it, so it needs no export, and
  * another step with that id, or the step before a `CI.rollback` was added, never stands in for it.
  * `needs` are steps the workflow asks for that `id` runs too: one it didn't get to runs after it. */
@@ -1052,13 +1049,13 @@ const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: R
   const asked = new Map<string, CIInternal.AskedStep>()
   await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
-  }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()))).catch((error: unknown) => { if (!asked.has(id)) throw error })
+  }).pipe(Effect.provideService(CIInternal.ChecksAsked, endedSteps))).catch((error: unknown) => { if (!asked.has(id)) throw error })
   const found = asked.get(id)
   if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
-  // Planned, it holds what an earlier step returns in a plan, not what it really returned.
-  if (found.inline)
+  // Without what the earlier steps returned, it holds what they return in a plan.
+  if (found.inline && !endedSteps)
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
-  const others = needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] })
+  const others = needs.flatMap((other) => { const step = asked.get(other); return step ? [step.step] : [] })
   return CI.workflow(`${workflow.id}/${id}`, function* () {
     const value = yield* found.step
     for (const other of others) yield* other
@@ -1098,6 +1095,7 @@ export const main = async (
   // What a failed run reports beside its error: the plan as far as it got, and the question it stopped on.
   let failedPlan: CI.WorkflowPlan | undefined
   // On a host: the one step asked for, and whether it failed itself.
+  let check: Awaited<ReturnType<typeof hostCheck>>
   let only: string | undefined, ownFailure = false, neededFailure = false, crashed = true
   const asked = new Map<string, CI.ApprovalRequest>()
 
@@ -1154,6 +1152,7 @@ export const main = async (
     if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE === "1")
       only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
     const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, configured)
+    check = invocation.command === "run" && only ? await hostCheck(selectedWorkflow(program, runGoals), configured, only) : undefined
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)
@@ -1192,11 +1191,14 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ChecksAsked, endedSteps), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }
     })()
+
+    // It passed, unless the code that decides what comes next goes by more than it returned.
+    try { await check?.finish(result.attempt.outputs) } catch (error) { throw new CliFailure("CI_WORKFLOW_FAILED", ExitCode.sharedState, (error as Error).message) }
 
     // A `CI.on` workflow with no handler for this event passes with an empty plan: say so.
     const event = configured.event
@@ -1225,7 +1227,10 @@ export const main = async (
     }
 
     return ExitCode.success
-  } catch (error) {
+  } catch (caught) {
+    let error = caught
+    // Nothing goes on from this failure either, when the code goes by more than that it failed.
+    if (check && !(error instanceof CliFailure) && !(error instanceof CI.ApprovalError && hostedApprovals.has(error))) try { check.compare() } catch (shared) { error = new CliFailure("CI_WORKFLOW_FAILED", ExitCode.sharedState, `${(shared as Error).message}\nIt also failed: ${caught instanceof Error ? caught.message : String(caught)}`) }
     const failure = classifyFailure(error)
     const question = error instanceof CI.ApprovalError ? asked.get(error.stepId) : undefined
     const details = question && failure.details && typeof failure.details === "object"

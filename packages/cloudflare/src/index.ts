@@ -31,6 +31,7 @@ import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
 import { recordStoredResult, runSuperseded, sealedVariables, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { readReport, reportEnvironment, reportPlace, type ReportPlace, type StepReport } from "./step-report.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
@@ -274,6 +275,8 @@ interface LaunchRecord {
   /** Where its command writes its result (captured-command.ts): a next incarnation of this
    * Object (a deploy) reads it there while the Container runs on. */
   readonly capture?: string
+  /** Where its CLI says what its steps returned. */
+  readonly report?: ReportPlace
   /** Whether its command ever started: written just before it does. Undefined: from before this was recorded. */
   readonly begun?: boolean
   /** Its check on the branch, whose record has no result yet (recordStoredResult), and the host's description of the run.
@@ -444,7 +447,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const output = await readCapturedCommand({ directory, running: () => container.running, exec: argv => container.exec([...argv]) })
       const secrets = this.secretValues().filter(value => value.length >= 4)
       const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
-      outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr) })
+      outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr), ...(output.exitCode === 0 ? await this.reported(record.report, record.instance) : {}) })
         : { ...withoutResult(record, container.running ? hostFailed : containerStopped), ...await ranOutOfMemory(() => this.container()) }
     } catch (error) {
       console.warn("[check-launch] reattach failed", { key, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : typeof error })
@@ -488,9 +491,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     options?: WorkspaceContainerOptions, environment?: Record<string, string>, bindings?: Record<string, string>): Promise<void> {
     const key = `check-launch:${launch.id}`
     const capture = `/tmp/effect-ci-check-${launch.id.replace(/[^a-zA-Z0-9_-]/g, "")}`
+    const report = launch.soFar && reportPlace(`${capture}-report`)
     const fresh = await this.ctx.blockConcurrencyWhile(async () => {
       if (await this.ctx.storage.get(key)) return false
-      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, capture, begun: false } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, capture, begun: false, ...(report ? { report } : {}) } satisfies LaunchRecord)
       return true
     })
     if (!fresh) return
@@ -502,6 +506,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // Its command writes its result into `capture`, which a next incarnation reads (resumeLaunches).
     // A launch reported as never started never starts: its command may be on its way when something else fails.
     let begun = false, over = false
+    /** Nothing is written down of the texts it takes. */
+    const told = report && launch.soFar && (async () => reportEnvironment(report, launch.soFar!, launch.soFar!.takes.length ? await this.takenTexts(launch.soFar!.takes) : undefined))()
+    told?.catch(() => undefined)
     const execute = async (text: string, attempt?: string) => {
       if (this.stopped) throw new Error(this.stopped)
       this.checkCapture = { directory: capture, begins: async () => {
@@ -512,7 +519,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         await this.ctx.storage.put(key, { ...record, begun: true, ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
         await this.ctx.storage.sync()
       } }
-      return this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
+      return this.execute(text, cwd, stepId, revision, cachePaths, root, options, told ? { ...environment, ...await told } : environment, bindings)
+        .then(async result => result.exitCode === 0 ? { ...result, ...await this.reported(report, launch.instance) } : result)
         // Written down first: what follows (reading its trace) may reset this Object.
         .then(async result => {
           const record = await this.ctx.storage.get<LaunchRecord>(key)
@@ -564,6 +572,31 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       this.launching.delete(key)
       await this.reportLaunch(key, launch.instance, outcome)
     }))
+  }
+
+  /** What a check that passed says its steps returned. The texts stay here, until its run ends. */
+  private async reported(report: ReportPlace | undefined, instance: string): Promise<{ readonly gave?: StepReport["gave"] }> {
+    if (!report) return {}
+    const { exitCode, stdout } = await (await this.container().exec(["/bin/cat", report.path])).output()
+    const found = exitCode === 0 ? readReport(decoder.decode(stdout), report) : undefined
+    if (!found) return {}
+    if (Object.keys(found.sealed).length) {
+      await this.ctx.storage.put("texts", { instance, texts: found.sealed })
+      if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.textsKeptMs)
+    }
+    return { gave: found.gave }
+  }
+  /** How often it asks whether the run whose texts it keeps ended without saying so. */
+  protected textsKeptMs = 3_600_000
+  /** The texts the steps that ran here returned, for a check that takes them. */
+  async textsOf(ids: ReadonlyArray<string>): Promise<StepReport["sealed"]> {
+    const { texts = {} } = await this.ctx.storage.get<{ texts: StepReport["sealed"] }>("texts") ?? {}
+    return Object.fromEntries(ids.flatMap(id => Object.hasOwn(texts, id) ? [[id, texts[id]!]] : []))
+  }
+  async forgetTexts(): Promise<void> { await this.ctx.storage.delete("texts") }
+  private async takenTexts(takes: ReadonlyArray<{ readonly id: string; readonly from: string }>): Promise<StepReport["sealed"]> {
+    const objects = (this.ctx.exports as unknown as { readonly WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer
+    return Object.assign({}, ...await Promise.all(takes.map(({ id, from }) => objects.getByName(from).textsOf([id]))))
   }
 
   private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
@@ -653,8 +686,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       await this.stopCheck("Its run was stopped").catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
       break
     }
+    const kept = await this.ctx.storage.get<{ instance: string }>("texts")
+    if (kept && await this.runOver(kept.instance).catch(() => false)) await this.forgetTexts()
     await this.sweepDueSnapshots()
     await this.stopDue()
+    if (kept && !await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.textsKeptMs)
   }
 
   /** How the host deletes Container snapshots (its account, a short-lived token). Returns the ids
@@ -2147,7 +2183,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
+      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], soFar, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2208,6 +2244,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
+                  ...(soFar && text === given ? { soFar: { goals: soFar.goals, ended: soFar.ended, takes: await Promise.all(soFar.takes.map(async ({ id, from }) => ({ id, from: await routes.get(from) ?? forkedWorkspaceName(options.workspaceId, from) }))) } } : {}),
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
               })
@@ -2249,7 +2286,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}) }])
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd,
               outcome.outOfMemory ? memoryHint(stepId) : `${outcome.reason ?? lostResult}${once && !outcome.neverStarted ? ". It has secrets, or runs whatever changed, so it wasn't run again: it may have done some of its work" : fork && !(once && earlier.length) ? `, ${platformAttempts} times in a row` : ""}`)
-            const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr, ...(outcome.outOfMemory ? { outOfMemory: true as const } : {}) })
+            const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr, ...(outcome.gave ? { gave: outcome.gave } : {}), ...(outcome.outOfMemory ? { outOfMemory: true as const } : {}) })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
             if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)

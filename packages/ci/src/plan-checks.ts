@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Supervisor from "effect/Supervisor"
+import { nothing, sameGiven, type Given } from "./step-value.ts"
 
 /** What the workflow's code asks for itself, and what the host has to know to run each in a Container of its own. */
 export interface PlanCheck {
@@ -19,10 +20,16 @@ export interface PlanCheck {
   /** Steps the workflow asks for that no other Container runs: this one runs them, and fails when one of them does,
    * even where its own code goes on without them. */
   readonly needs?: ReadonlyArray<string>
+  /** Steps it takes text of that only it may get, as they declare a secret. */
+  readonly takes?: ReadonlyArray<string>
 }
 /** A check that failed: itself, or because something it needs did. `stuck`: it crashed, or never ended (cancelled, its
  * machine lost). No code goes on from that as from a failure, so to the code it stays open. */
 export interface FailedCheck { readonly id: string; readonly own: boolean; readonly stuck?: true }
+/** A step that passed in some check, and what it returned. `sealed`: the text itself, only where it may be known. */
+export interface PassedStep { readonly id: string; readonly given: Given; readonly sealed?: string }
+export type EndedStep = FailedCheck | PassedStep
+const isPassed = (step: EndedStep): step is PassedStep => "given" in step
 export interface PlanChecks {
   /** Every step the code asks for, those that need no Container of their own too. */
   readonly asked: ReadonlyArray<string>
@@ -33,14 +40,27 @@ export interface PlanChecks {
   readonly looked?: ReadonlyArray<string>
   /** Run again, the code asked for other steps, or didn't end: what it asks for can't be told by running it again. */
   readonly varies?: true
+  /** What each step the code asks for returned here, where it may return anything: a run may return something else. */
+  readonly values: Readonly<Record<string, Given>>
+  /** Why the code goes by something no plan can know. */
+  readonly unknown?: ReadonlyArray<string>
+  /** The code failed after a step whose value only a run knows: with that value it may not. */
+  readonly unclear?: string
+  /** What the code asks for, in what order, and what it does about a failure: the same in a check's own Container, or the
+   * code goes by something the host doesn't see. */
+  readonly order: string
 }
 
 /** How one evaluation of the workflow ends its steps: `blocked` ones never end, `failed` ones fail, the others pass. */
 export interface Gate {
   readonly blocked: (id: string) => boolean
   readonly failed: ReadonlyMap<string, FailedCheck>
+  /** What the code gets from a step, instead of what it returned in the plan. */
+  readonly given: ReadonlyMap<string, (planned: unknown) => unknown>
   /** What the code asked for, in order. */
   readonly reached: Set<string>
+  /** What each returned, before `given`. */
+  readonly returned: Map<string, unknown>
   /** The names its own commands took. */
   readonly named: Set<string>
   /** Failures the code looked at, by step: only that a step failed is known here. */
@@ -141,30 +161,66 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: Gate): Ef
 /**
  * Which steps the workflow's own code asks for, and in what order, found by running the code: with one step left
  * open, whatever the code doesn't get to comes after it. So `CI.optional`, `catch` and `if` need no rule of their own.
- * `first`: those the workflow asked for when it was planned.
+ * `ended`: the steps that failed, or passed with a value. `first`: those the workflow asked for when it was planned, with those values.
  * `opens`: a step does another before anything else, but for steps beside it that are `earlier`. `runs` is all it may run.
  */
-export const planChecks = <R>(down: ReadonlyArray<FailedCheck>, first: ReadonlyArray<string>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
-  // A check may have started before the last failure, so a later plan never counts on more from it than an earlier one asked.
+export const planChecks = <R>(ended: ReadonlyArray<EndedStep>, first: ReadonlyArray<string>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
+  // A check may have started before the last one ended, so a later plan never counts on more from it than an earlier one asked.
   const deadline = Date.now() + 10_000
   let plan = yield* planOnce([], bodies, run, undefined, deadline)
+  const covered = () => plan.asked.every((id) => plan.checks.some(({ runs }) => runs.includes(id)))
+  if (plan.varies || !covered()) return { ...plan, varies: true }
+  for (const [index, step] of ended.entries()) {
+    // The plan already goes by that value.
+    if (isPassed(step) && step.given.kind !== "hidden" && sameGiven(step.given, plan.values[step.id] ?? nothing)) continue
+    plan = yield* planOnce(ended.slice(0, index + 1), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])), deadline)
+    if (plan.varies || (ended.slice(0, index + 1).every(isPassed) && !covered())) return { ...plan, varies: true }
+  }
   // Whatever the reason: each step the plan itself asked for is run by a check, or there are no checks.
-  if (plan.varies || !same(plan.asked, first) || !first.every((id) => plan.checks.some(({ runs }) => runs.includes(id)))) return { ...plan, varies: true }
-  for (let count = 1; count <= down.length && !plan.varies; count++) plan = yield* planOnce(down.slice(0, count), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])), deadline)
-  return plan
+  let asked = plan.asked
+  if (ended.some((step) => !isPassed(step))) {
+    const gate = gateOf({ given: givenBy(ended, bodies), deadline })
+    yield* run(gate)
+    asked = [...gate.reached]
+  }
+  return same(asked, first) ? plan : { ...plan, varies: true }
 })
+const givenBy = (ended: ReadonlyArray<EndedStep>, bodies: Bodies) => new Map(ended.filter(isPassed).map((step) => [step.id, bodies.given(step)] as const))
+const gateOf = (gate: Pick<Gate, "deadline"> & Partial<Gate>): Gate => ({ blocked: () => false, failed: new Map(), given: new Map(), reached: new Set(), returned: new Map(), named: new Set(), looked: new Set(), open: false, gaveUp: false, over: false, ...gate })
+/** The same text for the same things, short enough to send. */
+const shortened = (text: string): string => {
+  let one = 0xdeadbeef, two = 0x41c6ce57
+  for (let at = 0; at < text.length; at++) { const code = text.charCodeAt(at); one = Math.imul(one ^ code, 2654435761); two = Math.imul(two ^ code, 1597334677) }
+  return `${text.length}-${(one >>> 0).toString(16)}${(two >>> 0).toString(16)}`
+}
 const same = (some: ReadonlyArray<string>, others: ReadonlyArray<string>) => some.length === others.length && some.every((id) => others.includes(id))
-interface Bodies { readonly opens: (from: string, id: string, earlier: (other: string) => boolean) => boolean; readonly runs: (id: string) => ReadonlySet<string> }
-const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
+const passedAs = (ended: ReadonlyArray<EndedStep>, id: string): Given | undefined => ended.filter(isPassed).find((step) => step.id === id)?.given
+export interface Bodies {
+  /** What the code gets for a step that passed. */
+  readonly given: (step: PassedStep) => (planned: unknown) => unknown
+  /** What a step returned here, when it may return anything. */
+  readonly value: (id: string, returned: unknown) => Given | undefined
+  /** The workflow's code, or another step, may go by what it returns. */
+  readonly used: (id: string) => boolean
+  /** The steps with secrets whose text a step takes. */
+  readonly takes: (id: string) => ReadonlyArray<string>
+  /** Those that ask a person, and the steps whose values what they approve goes by. */
+  readonly asks: (id: string) => boolean
+  readonly goesBy: (id: string, value: string) => boolean
+  readonly opens: (from: string, id: string, earlier: (other: string) => boolean) => boolean
+  readonly runs: (id: string) => ReadonlySet<string>
+}
+const planOnce = <R>(ended: ReadonlyArray<EndedStep>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
+  const down = ended.filter((step): step is FailedCheck => !isPassed(step)), given = givenBy(ended, bodies)
   const failed = new Map(down.flatMap((check) => check.stuck ? [] : [[check.id, check] as const])), stuck = new Set(down.flatMap((check) => check.stuck ? [check.id] : []))
   const looked = new Set<string>()
   let gaveUp = false
   const evaluate = Effect.fnUntraced(function* (blocked: (id: string) => boolean, also: ReadonlyArray<FailedCheck> = []) {
-    const gate: Gate = { blocked: (id) => stuck.has(id) || blocked(id), failed: new Map([...failed, ...also.map((check) => [check.id, check] as const)]), reached: new Set(), named: new Set(), looked: new Set(), open: false, deadline, gaveUp, over: false }
+    const gate = gateOf({ blocked: (id) => stuck.has(id) || blocked(id), failed: new Map([...failed, ...also.map((check) => [check.id, check] as const)]), given, deadline, gaveUp })
     const passed = gaveUp ? undefined : yield* run(gate)
     gaveUp ||= gate.gaveUp
     if (!also.length) for (const id of gate.looked) looked.add(id)
-    return { passed, reached: gate.reached, looked: gate.looked.size > 0 }
+    return { passed, reached: gate.reached, returned: gate.returned, looked: gate.looked.size > 0 }
   })
   const whole = yield* evaluate(() => false)
   const ids = [...whole.reached].filter((id) => !failed.has(id) && !stuck.has(id)), after = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]))
@@ -192,7 +248,14 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   // way it may end is tried again, and has to ask for the same.
   let varies = whole.passed === undefined && !stuck.size
   for (const [reached, also] of twice) varies ||= !same([...reached], [...(yield* evaluate(() => false, also)).reached])
-  if (gaveUp || varies || ids.some((id) => loops(id))) return { checks: [], asked: [...whole.reached], passes: false, varies: true }
+  const values = Object.fromEntries([...whole.reached].flatMap((id) => { const value = passedAs(ended, id) ?? bodies.value(id, whole.returned.get(id)); return value ? [[id, value]] : [] }))
+  if (gaveUp || varies || ids.some((id) => loops(id))) return { checks: [], asked: [...whole.reached], passes: false, varies: true, values, order: "" }
+  const order = shortened(JSON.stringify([[...whole.reached].sort(), [...ids].sort().map((id) => [id, [...after.get(id)!].sort(), recovers.get(id), looks.has(id)]), whole.passed === true]))
+  // A person says yes to what comes next as it is then: whatever that goes by comes first.
+  for (const asking of ids) if (bodies.asks(asking)) for (const value of ids) {
+    if (value === asking || after.get(value)!.has(asking) || after.get(asking)!.has(value)) continue
+    if (ids.some((next) => after.get(next)!.has(asking) && after.get(next)!.has(value) && bodies.goesBy(next, value))) for (const first of [value, ...after.get(value)!]) after.get(asking)!.add(first)
+  }
   // A step that everything after it starts with, and that another check runs, needs no Container of its own.
   // One the code goes on without does: what comes next may not wait for it.
   // That one runs it too when it doesn't get to it, so nothing else may still have to come before.
@@ -208,12 +271,12 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   for (const id of ids) {
     const followers = ids.filter((other) => after.get(other)!.has(id))
     const others = [...kept].filter((other) => other !== id && bodies.runs(other).has(id) && needs(other, id).includes(id))
-    if (!recovers.has(id) && !looks.has(id) && others.length && followers.every((other) => opens(other, id) || others.some((first) => after.get(other)!.has(first)))) kept.delete(id)
+    if (!before?.has(id) && !bodies.used(id) && !recovers.has(id) && !looks.has(id) && others.length && followers.every((other) => opens(other, id) || others.some((first) => after.get(other)!.has(first)))) kept.delete(id)
   }
   const nearest = (id: string) => [...after.get(id)!].filter((other) => kept.has(other)).filter((other, _, all) => !all.some((between) => after.get(between)!.has(other)))
   return { checks: ids.filter((id) => kept.has(id)).map((id) => {
-    const needed = needs(id)
-    return { id, after: nearest(id), runs: [id, ...bodies.runs(id)], ...(recovers.has(id) ? { recovers: recovers.get(id)! } : {}), ...(looks.has(id) ? { looks: true as const } : {}), ...(needed.length ? { needs: needed } : {}) }
+    const needed = needs(id), takes = bodies.takes(id)
+    return { id, after: nearest(id), runs: [id, ...bodies.runs(id)], ...(recovers.has(id) ? { recovers: recovers.get(id)! } : {}), ...(looks.has(id) ? { looks: true as const } : {}), ...(needed.length ? { needs: needed } : {}), ...(takes.length ? { takes } : {}) }
   }),
-    asked: [...whole.reached], passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}) }
+    asked: [...whole.reached], passes: whole.passed === true, values, order, ...(looked.size ? { looked: [...looked] } : {}) }
 })

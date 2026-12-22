@@ -125,8 +125,8 @@ export const inRequiredImage = async <P, R>(
         return []
       }))
     }
-    const chosen = await dependencies(needed), { checked, replaced } = (error as ImageAsked).ask
-    return await run({ ...event, payload: { ...event.payload, image, ...(checked.length ? { checked } : {}), ...(Object.keys(replaced).length ? { replaced } : {}), imageName: needed.name, imageRef: chosen.imageRef ?? ref,
+    const chosen = await dependencies(needed), { checked, replaced, gave } = (error as ImageAsked).ask
+    return await run({ ...event, payload: { ...event.payload, image, ...(checked.length ? { checked } : {}), ...(gave ? { gave } : {}), ...(Object.keys(replaced).length ? { replaced } : {}), imageName: needed.name, imageRef: chosen.imageRef ?? ref,
       dependencies: { ...chosen, fallback: ref } } as P }, image)
   }
 }
