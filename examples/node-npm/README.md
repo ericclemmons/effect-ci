@@ -20,7 +20,7 @@ GitHub starts both workflows on pull requests and pushes to `main`.
 
 Each step yields `CI.workspace`, so it says what it needs: your checkout, with `npm ci`
 run once. `CI.all` runs the three at once. A second run with nothing changed reuses
-them; only the install runs again.
+all of it, the install too.
 
 `effect-ci run test` runs the install and test alone. To run scripts by name without
 writing a workflow, use [script discovery](../zero-config/).
