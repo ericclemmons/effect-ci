@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as CI from "./index.ts";
-import { StepsNeeded } from "./internal.ts"
+import { ChecksAsked, PlanLimit, StepsNeeded } from "./internal.ts"
 import * as Effect from "effect/Effect";
 
 test("thrown and typed failures mark their origin failed and blocked dependents skipped", async () => {
@@ -83,4 +83,11 @@ test("a needed step that fails ends the run, also when a finalizer waits for it;
   for (const body of [CI.optional(fails).pipe(Effect.ensuring(again)), Effect.void.pipe(Effect.ensuring(again)), Effect.void.pipe(Effect.ensuring(Effect.ignore(CI.all([CI.optional(fails), Effect.sleep(5)])))),
     fails.pipe(Effect.ensuring(Effect.ignore(cleanup)))])
     assert.deepEqual(await run(body), ["Failure", true, ""])
+})
+
+test("on a host, a plan whose code never ends fails and says so", { timeout: 20_000 }, async () => {
+  const test = CI.step("test", function* () {})
+  for (const waits of [Effect.promise(() => new Promise<void>(() => {})), Effect.uninterruptible(Effect.never), Effect.void.pipe(Effect.ensuring(Effect.never))])
+    await assert.rejects(Effect.runPromise(CI.run(CI.workflow("ci", function* () { yield* test; yield* waits }), { mode: "plan", output: "silent" }).pipe(
+      Effect.provideService(ChecksAsked, []), Effect.provideService(PlanLimit, 200)) as Effect.Effect<any>), /didn't end in 0.2 s/)
 })

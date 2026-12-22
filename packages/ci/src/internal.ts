@@ -48,6 +48,8 @@ export const StepsAsked = Context.Reference<Map<string, AskedStep> | undefined>(
 /** A host asks a plan which checks to run, given those that failed. Undefined: nobody asks. */
 export const ChecksAsked = Context.Reference<ReadonlyArray<FailedCheck> | undefined>("@effect-ci/ChecksAsked", { defaultValue: () => undefined })
 /** The steps a run fails with, even where the code goes on without them: a host runs none of them anywhere else. `failed` hears of it. */
+/** How long a host lets the workflow's code take to plan. */
+export const PlanLimit = Context.Reference<number>("@effect-ci/PlanLimit", { defaultValue: () => 60_000 })
 export const StepsNeeded = Context.Reference<{ readonly ids: ReadonlyArray<string>; readonly failed: () => void }>("@effect-ci/StepsNeeded", { defaultValue: () => ({ ids: [], failed: () => {} }) })
 /** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
 export const exportNames = new WeakMap<object, string>()

@@ -30,7 +30,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -3933,9 +3933,14 @@ const interpret = <A>(
       Effect.provideService(SecretStore, secrets),
       Effect.provideService(SecretWrites, secretWrites),
     )
+    const failed = mode === "plan" ? yield* ChecksAsked : undefined, limit = yield* PlanLimit
+    /** On a host, code that never ends (a promise nothing settles) ends the plan. */
+    const limited = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | WorkflowPlanError, R> => !failed ? effect : Effect.flatMap(Effect.forkDetach(effect), (fiber) =>
+      Effect.raceFirst(Fiber.join(fiber), Effect.andThen(Effect.sleep(limit), Effect.fail(new WorkflowPlanError(`its code didn't end in ${limit / 1000} s. A plan runs no command, so ci.ts waits for something else: do that inside a command`)))).pipe(
+        Effect.ensuring(Effect.sync(() => { fiber.interruptUnsafe() }))))
     const result = yield* evaluate((needed ? Effect.forkDetach(workflowDefinition.effect).pipe(Effect.flatMap((fiber) => Effect.raceFirst(Fiber.join(fiber), Deferred.await(needed.failed)).pipe(
       // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
-      Effect.ensuring(Effect.suspend(() => needed.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber)))))) : workflowDefinition.effect).pipe(
+      Effect.ensuring(Effect.suspend(() => needed.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber)))))) : limited(workflowDefinition.effect)).pipe(
       // `Effect.validate` lets concurrent actions finish and fails with every error.
       // A failure shared by several branches is one failure.
       Effect.mapError((error) => Array.isArray(error) && error.length > 0 ? failedTogether(error) : error),
@@ -3950,7 +3955,6 @@ const interpret = <A>(
       Effect.exit,
       Effect.ensuring(Effect.sync(() => { runningWorkflows-- })),
     )
-    const failed = mode === "plan" ? yield* ChecksAsked : undefined
     /** The steps `from` asks for in this event, and those they ask for. */
     const below = (from: string, all = new Set<string>()): ReadonlySet<string> => {
       for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live && !all.has(demand.id)) { all.add(demand.id); below(demand.id, all) }
