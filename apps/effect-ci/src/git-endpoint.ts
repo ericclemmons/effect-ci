@@ -159,6 +159,8 @@ export interface GitHost {
   readonly queue: (repo: string, branch: string) => MergeQueue;
   /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
   readonly setupImage?: (repo: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
+  /** Keeps the request's Worker alive for work its answer doesn't wait for. */
+  readonly later?: (work: Promise<unknown>) => void;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
   /** How long a Container may take to start before the push says so. */
@@ -171,14 +173,25 @@ const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/gi
 
 export const isGitRoute = (pathname: string) => route.test(pathname);
 
-/** The repository, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
-const existing = (binding: Artifacts, repo: string): Promise<ArtifactsRepo | undefined> => {
+/** The repository with a token for it, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
+const existing = (binding: Artifacts, repo: string, scope: "read" | "write", seconds: number) => {
   const code = (error: unknown) => (error as { readonly code?: unknown } | undefined)?.code;
   return retryInternal(async () => {
     try {
       const repository = await binding.get(repo);
-      await repository.info();
-      return repository;
+      // Asked for together, but only `info` says whether it exists.
+      const early = repository.createToken(scope, seconds);
+      early.catch(() => undefined);
+      const close = () => { repository[Symbol.dispose]?.(); };
+      const { remote, defaultBranch } = await repository.info().catch(async (error: unknown) => {
+        await early.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false);
+        close();
+        throw error;
+      });
+      const minted = early.catch(() => repository.createToken(scope, seconds));
+      return { remote, defaultBranch, minted,
+        /** The handle closes only after: a call on a closed one never arrives. */
+        revoke: () => minted.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
     } catch (error) {
       if (typeof code(error) === "string" && code(error) !== "NOT_FOUND") throw error;
       return undefined;
@@ -226,8 +239,17 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
       (suffix === "/info/refs") !== (request.method === "GET"))
     return new Response("Smart HTTP only (git-upload-pack, git-receive-pack)\n", { status: 400 });
   const binding = host.environment.ARTIFACTS;
-  let repository = await existing(binding, repo);
-  let made: Made | undefined, body: Uint8Array | undefined;
+  const pushes = suffix === "/git-receive-pack", advertises = suffix === "/info/refs";
+  const scope = service === "git-receive-pack" ? "write" : "read", seconds = advertises ? 60 : 600;
+  // Git probes a large push with an empty request first; receive-pack answers that with nothing.
+  if (pushes && request.headers.get("content-length") === "4") return receivedNothing();
+  // Beside each other: the upload, the repository and, once the upload names its refs, the budget.
+  const upload = pushes ? request.arrayBuffer().then(buffer => {
+    const bytes = new Uint8Array(buffer);
+    return { bytes, budget: startsRuns(parseReceivePack(bytes).updates).length ? (host.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(host.index)) : undefined };
+  }) : undefined;
+  let [repository] = await Promise.all([existing(binding, repo, scope, seconds), upload]);
+  let made: Made | undefined;
   /** The project's default branch, as `ci push` knows it: `?master` is a guess, `?main develop` one that the pusher's
    * clone doesn't share. `?`, or `? master` with what the clone says: create nothing. */
   const named = request.headers.get("effect-ci-default-branch"), asks = /^\?( |$)/.test(named ?? "");
@@ -238,34 +260,37 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     // `ci push` asks first, then comes back with the project's default branch. Git would print a body.
     if (asks) return new Response(null, { status: 404 });
     if (request.method === "GET") return new Response(emptyRepository, { headers: { "content-type": "application/x-git-receive-pack-advertisement", "cache-control": "no-cache" } });
-    body = new Uint8Array(await request.arrayBuffer());
-    const { updates, capabilities } = parseReceivePack(body);
-    // Git probes a large push with an empty request first; `ci setup` may come before the first push.
+    const { updates, capabilities } = parseReceivePack((await upload!).bytes);
+    // `ci setup` may come before the first push.
     if (updates.every(({ ref }) => ref.startsWith(setupRefs))) return noRepository(updates, capabilities);
     const branch = protectedBranch(updates, project || null);
     // One creation wins. A push that comes second is one to an existing repository, whose branch is set.
     const failed = await binding.create(repo, { setDefaultBranch: branch }).then(() => undefined, (error: unknown) => ({ error }));
-    repository = await existing(binding, repo);
+    repository = await existing(binding, repo, scope, seconds);
     if (!repository) throw failed?.error ?? Error(`Repository ${repo} was not created`);
     if (!failed) made = { branch, guessed: named ? named.startsWith("?") || branch !== project : !updates.some(({ ref }) => ref === `refs/heads/${branch}`),
       ...(other ? { other } : {}), ...(project && branch !== project ? { refused: project } : {}) };
   }
-  using artifacts = repository;
-  const { remote, defaultBranch } = await artifacts.info();
-  const token = await artifacts.createToken(service === "git-receive-pack" ? "write" : "read", 600);
-  const upstream = (path: string, init: RequestInit) => fetch(`${remote}${path}`, { ...init,
-    headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${token.plaintext}`, "git-protocol": request.headers.get("git-protocol") ?? "" } });
-  const revoke = () => artifacts.revokeToken(token.plaintext).catch(() => false);
-  if (suffix === "/info/refs") {
-    const { response, body } = await (host.calls ?? untimed).time("worker", "fetch info/refs", async () => {
-      const response = await upstream(`/info/refs?service=${service}`, { method: "GET" });
-      return { response, body: await response.arrayBuffer() };
-    });
-    await revoke();
-    if (service === "git-receive-pack") host.calls?.log("GET info/refs");
-    return new Response(body, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
-  }
-  if (service === "git-upload-pack") {
+  const { remote, defaultBranch, minted, revoke } = repository;
+  try {
+    const authorization = `Bearer ${(await minted).plaintext}`;
+    const upstream = (path: string, init: RequestInit) => fetch(`${remote}${path}`, { ...init,
+      headers: { ...init.headers as Record<string, string>, authorization, "git-protocol": request.headers.get("git-protocol") ?? "" } });
+    if (advertises) {
+      const { response, body } = await (host.calls ?? untimed).time("worker", "fetch info/refs", async () => {
+        const response = await upstream(`/info/refs?service=${service}`, { method: "GET" });
+        return { response, body: await response.arrayBuffer() };
+      });
+      const revoked = revoke();
+      // Nobody waits for it: a token whose revoke fails ends by itself after a minute.
+      if (host.later) host.later(revoked); else await revoked;
+      if (scope === "write") host.calls?.log("GET info/refs");
+      return new Response(body, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
+    }
+    if (upload) {
+      const { bytes, budget } = await upload;
+      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, revoke, authorization, ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
+    }
     const encoding = request.headers.get("content-encoding");
     const body = new Uint8Array(await request.arrayBuffer());
     const response = await upstream("/git-upload-pack", { method: "POST", body: body as Uint8Array<ArrayBuffer>,
@@ -273,11 +298,14 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     const v0Round = request.headers.get("git-protocol")?.includes("version=2") ? undefined : roundWithoutDone(encoding === "gzip" ? await gunzip(body) : body);
     // Revoke once the pack has been sent.
     const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
-      ?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
+      ?.pipeThrough(new TransformStream({ flush: () => host.later ? host.later(revoke()) : revoke().then(() => undefined) }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
-  }
-  return forwardPush(body ?? new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}`, ...(made ? { made } : project ? { project } : {}) });
+  } catch (error) { await revoke(); throw error; }
 }
+
+const receivedNothing = () => new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
+/** The updates that start a run. */
+const startsRuns = (updates: ReadonlyArray<RefUpdate>) => updates.filter(({ ref, after }) => after !== zero && (ref.startsWith("refs/heads/") || ref.startsWith(setupRefs)));
 
 /** What receive-pack answers for the other refs of an atomic push that failed. */
 const atomicFailure = "atomic push failure";
@@ -307,6 +335,7 @@ async function forward(context: Pick<GitHost, "calls"> & { readonly repo: string
 async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
+  readonly budget?: ReturnType<typeof refusedByBudget>;
   /** The default branch, when this push created the repository with it. */
   readonly made?: Made;
   /** What the pusher's project calls its default branch, in a repository that exists. */
@@ -315,14 +344,12 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   const { repo, defaultBranch } = context;
   const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
-  // Git probes a large push with an empty request first; receive-pack answers that with nothing.
-  if (!updates.length) { await context.revoke(); return new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } }); }
+  if (!updates.length) { await context.revoke(); return receivedNothing(); }
   const protectedRef = `refs/heads/${defaultBranch}`;
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
   // Once the budget is used, a push that would start a run is refused whole, so the same push works later.
-  const running = updates.filter(({ ref, after }) => after !== zero && (ref.startsWith("refs/heads/") || ref.startsWith(setupRefs)));
-  const budget = running.length ? await (context.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(context.index)) : { lines: [] };
+  const running = startsRuns(updates), budget = await context.budget ?? { lines: [] };
   if (budget.refused) for (const { ref } of running) results.set(ref, budget.refused);
   // The default branch never moves here: its commit is parked until it passed.
   const forwarded: RefUpdate[] = [];
@@ -555,8 +582,10 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   // Asked once each time the run goes quiet after an event, not on a timer.
   let news = true;
   using waits = containerWaits(progress, context.containerWaitMs);
-  /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the
-   * run does, so whenever it is quiet `stop` decides whether to keep reading. Returns how many it read. */
+  /** How the run ended, once its events say so. */
+  let ended: RunEvent | undefined;
+  /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the run does: its last
+   * event ends the reading, and whenever it is quiet `stop` decides whether to go on. Returns how many it read. */
   const read = async (stop: () => Promise<boolean>): Promise<number> => {
     const response = await context.events(instanceId, cursor).catch(() => undefined);
     if (!response?.ok || !response.body) return -1;
@@ -589,6 +618,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
         waits.saw(event);
+        if (/^workflow_(completed|errored|terminated)$/.test(event.type ?? "")) ended = event;
         const end = checkEndOf(event);
         if (end) {
           if (end.result === "failed" && !end.optional) failures.add(end.check);
@@ -607,27 +637,28 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
           for (const text of approvalLines(approval)) progress(text);
         }
       }
-      if (done) break;
+      if (ended) cancel();
+      if (done || ended) break;
     }
     signal?.removeEventListener("abort", cancel);
     return count;
   };
   for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
-    const outcome = await runOutcome(context.workflow, instanceId);
+    const outcome = ended ? ended.type === "workflow_completed" ? "passed" : "failed" : await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
     if (outcome !== "running") {
       waits.stop();
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
-      await read(async () => true);
+      if (!ended) await read(async () => true);
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
       if (outcome === "failed") {
-        const status = await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
+        const status = ended?.error ? ended : await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
         const said = failures.size > 0 && [...failures].every(check => explained.has(check));
         if (typeof message === "string" && !said) for (const line of errorLines({ error: { message } })) progress(line);
       }
-      const newer = outcome === "passed" ? replacedBy(await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
+      const newer = outcome === "passed" ? replacedBy(ended?.output ?? await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
       progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
       return outcome;
     }

@@ -261,6 +261,7 @@ async function route(request: Request, environment: Environment, context: Execut
         calls: { time: calls.time.bind(calls), log: (request, more) =>
           console.info("[phase] push calls", { request, ...more, ms: Date.now() - received, calls: callLines(calls.take(), received) }) },
         environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
+        later: work => context.waitUntil(work),
         workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
