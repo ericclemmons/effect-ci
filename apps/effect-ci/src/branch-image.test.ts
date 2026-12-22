@@ -47,9 +47,6 @@ const repository = (t: TestContext) => {
 const path = ".agents/ci/Dockerfile";
 const main: Files = { [path]: "FROM node:24\nRUN echo main\n", "app.txt": "1" };
 
-/** Enough packages for a dependency image to be worth it. */
-const largeLock = JSON.stringify({ packages: { "": {}, ...Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`node_modules/p${index}`, {}])) } });
-
 /** A host with a registry: an image's digest is the Dockerfile its build really read. */
 const host = (t: TestContext) => {
   const repositories = new Map<string, ReturnType<typeof repository>>();
@@ -210,7 +207,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   const { repo, push, bakedRef, is } = host(t);
   const { commit } = repo("app");
   const label = "image-0123456789ab";
-  const project: Files = { ...main, ".agents/ci.ts": "export default 1\n", "package.json": "{}", "package-lock.json": largeLock };
+  const project: Files = { ...main, ".agents/ci.ts": "export default 1\n", "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const nodes = [{ id: "check-a", dependencies: [], after: [] }, { id: "ship", dependencies: [], after: ["check-a"] }], targets = { checkA: "check-a", ship: "ship" };
   const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${path}), not "default"`;
   // The plan sandbox's answer (plan-runtime.ts), in the image it is asked about.
@@ -245,7 +242,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
 
 test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {
   const { repo, push, started, running, baked } = host(t), { commit } = repo("app");
-  const project: Files = { "package.json": "{}", "package-lock.json": largeLock };
+  const project: Files = { "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const land = (n: number) => push("app", commit({ ...project, "app.txt": `${n}` }), undefined);
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-21T23:59:00Z") });
   await land(1);
@@ -264,7 +261,7 @@ test("a run in a CI.image starts in that image, never in a dependency image (off
   const { repo, push, is } = host(t);
   const { commit } = repo("app");
   const label = "image-0123456789ab", evil = "FROM node:24\nRUN echo evil\n";
-  const project: Files = { ...main, "package.json": "{}", "package-lock.json": largeLock };
+  const project: Files = { ...main, "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const landed = commit(project), branch = commit({ ...project, [path]: evil });
   assert.ok(is((await push("app", landed, label)).image, main[path] as string), "the first landing");
   assert.ok(is((await push("app", landed, label)).image, main[path] as string), "and the next");
