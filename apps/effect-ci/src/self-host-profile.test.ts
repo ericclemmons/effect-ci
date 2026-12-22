@@ -1438,6 +1438,50 @@ export default CI.workflow("ci", function* () { ${body.replace("LOG", log)} })\n
   }
 });
 
+// Waiting for an answer is no failure: code that goes on after a failure (tell someone, try again) must not see it.
+test("a run that waits for an approval asks it, whatever the workflow does with a failure", async () => {
+  const yes = "Ship?", no = "No?", released = ["shipped", "asked", "released", "smoked"];
+  for (const [name, body, title, logged] of [
+    ["the release is caught", "yield* release.pipe(Effect.catch(() => notify))", yes, released],
+    ["its cause is caught", "yield* release.pipe(Effect.catchCause(() => notify))", yes, released],
+    ["only the approval is caught", "yield* approve.pipe(Effect.catch(() => notify)); yield* release", yes, released],
+    ["an approval of the workflow's own is caught", "yield* CI.approval({ title: TITLE }).pipe(Effect.catch(() => notify)); yield* release", yes, ["shipped", "asked", "asked", "released", "smoked"]],
+    ["caught inside a step", 'yield* CI.step("all", function* () { yield* release.pipe(Effect.catch(() => notify)) })', yes, released],
+    ["looked at as a result", "const end = yield* Effect.exit(release); if (Exit.isFailure(end)) yield* notify", yes, released],
+    ["tried again", "yield* release.pipe(Effect.retry({ times: 2 }))", yes, released],
+    ["a step with retries", 'yield* CI.step("again", function* () { yield* release }, { retries: { limit: 2, delay: 0 } })', yes, released],
+    ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    ["given up on", 'yield* release.pipe(Effect.timeout("1 seconds"), Effect.catch(() => notify))', yes, released],
+    ["given up on, beside another step", 'yield* CI.all([release.pipe(Effect.timeout("700 millis"), Effect.catch(() => notify)), slow])', yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    // Cleanup runs when the run stops to wait, and again at its end (packages/ci/APPROVAL.md).
+    ["with cleanup", "yield* release.pipe(Effect.ensuring(Effect.ignore(cleanup)))", yes, ["shipped", "cleaned", "asked", "released", "cleaned", "smoked"]],
+    ["a no ends the run", "yield* release.pipe(Effect.catch(() => notify))", no, ["shipped", "asked"]],
+    ["a no, and nothing caught", "yield* release", no, ["shipped", "asked"]],
+  ] as const) {
+    const project = twoChecks(), log = join(project, "..", `effect-ci-waits-${randomUUID()}`);
+    writeFileSync(log, "");
+    // What the deploy returned goes to the smoke test, so the workflow runs whole.
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+const run = (command: string) => Effect.gen(function* () { const source = yield* CI.Source; return yield* (yield* source.checkout()).exec(command) })
+const step = (id: string, text: string) => CI.step(id, function* () { yield* run("echo " + text + " >> ${log}") })
+const notify = step("notify", "notified"), cleanup = CI.always(step("cleanup", "cleaned"))
+const tooSlow = step("too slow", "slow too")
+const slow = CI.step("slow", function* () { yield* run("sleep 1; echo slow >> ${log}"); yield* tooSlow })
+const approve = CI.step("approve", function* () { yield* CI.approval({ title: "${title}" }) })
+const release = CI.step("release", function* () { yield* approve; yield* run("echo released >> ${log}") })
+const deploy = CI.step("deploy", function* () { const work = yield* run("echo shipped >> ${log} && printf https://site.example > URL"); return yield* work.readFile("URL") })
+const smokeTest = (url: string | undefined) => CI.step("smoke test", function* () { yield* run("test " + url + " = https://site.example && echo smoked >> ${log}") })
+export default CI.workflow("ci", function* () { const url = yield* deploy; ${body.replace("TITLE", JSON.stringify(title))}; yield* smokeTest(url) })\n`);
+    try {
+      const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }), undefined, undefined, undefined, {}, undefined, undefined, () => appendFileSync(log, "asked\n"));
+      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), logged, name);
+      assert.equal(failure === undefined, title === yes, `${name}: ${failure}`);
+    } finally { rmSync(project, { recursive: true, force: true }); rmSync(log, { force: true }); }
+  }
+});
+
 test("a plan the sandbox refuses is made in a Container, and the push output says why", async () => {
   const { commands, failure, outputs } = await runSandboxed({ refused: ".agents/ci.ts imports zod, which the sandbox doesn't have" });
   assert.equal(failure, undefined, String(failure));
