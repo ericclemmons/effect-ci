@@ -22,6 +22,7 @@ import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { packReads, tooManyReads, unpackReads } from "./packed-reads.ts"
 import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
 
@@ -120,6 +121,17 @@ export interface VariableSeal {
   seal(values: Readonly<Record<string, string | null>>): Promise<Record<string, string | null>>
 }
 
+/** An attempt as the coordinator stores it: what it read, and is expected to, compressed. */
+type StoredAttempt = Omit<CheckAttempt, "reads" | "prediction"> & { readonly reads?: Uint8Array; readonly prediction?: Uint8Array }
+const stored = ({ reads, prediction, ...attempt }: CheckAttempt): StoredAttempt => {
+  const read = reads && packReads(reads), predicted = prediction && packReads(prediction)
+  return { ...attempt, ...(read ? { reads: read } : {}), ...(predicted ? { prediction: predicted } : {}) }
+}
+const restored = ({ reads, prediction, ...attempt }: StoredAttempt): CheckAttempt => {
+  const read = reads && unpackReads(reads), predicted = prediction && unpackReads(prediction)
+  return { ...attempt, ...(read ? { reads: read } : {}), ...(predicted ? { prediction: predicted } : {}) }
+}
+
 /** What a coordinator pushes to its watchers: the branch moved, or an attempt finished. */
 export type BranchEvent = { readonly head: string } | { readonly attempt: CheckAttempt }
 
@@ -128,7 +140,8 @@ export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "varia
 
 /** Results kept per attempt. A Durable Object value holds at most 2 MB. */
 const outputLimit = 32 * 1024
-const readsLimit = 1024 * 1024
+/** The text of the written files a record lists one by one; above it, their folders. */
+const writtenLimit = 256 * 1024
 const keptAttempts = 20
 const keptRuns = 50
 /** How many landings back a queued commit looks for a check's last pass: one read each. */
@@ -198,7 +211,7 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   async replaced(run: string): Promise<Readonly<Record<string, string>>> {
-    const attempts = [...(await this.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()]
+    const attempts = [...(await this.storage.list<StoredAttempt>({ prefix: "attempt:" })).values()]
     return Object.fromEntries(attempts.flatMap(({ run: by, state, inTurn, cancelled, step }) =>
       ownRun(by) === run && state === "cancelled" && inTurn && cancelled ? [[(JSON.parse(step) as [string, string])[1], cancelled.by]] : []))
   }
@@ -231,24 +244,26 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   async last(key: string): Promise<CheckReads | undefined> {
-    return this.storage.get<CheckReads>(`last:${key}`)
+    return unpackReads(await this.storage.get(`last:${key}`))
   }
 
   /** The newest attempt at `key` by another run, if any. */
   async latest(key: string, run: string): Promise<CheckAttempt | undefined> {
     const ids = await this.storage.get<ReadonlyArray<string>>(`attempts:${key}`) ?? []
     for (const id of [...ids].reverse()) {
-      const attempt = await this.storage.get<CheckAttempt>(`attempt:${id}`)
-      if (attempt && attempt.run !== run) return attempt
+      const attempt = await this.storage.get<StoredAttempt>(`attempt:${id}`)
+      if (attempt && attempt.run !== run) return restored(attempt)
     }
     return undefined
   }
 
   async attempt(id: string): Promise<CheckAttempt | undefined> {
-    return this.storage.get<CheckAttempt>(`attempt:${id}`)
+    const attempt = await this.storage.get<StoredAttempt>(`attempt:${id}`)
+    return attempt && restored(attempt)
   }
 
-  async start(attempt: CheckAttempt): Promise<void> {
+  async start(started: CheckAttempt): Promise<void> {
+    const attempt = stored(started)
     const ids = (await this.storage.get<ReadonlyArray<string>>(`attempts:${attempt.key}`) ?? []).filter(id => id !== attempt.id)
     const kept = [...ids, attempt.id]
     const dropped = kept.slice(0, -keptAttempts)
@@ -258,7 +273,7 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     const step = await this.#step(attempt.step), running = step.running.filter(id => id !== attempt.id)
     let overlapped = false
     for (const id of running) {
-      const other = await this.attempt(id)
+      const other = await this.storage.get<StoredAttempt>(`attempt:${id}`)
       if (!other || other.inTurn && attempt.inTurn) continue
       overlapped = true
       await this.storage.put(`attempt:${id}`, { ...other, overlapped })
@@ -269,13 +284,16 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   async update(id: string, patch: AttemptPatch): Promise<void> {
-    const attempt = await this.storage.get<CheckAttempt>(`attempt:${id}`)
+    const { countFor, reads, ...rest } = patch
+    const packed = reads && packReads(reads)
+    if (reads && !packed) await this.log(`${tooMany(Object.keys(reads.files).length)}: its pass counts for no other commit`)
+    const attempt = await this.storage.get<StoredAttempt>(`attempt:${id}`)
     if (!attempt) return
-    const { countFor, ...rest } = patch
     const { abandoned: _abandoned, ...kept } = attempt
-    const next: CheckAttempt = {
+    const next: StoredAttempt = {
       // Its own run's outcome: it was alive after all.
       ...(rest.state && !rest.abandoned ? kept : attempt), ...rest,
+      ...(packed ? { reads: packed } : {}),
       ...(rest.result ? { result: capped(rest.result) } : {}),
       ...(countFor && !attempt.countsFor.includes(countFor) ? { countsFor: [...attempt.countsFor, countFor] } : {}),
     }
@@ -288,13 +306,13 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
         ...(ended ? { running: step.running.filter(other => other !== id), ...lastOf(step, id) } : { running: step.running, last: step.last, before: step.before }) })
     }
     // A passing, completely traced run predicts the check's next reads.
-    if (next.state === "passed" && rest.reads) await this.storage.put(`last:${attempt.key}`, rest.reads)
+    if (next.state === "passed" && packed) await this.storage.put(`last:${attempt.key}`, packed)
   }
 
   async ended(run: string): Promise<ReadonlyArray<CheckAttempt>> {
     const waits = [...(await this.storage.list({ prefix: `waits:${run}\n` })).keys()]
     if (waits.length) await this.storage.delete(waits)
-    const running = [...(await this.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()].filter(attempt => attempt.run === run && attempt.state === "running")
+    const running = [...(await this.storage.list<StoredAttempt>({ prefix: "attempt:" })).values()].filter(attempt => attempt.run === run && attempt.state === "running")
     const ended = await Promise.all(running.map(async ({ id, label, container, inTurn }) => {
       try { if (container) await this.#stop(container, `Run ${run} ended`) }
       catch (error) {
@@ -615,7 +633,7 @@ export const checkReadsOf = (root: string, cwd: string, trace: RawTrace, before:
 /** Written files by path, or, when they are too many to list, `<folder>/**` for each of their folders
  * (then those folders' parents): any commit that changes a file below one counts as a change. */
 const writtenPaths = (paths: ReadonlyArray<string>): { readonly files: ReadonlyArray<string>; readonly below: ReadonlyArray<string> } => {
-  const tooMany = (list: ReadonlyArray<string>) => JSON.stringify(list).length > readsLimit / 4
+  const tooMany = (list: ReadonlyArray<string>) => JSON.stringify(list).length > writtenLimit
   if (!tooMany(paths)) return { files: paths, below: [] }
   const parent = (path: string) => path.slice(0, path.lastIndexOf("/"))
   let folders = [...new Set(paths.filter(path => path.includes("/")).map(parent))]
@@ -638,6 +656,8 @@ const unexplained = (root: string, trace: Pick<RawTrace, "reads" | "readDirs">, 
   }
   return trace.reads.map(relative).find(path => unknown(path, false)) ?? trace.readDirs.map(relative).find(path => unknown(path, true))
 }
+
+const tooMany = (files: number) => `it read ${files} files, more than a record holds`
 
 /** What a check read, or why that isn't known. */
 const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefore): CheckReads | string => {
@@ -675,7 +695,7 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
       .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
     dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
-  return JSON.stringify(reads).length > readsLimit ? "it read too many files to record" : reads
+  return tooManyReads(reads) ? tooMany(Object.keys(reads.files).length) : reads
 }
 
 /** How soon to ask again after no answer; twice as long each time. */
@@ -753,9 +773,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-7": run with CI=true, and reads with the real paths its links led to, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-8": kept compressed, run with CI=true, and reads with the real paths its links led to, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-7", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-8", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
