@@ -551,8 +551,11 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
 /** Git state a run changed besides its index and objects: a replay wouldn't change it again. */
 const changedGit = (root: string, trace: RawTrace): string | undefined => {
   const git = gitPaths(root)
-  return trace.writes.map(path => git.name(isAbsolute(path) ? resolve(path) : resolve(root, path)))
+  // What it read of Git's data where it moved it is under a name that doesn't say so.
+  if (trace.moves?.some(([from]) => git.name(resolve(root, from)) !== undefined)) return "it moves Git's data"
+  const changed = trace.writes.map(path => git.name(isAbsolute(path) ? resolve(path) : resolve(root, path)))
     .find(name => name && !isIndex(name) && !name.endsWith(".lock"))
+  return changed && `it changes Git's '${changed}'`
 }
 
 /** The macOS system programs fspy swaps for ones it can trace (its spawn/macos.rs). */
@@ -596,7 +599,7 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before): str
   const hidden = hiddenProgram(trace)
   if (hidden) return `it ran ${hidden}, whose reads macOS hides (one from Homebrew is traced)`
   const git = changedGit(root, trace)
-  if (git) return `it changes Git's '${git}'`
+  if (git) return git
   // The tracer doesn't see a removal, and a replay wouldn't repeat it.
   if (before) for (const path of before.files.keys()) if (before.tracked.has(path) && !isPresent(join(root, path))) return `it removes '${path}'`
   return undefined

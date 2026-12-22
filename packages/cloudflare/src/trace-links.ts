@@ -42,7 +42,10 @@ const why = () => {
   if (trace.links) {
     // What was below these isn't named by the move: everything in the checkout, or a process's own folder.
     const odd = trace.moves.map(([from]) => path.resolve(from)).find(from => (root + "/").startsWith(from + "/") || (fs.realpathSync(root) + "/").startsWith(from + "/") || /^\/(proc|dev)\//.test(from))
-    return odd && "it moved '" + odd + "'"
+    if (odd) return "it moved '" + odd + "'"
+    // What it read of Git's data there names the commit, under a name that doesn't say so.
+    if (trace.moves.some(([from]) => follow(path.resolve(from)).paths.some(at => (at + "/").startsWith(path.join(root, ".git") + "/") || (at + "/").startsWith(path.join(fs.realpathSync(root), ".git") + "/")))) return "it moved Git's data"
+    return
   }
   // An older tracer: nothing says what a path that is gone was.
   // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
@@ -70,6 +73,11 @@ const answersOf = () => {
   const other = [...wrote.filter(name => !trace.folders?.includes(name)), ...scripts.flatMap(({ writes }) => writes)].some(name => name === git || git.startsWith(name + "/"))
   const earlier = fs.readdirSync(path.dirname(file)).some(name => /^supersede-.*\.json$/.test(name) && name !== path.basename(file))
   if (earlier || other || wrote.some(name => /^\.git\/(?!objects\/)/.test(data(name) ?? ""))) return putBack(byGit)
+  // Settings can include any file, Git's own HEAD too. So it read the usual ones, as they are now, and they include nothing.
+  const { HOME, XDG_CONFIG_HOME } = process.env, isSettings = /\/(\.gitconfig|git\/config)$/
+  const usual = [HOME + "/.gitconfig", (XDG_CONFIG_HOME || HOME + "/.config") + "/git/config"]
+  if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
+  try { if (/^include/im.test(execFileSync(git, ["config", "--list", "--name-only"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))) return putBack(byGit) } catch { return putBack(byGit) }
   const answers = {}
   putBack(byGit.filter(({ asked: [program, ...args], variables, path: name }) => {
     const question = Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))

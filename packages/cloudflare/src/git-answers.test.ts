@@ -24,6 +24,10 @@ interface Host {
   readonly next?: (git: Git, at: string) => void
   /** The second run's origin. */
   readonly origin?: string
+  /** A tracked `.gitconfig`. */
+  readonly tracked?: string
+  /** The user's own Git settings, there before the check. */
+  readonly settings?: (checkout: string) => string
   /** How a run's checkout is fetched: the commit alone, from the first commit, or whole. */
   readonly fetch?: "alone" | "baseline" | "whole"
 }
@@ -38,9 +42,14 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
   writeFileSync(join(source, "folder/kept.txt"), "")
   writeFileSync(join(source, "check.sh"), check)
   writeFileSync(join(source, ".gitignore"), ".effect-ci\n")
+  if (host.tracked) writeFileSync(join(source, ".gitconfig"), host.tracked)
+  // Git takes a commit that starts with a letter for a setting, and fails on any other.
+  const letter = () => { for (let n = 0; (host.tracked || host.settings) && !/^[a-f]/.test(git("rev-parse", "HEAD")); n++) git("commit", "-q", "--amend", "--allow-empty", "-m", `try ${n}`) }
   for (const text of ["zero", "one"]) { writeFileSync(join(source, "README.md"), text); git("add", "-A"); git("commit", "-qm", text) }
+  letter()
   const first = git("rev-parse", "HEAD")
   ;(host.next ?? ((git, at) => { writeFileSync(join(at, "README.md"), "two"); git("commit", "-qam", "two") }))(git, source)
+  letter()
   const commits = [first, git("rev-parse", "HEAD")]
   assert.notEqual(commits[0], commits[1])
   const landed: Array<string> = [], states = new Map<string, any>()
@@ -64,7 +73,10 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
     if (host.fetch === "baseline") here("fetch", "--no-tags", "--depth=1", `file://${source}`, `${commits[0]}:refs/effect-ci/baseline`)
     here("fetch", "--no-tags", ...(host.fetch ?? "alone") === "alone" ? ["--depth=1"] : [], `file://${source}`, sha)
     here("checkout", "--force", "FETCH_HEAD")
-    const { EFFECT_CI_TRACED: _, ...env } = process.env
+    // A user of its own: a check may change its settings.
+    const HOME = temp()
+    writeFileSync(join(HOME, ".gitconfig"), host.settings?.(at) ?? "")
+    const { EFFECT_CI_TRACED: _, ...rest } = process.env, env = { ...rest, HOME }
     const { exitCode } = await runSuperseded(options, { ...asked,
       readFile: async path => existsSync(join(at, path)) ? readFileSync(join(at, path), "utf8").replaceAll(work, "/workspace") : undefined,
       execute: async command => {
@@ -131,6 +143,13 @@ const changed: Record<string, readonly [string, Host?]> = {
   "after it made a branch named as its commit": [`git checkout -q -b "b$(git rev-parse HEAD)"; ${branch}`, { next: empty }],
   "after it wrote Git's settings": [`git config a.b c; ${origin}`, { next: empty }],
   "after it wrote Git's settings by hand, and put them back": [`mkdir -p .effect-ci; cp .git/config .effect-ci/config; printf '[remote "origin"]\\n\\turl = mine\\n' >> .git/config; ${origin}; cat .effect-ci/config > .git/config`, { next: empty }],
+  "after it moved Git's data, read the commit there and moved it back": [`${own} mv .git .effect-ci/data; cat .effect-ci/data/HEAD; mv .effect-ci/data .git`, { next: empty }],
+  "that it moved out of the checkout and back": ["out=$(mktemp -d); mv .git $out/data; git --git-dir=$out/data rev-parse HEAD; mv $out/data .git", { next: empty }],
+  "after it moved a part of Git's data and back": [`mkdir -p .effect-ci; mv .git/logs .effect-ci/logs; cat .effect-ci/logs/HEAD; mv .effect-ci/logs .git/logs`, { next: empty }],
+  "with settings of the user's that include HEAD": [origin, { next: empty, settings: at => `[include]\n path = ${at}/.git/HEAD\n` }],
+  "with tracked settings that include HEAD": [`HOME=$PWD ${origin}`, { next: empty, tracked: "[include]\n path = .git/HEAD\n" }],
+  "with its own settings, which include HEAD": [`export HOME=$(mktemp -d); printf "[include]\\n path = $PWD/.git/HEAD\\n" > $HOME/.gitconfig; ${origin} || true`, { next: empty }],
+  "with the user's settings, which include HEAD for a while": [`settings=$HOME/.gitconfig; cp $settings $settings.kept; printf "[include]\\n path = $PWD/.git/HEAD\\n" >> $settings; ${origin} || true; mv $settings.kept $settings`, { next: empty }],
   "in a worktree it added": [`git worktree add -q --detach .effect-ci/tree; cd .effect-ci/tree; ${branch}`, { next: empty }],
   "in a worktree it added on a branch": [`git worktree add -q .effect-ci/named; cd .effect-ci/named; ${branch}`, { next: empty }],
   "in a clone it made": [`git clone -q . .effect-ci/clone; cd .effect-ci/clone; ${origin}; ${branch}`, { next: empty }],
