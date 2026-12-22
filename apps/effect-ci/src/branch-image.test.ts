@@ -19,7 +19,8 @@ import { buildContext, deployedContent } from "../workflow-images.ts";
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
   ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as unknown as { readonly Host: new (ctx: object, env: object) =>
-  { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void> } };
+  { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void>;
+    readonly failDependencyImage: (slot: string, failed: { name: string; run: string }) => Promise<void> } };
 const account = "0db135ec469e2f216fcea26426f29755";
 type Files = Readonly<Record<string, string | { readonly link: string }>>;
 
@@ -78,6 +79,7 @@ const host = (t: TestContext) => {
     setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
     dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
+    failDependencyImage: (slot: string, failed: { name: string; run: string }) => hosted.failDependencyImage(slot, failed),
     dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
@@ -108,10 +110,11 @@ const host = (t: TestContext) => {
   const platform = (name: string) => ({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
     ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } });
   /** A run the host created itself, with the parameters it created it with: every command, by its Container. */
-  const runCreated = async ({ id, params }: { id: string; params: object }) => {
+  const runCreated = async ({ id, params }: { id: string; params: object }, fails = false) => {
     const commands: string[] = [];
     const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, onCommand: (_, command) => {
       commands.push(command);
+      if (fails && /^docker build /m.test(command)) throw Error("the build failed");
       const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
       if (tag) registry.set(tag, digest(tag));
     } }, id);
@@ -361,6 +364,22 @@ test("a run that carries a build the host doesn't recognize fails, and starts no
     assert.match(String(failure), /doesn't recognize|run of its own/, what);
     assert.deepEqual([commands, started], [[], []], what);
   }
+});
+
+test("a build that failed isn't one nobody used: the next landing with other dependencies still builds", async t => {
+  const { repo, push, created, baked, runCreated } = host(t), { commit } = repo("app");
+  const land = (n: number) => push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {}, [`node_modules/a${n}`]: {} } }) }), undefined);
+  for (let n = 1; n <= 4; n++) {
+    await land(n);
+    assert.equal(created.length, n, `landing ${n} starts a build`);
+    baked.clear();
+    assert.ok((await runCreated(created[n - 1]!, true)).failure, "its run fails");
+  }
+  // These two are built, and no run starts from them.
+  for (let n = 5; n <= 6; n++) await land(n);
+  assert.equal(created.length, 6);
+  await land(7);
+  assert.equal(created.length, 6, "after two nobody used, none");
 });
 
 test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {
