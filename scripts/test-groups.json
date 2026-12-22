@@ -339,7 +339,6 @@
     "apps/effect-ci/src/demo-release-runtime.test.ts",
     "apps/effect-ci/src/demo-runner-receipts-runtime.test.ts",
     "apps/effect-ci/src/demo-workspace-result-runtime.test.ts",
-    "apps/effect-ci/src/dependency-image.test.ts",
     "apps/effect-ci/src/git-endpoint-workerd.test.ts",
     "apps/effect-ci/src/github-check-create-runtime.test.ts",
     "apps/effect-ci/src/host-approval-binding.test.ts",
