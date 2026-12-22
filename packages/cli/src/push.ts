@@ -72,14 +72,14 @@ export const hostRepository = (cwd: string, host: string): string | undefined =>
 export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (line: string) => void,
   push: typeof gitPush = gitPush): Promise<void> => {
   const root = git(cwd, "rev-parse", "--show-toplevel")
-  if (!root) return log("Not in a Git repository: run ci setup in your project to ask the host for its image.")
+  if (!root) return log("Not in a Git repository: run ci setup in your project to build its image. Until then each check installs.")
   const tree = git(root, "hash-object", "-w", "-t", "tree", "--stdin")
   const empty = tree && git(root, "-c", "user.name=effect-ci", "-c", "user.email=effect-ci@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "ci setup")
-  if (!empty) return log("Git couldn't ask the host for the project's image. Each check installs.")
+  if (!empty) return log("Git couldn't ask the host for the project's image. The next commit that lands builds it.")
   const target = projectRemote(root, hostOrigin)
-  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies, if it builds them. Ctrl-C doesn't stop a build.`)
+  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies. Ctrl-C doesn't stop a build.`)
   const result = await pushUntilFound(() => push(root, target, [`${empty}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
-  if (result.status !== 0) log("The host couldn't be asked for the image. Each check installs.")
+  if (result.status !== 0) log("The host couldn't be asked for the image. The next commit that lands builds it; until then each check installs.")
 }
 
 /** Add `name` as the host's Git URL for `repo`. */
