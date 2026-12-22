@@ -2,7 +2,7 @@
 
 `effect-ci-trace <out.json> <program> [args…]` runs a program under [fspy](https://github.com/voidzero-dev/vite-task) and writes the files it read and wrote. `packages/ci/src/trace.ts` uses it to cache commands.
 
-- On macOS, the system keeps the tracer out of its own programs (`/usr/bin/git`, `grep`) and of any signed with the hardened runtime (Turborepo's). Each program that starts is recorded, and each one the tracer is in reports itself. When one didn't, the trace is `incomplete` and names it, and the command isn't cached.
+- On macOS, the system keeps the tracer out of its own programs (`/usr/bin/git`, `grep`) and of any signed with the hardened runtime (Turborepo's). Each program that starts is recorded, and each one the tracer is in reports itself. When one that did start didn't, the trace is `incomplete` and names it, and the command isn't cached.
 - A folder the program made (`mkdir`) counts as a write, like a file it wrote: a fresh checkout doesn't have it, so it can't be an input.
 - On Linux, fspy runs programs (glibc, musl, static, Bun, Go) through its own launcher and traps file system syscalls with seccomp. Where seccomp is unavailable, such as x86-64 Docker under Rosetta, the trace reports `incomplete` and the command isn't cached.
 - Each link the program makes or moves is reported with where it leads (`links`), and each other move with both its paths (`moves`): a link is often gone by the time anyone looks. fspy doesn't report those, so ours has `fspy.patch` on it. fspy is part of vite-task, MIT licensed: `fspy.LICENSE`.

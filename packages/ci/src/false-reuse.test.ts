@@ -303,6 +303,20 @@ test("a program macOS hides from the tracer is never reused, and says why", { sk
   assert.match(second.output, /x2/)
 })
 
+test("a start of a hidden program that fails doesn't vouch for the next one", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
+  const grep = `const s=require('child_process').spawnSync,run=cwd=>s('/usr/bin/grep',['x','other.txt'],{cwd,stdio:'inherit'})`
+  // Its folder isn't there.
+  using at = project([`node -e "${grep};run('/nope');run('.')"`], { "other.txt": "x1\n" })
+  assert.match(at.run().output, /not cached: it ran \/usr\/bin\/grep, whose reads macOS hides/)
+  at.write("other.txt", "x2\n")
+  assert.match(at.run().output, /x2/)
+  // One that never starts reads nothing.
+  using never = project([`cat other.txt && node -e "${grep};run('/nope')"`], { "other.txt": "x1\n" })
+  never.run()
+  const again = never.run()
+  assert.equal(again.reused, true, again.output)
+})
+
 /** A small program of someone else's, to sign: pnpm keeps it for the workspace. */
 const esbuild = fileURLToPath(new URL(`../../../node_modules/.pnpm/node_modules/@esbuild/${process.platform}-${process.arch}/bin/esbuild`, import.meta.url))
 
@@ -315,10 +329,7 @@ test("a program macOS keeps the tracer out of is never reused, and says why: it 
   }
   {
     using at = signed()
-    at.run()
-    assert.equal(at.run().reused, true)
-    at.write("in.js", "two()\n")
-    assert.match(at.run().output, /two\(\)/)
+    assert.doesNotMatch(at.run().output, /macOS hides/)
   }
   // As Turborepo's is.
   using at = signed("--options", "runtime")

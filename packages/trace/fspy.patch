@@ -20,7 +20,7 @@ index 616ae2d..47c1b59 100644
          command.set_exec(exec);
          command.env("FSPY", "1");
 diff --git a/crates/fspy_client_unix/src/lib.rs b/crates/fspy_client_unix/src/lib.rs
-index fc602ba..6bb9aad 100644
+index fc602ba..3dba4f4 100644
 --- a/crates/fspy_client_unix/src/lib.rs
 +++ b/crates/fspy_client_unix/src/lib.rs
 @@ -10,7 +10,7 @@ use std::{ffi::OsStr, fmt::Debug, os::unix::ffi::OsStrExt as _, path::Path};
@@ -32,7 +32,7 @@ index fc602ba..6bb9aad 100644
  use fspy_shared_unix::{
      payload::{EncodedPayload, decode_payload_from_env},
      spawn::handle_exec,
-@@ -104,9 +104,72 @@ impl<'a> Client<'a> {
+@@ -104,9 +104,79 @@ impl<'a> Client<'a> {
          handle_exec(&mut exec, config, &self.encoded_payload, |path| {
              self.send(AccessMode::Read, path);
          })?;
@@ -49,7 +49,14 @@ index fc602ba..6bb9aad 100644
          Ok(RawExec::from_exec(exec))
      }
  
-+    /// Reports that this library is in `program`, or that it couldn't start.
++    /// Reports that `program`, which `handle_exec` reported, didn't start.
++    pub fn handle_failed(&self, program: &std::ffi::CStr) {
++        if let Some(sender) = &self.ipc_sender {
++            sender.send(&PathAccess::Failed(IpcPath::from_bytes(program.to_bytes())));
++        }
++    }
++
++    /// Reports that this library is in `program`.
 +    pub fn handle_loaded(&self, program: &std::ffi::CStr) {
 +        if let Some(sender) = &self.ipc_sender {
 +            sender.send(&PathAccess::Loaded(IpcPath::from_bytes(program.to_bytes())));
@@ -571,7 +578,7 @@ index bd39c25..e8e4fe0 100644
      unsafe { symlinkat::original()(target, newdirfd, link) }
  }
 diff --git a/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs b/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs
-index 0f93b83..a67a655 100644
+index 0f93b83..02a0770 100644
 --- a/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs
 +++ b/crates/fspy_preload_macos/src/interceptions/spawn/exec/mod.rs
 @@ -58,7 +58,15 @@ fn handle_exec(
@@ -584,7 +591,7 @@ index 0f93b83..a67a655 100644
 +    // SAFETY: `__error` gives this thread's errno
 +    let errno = unsafe { *libc::__error() };
 +    // SAFETY: as above
-+    client.handle_loaded(unsafe { std::ffi::CStr::from_ptr(raw_command.prog) });
++    client.handle_failed(unsafe { std::ffi::CStr::from_ptr(raw_command.prog) });
 +    // SAFETY: as above
 +    unsafe { *libc::__error() = errno };
 +    failed
@@ -592,7 +599,7 @@ index 0f93b83..a67a655 100644
  
  intercept!(execve(64): unsafe extern "C" fn(
 diff --git a/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs b/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs
-index e6a26fe..ecd9349 100644
+index e6a26fe..e23b6d8 100644
 --- a/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs
 +++ b/crates/fspy_preload_macos/src/interceptions/spawn/posix_spawn.rs
 @@ -46,14 +46,18 @@ unsafe fn handle_posix_spawn(
@@ -610,17 +617,17 @@ index e6a26fe..ecd9349 100644
 -        )
 +        );
 +        if error != 0 {
-+            client.handle_loaded(std::ffi::CStr::from_ptr(raw_command.prog));
++            client.handle_failed(std::ffi::CStr::from_ptr(raw_command.prog));
 +        }
 +        error
      }
  }
  
 diff --git a/crates/fspy_shared/src/ipc/mod.rs b/crates/fspy_shared/src/ipc/mod.rs
-index aafe31a..1ea9ddc 100644
+index aafe31a..43e10cc 100644
 --- a/crates/fspy_shared/src/ipc/mod.rs
 +++ b/crates/fspy_shared/src/ipc/mod.rs
-@@ -123,6 +123,21 @@ pub enum PathAccess<'a> {
+@@ -123,6 +123,23 @@ pub enum PathAccess<'a> {
      /// A folder made by `mkdir`, recorded whether or not the call succeeded,
      /// so the folder may have been there already.
      Mkdir(&'a IpcPath),
@@ -635,20 +642,23 @@ index aafe31a..1ea9ddc 100644
 +    GitRead { path: &'a IpcPath, asked: &'a IpcPath, listed: bool },
 +    /// macOS: a program that was started.
 +    Started(&'a IpcPath),
-+    /// macOS: a program that the preload library is in, or that couldn't
-+    /// start. Of a started one without it nothing is known: the system keeps
-+    /// libraries out of its own programs and out of hardened ones.
++    /// macOS: a start in `Started` that failed, so nothing ran.
++    Failed(&'a IpcPath),
++    /// macOS: a program that the preload library is in. Of a started one
++    /// without it nothing is known: the system keeps libraries out of its own
++    /// programs and out of hardened ones.
 +    Loaded(&'a IpcPath),
  }
  
  impl<'a> PathAccess<'a> {
-@@ -134,7 +149,12 @@ impl<'a> PathAccess<'a> {
+@@ -134,7 +151,13 @@ impl<'a> PathAccess<'a> {
              | PathAccess::ReadWrite(path)
              | PathAccess::ReadDir(path)
              | PathAccess::RenameTarget(path)
 -            | PathAccess::Mkdir(path) => iter::once(path),
 +            | PathAccess::Mkdir(path)
 +            | PathAccess::Started(path)
++            | PathAccess::Failed(path)
 +            | PathAccess::Loaded(path)
 +            | PathAccess::Symlink { path, .. }
 +            | PathAccess::Rename { to: path, .. }
@@ -656,11 +666,12 @@ index aafe31a..1ea9ddc 100644
          }
      }
  
-@@ -148,6 +168,19 @@ impl<'a> PathAccess<'a> {
+@@ -148,6 +171,20 @@ impl<'a> PathAccess<'a> {
              PathAccess::ReadDir(path) => PathAccess::ReadDir(path.clone_in(bump)),
              PathAccess::RenameTarget(path) => PathAccess::RenameTarget(path.clone_in(bump)),
              PathAccess::Mkdir(path) => PathAccess::Mkdir(path.clone_in(bump)),
 +            PathAccess::Started(path) => PathAccess::Started(path.clone_in(bump)),
++            PathAccess::Failed(path) => PathAccess::Failed(path.clone_in(bump)),
 +            PathAccess::Loaded(path) => PathAccess::Loaded(path.clone_in(bump)),
 +            PathAccess::Symlink { path, target } => {
 +                PathAccess::Symlink { path: path.clone_in(bump), target: target.clone_in(bump) }
