@@ -203,9 +203,8 @@ async fn main() -> ExitCode {
     let (mut reads, mut dirs, mut writes, mut folders) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     // Written, linked or moved to: not only a folder it made.
     let mut entries = BTreeSet::new();
-    // Each link it made or moved, with where it led, and each other move, from and to. What it opened to write
-    // is a file: nothing is below that, so its moves say nothing.
-    let (mut links, mut moves, mut opened) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    // Each link it made or moved, with where it led, and each folder it moved, from and to.
+    let (mut links, mut moves) = (BTreeSet::new(), BTreeSet::new());
     let incomplete = match &tracker.finish() {
         Ok(accesses) => {
             for access in accesses.iter() {
@@ -223,7 +222,6 @@ async fn main() -> ExitCode {
                     PathAccess::ReadWrite(path) => {
                         reads.insert(format!("{path:?}"));
                         entries.insert(format!("{path:?}"));
-                        opened.insert(format!("{path:?}"));
                         (&mut writes, path)
                     }
                     // A folder the command made is its output, like a file it wrote, never its input.
@@ -231,12 +229,7 @@ async fn main() -> ExitCode {
                         folders.insert(format!("{path:?}"));
                         (&mut writes, path)
                     }
-                    PathAccess::Write(path) => {
-                        entries.insert(format!("{path:?}"));
-                        opened.insert(format!("{path:?}"));
-                        (&mut writes, path)
-                    }
-                    PathAccess::RenameTarget(path) => {
+                    PathAccess::Write(path) | PathAccess::RenameTarget(path) => {
                         entries.insert(format!("{path:?}"));
                         (&mut writes, path)
                     }
@@ -248,11 +241,6 @@ async fn main() -> ExitCode {
         }
         Err(error) => Some(error.to_string()),
     };
-    // A link is reported as written too.
-    for (link, _) in &links { opened.remove(link); }
-    moves.retain(|(from, _)| !opened.contains(from));
-    // What is read at the new path is what was at the old one.
-    reads.extend(moves.iter().map(|(from, _)| from.clone()));
     let text = |quoted: String| -> String { serde_json::from_str(&quoted).unwrap_or(quoted) };
     let parse = |set: BTreeSet<String>| -> Vec<String> { set.into_iter().map(text).collect() };
     let pairs = |set: BTreeSet<(String, String)>| -> Vec<[String; 2]> {

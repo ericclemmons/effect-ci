@@ -73,7 +73,8 @@ export function linkFollower(fs: { readonly lstatSync: typeof lstatSync; readonl
     if (!found) folders.set(folder, found = everywhere(folder))
     return new Set([...found].flatMap(from => [...walk(from, last(path))]))
   }
-  const { links = [], moves = [] } = made
+  const whole = (path: string) => { while (path.endsWith("/")) path = path.slice(0, -1); return path }
+  const links = (made.links ?? []).map(([path, to]) => [whole(path), to] as const), moves = (made.moves ?? []).map(([from, to]) => [whole(from), whole(to)] as const)
   // A link may be in a folder that another one led to, or that was moved: until nothing new is found.
   for (let count = -1, size = 0, round = 0; (links.length > 0 || (moves.length > 0 && known.length > 0)) && size !== count; round++) {
     if (round > 10) throw new Error("its links lead into each other")

@@ -361,7 +361,8 @@ for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
   let reads, readDirs, writes
   try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map((list, index) => led(list, index < 2 ? linkFollower(fs, trace) : linkFollower(fs))) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside(readDirs.real), writes: inside(writes.real),
+  const moved = movedFolders(trace, linkFollower(fs, trace))
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), writes: inside(writes.real),
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"

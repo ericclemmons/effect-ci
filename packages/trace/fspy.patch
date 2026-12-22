@@ -65,7 +65,7 @@ index fc602ba..a44c22c 100644
      ///
      /// # Safety
 diff --git a/crates/fspy_preload_linux/src/report.rs b/crates/fspy_preload_linux/src/report.rs
-index 6cd0935..3ae2953 100644
+index 6cd0935..ca5d9eb 100644
 --- a/crates/fspy_preload_linux/src/report.rs
 +++ b/crates/fspy_preload_linux/src/report.rs
 @@ -5,7 +5,7 @@ use core::ptr::with_exposed_provenance;
@@ -120,7 +120,7 @@ index 6cd0935..3ae2953 100644
      if path.starts_with(b"/dev/") || path.starts_with(b"/proc/") || path.starts_with(b"/sys/") {
          return;
      }
-@@ -90,6 +125,102 @@ fn send(mode: AccessMode, path: &[u8]) {
+@@ -90,6 +125,113 @@ fn send(mode: AccessMode, path: &[u8]) {
      }
  }
  
@@ -200,7 +200,7 @@ index 6cd0935..3ae2953 100644
 +    let (from, to) = (&from[..from.len() - 1], &to[..to.len() - 1]);
 +    if let Ok(target) = fspy_nostd_alloc::fs::readlinkat(pooled_bump(), CWD, link) {
 +        send_symlink(to, &target);
-+    } else if !renamed {
++    } else if !renamed || is_file(from) {
 +        // What is read at the new path is this file.
 +        send(AccessMode::Read, from);
 +    } else if let Some(sender) = &runtime().sender {
@@ -209,6 +209,17 @@ index 6cd0935..3ae2953 100644
 +            to: IpcPath::from_bytes(to),
 +        });
 +    }
++}
++
++/// Whether `path`, not a symlink, is no folder: nothing is below it.
++fn is_file(path: &[u8]) -> bool {
++    let mut below = Vec::new_in(pooled_bump());
++    below.extend_from_slice(path);
++    below.extend_from_slice(b"/.\0");
++    // SAFETY: `below` ends in a NUL, and lives for the call.
++    let below = unsafe { CStr::<Thin>::from_ptr(below.as_ptr()) };
++    fspy_nostd_alloc::fs::readlinkat(pooled_bump(), CWD, below)
++        .is_err_and(|error| error == fspy_nostd::Error::NOTDIR)
 +}
 +
 +fn send_symlink(path: &[u8], target: &[u8]) {
@@ -223,7 +234,7 @@ index 6cd0935..3ae2953 100644
  const fn open_mode(flags: u32) -> AccessMode {
      // An `O_PATH` open only looks the file up, like `stat`, and the kernel
      // ignores its access mode.
-@@ -160,4 +291,6 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
+@@ -160,4 +302,6 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
      // SAFETY: the caller passes the traced program's arguments, so `path` is
      // NULL or a C string.
      unsafe { path_at(dir, path, mode) };
@@ -231,7 +242,7 @@ index 6cd0935..3ae2953 100644
 +    unsafe { moves(sysno, args) };
  }
 diff --git a/crates/fspy_preload_macos/src/client.rs b/crates/fspy_preload_macos/src/client.rs
-index cf68901..8c82064 100644
+index cf68901..d8861dd 100644
 --- a/crates/fspy_preload_macos/src/client.rs
 +++ b/crates/fspy_preload_macos/src/client.rs
 @@ -2,6 +2,7 @@ use std::sync::OnceLock;
@@ -242,7 +253,7 @@ index cf68901..8c82064 100644
  
  static CLIENT: OnceLock<Client<'static>> = OnceLock::new();
  
-@@ -21,6 +22,56 @@ pub unsafe fn handle_open(path: impl ToAbsolutePath, mode: impl ToAccessMode) {
+@@ -21,6 +22,64 @@ pub unsafe fn handle_open(path: impl ToAbsolutePath, mode: impl ToAccessMode) {
      }
  }
  
@@ -262,13 +273,21 @@ index cf68901..8c82064 100644
 +    // SAFETY: the caller passes a valid path, and `target` is writable.
 +    let length =
 +        unsafe { libc::readlinkat(from.0, from.1, target.as_mut_ptr().cast(), target.len()) };
++    let folder = renamed && {
++        // SAFETY: `libc::stat` is plain data, and zero is valid.
++        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
++        // SAFETY: the caller passes a valid path, and `stat` is writable.
++        let found =
++            unsafe { libc::fstatat(from.0, from.1, &raw mut stat, libc::AT_SYMLINK_NOFOLLOW) } == 0;
++        !found || stat.st_mode & libc::S_IFMT == libc::S_IFDIR
++    };
 +    // SAFETY: the caller passes valid descriptors and paths.
 +    let (from, to) =
 +        unsafe { (convert::PathAt::borrow_raw(from.0, from.1), convert::PathAt::borrow_raw(to.0, to.1)) };
 +    let allocator = fspy_nostd_alloc::pooled_bump();
 +    if let Ok(length) = usize::try_from(length) {
 +        client.try_handle_symlink(to, &target[..length], allocator).unwrap();
-+    } else if renamed {
++    } else if folder {
 +        client.try_handle_rename(from, to, allocator).unwrap();
 +    } else {
 +        // What is read at the new path is this file.
@@ -409,7 +428,7 @@ index bd39c25..e8e4fe0 100644
      unsafe { symlinkat::original()(target, newdirfd, link) }
  }
 diff --git a/crates/fspy_shared/src/ipc/mod.rs b/crates/fspy_shared/src/ipc/mod.rs
-index aafe31a..6548e78 100644
+index aafe31a..c005490 100644
 --- a/crates/fspy_shared/src/ipc/mod.rs
 +++ b/crates/fspy_shared/src/ipc/mod.rs
 @@ -123,6 +123,11 @@ pub enum PathAccess<'a> {
@@ -419,7 +438,7 @@ index aafe31a..6548e78 100644
 +    /// A symlink made at `path`, and where it leads, as it is stored. A
 +    /// rename or hard link of a symlink puts one at its new path too.
 +    Symlink { path: &'a IpcPath, target: &'a IpcPath },
-+    /// A rename of anything but a symlink, next to its `RenameTarget`.
++    /// A rename of a folder, next to its `RenameTarget`.
 +    Rename { from: &'a IpcPath, to: &'a IpcPath },
  }
  

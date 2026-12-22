@@ -34,7 +34,7 @@ export interface RawTrace {
   readonly folders?: ReadonlyArray<string>
   /** Each link it made, or moved, with the text in it: where the link led. */
   readonly links?: ReadonlyArray<readonly [string, string]>
-  /** Every other move, from and to, but those of a file it opened to write. */
+  /** Each folder it moved, from and to. */
   readonly moves?: ReadonlyArray<readonly [string, string]>
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
@@ -933,7 +933,10 @@ const throughOwnLinks = (root: string, trace: RawTrace, before: Before): RawTrac
     const led = isAbsolute(path) && !machine.test(path) ? follow(path).paths : []
     return led.length > 1 ? [path, ...led.map(one => one === real || one.startsWith(`${real}/`) ? root + one.slice(real.length) : one)] : [path]
   }))]
-  return { ...trace, reads: all(trace.reads), readDirs: all(trace.readDirs) }
+  // Everything in a folder that was moved may have been read or listed where it went.
+  const moved = (trace.moves ?? []).flatMap(([from]) => follow(from).paths.map(path => `${relative(real, path)}/`))
+  const within = (paths: Iterable<string>) => moved.length === 0 ? [] : [...paths].filter(path => moved.some(folder => `${path}/`.startsWith(folder))).map(path => join(root, path))
+  return { ...trace, reads: [...all(trace.reads), ...within(before.files.keys())], readDirs: [...all(trace.readDirs), ...within(before.folders)] }
 }
 
 /**

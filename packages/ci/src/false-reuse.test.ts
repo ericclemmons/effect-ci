@@ -331,6 +331,17 @@ test("a file a step reads through a link it makes and removes is an input", { sk
   assert.match(second.output, /two/)
 })
 
+test("a file no commit has that a step reads where it moved it is an input", { skip }, () => {
+  using at = project(["mv dist/a.txt b.txt && cat b.txt"], { "in.txt": "in\n", ".gitignore": "dist\nb.txt\n.effect-ci\n" })
+  mkdirSync(join(at.root, "dist"))
+  at.write("dist/a.txt", "one")
+  at.run()
+  at.write("dist/a.txt", "two")
+  const second = at.run()
+  assert.equal(second.reused, false, second.output)
+  assert.match(second.output, /two/)
+})
+
 for (const folder of [".client", ".cache/client"]) test(`a file an install script generated into node_modules/${folder} is an input; the package manager's notes are not`, { skip }, () => {
   using at = project(["node check.mjs"], { "check.mjs": `import { fields } from './node_modules/${folder}/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)` })
   mkdirSync(join(at.root, `node_modules/${folder}`), { recursive: true })

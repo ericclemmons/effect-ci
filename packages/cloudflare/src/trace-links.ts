@@ -1,7 +1,9 @@
 import { linkFollower } from "@effect-ci/ci/trace"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
-export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}`
+export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}
+// Everything in a folder that was moved may have been read or listed where it went.
+const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => follow(from).paths.map(path => path + "/**"))`
 
 /**
  * Runs in a check's Container once its trace is written, passed or not (a stop for an approval ends in a failure), and rewrites it: every path as the real file or folder it
@@ -36,14 +38,7 @@ const why = () => {
   }
   follow = linkFollower(fs, trace, known)
   const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map(), below = (read, at) => "it read '" + (read.startsWith(root + "/") ? path.relative(root, read) : read) + "' below " + at
-  if (trace.links) {
-    // It may have moved a folder: once that is gone, or moved on, what was read below it was somewhere else.
-    const from = new Set(trace.moves.map(([name]) => path.resolve(name))), away = new Set()
-    for (const [, to] of trace.moves) if (from.has(path.resolve(to)) || !lstat(to)) away.add(path.resolve(to))
-    if (away.size) for (const read of [...trace.reads, ...trace.readDirs]) for (let at = path.dirname(path.resolve(read)); at !== path.dirname(at); at = path.dirname(at))
-      if (away.has(at)) return below(path.resolve(read), "a folder it moved there and away again")
-    return
-  }
+  if (trace.links) return
   // An older tracer: nothing says what a path that is gone was.
   // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
   const folders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
@@ -69,7 +64,7 @@ if (!trace.incomplete) try {
       for (const link of led.through) links.add(named(link))
       return paths ? led.paths.map(named) : [named(led.path)]
     }))]
-    const reads = all(trace.reads, true), readDirs = all(trace.readDirs, true), writes = all(trace.writes)
+    const reads = all(trace.reads, true), readDirs = [...all(trace.readDirs, true), ...movedFolders(trace, follow).map(named)], writes = all(trace.writes)
     Object.assign(trace, { reads: [...new Set([...reads, ...links])], readDirs, writes, followed: true })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
