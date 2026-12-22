@@ -187,15 +187,25 @@ export const localDependencies = (manager: DependencyManager, lockfile: string):
 const knownInstallScripts = new Set(["esbuild", "workerd", "@swc/core", "sharp", "unrs-resolver", "@parcel/watcher", "msgpackr-extract",
   "bufferutil", "utf-8-validate", "protobufjs", "core-js", "core-js-pure", "fsevents"]);
 
+/** nx's script, the same in every version from 21.3.8 to 24.1.1: with an nx.json that names Nx Cloud it downloads the
+ * cloud client into nx's cache, which nx does again on first use. Older ones run the project's own nx plugins; newer
+ * ones aren't read yet. */
+const knownNx = (version: unknown) => {
+  const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version))?.slice(1).map(Number);
+  if (!parts) return false;
+  const at = parts[0]! * 1e6 + parts[1]! * 1e3 + parts[2]!;
+  return at >= 21_003_008 && at <= 24_001_001;
+};
+
 /** Why an install may run a dependency's script that isn't known: npm's lockfile lists the packages with one;
  * pnpm runs those its settings allow. `settings` is pnpm-workspace.yaml, `npmrcs` every .npmrc. */
 export const unknownInstallScript = (manager: DependencyManager, lockfile: string, settings: string, npmrcs: ReadonlyArray<string>, root: string): string | undefined => {
-  const unknown = (name: string) => knownInstallScripts.has(name) ? undefined : `${name}'s install script may read the project's own files`;
+  const unknown = (name: string, versions: ReadonlyArray<unknown>) => knownInstallScripts.has(name) || name === "nx" && versions.every(knownNx) ? undefined : `${name}'s install script may read the project's own files`;
   if (manager === "npm") {
-    const packages = Object.entries((JSON.parse(lockfile) as { packages?: Record<string, { name?: unknown; hasInstallScript?: unknown }> }).packages ?? {});
+    const packages = Object.entries((JSON.parse(lockfile) as { packages?: Record<string, { name?: unknown; version?: unknown; hasInstallScript?: unknown }> }).packages ?? {});
     // The project's own packages have no node_modules in their path, and neither do `file:` directories: projectScripts runs the former's.
     return packages.filter(([path, { hasInstallScript }]) => hasInstallScript && path.includes("node_modules/"))
-      .map(([path, { name }]) => unknown(typeof name === "string" ? name : path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length))).find(Boolean);
+      .map(([path, { name, version }]) => unknown(typeof name === "string" ? name : path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length), [version])).find(Boolean);
   }
   const manifest = JSON.parse(root) as { packageManager?: unknown; devEngines?: { packageManager?: unknown }; pnpm?: { onlyBuiltDependencies?: unknown; allowBuilds?: unknown } };
   const pinned = manifest.packageManager ?? manifest.devEngines?.packageManager;
@@ -219,7 +229,8 @@ export const unknownInstallScript = (manager: DependencyManager, lockfile: strin
   if (/(?:allow-?all|only-?built|never-?built|allow)-?(?:builds|dependencies)|config-?dependencies/i.test([...rest, ...npmrcs, JSON.stringify(others)].join("\n"))
     || !Array.isArray(onlyBuiltDependencies)) return "its settings allow install scripts in a way this host doesn't read";
   allowed.push(...onlyBuiltDependencies.map(String), ...Object.entries(allowBuilds as object).filter(([, value]) => value !== false).map(([name]) => name));
-  return allowed.map(name => unknown(name.replace(/(?<=.)@[\d.]+$/, ""))).find(Boolean);
+  const nx = [...lockfile.matchAll(/^ {2}['"]?nx@([^:('"\s]+)/gm)].map(match => match[1]);
+  return allowed.map(name => unknown(name.replace(/(?<=.)@[\d.]+$/, ""), nx)).find(Boolean);
 };
 
 const normalize = (path: string) => {
