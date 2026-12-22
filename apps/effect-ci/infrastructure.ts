@@ -29,8 +29,9 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
-import { applicationIds, bucketRule, hostRecord, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
+import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
 import { deleteContainers, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers } from "./host-ownership.ts"
+import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder, runsInProgress } from "./live-settings.ts"
@@ -82,25 +83,32 @@ const hostVersion = (source: HostSource): string => {
 /** Authenticate with the cf login and default the operator to the logged-in user. For the host itself
  * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
  * older than the live host is refused. `takeNothingOver`: stop when the account has something under the
- * host's names that its state doesn't show to be its own, or the state is of a host in another account. */
-export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly budget?: number | "off" | undefined } = {}) => {
+ * host's names that its state doesn't show to be its own, the state is of a host in another account, or the host
+ * isn't `project`'s to set up. */
+export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly project?: HostProject | undefined; readonly budget?: number | "off" | undefined } = {}) => {
   const login = await cloudflareLogin(), givenToken = !!process.env.CLOUDFLARE_API_TOKEN
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
   process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
   process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
-  let access: SignIn | undefined, deployed = false, unfinished = false, containersToken: boolean | undefined
+  let access: SignIn | undefined, deployed = false, unfinished = false, fresh = false, containersToken: boolean | undefined
   if (options.host) {
-    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env)
+    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", origin = options.takeNothingOver ? await hostOrigin(login, name) : undefined
+    if (options.project) refuseElsewhere(login, options.project, origin, "setup")
+    const live = await liveHost(login, name, process.env)
     // Only the host itself says it has one.
     delete process.env.EFFECT_CI_FIRST_BUDGET
     keepSettings(process.env, live.settings)
     const record = options.takeNothingOver ? await readRecord(login, name) : undefined
     if (record) {
       await refuseOtherAccount(login, name, record, "setup")
-      refuseTaken(login, name, record, (await hostThings(login, name, record, "setup")).things, "setup")
+      if (options.project) refuseAnothers(name, record, options.project, "setup")
+      refuseTaken(login, name, record, await hostThings(login, name, record, "setup"), "setup", origin)
       refuseHalfGone(name, record)
+      const notice = options.project && record.names.length ? sharedNotice(name, record, options.project, await hostProjects(login, process.env.EFFECT_CI_ARTIFACTS_NAMESPACE || name).catch(() => undefined)) : undefined
+      if (notice) console.error(notice)
       unfinished = record.unfinished.length > 0
+      fresh = !record.names.length
     }
     if (options.source && live.broken) throw live.broken
     if (options.source) {
@@ -128,7 +136,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   }
   // Named by keepOperators for a deploy of the host.
   if (!(options.host && options.source) && !process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
-  return { ...login, access, deployed, unfinished }
+  return { ...login, access, deployed, unfinished, fresh }
 }
 
 /** What a deploy from source bundles beside the Worker's own code, built from this checkout: the plan sandbox's
@@ -459,11 +467,12 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       yield* GitHub.Secret(`GitHubSecret-${secret}`, { owner, repository: name, environment, name: secret, value: value as Redacted.Redacted })
         .pipe(RemovalPolicy.retain())
   }
-  return { host: profile.name, url: worker.url, credentialsFile }
+  return { host: profile.name, url: worker.url, credentialsFile, maxContainers: profile.maxContainers }
 }))
 
-export const deployHost = async (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
-  const { access, deployed, unfinished, ...login } = await prepareDeployment({ host: true, source, takeNothingOver: true, budget: options.budget })
+/** `project`: the one setup runs in, if any. */
+export const deployHost = async (source: HostSource, options: { plan: boolean; project?: HostProject | undefined; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
+  const { access, deployed, unfinished, fresh, ...login } = await prepareDeployment({ host: true, source, takeNothingOver: true, project: options.project, budget: options.budget })
   if (source.kind === "source") buildSources(source.app)
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
   const later = await prepareLogins(login, host, process.env, access, options)
@@ -476,6 +485,8 @@ export const deployHost = async (source: HostSource, options: { plan: boolean; b
       // and Alchemy asks whose it is.
       operation: "deploy", adopt: unfinished })
     if (options.plan) return { plan: [...plan.resources, ...plan.actions].map(resource => ({ action: resource.action, resource: resource.fqn })) }
+    // Before anything is made: a setup that stops is gone on with by this project alone.
+    if (fresh) yield* keepStartedBy(plan, options.project?.ids?.[0])
     return yield* Alchemist.apply(plan)
   })
   // Setup supplies the cf login's credentials itself: don't announce them as environment variables.
@@ -494,16 +505,24 @@ const readRecord = (login: { readonly token: string }, host: string): Promise<Ho
 
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. One that stopped is gone on with by the next. */
-export const destroyHost = async (source: HostSource, options: { confirm: boolean }) => {
-  const login = await prepareDeployment({ host: true })
-  const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
+export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean }) => {
+  const login = await prepareDeployment({ host: true }), { project } = options
+  const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", origin = await hostOrigin(login, host)
+  if (project) refuseElsewhere(login, project, origin, "teardown")
   // Before anything is looked up by name: whose host the record is about, and whether it has this one.
   await refuseMissingStore(login, host)
   const recorded = await readRecord(login, host)
   await refuseOtherAccount(login, host, recorded, "teardown")
   refuseNoAccount(host, recorded)
-  const { things, runImagesAreOurs, workerIsOurs, bucketMade } = await hostThings(login, host, recorded, "teardown")
-  refuseTaken(login, host, recorded, things, "teardown")
+  const found = await hostThings(login, host, recorded, "teardown"), { runImagesAreOurs, workerIsOurs, bucketMade } = found
+  refuseTaken(login, host, recorded, found, "teardown")
+  const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" }), artifactsNamespace = profile.profile === "standalone" ? profile.artifactsNamespace : host
+  const projects = recorded.names.length || recorded.tearingDown ? await hostProjects(login, artifactsNamespace) : []
+  if (project) {
+    refuseAnothers(host, recorded, project, "teardown")
+    refuseShared(host, recorded, project, projects)
+  }
+  if (options.confirm && projects?.some(name => name !== project?.repository)) console.error(`These projects lose host ${host}: ${projects.join(", ")}`)
   const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? await workerContainers(login, host) : []]) }
   const unrecorded = record.containers.filter(({ id }) => !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
   const others = await otherThings(login, host, record)
@@ -554,13 +573,15 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
       }
       // The agent token the AgentCredentials action wrote: its service token is gone.
       if (!left.some(({ what }) => what.startsWith("Access service token"))) rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
-      if (stopped === undefined && !left.some(({ ours }) => ours)) yield* keepTeardown(plan, undefined)
+      if (stopped === undefined && !left.some(({ ours }) => ours)) {
+        yield* keepTeardown(plan, undefined)
+        yield* keepStartedBy(plan, undefined)
+      }
     }
-    const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
     const done = options.confirm && (resources.length > 0 || record.tearingDown !== undefined)
-    return { host, deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
+    return { host, ...(origin ? { url: origin } : {}), projects, deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
       // What is left is the host's own, and the next teardown tries it again.
-      again: options.confirm && (stopped !== undefined || left.some(({ ours }) => ours)), ...(profile.profile === "standalone" ? { artifactsNamespace: profile.artifactsNamespace } : {}) }
+      again: options.confirm && (stopped !== undefined || left.some(({ ours }) => ours)), artifactsNamespace }
   })
   return runAlchemist(program)
 }

@@ -21,26 +21,15 @@ export const readProjectRemote = (root: string): { url?: string } => {
   return { ...(url ? { url: remoteOrigin(url) } : {}) }
 }
 
-/** The host a clone's remote URL names: https://<host>/git/<repo>.git is a host's Git URL (#839). */
-export const cloneHost = (remote: string | undefined): string | undefined => {
-  if (!remote) return undefined
-  try {
-    const url = new URL(remote)
-    return (url.protocol === "https:" || url.protocol === "http:") && /^\/git\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}?\.git$/.test(url.pathname)
-      ? url.origin : undefined
-  } catch { return undefined }
-}
-
 export const resolveRemote = (
   environment: { EFFECT_CI_REMOTE_URL?: string; EFFECT_CI_REMOTE_TOKEN?: string },
   profile?: { url: string; token: string },
   project?: { url?: string },
-  user?: { remoteUrl?: string },
-  /** The host the clone's `origin` is a Git URL of: a clone of one host never talks to another. */
+  /** The host the project's own Git remotes point at (projectHost): a project of one host never talks to another. */
   clone?: string,
 ) => {
-  // Explicit env first, then the clone's own host; the host remembered by `ci login` last.
-  const configured = environment.EFFECT_CI_REMOTE_URL || clone || profile?.url || project?.url || user?.remoteUrl
+  // Explicit env first, then the project's own host. Never the one `ci login` remembers: that is another project's.
+  const configured = environment.EFFECT_CI_REMOTE_URL || clone || profile?.url || project?.url
   const url = configured ? remoteOrigin(configured) : undefined
   // A different URL must never inherit a machine/project credential.
   const token = environment.EFFECT_CI_REMOTE_TOKEN ||

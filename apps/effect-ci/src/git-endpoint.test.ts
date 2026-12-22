@@ -488,7 +488,7 @@ test("a used budget: no new checks start, whatever started lands, and the same p
   const started = created.length, feature = "refs/heads/feature";
   const refused = await push(feature, zero, other);
   assert.deepEqual(refused.report, ["unpack ok", `ng ${feature} this month's $50 budget is used`]);
-  assert.deepEqual(refused.progress, ["effect-ci: ✗ not run: this month's $50 budget is used (the host's own estimate, not Cloudflare's bill). It resets Jan 4.", "effect-ci: Change: ci setup --budget 100    (or: --budget off)"]);
+  assert.deepEqual(refused.progress, ["effect-ci: ✗ not run: this month's $50 budget is used (the host's own estimate, not Cloudflare's bill). It resets Jan 4.", "effect-ci: Change: ci setup --name effect-ci --budget 100    (or: --budget off)"]);
   assert.deepEqual((await push("refs/heads/main", base, other)).report, ["unpack ok", "ng refs/heads/main this month's $50 budget is used"]);
   assert.equal(created.length, started);
   assert.deepEqual([...refs.keys()].filter(ref => ref === feature || ref === queueRef("main", other)), [], "nothing moved or was parked");
