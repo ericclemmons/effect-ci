@@ -13,7 +13,7 @@ end.
 Create `.agents/ci.ts`. It checks out the source, confirms that a
 Git checkout is at the exact full commit SHA it asked for, and reads `VERSION`:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {12-16}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {11-15}")
 
 Nothing here names GitLab. The host's source provider decides where checkout
 comes from.

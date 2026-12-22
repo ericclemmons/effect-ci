@@ -1,18 +1,21 @@
 import { fileURLToPath } from "node:url"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { projectPolicy, validateProject } from "./project-protocol.ts"
 import type { ProjectChecksService, ProjectResult } from "./project-service.ts"
 
-class LocalError extends Error {
-  readonly _tag = "LocalError"
+class LocalError extends Schema.TaggedError<LocalError>()("LocalError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): LocalError {
-    return new LocalError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new LocalError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
-export class LocalIsolateUnavailable extends Error {
+export class LocalIsolateUnavailable extends Schema.TaggedError<LocalIsolateUnavailable>()("LocalIsolateUnavailable", {}) {
   readonly code = "CI_LOCAL_ISOLATE_UNAVAILABLE"
-  constructor() { super("Local project checks require workerd with WorkerLoader and loopback access. Install the locked workspace dependencies and allow local loopback; project modules will never fall back to Node execution.") }
+  override readonly message: string = "Local project checks require workerd with WorkerLoader and loopback access. Install the locked workspace dependencies and allow local loopback; project modules will never fall back to Node execution."
 }
 interface Bridge { request(body: string): Promise<{ status: number; text(): Promise<string> }>; dispose(): Promise<void> }
 const startBridge = async (): Promise<Bridge> => {

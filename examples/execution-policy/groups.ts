@@ -8,7 +8,7 @@ export const deploy = CI.step("deploy", function* () {
   const workspace = yield* source.checkout()
 
   yield* workspace.exec("npm run deploy")
-}, { concurrency: group })
+}).pipe(CI.concurrency(group))
 
 export const workflow = CI.workflow("deploy", function* () {
   const runs = yield* CI.runs(group)

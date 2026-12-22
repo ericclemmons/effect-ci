@@ -8,7 +8,7 @@ export const checkout = CI.step("checkout", function* () {
 
 // A Cartesian product: every locale runs with every currency.
 export const checks = ["en-US", "de-DE"].flatMap((locale) =>
-  ["USD", "EUR"].map((currency) => CI.step<void>(
+  ["USD", "EUR"].map((currency) => CI.step(
     `test ${locale} ${currency}`,
     function* () {
       const workspace = yield* checkout

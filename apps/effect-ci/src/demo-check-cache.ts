@@ -1,5 +1,5 @@
 import type * as CI from "@effect-ci/ci";
-import type { Runner } from "@effect-ci/cloudflare";
+import type { ActionExecutionResult, Runner } from "@effect-ci/cloudflare";
 import { hostedCheckCache } from "@effect-ci/cloudflare/check-cache";
 import {
   syntaxCommand,
@@ -52,7 +52,6 @@ export const demoCheckCache = (
             commandIndex: 0,
             command: suite ? testInspectCommand : syntaxInspectCommand,
             workspace: request.workspace,
-            options: {},
             onOutput: () => {},
           }),
         );
@@ -137,7 +136,7 @@ export const demoCheckCache = (
       });
       // This runner callback is closed over plain data, with no service requirements.
       const result = await Effect.runPromise(
-        observation as Effect.Effect<CI.ActionExecutionResult, unknown>,
+        observation as Effect.Effect<ActionExecutionResult, unknown>,
       );
       return (result.value as { verified: boolean }).verified === true;
     }),

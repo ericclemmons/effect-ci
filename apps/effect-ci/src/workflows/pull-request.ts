@@ -10,7 +10,7 @@ export function pullRequestWorkflow<A, R>(approve: Effect.Effect<A, unknown, R>)
 }
 
 // CLI inspection is safe; execution requires the host's scoped capabilities.
-const unavailable = (name: string) => CI.step<void>(name, function* () {
+const unavailable = (name: string) => CI.step(name, function* () {
   if ((yield* CI.executionMode) !== "plan") throw Error("Org PR policy requires its trusted host capabilities");
 });
 export const approve = unavailable("approve PR");

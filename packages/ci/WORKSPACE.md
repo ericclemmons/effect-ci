@@ -176,7 +176,7 @@ A command that exits non-zero fails `workspace.exec` with `CommandError`, which
 carries the exit code and bounded output. When a runner loses the process result
 instead, the error says the outcome is unknown: reconcile, do not retry blindly.
 
-[Command errors](./src/index.ts#symbol=CommandError "source")
+[Command errors](./src/errors.ts#symbol=CommandError "source")
 
 ## Command environment
 

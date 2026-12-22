@@ -14,7 +14,7 @@ test("a completed workspace result supplies artifacts to a later run without reb
     const workspace = yield* prepare
     builds++; return workspace
   })
-  const publish = CI.step<string | undefined>("publish", function* () {
+  const publish = CI.step("publish", function* () {
     const workspace = yield* build
     publishes++
     return yield* workspace.readFile("dist/app.js")
@@ -73,7 +73,7 @@ test("lookup/record outages are misses; failed execution or failed commit never 
 
 test("undefined is a reusable result; planning never consults or writes the store", async () => {
   let bodies = 0, reads = 0, writes = 0
-  const action = CI.step<void>("check", function* () { bodies++; return undefined })
+  const action = CI.step("check", function* () { bodies++; return undefined })
   const workflow = CI.workflow("void-result", () => action)
   const cache: CI.StepResultCache = { lookup: () => Effect.sync(() => { reads++; return { value: undefined } }),
     record: () => Effect.sync(() => { writes++ }) }

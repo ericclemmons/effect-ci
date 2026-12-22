@@ -16,7 +16,7 @@ test("a private failed-attempt continuation cannot turn the original native fail
     const observed=[],followups=[];
     export class WorkspaceContainer extends DurableObject{}
     const prepared=CI.step('install',function*(){return 31});
-    const failed=CI.step('test',function*(){yield* prepared;yield* Effect.fail(new CI.CommandError('test','fixed test','/fixture',7));});
+    const failed=CI.step('test',function*(){yield* prepared;yield* Effect.fail(new CI.CommandError({stepId:'test',command:'fixed test',cwd:'/fixture',exitCode:7}));});
     const definition=CI.workflow('primary',()=>failed);
     export const Failed=workflowEntrypoint(definition,{cache:false,
       onAttempt:async(attempt,context)=>{observed.push(attempt.conclusion);if(context.parameters.ref==='observation-fails')throw Error('PRIVATE RECORD FAILURE')},

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect"
+import { StepCanceled } from "./errors.ts"
 import type { Event } from "./index.ts"
 
 /** A group name, or one built from the event, such as `` event => `deploy-${event.ref}` ``. */
@@ -111,15 +112,6 @@ export const makeStepCoordinator = (): StepCoordinator => {
   }
 }
 
-export class StepCanceled extends Error {
-  readonly _tag = "StepCanceled"
-  readonly reason: GroupStatus
-  constructor(group: string, reason: GroupStatus) {
-    super(`Step in ${group}: ${reason}`)
-    this.reason = reason
-  }
-}
-
 export const groupName = (policy: StepConcurrency, event: Event): string => {
   const group = (typeof policy === "function" ? policy(event) : policy).toLowerCase()
   if (!group.trim()) {
@@ -143,10 +135,10 @@ export const coordinate = <A, E, R>(
       }))
       const admitted = entered === "waiting" ? yield* coordinator.changed(group, id, entered) : entered
       if (admitted !== "running") {
-        return yield* Effect.fail(new StepCanceled(group, admitted))
+        return yield* new StepCanceled({ group, reason: admitted })
       }
       const canceled = coordinator.changed(group, id, "running").pipe(
-        Effect.flatMap(reason => Effect.fail(new StepCanceled(group, reason))),
+        Effect.flatMap(reason => Effect.fail(new StepCanceled({ group, reason }))),
       )
       return yield* Effect.raceFirst(body, canceled)
     }),

@@ -1,14 +1,17 @@
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
 import * as Glob from "effect/Glob";
+import * as Schema from "effect/Schema";
 import { smallChange, type SmallChangeDecision, type SmallChangeEvidence } from "../../../packages/github/src/small-change.ts";
 import type { SmallChangeOperation } from "../../../packages/github/src/small-change-host.ts";
 import { pullRequestWorkflow } from "./workflows/pull-request.ts";
 
-class PullRequestPolicyError extends Error {
-  readonly _tag = "PullRequestPolicyError"
+class PullRequestPolicyError extends Schema.TaggedError<PullRequestPolicyError>()("PullRequestPolicyError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): PullRequestPolicyError {
-    return new PullRequestPolicyError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new PullRequestPolicyError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -35,12 +38,12 @@ export function pullRequestPolicy(capabilities: PullRequestCapabilities) {
       return { status: "known", base: evidence.base, head: evidence.head, paths: evidence.files.map(file => file.path) };
     }),
   };
-  const approve = CI.step<SmallChangeOperation | undefined>("approve PR", function* () {
+  const approve = CI.step("approve PR", function* () {
     if ((yield* CI.executionMode) === "plan") return;
     const evidence = yield* Effect.tryPromise({ try: read, catch: PullRequestPolicyError.from });
     const decision = smallChange(evidence, smallChangePolicy);
     if (!decision.eligible) return;
     return yield* Effect.tryPromise({ try: () => capabilities.publish(evidence, decision), catch: PullRequestPolicyError.from });
-  }, { retries: { limit: 0, delay: "1 second" }, timeout: "10 minutes" });
+  }).pipe(CI.timeout("10 minutes"));
   return { source, approve, workflow: pullRequestWorkflow(approve) };
 }

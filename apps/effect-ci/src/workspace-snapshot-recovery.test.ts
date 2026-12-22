@@ -714,7 +714,7 @@ function commandJournal() {
   const replay = () => {
     const execute = makeCommandStepExecutor(step as any);
     return (body: () => Promise<any>) => execute({
-      stepId: "install", command: "npm ci", options: {},
+      stepId: "install", command: "npm ci",
       workspace: { cwd: "/workspace/repository" } as any,
     }, body);
   };

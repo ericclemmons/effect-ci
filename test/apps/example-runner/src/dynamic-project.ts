@@ -1,13 +1,12 @@
 import * as CI from "@effect-ci/ci"
 import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker/project"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { NonRetryableError } from "cloudflare:workflows"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import workflow from "../../../../examples/dynamic-project-checks/.agents/ci.ts"
 
-class DynamicProjectError extends Error {
-  readonly _tag = "DynamicProjectError"
-}
+class DynamicProjectError extends Schema.TaggedError<DynamicProjectError>()("DynamicProjectError", { message: Schema.String }) {}
 
 interface Parameters { readonly repository: string; readonly revision: string }
 
@@ -37,7 +36,7 @@ export class DynamicProjectWorkflow extends WorkflowEntrypoint<{ LOADER: WorkerL
         reference: { kind: "git", repository: event.payload.repository, revision: event.payload.revision },
       },
       workspaceFileSystem: {
-        exists: () => Effect.fail(new DynamicProjectError("No filesystem capability")),
+        exists: () => Effect.fail(new DynamicProjectError({ message: "No filesystem capability" })),
         readFile: (_, path) => Effect.tryPromise(() => step.do(`project-source:${path}`, async () => {
           if (!["app/index.js", "app/lib.js"].includes(path)) throw new NonRetryableError("Source path not allowed")
           const response = await fetch(`https://raw.githubusercontent.com${project}/${event.payload.revision}/examples/dynamic-project-checks/${path}`,

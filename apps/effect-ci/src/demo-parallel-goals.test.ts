@@ -14,7 +14,7 @@ test("deployment preview owns both goals and does not run after a failed test", 
     source: { checkout: Effect.sync(() => CI.Workspace.local("/demo")) },
     executor: { execute: ({ stepId, command, workspace }) => Effect.suspend(() => {
       calls.push(stepId);
-      return stepId === "test" ? Effect.fail(new CI.CommandError(stepId, command, workspace.cwd, 1))
+      return stepId === "test" ? Effect.fail(new CI.CommandError({ stepId, command, cwd: workspace.cwd, exitCode: 1 }))
         : Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
     }) },
   }));
@@ -87,7 +87,7 @@ test("a failed prerequisite prevents both goals; build alone still resolves its 
             Effect.suspend(() => {
               calls.push(stepId);
               return stepId === failed
-                ? Effect.fail(new CI.CommandError(stepId, command, workspace.cwd, 1))
+                ? Effect.fail(new CI.CommandError({ stepId, command, cwd: workspace.cwd, exitCode: 1 }))
                 : Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
             }),
         },

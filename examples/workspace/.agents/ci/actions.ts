@@ -28,7 +28,7 @@ export const restore = CI.step("restore checkpoint", function* () {
   return restored
 })
 
-export const compare = CI.step<CI.SourceChanges>("source comparison", function* () {
+export const compare = CI.step("source comparison", function* () {
   const source = yield* CI.Source
   return yield* source.changes()
 })

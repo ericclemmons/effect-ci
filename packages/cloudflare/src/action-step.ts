@@ -1,6 +1,7 @@
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
+import type * as Duration from "effect/Duration"
 import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers"
@@ -62,10 +63,27 @@ const decodeValue = (value: ActionValue): unknown => {
   }
 }
 
+export interface ActionExecutionResult {
+  readonly value: unknown
+  readonly commands: ReadonlyArray<CI.PlannedCommand>
+  readonly events?: ReadonlyArray<CI.RuntimeEvent>
+  readonly metadata?: Pick<CI.PlanNode, "artifacts" | "secrets" | "approvals">
+}
+
+/** Runs a host's own work, never a step of a workflow, in one native checkpoint. */
+export interface ActionExecutor {
+  readonly execute: (request: {
+    readonly sensitive?: boolean
+    readonly stepId: string
+    readonly options: Pick<WorkflowStepConfig, "retries"> & { readonly timeout?: Duration.Input }
+    readonly run: (attempt: number) => Effect.Effect<ActionExecutionResult, unknown, any>
+  }) => Effect.Effect<ActionExecutionResult, unknown, any>
+}
+
 export const makeActionExecutor = (
   step: Pick<WorkflowStep, "do">,
   activeBodies: Set<string>,
-): CI.ActionExecutor => ({
+): ActionExecutor => ({
   execute: (request) => Effect.gen(function* () {
     const services = yield* Effect.context<any>()
     const result = yield* Effect.tryPromise({

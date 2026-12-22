@@ -52,7 +52,7 @@ test("a step past the host's Container cap waits for its slot before its Contain
         runner.planned([...workspaceFanout(plan)]);
         let failure;
         try{await Effect.runPromise(CI.run(definition,{ci:true,env:'cloudflare',event,output:'silent',source:runner.source,
-          executor:runner.executor,actionExecutor:runner.actionExecutor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));}
+          executor:runner.executor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));}
         catch(error){failure=String(error?.message??error);}
         return Response.json({log,failure});
       }};`,

@@ -10,7 +10,7 @@ end.
 Create `.agents/ci/actions.ts`. Start with the imports. `Tools` provides the
 formatter:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L3 "source {3}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L4 "source {4}")
 
 Check out the source:
 

@@ -7,12 +7,12 @@ end.
 
 ## Add a retry policy to the check
 
-In `.agents/ci/actions.ts`, pass a `retries` option to the check. One retry
+In `.agents/ci/actions.ts`, pipe the check through `CI.retry`. One retry
 means two total attempts, with a constant 1 second delay between them. To
 simulate a transient failure, this check reads `CI.Attempt`, fails on attempt 1,
 and passes on attempt 2:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {10}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {17}")
 
 Use retries for operations safe to repeat. They do not make external writes
 idempotent. See [timeouts and execution policy](../execution-policy).

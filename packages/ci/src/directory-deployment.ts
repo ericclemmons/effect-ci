@@ -2,13 +2,16 @@ import { createHash, randomUUID } from "node:crypto"
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { join, parse, resolve } from "node:path"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { executionMode, type Workspace, type WorkspaceChangeProvider } from "./index.ts"
 import { pathFilter, pathPatterns, pathPrefixes } from "./paths.ts"
 
-class DirectoryDeploymentError extends Error {
-  readonly _tag = "DirectoryDeploymentError"
+class DirectoryDeploymentError extends Schema.TaggedError<DirectoryDeploymentError>()("DirectoryDeploymentError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): DirectoryDeploymentError {
-    return new DirectoryDeploymentError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new DirectoryDeploymentError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 

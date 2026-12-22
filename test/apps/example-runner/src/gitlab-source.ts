@@ -15,7 +15,7 @@ export class GitLabSourceWorkflow extends WorkflowEntrypoint<{}, Cloudflare.Work
       repository: gitlabRepository, revision: gitlabRevision,
       container: { image: "workspace", instance: "standard-1" }, reuseWorkspace: false })
     return (await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(workflow, { ci: true, env: "cloudflare", output: "silent", source: runner.source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence }),
     { workflow: workflow.id, instance: event.instanceId }, this.env))).plan
   }

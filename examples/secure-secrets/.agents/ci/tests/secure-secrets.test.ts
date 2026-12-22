@@ -25,7 +25,7 @@ const received = await CI.runPromise(CI.workflow("secure-secrets", () => authent
 assert.equal(String(received.value), "<redacted:GITHUB_TOKEN>")
 assert.doesNotMatch(JSON.stringify(received), new RegExp(secret))
 
-const missing = CI.step<Redacted.Redacted<string>>("missing secret", function* () {
+const missing = CI.step("missing secret", function* () {
   return yield* CI.secret("EFFECT_CI_TEST_MISSING_SECRET")
 })
 

@@ -17,7 +17,7 @@ const options = {
       if (stepId === "test" && failTest) {
         failTest = false
 
-        return Effect.fail(new CI.CommandError(stepId, command, "/workspace", 1))
+        return Effect.fail(new CI.CommandError({ stepId, command, cwd: "/workspace", exitCode: 1 }))
       }
 
       return Effect.succeed({ exitCode: 0, stderr: "", stdout: "" })

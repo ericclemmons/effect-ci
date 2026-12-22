@@ -8,10 +8,10 @@ import * as CIInternal from "./internal.ts"
 const validate = (effects: ReadonlyArray<Effect.Effect<unknown, unknown, any>>) => CI.all(effects)
 
 test("concurrent actions preserve one typed failure as the original Error, not an array", async () => {
-  const original = new CIInternal.CommandExecutionError("test", "node --test", "/fixture")
+  const original = new CIInternal.CommandExecutionError({ stepId: "test", command: "node --test", cwd: "/fixture" })
   let completed = false
-  const failed = CI.step<void>("test", function* () { yield* Effect.fail(original) })
-  const sibling = CI.step<void>("check", function* () { completed = true })
+  const failed = CI.step("test", function* () { yield* original })
+  const sibling = CI.step("check", function* () { completed = true })
   await assert.rejects(CI.runPromise(CI.workflow("parallel", () => validate([failed, sibling])), {
     output: "silent",
   }), error => {
@@ -23,13 +23,13 @@ test("concurrent actions preserve one typed failure as the original Error, not a
 
 test("multiple typed concurrent failures have a native-serializable Error message", async () => {
   const originals = [Error("first"), Error("second")]
-  const actions = originals.map((error, index) => CI.step<void>(String(index), function* () {
+  const actions = originals.map((error, index) => CI.step(String(index), function* () {
     yield* Effect.fail(error)
   }))
   await assert.rejects(CI.runPromise(CI.workflow("parallel", () => validate(actions.map(action => action))), {
     output: "silent",
   }), error => {
-    assert.ok(error instanceof AggregateError)
+    assert.ok(error instanceof CI.StepsFailed)
     assert.deepEqual(error.errors, originals)
     assert.equal(error.message, "2 steps failed:\n  first\n  second")
     return true
@@ -39,8 +39,8 @@ test("multiple typed concurrent failures have a native-serializable Error messag
 test("a shared prerequisite is one failure, not one error per dependent", async () => {
   const original = Error("source preparation failed")
   let preparations = 0, bodies = 0
-  const prepare = CI.step<void>("prepare", function* () { preparations++; yield* Effect.fail(original) })
-  const dependent = (name: string) => CI.step<void>(name, function* () {
+  const prepare = CI.step("prepare", function* () { preparations++; yield* Effect.fail(original) })
+  const dependent = (name: string) => CI.step(name, function* () {
     yield* prepare
     bodies++
   })

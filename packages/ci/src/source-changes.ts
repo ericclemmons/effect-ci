@@ -32,9 +32,9 @@ export const SourceChanges = Schema.Union([
 export type SourceChanges = typeof SourceChanges.Type
 
 export interface SourceQueries extends SourceService {
-  readonly changes: (comparison?: SourceComparison) => Effect.Effect<SourceChanges, unknown>
+  readonly changes: (comparison?: SourceComparison) => Effect.Effect<SourceChanges>
   /** Unknown comparisons conservatively match. Paths are repository-relative. */
-  readonly changed: (patterns: string | ReadonlyArray<string>, comparison?: SourceComparison) => Effect.Effect<boolean, unknown>
+  readonly changed: (patterns: string | ReadonlyArray<string>, comparison?: SourceComparison) => Effect.Effect<boolean>
 }
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -81,7 +81,7 @@ export function makeSourceQueries(source: SourceService, options: {
 }): SourceQueries {
   // One comparison per run, however many actions ask for it.
   const memo = new Map<string, SourceChanges>()
-  const changes = (comparison?: SourceComparison): Effect.Effect<SourceChanges, unknown> => {
+  const changes = (comparison?: SourceComparison): Effect.Effect<SourceChanges> => {
     const key = JSON.stringify(comparison ?? null)
     const hit = memo.get(key)
     if (hit) return Effect.succeed(hit)
@@ -99,11 +99,11 @@ export function makeSourceQueries(source: SourceService, options: {
       if (!command) return unavailable
       const workspace = yield* source.checkout
       const result = yield* options.executor.execute({ workspace, command, workflowId: options.workflowId,
-        stepId: "$source-changes", options: {}, onOutput: () => {} })
+        stepId: "$source-changes", onOutput: () => {} })
       return parseGitSourceChanges(result)
     })
-    return query.pipe(Effect.timeout("30 seconds"), Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
-      () => Effect.succeed({ status: "unknown", reason: "unavailable" } as const)),
+    return query.pipe(Effect.timeout("30 seconds"), Effect.catchCause(cause => Cause.hasFails(cause) || Cause.hasDies(cause)
+      ? Effect.succeed(unavailable) : Effect.interrupt),
       Effect.tap(result => Effect.sync(() => { memo.set(key, result) })))
   }
   return {

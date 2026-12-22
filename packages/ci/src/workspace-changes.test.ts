@@ -7,7 +7,7 @@ test("an ordinary workspace.changed branch uses the selected deployment provider
   const workspace = CI.Workspace.local("/project")
   let deployments = 0
   const build = CI.step("build", function* () { return workspace })
-  const deploy = CI.step<void>("deploy", function* () { deployments++ })
+  const deploy = CI.step("deploy", function* () { deployments++ })
   const workflow = CI.workflow("output-change", function* () {
     const output = yield* build
     if (yield* output.changed("dist/**")) yield* deploy

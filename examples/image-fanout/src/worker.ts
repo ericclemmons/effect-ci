@@ -100,7 +100,7 @@ export class ImageFanoutWorkflow extends WorkflowEntrypoint<unknown, ImageFanout
     await Cloudflare.planWorkspaceFanout(runner, step, definition, runEvent)
     const result = await Effect.runPromise(CI.run(definition, {
       ci: true, env: "cloudflare", event: runEvent, output: "silent", source: runner.source,
-      executor: runner.executor, actionExecutor: runner.actionExecutor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence,
     }))
     return result.plan.nodes.map(node => node.id)

@@ -1,14 +1,17 @@
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { readR2Source } from "../../../../packages/cloudflare/src/r2-source.ts"
 import workflow from "../../../../examples/r2-source/.agents/ci.ts"
 
-class R2SourceError extends Error {
-  readonly _tag = "R2SourceError"
+class R2SourceError extends Schema.TaggedError<R2SourceError>()("R2SourceError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): R2SourceError {
-    return new R2SourceError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new R2SourceError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -32,7 +35,7 @@ export class R2SourceWorkflow extends WorkflowEntrypoint<{ SOURCE_BUCKET: R2Buck
       }),
     }
     return (await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence })).plan
   }
 }

@@ -3,6 +3,7 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as GitHub from "@effect-ci/github"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { hasNotificationChannels, sendNotification, type NotificationChannels, type NotificationResult } from "./notifications.ts"
 import { RunCard, type SlackBlock } from "./run-card.ts"
 import { Notifications, notificationLayer, type NotificationProvider } from "./notification-service.ts"
@@ -22,10 +23,12 @@ import {
   type WorkflowParameters,
 } from "./worker.ts"
 
-class GitHubIntegrationError extends Error {
-  readonly _tag = "GitHubIntegrationError"
+class GitHubIntegrationError extends Schema.TaggedError<GitHubIntegrationError>()("GitHubIntegrationError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): GitHubIntegrationError {
-    return new GitHubIntegrationError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new GitHubIntegrationError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 export { worker } from "./worker.ts"
@@ -588,7 +591,6 @@ export const workflowEntrypoint = <A>(
         env: "cloudflare",
         event: runEvent,
         executor: runner.executor,
-        actionExecutor: runner.actionExecutor,
         ...(onAttempt ? { onAttempt } : {}),
         onEvent: async (runtimeEvent: CI.RuntimeEvent) => {
           if ((options.finalize || options.executionEvidence || options.onAttempt) && runtimeEvent.type === "workflow.completed" && runtimeEvent.conclusion === "success") {

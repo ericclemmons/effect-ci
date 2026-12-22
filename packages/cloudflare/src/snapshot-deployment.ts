@@ -1,16 +1,19 @@
 import { DurableObject } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
 import * as Cause from "effect/Cause"
+import * as Schema from "effect/Schema"
 import * as CI from "@effect-ci/ci"
 import { pathPatterns } from "@effect-ci/ci/paths"
 import { outputManifestDigest, parseOutputManifest, type OutputManifest } from "./output-manifest.ts"
 import type { Runner } from "./index.ts"
 import type { RunnerWorkspaceResult } from "./runner-step-result.ts"
 
-class SnapshotDeploymentError extends Error {
-  readonly _tag = "SnapshotDeploymentError"
+class SnapshotDeploymentError extends Schema.TaggedError<SnapshotDeploymentError>()("SnapshotDeploymentError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): SnapshotDeploymentError {
-    return new SnapshotDeploymentError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new SnapshotDeploymentError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 

@@ -41,7 +41,7 @@ export class SiteWorkflow extends WorkflowEntrypoint<Environment, Parameters> {
       baselines: exports.SnapshotDeploymentBaselines.getByName("site"), verifyCurrent: request => site.verifyCurrent(request) })
     const checkout = CI.step("checkout", function* () { return yield* runner.source.checkout })
     const build = CI.step("build", function* () { const workspace = yield* checkout; return yield* workspace.exec("node build.mjs") })
-    const deploy = CI.step<{ receipt: string; baselineRecorded: boolean }>("deploy", function* () {
+    const deploy = CI.step("deploy", function* () {
       const workspace = yield* build
       const output = yield* runner.outputs.inspect(workspace, patterns)
       if (output.manifest.files.length !== 1 || output.manifest.files[0]?.path !== "dist/index.html" || output.manifest.files[0].executable)
@@ -55,7 +55,7 @@ export class SiteWorkflow extends WorkflowEntrypoint<Environment, Parameters> {
       if (!(yield* Effect.tryPromise(() => site.verifyCurrent({ destination: "site/production", configuration: servingPolicy,
         receipt, manifest: output.manifest, digest })))) return yield* Effect.fail(Error("Site publication is not current"))
       return { receipt, baselineRecorded: yield* destination.recordSuccessful(workspace, receipt) }
-    }, { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" })
+    }).pipe(CI.timeout("2 minutes"))
     const program = CI.workflow("snapshot-site", function* () {
       const workspace = yield* build
       if (yield* workspace.changed("dist/**")) yield* deploy
@@ -63,7 +63,7 @@ export class SiteWorkflow extends WorkflowEntrypoint<Environment, Parameters> {
     })
     try {
       const result = await Effect.runPromise(CI.run(program, { output: "silent", env: "cloudflare", source: runner.source,
-        executor: runner.executor, actionExecutor: runner.actionExecutor, workspaceFileSystem: runner.fileSystem,
+        executor: runner.executor, workspaceFileSystem: runner.fileSystem,
         workspacePersistence: runner.persistence, workspaceChanges: destination.changes }))
       return result.plan
     } finally {

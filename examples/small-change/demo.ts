@@ -30,7 +30,7 @@ export function smallChangeExample(host: {
         : { status: "unknown", reason: "unavailable" }
     }),
   }
-  const approve = CI.step<SmallChangeDecision | undefined>("approve small change", function* () {
+  const approve = CI.step("approve small change", function* () {
     if ((yield* CI.executionMode) === "plan") return
     const input = yield* Effect.tryPromise(read)
     const decision = smallChange(input, policy)
@@ -39,7 +39,7 @@ export function smallChangeExample(host: {
     if (JSON.stringify(current) !== JSON.stringify(input)) throw Error("PR evidence changed; normal review required")
     yield* Effect.tryPromise(() => host.approve(input, decision))
     return decision
-  }, { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" })
+  }).pipe(CI.timeout("2 minutes"))
   return { workflow: approveSmallChanges(approve), source }
 }
 

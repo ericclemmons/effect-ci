@@ -17,7 +17,7 @@ type ShardReport = typeof ShardReport.Type
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
 
 // Distinct definitions matter: the runtime memoizes by action ID, not arguments.
-export const shards = [0, 1].map((index) => CI.step<ShardReport>(
+export const shards = [0, 1].map((index) => CI.step(
   `test shard ${index}/2`,
   function* () {
     const workspace = yield* checkout

@@ -10,8 +10,7 @@ test("a failed command emits both retained streams before failure without retryi
     const workspace = CI.Workspace.local("/fixture")
     return yield* workspace.exec("pnpm test")
   })
-  const failure = new CI.CommandError("test", "pnpm test", "/fixture", 1, undefined,
-    { stdout: "Expected hello\nReceived goodbye\n", stderr: "test assertion failed\n", truncated: false })
+  const failure = new CI.CommandError({ stepId: "test", command: "pnpm test", cwd: "/fixture", exitCode: 1, output: { stdout: "Expected hello\nReceived goodbye\n", stderr: "test assertion failed\n", truncated: false } })
   await assert.rejects(CI.runPromise(CI.workflow("effect-ci-demo", () => action), {
     output: "silent", onEvent: event => { events.push(event) },
     source: { checkout: Effect.sync(() => CI.Workspace.local("/fixture")) },

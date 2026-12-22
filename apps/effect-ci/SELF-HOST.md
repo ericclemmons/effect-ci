@@ -276,12 +276,12 @@ A check that needs more asks for it on its step:
 export const test = CI.step("test", function* () {
   const workspace = yield* install
   return yield* workspace.exec("pnpm test")
-}, { memory: "8 GiB" })
+}).pipe(CI.memory("8 GiB"))
 ```
 
 A check's container gets the most `memory` any step it runs asks for, from
 1 to 12 GiB. A command killed for memory (exit 137), or a container that dies
-without a result, fails the check with a message to set `memory`. The host does
+without a result, fails the check with a message to set `CI.memory`. The host does
 not retry it.
 
 `EFFECT_CI_INSTANCE_TYPE` replaces the default with a named size for every check:

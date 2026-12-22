@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { after } from "node:test"
+import * as Schedule from "effect/Schedule"
 import * as CI from "./index.ts"
 
 // Every temporary directory goes, even when a test fails.
@@ -60,7 +61,7 @@ test("a retry starts isolated and a split write stays redacted in failure diagno
     attempts++
     yield* CI.env("RETRY_KEY")
     return yield* w.exec(`node -e 'const key = process.env.RETRY_KEY; process.stdout.write(key.slice(0, 2)); setTimeout(() => { console.log(key.slice(2)); process.exitCode = 3 }, 10)'`)
-  }, { retries: { limit: 1, delay: 1 } })
+  }).pipe(CI.retry({ times: 1, schedule: Schedule.spaced(1) }))
   await assert.rejects(CI.runPromise(CI.workflow("retry", () => action), { output: "silent" }),
     (error: unknown) => error instanceof CI.CommandError && error.output?.stdout === "[redacted]\n")
   assert.equal(attempts, 2)
@@ -73,7 +74,7 @@ test("CI.secret keeps its variable from commands and scrubs its value from their
   process.env.SCRUB_TEST_PLAIN = "not-a-secret"
   // The same value reaching a command another way, e.g. a tool's config file.
   process.env.SCRUB_TEST_COPY = value
-  const probe = CI.step<void>("probe", function* () {
+  const probe = CI.step("probe", function* () {
     yield* CI.secret("SCRUB_TEST_TOKEN")
     const source = yield* CI.Source
     const workspace = yield* source.checkout()

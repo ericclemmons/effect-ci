@@ -18,7 +18,7 @@ const failedCommand = (script: string, check: (output: any) => void) => {
     writeFileSync(join(root, "failure.mjs"), `import{appendFileSync}from'node:fs';appendFileSync('calls.txt','once\\n');${script};process.exitCode=7;`)
     writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
       const checkout=CI.step('checkout',function*(){const source=yield*CI.Source;return yield* source.checkout()});
-      const check=CI.step('check',function*(){const w=yield*checkout;return yield*w.exec('node failure.mjs')},{retries:{limit:0,delay:'1 second'}});
+      const check=CI.step('check',function*(){const w=yield*checkout;return yield*w.exec('node failure.mjs')});
       export default CI.workflow('failure-fixture',()=>check);`)
     const result = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts")], {
       cwd: root, encoding: "utf8", timeout: 15000, env: { ...process.env, AI_AGENT: "test" },
@@ -63,7 +63,7 @@ const captureStdout = () => {
 test("agent JSON distinguishes checkpoint uncertainty from a verified process exit", async () => {
   const { writes, original } = captureStdout()
   try {
-    const workflow = CI.workflow("unknown-command-fixture", () => Effect.fail(new CIInternal.CommandCheckpointError("install", "pnpm install", "/workspace")))
+    const workflow = CI.workflow("unknown-command-fixture", () => Effect.fail(new CIInternal.CommandCheckpointError({ stepId: "install", command: "pnpm install", cwd: "/workspace" })))
     const code = await main({ workflow }, ["run", "--format=json"])
     assert.equal(code, 1, "CLI failure is not an observed child exit 1")
     const value = JSON.parse(writes.join(""))
@@ -79,7 +79,7 @@ test("agent JSON distinguishes checkpoint uncertainty from a verified process ex
 test("agent JSON does not invent an exit code for a missing container result", async () => {
   const { writes, original } = captureStdout()
   try {
-    const workflow = CI.workflow("unknown-container-fixture", () => Effect.fail(new CIInternal.CommandExecutionError("test", "node --test", "/workspace")))
+    const workflow = CI.workflow("unknown-container-fixture", () => Effect.fail(new CIInternal.CommandExecutionError({ stepId: "test", command: "node --test", cwd: "/workspace" })))
     assert.equal(await main({ workflow }, ["run", "--format=json"]), 1)
     const value = JSON.parse(writes.join(""))
     assert.equal(value.error.code, "CI_COMMAND_OUTCOME_UNKNOWN")

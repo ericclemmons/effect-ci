@@ -90,7 +90,7 @@ test("this repository's own ci.ts plans in the sandbox, in the image its landed 
   // Outside that image, a landed main push asks for it by the commit's own Dockerfile (host-images.ts).
   const asked = await plan(repository, { event: push });
   assert.equal(asked.refused, undefined);
-  assert.equal(asked.planned!.plan.error?.message, new CIInternal.ImageRequiredError(dockerfile, image, "default").message);
+  assert.equal(asked.planned!.plan.error?.message, new CIInternal.ImageRequiredError({ dockerfile, image, current: "default" }).message);
   assert.ok(asked.reads.includes(dockerfile), "a changed Dockerfile plans again");
   // In it, the plan has its checks.
   const result = await plan(repository, { event: push, image });

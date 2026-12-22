@@ -2,7 +2,7 @@ import * as CI from "@effect-ci/ci";
 
 /** Typechecked host program used by the local native adapter tests. */
 export function hostAttemptProgram(fail = false, workspace = false, onBody = () => {}) {
-  const prepare = CI.step<{ prepared: boolean }>(
+  const prepare = CI.step(
     "prepare",
     function* () {
         // The host plans the workflow first; count only executed bodies.
@@ -14,7 +14,7 @@ export function hostAttemptProgram(fail = false, workspace = false, onBody = () 
     yield* prepare;
     if ((yield* CI.executionMode) === "execute") onBody();
   });
-  const build = CI.step<CI.Workspace | string>("build", function* () {
+  const build = CI.step("build", function* () {
     yield* test;
     if ((yield* CI.executionMode) === "execute") onBody();
     if (fail) throw Error("Fixture build failure");

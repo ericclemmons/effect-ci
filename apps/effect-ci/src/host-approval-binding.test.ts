@@ -27,7 +27,7 @@ test("F4: the same step asking a different request on the rerun is asked again; 
 // No compatibility path (a prototype, no older CLIs): a request without its key, or a CLI's bare
 // "no approval handler" error, is never asked, so no decision reaches a step unbound to a request.
 test("F4: only a request with its key is asked; an unbound request or bare error fails the run", () => {
-  const failure = (stderr: string) => new CI.CommandError("run", "effect-ci run", "/workspace", 4, undefined, { stdout: "", stderr, truncated: false });
+  const failure = (stderr: string) => new CI.CommandError({ stepId: "run", command: "effect-ci run", cwd: "/workspace", exitCode: 4, output: { stdout: "", stderr, truncated: false } });
   const line = (value: object) => `${CIInternal.approvalRequestMarker}${JSON.stringify(value)}`;
   assert.equal(approvalRequestOf(failure(line({ stepId: "deploy", title: "Deploy?", summary: "s" }))), undefined, "no key");
   assert.equal(approvalRequestOf(failure("[CI_APPROVAL_UNAVAILABLE]: No approval handler is available for deploy")), undefined, "bare error");

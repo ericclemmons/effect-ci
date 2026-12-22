@@ -4,14 +4,16 @@ import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
+import * as Schema from "effect/Schema"
 import type { WorkflowStep, WorkflowStepConfig } from "cloudflare:workers"
-import { makeActionExecutor } from "../../../../packages/cloudflare/src/action-step.ts"
+import { makeActionExecutor, type ActionExecutionResult } from "../../../../packages/cloudflare/src/action-step.ts"
 import { ActionCheckpointError } from "../../../../packages/cloudflare/src/action-checkpoint-error.ts"
 import rollbackWorkflow from "../../../../examples/rollback-compensation/.agents/ci.ts"
 
-class FixtureError extends Error {
-  readonly _tag = "FixtureError"
-}
+class FixtureError extends Schema.TaggedError<FixtureError>()("FixtureError", { message: Schema.String }) {}
+
+const execute = (step: Pick<WorkflowStep, "do">, active: Set<string>, request: Parameters<ReturnType<typeof makeActionExecutor>["execute"]>[0]) =>
+  Effect.runPromise(makeActionExecutor(step, active).execute(request) as Effect.Effect<ActionExecutionResult, unknown>)
 
 test("lost native ACK after a side effect stays failed and never reexecutes the body", async () => {
   let writes = 0, boundaries = 0
@@ -22,10 +24,8 @@ test("lost native ACK after a side effect stays failed and never reexecutes the 
     await callback({ attempt: 1 })
     throw Object.assign(Error("Attempt failed due to internal workflows error"), { name: "WorkflowInternalError" })
   } } as unknown as Pick<WorkflowStep, "do">
-  const action = CI.step<string>("publish", function* () { writes++; return "published" }, { retries: { limit: 0, delay: 0 }, checkpoint: "step" })
-  await assert.rejects(CI.runPromise(CI.workflow("unknown-ack", () => action), {
-    output: "silent", actionExecutor: makeActionExecutor(step, active),
-  }), error => {
+  await assert.rejects(execute(step, active, { stepId: "publish", options: {}, run: () =>
+    Effect.sync(() => { writes++; return { value: "published", commands: [] } }) }), error => {
     assert.ok(error instanceof ActionCheckpointError)
     assert.equal(error.stepId, "publish")
     assert.equal(error.effects, "unknown")
@@ -47,8 +47,8 @@ test("failed action checkpoint stays failed while restoring both command streams
   const executor = makeActionExecutor(step, new Set())
   const exit = await Effect.runPromiseExit(executor.execute({ stepId: "compile", options: {}, run: () => {
     calls++
-    return Effect.fail(new CI.CommandError("compile", "node check.mjs", "/workspace", 7, output.stderr, output))
-  } }) as Effect.Effect<CI.ActionExecutionResult, unknown>)
+    return Effect.fail(new CI.CommandError({ stepId: "compile", command: "node check.mjs", cwd: "/workspace", exitCode: 7, details: output.stderr, output }))
+  } }) as Effect.Effect<ActionExecutionResult, unknown>)
   assert.equal(Exit.isFailure(exit), true)
   if (Exit.isFailure(exit)) {
     const error = Cause.squash(exit.cause)
@@ -95,7 +95,7 @@ test("native action results restore artifact and checkpoint capabilities after J
       run: () => Effect.sync(() => { calls++; return { value, commands: [] } }),
     }
     // These fixture bodies require no services; the generic executor accepts any body environment.
-    const execute = () => executor.execute(request) as Effect.Effect<CI.ActionExecutionResult, unknown>
+    const execute = () => executor.execute(request) as Effect.Effect<ActionExecutionResult, unknown>
     await Effect.runPromise(execute())
     const replay = await Effect.runPromise(execute())
     assert.equal(calls, 1)
@@ -120,136 +120,31 @@ test("pure Effect bodies retry natively and replay without repeating work", asyn
   const { step, attempts, configs } = native()
   const active = new Set<string>()
   let calls = 0
-  const flaky = CI.step<void>("flaky", function* () {
+  const request = { stepId: "flaky", options: { retries: { limit: 2, delay: 0 } }, run: (attempt: number) => Effect.suspend(() => {
     calls++
-    const attempt = yield* CI.Attempt
     assert.ok(active.has("flaky"))
-    if (attempt < 3) return yield* Effect.fail(new FixtureError("transient"))
-  }, { retries: { limit: 2, delay: 0, backoff: "constant" }, checkpoint: "step" })
-  const workflow = CI.workflow("pure-policy", () => flaky)
-  const options = { output: "silent" as const, actionExecutor: makeActionExecutor(step, active) }
-  await CI.runPromise(workflow, options)
-  await CI.runPromise(workflow, options)
+    return attempt < 3 ? Effect.fail(new FixtureError({ message: "transient" })) : Effect.succeed({ value: undefined, commands: [] })
+  }) }
+  await execute(step, active, request)
+  await execute(step, active, request)
   assert.equal(calls, 3)
   assert.deepEqual(attempts.map((entry) => entry.success), [false, false, true])
   assert.equal(configs.get('action:"flaky"')?.retries?.limit, 2)
   assert.equal(active.size, 0)
 })
 
-test("a step checkpoint replays its workspace output and command plan", async () => {
-  const { step, attempts } = native()
-  const active = new Set<string>()
-  let commits = 0
-  let executions = 0
-  let observedOutput = 0
-  const build = CI.step("build", function* () {
-    return yield* CI.Workspace.remote("fixture", "/workspace").exec("build")
-  }, { retries: { limit: 1, delay: 0 }, checkpoint: "step" })
-  const workflow = CI.workflow("workspace-policy", () => build)
-  const options: CI.RunOptions = {
-    output: "silent",
-    actionExecutor: makeActionExecutor(step, active),
-    onEvent: (event) => {
-      assert.equal(active.size, 0, "reporting must remain outside native bodies")
-      if (event.type === "step.output") observedOutput++
-    },
-    executor: { handlesStepOptions: true, execute: () => Effect.sync(() => {
-      assert.ok(active.has("build")); executions++
-      return { exitCode: 0, stdout: "built", stderr: "" }
-    }) },
-    workspacePersistence: {
-      commit: ({ stepId, workspace }) => Effect.sync(() => {
-        if (stepId === "build") { commits++; assert.ok(active.has("build")) }
-        return workspace.withRevision({ provider: "fixture", value: { id: "snapshot" } })
-      }),
-      checkpoint: () => Effect.die("not used"),
-      restore: () => Effect.die("not used"),
-    },
-  }
-  const first = await CI.runPromise(workflow, options)
-  const replay = await CI.runPromise(workflow, options)
-  assert.equal(executions, 1)
-  assert.equal(commits, 1)
-  assert.ok(replay.value instanceof CI.Workspace)
-  assert.deepEqual(replay.value.revision, first.value.revision)
-  // The same plan; each run times its own steps (durationMs, #719).
-  const untimed = (plan: typeof first.plan) => ({ ...plan, nodes: plan.nodes.map(({ durationMs: _, ...node }) => node) })
-  assert.deepEqual(untimed(replay.plan), untimed(first.plan))
-  assert.equal(attempts.length, 1)
-  assert.equal(observedOutput, 2, "command output is retained and reported on replay")
-})
-
 test("timeout interrupts the Effect fiber and never commits a late result", async () => {
   const { step, attempts, configs } = native()
   const active = new Set<string>()
   let finished = false
-  const slow = CI.step<void>("slow", () => Effect.sleep("100 millis").pipe(
-    Effect.andThen(Effect.sync(() => { finished = true })),
-  ), { timeout: 5, checkpoint: "step" })
-  await assert.rejects(CI.runPromise(CI.workflow("timeout", () => slow), {
-    output: "silent", actionExecutor: makeActionExecutor(step, active),
-  }))
+  await assert.rejects(execute(step, active, { stepId: "slow", options: { timeout: 5 }, run: () => Effect.sleep("100 millis").pipe(
+    Effect.andThen(Effect.sync(() => { finished = true; return { value: undefined, commands: [] } })),
+  ) }))
   await new Promise((resolve) => setTimeout(resolve, 120))
   assert.equal(finished, false)
   assert.equal(active.size, 0)
   assert.equal(attempts.length, 1)
   assert.equal(configs.get('action:"slow"')?.timeout, 5)
-})
-
-test("a failed final checkpoint recomputes lost files instead of caching incomplete success", async () => {
-  const { step, attempts } = native()
-  const active = new Set<string>()
-  let executions = 0
-  let commits = 0
-  let liveOutput: string | undefined
-  const build = CI.step("build", function* () {
-    return yield* CI.Workspace.remote("fixture", "/workspace").exec("build")
-  }, { retries: { limit: 1, delay: 0 }, checkpoint: "step" })
-  const options: CI.RunOptions = {
-    output: "silent",
-    actionExecutor: makeActionExecutor(step, active),
-    executor: { handlesStepOptions: true, execute: () => Effect.sync(() => {
-      executions++
-      liveOutput = `built-${executions}`
-      return { exitCode: 0, stdout: "built", stderr: "" }
-    }) },
-    workspacePersistence: {
-      commit: ({ stepId, workspace }) => Effect.suspend(() => {
-        if (stepId !== "build") return Effect.succeed(workspace)
-        assert.ok(active.has("build"))
-        if (++commits === 1) {
-          assert.equal(liveOutput, "built-1")
-          liveOutput = undefined
-          return Effect.fail(new FixtureError("snapshot unavailable after filesystem loss"))
-        }
-        assert.equal(liveOutput, "built-2", "the body must rebuild before committing")
-        return Effect.succeed(workspace.withRevision({ provider: "fixture", value: { id: "snapshot", output: liveOutput } }))
-      }),
-      checkpoint: () => Effect.die("not used"),
-      restore: () => Effect.die("not used"),
-    },
-  }
-  const workflow = CI.workflow("checkpoint-policy", () => build)
-  const result = await CI.runPromise(workflow, options)
-  await CI.runPromise(workflow, options)
-  assert.equal(executions, 2)
-  assert.equal(commits, 2)
-  assert.deepEqual(attempts.map((entry) => entry.success), [false, true])
-  assert.equal(result.plan.nodes.find((node) => node.id === "build")?.commands.length, 1)
-  assert.ok(result.value.revision)
-  assert.deepEqual(result.value.revision.value, { id: "snapshot", output: "built-2" })
-  assert.equal(active.size, 0)
-})
-
-test("a step yielded inside a step checkpoint fails explicitly instead of nesting checkpoints", async () => {
-  const { step } = native()
-  let dependencies = 0
-  const dependency = CI.step<void>("dependency", () => Effect.sync(() => { dependencies++ }))
-  const bad = CI.step<void>("bad", function* () { yield* dependency }, { timeout: 1000, checkpoint: "step" })
-  await assert.rejects(CI.runPromise(CI.workflow("guard", () => bad), {
-    output: "silent", actionExecutor: makeActionExecutor(step, new Set()),
-  }), /Step dependency is yielded inside another step's native checkpoint/)
-  assert.equal(dependencies, 0)
 })
 
 test("native boundary preserves the original error for provider non-retryable classification", async () => {
@@ -259,63 +154,45 @@ test("native boundary preserves the original error for provider non-retryable cl
     try { return await callback({ attempt: 1 }) }
     catch (error) { received = error; throw error }
   } } as unknown as Pick<WorkflowStep, "do">
-  const fail = CI.step<void>("fail", () => Effect.fail(original), { retries: { limit: 10, delay: 0 }, checkpoint: "step" })
-  await assert.rejects(CI.runPromise(CI.workflow("terminal", () => fail), {
-    output: "silent", actionExecutor: makeActionExecutor(step, new Set()),
-  }))
+  await assert.rejects(execute(step, new Set(), { stepId: "fail", options: {}, run: () => Effect.fail(original) }))
   assert.equal(received, original)
 })
 
 test("the consumer rollback runs once after the deploy's retries and preserves failure", async () => {
-  const { step, attempts } = native()
-  const active = new Set<string>()
   let rollbacks = 0
   let deploys = 0
   await assert.rejects(CI.runPromise(rollbackWorkflow, {
-    output: "silent", actionExecutor: makeActionExecutor(step, active),
+    output: "silent",
     source: { checkout: Effect.sync(() => CI.Workspace.remote("fixture", "/workspace")) },
     executor: {
-      handlesStepOptions: true,
-      execute: ({ command, stepId, workspace, options }) => Effect.suspend(() => {
+      execute: ({ command, stepId, workspace }) => Effect.suspend(() => {
         if (command === "echo deploy") {
-          // A CI.step yields its checkout in its body: the runtime retries the whole body,
-          // and each command is its own checkpoint, without retries of its own.
-          assert.equal(active.size, 0)
-          assert.equal(options.retries, undefined)
           deploys++
-          return Effect.fail(new CI.CommandError(stepId, command, workspace.cwd, 7, "expected failure"))
+          return Effect.fail(new CI.CommandError({ stepId, command, cwd: workspace.cwd, exitCode: 7, details: "expected failure" }))
         }
-        assert.equal(active.size, 0)
         assert.equal(command, "echo rollback")
         rollbacks++
         return Effect.succeed({ exitCode: 0, stdout: "rollback", stderr: "" })
       }),
     },
   }), /expected failure/)
-  assert.deepEqual(attempts, [])
   assert.equal(deploys, 3)
   assert.equal(rollbacks, 1)
-  assert.equal(active.size, 0)
 })
 
-test("native policy bodies unwind completed steps in reverse order after a later failure", async () => {
-  const { step, attempts } = native()
-  const checkpoint = "step" as const
-  const firstRollback = CI.step<void>("rollback first", () => Effect.void, { timeout: 1000, checkpoint })
-  const first = CI.step<void>("first", () => Effect.void, { timeout: 1000, checkpoint }).pipe(CI.rollback(firstRollback))
-  const secondRollback = CI.step<void>("rollback second", () => Effect.void, { timeout: 1000, checkpoint })
-  const second = CI.step<void>("second", () => Effect.void, { timeout: 1000, checkpoint }).pipe(CI.rollback(secondRollback))
-  const health = CI.step<void>("health", () => Effect.fail(new FixtureError("health regression")),
-    { retries: { limit: 1, delay: 0 }, checkpoint })
+test("completed steps unwind in reverse order after a later failure, once its retries are spent", async () => {
+  const ran: string[] = []
+  const log = (id: string) => CI.step(id, () => Effect.sync(() => { ran.push(id) })).pipe(CI.timeout("1 second"))
+  const first = log("first").pipe(CI.rollback(log("rollback first")))
+  const second = log("second").pipe(CI.rollback(log("rollback second")))
+  const health = CI.step("health", () => Effect.suspend(() => {
+    ran.push("health")
+    return Effect.fail(new FixtureError({ message: "health regression" }))
+  })).pipe(CI.retry({ times: 1 }))
   await assert.rejects(CI.runPromise(CI.workflow("reverse", function* () {
     yield* first
     yield* second
     yield* health
-  }), {
-    output: "silent", actionExecutor: makeActionExecutor(step, new Set()),
-  }), /health regression/)
-  assert.deepEqual(attempts.map(({ name }) => name), [
-    'action:"first"', 'action:"second"', 'action:"health"', 'action:"health"',
-    'action:"rollback second"', 'action:"rollback first"',
-  ])
+  }), { output: "silent" }), /health regression/)
+  assert.deepEqual(ran, ["first", "second", "health", "health", "rollback second", "rollback first"])
 })

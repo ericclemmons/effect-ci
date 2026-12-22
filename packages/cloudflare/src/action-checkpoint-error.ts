@@ -19,7 +19,7 @@ export function actionCheckpointError(error: unknown, stepId: string): unknown {
 }
 
 export function commandCheckpointError(error: unknown, request: { stepId: string; command: string; workspace: { cwd: string }; checkpoint?: string }): unknown {
-  return nativeCheckpointFailure(error) ? new CIInternal.CommandCheckpointError(request.stepId, request.command, request.workspace.cwd, request.checkpoint) : error
+  return nativeCheckpointFailure(error) ? new CIInternal.CommandCheckpointError({ stepId: request.stepId, command: request.command, cwd: request.workspace.cwd, checkpoint: request.checkpoint }) : error
 }
 
 function nativeCheckpointFailure(error: unknown): boolean {

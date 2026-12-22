@@ -274,7 +274,7 @@ const driver = async (program: Program, observe: (checkpoint: string, value: unk
     if (node.tag === "all") return node.branches.flat().forEach(define)
     node.prereqs.forEach(define)
     if (actions.has(key(node))) return
-    actions.set(key(node), ci.step<void>(node.id, function* () {
+    const action = ci.step(node.id, function* () {
       for (const prereq of node.prereqs) yield* run(prereq)
       // A handler checks the mode before any side effect, as capability-backed actions do.
       if ((yield* ci.executionMode) === "plan") return
@@ -283,7 +283,8 @@ const driver = async (program: Program, observe: (checkpoint: string, value: unk
       yield* Effect.yieldNow
       if (node.fails) { log.push(`fail ${node.id}`); return yield* Effect.fail(`${node.id} failed`) }
       log.push(`end ${node.id}`)
-    }, node.timed ? { timeout: "1 minute" } : {}))
+    })
+    actions.set(key(node), node.timed ? action.pipe(ci.timeout("1 minute")) : action)
   }
   program.body.forEach(define)
   const workflow = ci.workflow("order", function* () { for (const node of program.body) yield* run(node) })
@@ -617,10 +618,10 @@ class BranchFailed extends Data.TaggedError("BranchFailed")<{ readonly message: 
 
 const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const [ci, Effect] = await Promise.all([loadCI(), loadEffect()])
-  const shared = ci.step<void>("shared", function* () {
+  const shared = ci.step("shared", function* () {
     if ((yield* ci.executionMode) === "execute" && h.sharedFails) return yield* new BranchFailed({ message: "shared failed" })
   })
-  const actions = h.branches.map((branch, i) => ci.step<string>(`b${i}`, function* () {
+  const actions = h.branches.map((branch, i) => ci.step(`b${i}`, function* () {
     if (branch.shared) yield* shared
     yield* Effect.yieldNow
     if (branch.fails) return yield* Effect.fail(branch.plain ? `b${i} failed` : new BranchFailed({ message: `b${i} failed` }))
@@ -635,7 +636,7 @@ const allDriver = async (h: AllHistory, observe: (checkpoint: string, value: unk
     result => ({ ok: result.value }),
     (error: unknown) => {
       const message = (value: unknown) => value instanceof Error ? value.message : String(value)
-      return { failed: error instanceof AggregateError
+      return { failed: error instanceof ci.StepsFailed
         ? [error.message, ...error.errors.map(message)]
         : [message(error)] }
     })

@@ -63,7 +63,7 @@ export class RerunProof extends WorkflowEntrypoint {
         if (!image || !/sha256:[a-f0-9]{64}$/.test(image)) throw Error("Unresolved immutable native runtime image");
         const binary = await Effect.runPromise(runner.executor.execute({
           workflowId: "native-source-reruns", stepId: "inspect-runtime", commandIndex: 1,
-          workspace: base, command: "sha256sum /usr/local/bin/node", options: {}, onOutput() {},
+          workspace: base, command: "sha256sum /usr/local/bin/node", onOutput() {},
         }));
         if (!/^[a-f0-9]{64}\s/.test(binary.stdout)) throw Error("Missing independently inspected Node binary digest");
         const runtime = await hash(JSON.stringify([image, binary.stdout.trim()]));
@@ -73,7 +73,7 @@ export class RerunProof extends WorkflowEntrypoint {
           const rightOutput = rebind(previous.attempt.outputs.right);
           const removed = await Effect.runPromise(runner.executor.execute({
             workflowId: "native-source-reruns", stepId: "remove-right-output", commandIndex: 1,
-            workspace: rightOutput, command: "rm -f output.txt", options: {}, onOutput() {},
+            workspace: rightOutput, command: "rm -f output.txt", onOutput() {},
           }));
           if (removed.exitCode !== 0) throw Error("Could not prepare missing-output fork");
           const missing = await Effect.runPromise(runner.persistence.commit({
@@ -116,7 +116,6 @@ export class RerunProof extends WorkflowEntrypoint {
           executor: loseUnpublishedBundle ? { execute: request => runner.executor.execute(request).pipe(Effect.tap(() =>
             request.stepId === "bundle" ? Effect.promise(() => scoped.do("fault:stop-unpublished-bundle", () =>
               namespace.getByName(`${workspaceId}:step=bundle`).stopFixture())) : Effect.void)) } : runner.executor,
-          ...(loseUnpublishedBundle ? {} : { actionExecutor: runner.actionExecutor }),
           workspacePersistence: runner.persistence, workspaceFileSystem: runner.fileSystem,
           onAttempt: attempt => {
             if (loseUnpublishedBundle && attempt.conclusion === "failure") {

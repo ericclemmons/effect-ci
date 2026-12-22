@@ -3,14 +3,7 @@ import * as CI from "./index.ts"
 import { uncached } from "./uncached.ts"
 import { turboBridge, type TurboBridgeRequest, type TurboFile, type TurboPlan, type TurboTask } from "./turbo-bridge.ts"
 
-class TurboError extends Error {
-  readonly _tag = "TurboError"
-  static from(cause: unknown): TurboError {
-    return new TurboError(cause instanceof Error ? cause.message : String(cause), { cause })
-  }
-}
-
-type TurboAction = ReturnType<typeof CI.step<CI.Workspace>>
+type TurboAction<E, R> = CI.Step<CI.Workspace, E | CI.WorkspaceError | CI.CommandFailure | CI.ToolchainError, Exclude<R, CI.StepServices>>
 
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const command = (request: TurboBridgeRequest) =>
@@ -80,15 +73,16 @@ const mergeFiles = (
   return result
 }
 
-export const makeTurboToolchain = <Environment>(
+export const makeTurboToolchain = <E, R>(
   workspace: CI.Workspace,
   namespace: string,
-  prerequisites: Effect.Effect<void, unknown, Environment>,
+  prerequisites: Effect.Effect<void, E, R>,
 ) => ({
   workspace,
   tags: (...tags: ReadonlyArray<string>) => Effect.suspend(() => {
+    const failed = (cause: unknown) => new CI.ToolchainError({ cwd: workspace.cwd, message: cause instanceof Error ? cause.message : String(cause) })
     if (!tags.length || tags.some(tag => !tag || tag.startsWith("!") || tag.length > 128)) {
-      return Effect.fail(Error("Provide positive Turbo tag names"))
+      return Effect.fail(failed("Provide positive Turbo tag names"))
     }
     const prefix = `${namespace}:turbo:${JSON.stringify([...new Set(tags)].sort())}`
     const planFile = ".effect-ci/turbo/plan.json"
@@ -100,8 +94,8 @@ export const makeTurboToolchain = <Environment>(
       const planned = yield* discover
       if ((yield* CI.executionMode) === "plan") return planned
       const body = yield* planned.readFile(planFile)
-      if (!body) return yield* Effect.fail(Error("Native Turbo did not produce a task plan"))
-      const plan = yield* Effect.try({ try: () => parsePlan(body), catch: TurboError.from })
+      if (!body) return yield* failed("Native Turbo did not produce a task plan")
+      const plan = yield* Effect.try({ try: () => parsePlan(body), catch: failed })
       // Only a runner whose revisions start new workspaces can split the graph. One
       // workspace (a directory, one Container) runs it with Turbo's own scheduler.
       if (planned.kind !== "remote" || !planned.revision) {
@@ -112,18 +106,18 @@ export const makeTurboToolchain = <Environment>(
       }
       const hashes = Object.fromEntries(plan.tasks.map(task => [task.taskId, task.hash]))
       const tasks = new Map(plan.tasks.map(task => [task.taskId, task]))
-      const factories = new Map<string, TurboAction>()
+      const factories = new Map<string, TurboAction<E, R>>()
       const resultFile = (task: TurboTask) => `.effect-ci/turbo/results/${task.hash}.json`
       const filesFrom = (inputs: ReadonlyArray<{ task: TurboTask; workspace: CI.Workspace }>) => Effect.gen(function* () {
         const bodies: { task: TurboTask; body: string }[] = []
         for (const input of inputs) {
           const manifest = yield* input.workspace.readFile(resultFile(input.task))
-          if (!manifest) return yield* Effect.fail(Error(`Missing Turbo output manifest: ${input.task.taskId}`))
+          if (!manifest) return yield* failed(`Missing Turbo output manifest: ${input.task.taskId}`)
           bodies.push({ task: input.task, body: manifest })
         }
-        return yield* Effect.try({ try: () => mergeFiles(bodies, tasks), catch: TurboError.from })
+        return yield* Effect.try({ try: () => mergeFiles(bodies, tasks), catch: failed })
       })
-      const factory = (id: string): TurboAction => {
+      const factory = (id: string): TurboAction<E, R> => {
         const existing = factories.get(id)
         if (existing) return existing
         const task = tasks.get(id)!

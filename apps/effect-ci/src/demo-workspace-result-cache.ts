@@ -1,14 +1,17 @@
 import * as CI from "@effect-ci/ci";
-import type { Runner } from "@effect-ci/cloudflare";
+import type { ActionExecutionResult, Runner } from "@effect-ci/cloudflare";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { runnerWorkspaceResultCache, type RunnerStepAuthority, type RunnerStepIdentity } from "@effect-ci/cloudflare/runner-step-result";
 import { syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
 import { demoBuildIdentity } from "./demo-runner-policy.ts";
 
-class DemoWorkspaceResultCacheError extends Error {
-  readonly _tag = "DemoWorkspaceResultCacheError"
+class DemoWorkspaceResultCacheError extends Schema.TaggedError<DemoWorkspaceResultCacheError>()("DemoWorkspaceResultCacheError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): DemoWorkspaceResultCacheError {
-    return new DemoWorkspaceResultCacheError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new DemoWorkspaceResultCacheError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -18,7 +21,7 @@ export function demoWorkspaceResultCache(runner: Runner, runId: string, authorit
     const result = await Effect.runPromise(runner.actionExecutor.execute({ stepId,
       options: { retries: { limit: 0, delay: 0, backoff: "constant" } },
       run: () => Effect.tryPromise({ try: async () => ({ value: await operation(), commands: [] }), catch: DemoWorkspaceResultCacheError.from }),
-    }) as Effect.Effect<CI.ActionExecutionResult, unknown>);
+    }) as Effect.Effect<ActionExecutionResult, unknown>);
     return result.value as A;
   };
   return runnerWorkspaceResultCache({ runId,

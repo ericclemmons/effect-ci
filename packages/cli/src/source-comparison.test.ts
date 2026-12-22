@@ -90,8 +90,8 @@ test("the CLI uses GitHub event metadata for a normal source.changed call", () =
   try {
     git("init", "--quiet"); git("config", "user.email", "fixture@example.invalid"); git("config", "user.name", "Source fixture")
     writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
-      const deploy=CI.step<string>('deploy',function*(){return 'deployed'});
-      const unchanged=CI.step<string>('unchanged',function*(){return 'unchanged'});
+      const deploy=CI.step('deploy',function*(){return 'deployed'});
+      const unchanged=CI.step('unchanged',function*(){return 'unchanged'});
       export default CI.workflow('affected',function*(){const source=yield*CI.Source;
         const event = yield* CI.WorkflowEvent;
         if (event._tag === "PullRequest" && event.number !== 37) {

@@ -1,9 +1,10 @@
 import * as Cause from "effect/Cause"
 import * as Console from "effect/Console"
 import * as Context from "effect/Context"
-import * as Data from "effect/Data"
 import * as Duration from "effect/Duration"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
 import type * as Redacted from "effect/Redacted"
@@ -66,7 +67,7 @@ export class NotifierSecrets extends Context.Service<NotifierSecrets, {
 }>()("@effect-ci/NotifierSecrets") {}
 
 /** A notifier layer could not start, such as when its secret is not set. */
-export class NotifierUnavailable extends Data.TaggedError("NotifierUnavailable")<{ readonly message: string }> {}
+export class NotifierUnavailable extends Schema.TaggedError<NotifierUnavailable>()("NotifierUnavailable", { message: Schema.String }) {}
 
 /** A notifier layer. Built-in layers read their tokens from the host's secrets. */
 export type NotifierLayer = Layer.Layer<Notifier, unknown, NotifierSecrets>

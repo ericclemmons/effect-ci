@@ -5,11 +5,14 @@ import { tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative } from "node:path"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
-class SnapshotsError extends Error {
-  readonly _tag = "SnapshotsError"
+class SnapshotsError extends Schema.TaggedError<SnapshotsError>()("SnapshotsError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): SnapshotsError {
-    return new SnapshotsError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new SnapshotsError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -135,7 +138,7 @@ export const makeSnapshotRunner = ({ root, paths }: {
             resolve({ exitCode: code ?? 1, stdout, stderr })
           })
         }),
-        catch: (error) => new CI.CommandError(stepId, command, workspace.cwd, 1, String(error)),
+        catch: (error) => new CI.CommandError({ stepId, command, cwd: workspace.cwd, exitCode: 1, details: String(error) }),
       }),
     },
     workspacePersistence: {

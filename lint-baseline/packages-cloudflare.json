@@ -1,11 +1,13 @@
 {
  "packages/cloudflare/src/action-checkpoint-error.ts": {
-  "extends-native-error": 1
+  "extends-native-error": 1,
+  "new-schema-class": 1
  },
  "packages/cloudflare/src/action-step.ts": {
   "any-unknown-in-error-context": 5,
   "async-function": 1,
   "global-json-in-effect": 1,
+  "instance-of-schema": 3,
   "missed-pipeable-opportunity": 1,
   "no-throw": 1,
   "no-try": 1,
@@ -24,7 +26,7 @@
   "no-try": 1
  },
  "packages/cloudflare/src/branch-supersede.ts": {
-  "async-function": 49,
+  "async-function": 50,
   "crypto-random-uuid": 4,
   "global-console": 1,
   "global-date": 2,
@@ -68,10 +70,16 @@
   "no-throw": 6,
   "no-try": 2
  },
+ "packages/cloudflare/src/command-error.ts": {
+  "instance-of-schema": 3,
+  "new-schema-class": 3
+ },
  "packages/cloudflare/src/command-step.ts": {
   "async-function": 2,
   "global-json": 1,
-  "no-throw": 4
+  "instance-of-schema": 3,
+  "new-schema-class": 1,
+  "no-throw": 5
  },
  "packages/cloudflare/src/container-meter.ts": {
   "async-function": 4,
@@ -156,13 +164,14 @@
   "any-unknown-in-error-context": 6,
   "async-function": 119,
   "crypto-random-uuid": 4,
-  "extends-native-error": 1,
   "global-console": 26,
   "global-date": 34,
   "global-json": 10,
   "global-json-in-effect": 2,
   "global-timers": 3,
+  "instance-of-schema": 3,
   "new-promise": 4,
+  "new-schema-class": 5,
   "no-throw": 70,
   "no-try": 22,
   "prefer-effect-number": 1,
@@ -194,7 +203,9 @@
  "packages/cloudflare/src/recorded-command-step.ts": {
   "async-function": 2,
   "global-timers": 1,
+  "instance-of-schema": 4,
   "new-promise": 1,
+  "new-schema-class": 2,
   "no-throw": 5,
   "no-try": 2
  },
@@ -218,9 +229,9 @@
  },
  "packages/cloudflare/src/runner-step-result.ts": {
   "async-function": 4,
-  "extends-native-error": 1,
   "global-date-in-effect": 1,
   "global-json": 7,
+  "new-schema-class": 1,
   "no-throw": 4,
   "no-try": 1
  },
@@ -237,9 +248,9 @@
   "async-function": 5,
   "crypto-random-uuid": 1,
   "effect-try-without-catch": 6,
-  "extends-native-error": 1,
   "global-json": 2,
   "global-json-in-effect": 2,
+  "new-schema-class": 1,
   "no-throw": 4,
   "prefer-schema-over-json": 2
  },

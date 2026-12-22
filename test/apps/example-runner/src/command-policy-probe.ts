@@ -10,7 +10,7 @@ const checkout = CI.step("checkout", function* () {
 const retry = CI.step("retry command", function* () {
   const workspace = yield* checkout
   return yield* workspace.exec(`node -e 'const fs = require("node:fs"); const path = ".retry-attempt"; const attempt = fs.existsSync(path) ? Number(fs.readFileSync(path)) + 1 : 1; fs.writeFileSync(path, String(attempt)); console.log("attempt " + attempt); process.exit(attempt < 3 ? 1 : 0)'`)
-}, { retries: { limit: 2, delay: 0, backoff: "constant" } })
+}).pipe(CI.retry({ times: 2 }))
 
 const fail = CI.step("fail once", function* () {
   const workspace = yield* checkout

@@ -42,7 +42,7 @@ export class ArtifactsSourceWorkflow extends WorkflowEntrypoint<{ ARTIFACTS: Art
       }),
     }
     return (await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence })).plan
   }
 }

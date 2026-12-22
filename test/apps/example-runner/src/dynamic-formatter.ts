@@ -2,12 +2,11 @@ import * as CI from "@effect-ci/ci"
 import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker"
 import * as Tools from "@effect-ci/source-tools"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import workflow from "../../../../examples/dynamic-worker-checks/.agents/ci.ts"
 
-class DynamicFormatterError extends Error {
-  readonly _tag = "DynamicFormatterError"
-}
+class DynamicFormatterError extends Schema.TaggedError<DynamicFormatterError>()("DynamicFormatterError", { message: Schema.String }) {}
 
 interface Parameters {
   readonly repository: string
@@ -38,7 +37,7 @@ export class DynamicFormatterWorkflow extends WorkflowEntrypoint<{ LOADER: Worke
         reference: { kind: "git", repository: event.payload.repository, revision: event.payload.revision },
       },
       workspaceFileSystem: {
-        exists: () => Effect.fail(new DynamicFormatterError("Source-only example does not require exists")),
+        exists: () => Effect.fail(new DynamicFormatterError({ message: "Source-only example does not require exists" })),
         readFile: (workspace, path) => Effect.tryPromise(() => step.do("github-source:read", async () => {
           if (path.startsWith("/") || path.split("/").includes("..")) throw new Error("Invalid source path")
           const response = await fetch(`https://raw.githubusercontent.com${project}/${event.payload.revision}/${workspace.cwd}/${path}`)

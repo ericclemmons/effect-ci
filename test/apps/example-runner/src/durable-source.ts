@@ -1,15 +1,18 @@
 import * as CI from "@effect-ci/ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
 import { SourceRevisions, readDurableSource } from "../../../../packages/cloudflare/src/durable-source.ts"
 import workflow from "../../../../examples/durable-object-source/.agents/ci.ts"
 
-class DurableSourceError extends Error {
-  readonly _tag = "DurableSourceError"
+class DurableSourceError extends Schema.TaggedError<DurableSourceError>()("DurableSourceError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): DurableSourceError {
-    return new DurableSourceError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new DurableSourceError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 export { SourceRevisions }
@@ -46,7 +49,7 @@ export class DurableSourceWorkflow extends WorkflowEntrypoint<{}, Cloudflare.Wor
       }, catch: DurableSourceError.from }),
     }
     return (await Effect.runPromise(Cloudflare.withWobsLogging(CI.run(workflow, { ci: true, env: "cloudflare", output: "silent", source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence }),
     { workflow: workflow.id, instance: event.instanceId }, this.env))).plan
   }

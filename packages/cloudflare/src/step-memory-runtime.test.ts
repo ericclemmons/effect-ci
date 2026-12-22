@@ -12,7 +12,7 @@ test("a step's memory is clamped to 1–12 GiB, and anything but \"<n> GiB\" is 
   assert.equal(CIInternal.memoryMib("0.25 GiB"), 1024);
   assert.equal(CIInternal.memoryMib("64 GiB"), 12288);
   assert.throws(() => CIInternal.memoryMib("6GB" as never), /memory must look like "4 GiB"/);
-  assert.throws(() => CI.step("odd", function* () {}, { memory: "lots" as never }), /CI step odd memory must look like/);
+  assert.throws(() => CI.step("odd", function* () {}).pipe(CI.memory("lots" as never)), /CI step odd memory must look like/);
 });
 
 // A host bills a Container's memory whether it uses it or not (COST-1): each step's own Container
@@ -33,7 +33,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
       const checkout=CI.step('checkout',function*(){const source=yield* CI.Source;return yield* source.checkout()});
       const definition=CI.workflow('sizes',function*(){
         yield* CI.step('lint',function*(){const ws=yield* checkout;yield* ws.exec('lint')});
-        yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.exec('test')},{memory:'6 GiB'});
+        yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.exec('test')}).pipe(CI.memory('6 GiB'));
         yield* CI.step('oom',function*(){const ws=yield* checkout;yield* ws.exec('oom')});
       });
       export default{async fetch(){
@@ -58,7 +58,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
         const {workspaceFanout}=await import('./workspace-fanout.ts');
         runner.planned([...workspaceFanout(plan)]);
         try{await Effect.runPromise(CI.run(definition,{ci:true,env:'cloudflare',event,output:'silent',source:runner.source,
-          executor:runner.executor,actionExecutor:runner.actionExecutor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));}
+          executor:runner.executor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));}
         catch(error){failure=String(error?.message??error)+' '+JSON.stringify(error);}
         return Response.json({sizes,failure});
       }};`,
@@ -81,7 +81,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
     assert.ok(test.every(size => size.includes("step=test") || size.startsWith("run ")), JSON.stringify(sizes));
     assert.ok(sizes.filter(size => !size.endsWith(sized(6144))).every(size => size.endsWith(sized(4096))), JSON.stringify(sizes));
     // Killed (137): no silent retry; the failure says how to give the step more memory.
-    assert.match(failure ?? "", /4 GiB\) may have run out of memory.*set `memory` on the step: CI\.step\(\\?"oom\\?", …, \{ memory: \\?"8 GiB\\?" \}\)/s);
+    assert.match(failure ?? "", /4 GiB\) may have run out of memory.*give the step \\*"oom\\*" more: \.pipe\(CI\.memory\(\\*"8 GiB\\*"\)\)/s);
   } finally {
     await runtime.dispose();
   }

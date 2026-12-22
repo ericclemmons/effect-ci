@@ -650,7 +650,7 @@ test("a check's Container gets the memory its step asks for; the others keep the
     const ci = join(project, ".agents/ci.ts");
     writeFileSync(ci, readFileSync(ci, "utf8").replace(`return yield* workspace.exec("node check.mjs b")
 })`, `return yield* workspace.exec("node check.mjs b")
-}, { memory: "6 GiB" })`));
+}).pipe(CI.memory("6 GiB"))`));
     const prepared = new Map<string, CI.StepOptions["memory"]>();
     const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
       undefined, (stepId, options) => { prepared.set(stepId, options.memory); });

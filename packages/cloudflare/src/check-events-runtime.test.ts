@@ -36,7 +36,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     export class Native extends WorkflowEntrypoint {
       async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
         binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
-        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',options:{timeout:event.payload.mode==='lost'?'30 seconds':'1 minute'},
+        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',timeout:event.payload.mode==='lost'?30_000:60_000,
           workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
         return {exitCode:result.exitCode,length:result.stdout.length,end:result.stdout.slice(-3)};}
     }
@@ -128,7 +128,7 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
         const workspace=CI.Workspace.remote(event.instanceId,'/workspace',{provider:'cloudflare-container',value:{id:'live:checkout',size:0,checkout:true}});
         const out=[];
         for(const [commandIndex,command] of ['install','test'].entries())
-          out.push((await Effect.runPromise(runner.executor.execute({command,commandIndex,stepId:'test',options:{timeout:'45 seconds'},workspace,onOutput(){}}))).stdout);
+          out.push((await Effect.runPromise(runner.executor.execute({command,commandIndex,stepId:'test',timeout:45_000,workspace,onOutput(){}}))).stdout);
         return out;}
     }
     export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName(p.name??'lost');
@@ -199,7 +199,7 @@ test("event-driven checks: a deploy that restarts the Object while its Container
     export class Native extends WorkflowEntrypoint {
       async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
         binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
-        const result=await Effect.runPromise(runner.executor.execute({command:'test',commandIndex:0,stepId:'test',options:{timeout:'45 seconds'},
+        const result=await Effect.runPromise(runner.executor.execute({command:'test',commandIndex:0,stepId:'test',timeout:45_000,
           workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
         return {exitCode:result.exitCode,stdout:result.stdout};}
     }

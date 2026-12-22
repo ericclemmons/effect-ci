@@ -1,16 +1,19 @@
 import * as Cloudflare from "@effect-ci/cloudflare";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { SourceRevisions, readDurableSource } from "@effect-ci/cloudflare/durable-source";
 import workflow from "../.agents/ci/standalone.ts";
 import { digest, manifest, parameters, sourceId } from "./fixture.ts";
 
-class WorkerError extends Error {
-  readonly _tag = "WorkerError"
+class WorkerError extends Schema.TaggedError<WorkerError>()("WorkerError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): WorkerError {
-    return new WorkerError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new WorkerError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 export { SourceRevisions };
@@ -42,7 +45,7 @@ export class DurableSourceWorkflow extends WorkflowEntrypoint<{}, unknown> {
         return CI.Workspace.remote(event.instanceId, "/workspace/repository");
       }, catch: WorkerError.from }) };
     const result = await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor, workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence });
+      executor: runner.executor, workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence });
     return { revision, seed, plan: result.plan, verified: true };
   }
 }

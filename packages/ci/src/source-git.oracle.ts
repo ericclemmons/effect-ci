@@ -369,7 +369,7 @@ const driveGit = async (plan: GitPlan, observe: (checkpoint: string, value: unkn
     const executor: CI.CommandExecutor = { execute: request => Effect.try({
       try: () => {
         if (typeof request.workflowId !== "string" || typeof request.stepId !== "string" ||
-          typeof request.options !== "object" || request.options === null || typeof request.onOutput !== "function")
+          typeof request.onOutput !== "function")
           throw new Error("Incomplete CommandExecutionRequest")
         const result = spawnSync("/bin/sh", ["-c", request.command], {
           cwd: request.workspace.cwd, encoding: "utf8", timeout: 10_000,
@@ -379,7 +379,7 @@ const driveGit = async (plan: GitPlan, observe: (checkpoint: string, value: unkn
         request.onOutput("stderr", result.stderr)
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 }
       },
-      catch: () => new ci.CommandError(request.stepId, request.command, request.workspace.cwd, 1),
+      catch: () => new ci.CommandError({ stepId: request.stepId, command: request.command, cwd: request.workspace.cwd, exitCode: 1 }),
     }) }
     const workflow = ci.workflow("git-oracle", function* () { return yield* (yield* ci.Source).changes(comparison) })
     try {

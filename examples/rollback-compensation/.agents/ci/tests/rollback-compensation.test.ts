@@ -1,12 +1,11 @@
 import assert from "node:assert/strict"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
 import workflow from "../../ci.ts"
 
-class FixtureError extends Error {
-  readonly _tag = "FixtureError"
-}
+class FixtureError extends Schema.TaggedError<FixtureError>()("FixtureError", { message: Schema.String }) {}
 
 const planned = await CI.runPromise(workflow, { mode: "plan", output: "silent" })
 
@@ -22,7 +21,7 @@ const executor: CI.CommandExecutor = {
     if (command === "echo deploy") {
       deployments++
 
-      return Effect.fail(new CI.CommandError(stepId, command, workspace.cwd, 1))
+      return Effect.fail(new CI.CommandError({ stepId, command, cwd: workspace.cwd, exitCode: 1 }))
     }
 
     rollbacks++
@@ -39,9 +38,9 @@ await assert.rejects(
 assert.equal(deployments, 3)
 assert.equal(rollbacks, 1)
 
-const failedRollback = CI.step("failed rollback", () => Effect.fail(new FixtureError("rollback failed")))
+const failedRollback = CI.step("failed rollback", () => Effect.fail(new FixtureError({ message: "rollback failed" })))
 const failedDeployWithRollback = CI.step("failed deployment with rollback", () =>
-  Effect.fail(new FixtureError("deployment failed"))).pipe(CI.rollback(failedRollback))
+  Effect.fail(new FixtureError({ message: "deployment failed" }))).pipe(CI.rollback(failedRollback))
 const doublyFailed = CI.workflow("failed-compensation", function* () {
   yield* failedDeployWithRollback
 })
@@ -66,7 +65,7 @@ const second = CI.step("second completed step", function* () {
 }).pipe(CI.rollback(secondRollback))
 const failingCheck = CI.step("failing post-deploy check", function* () {
   yield* second
-  return yield* Effect.fail(new FixtureError("health check failed"))
+  return yield* new FixtureError({ message: "health check failed" })
 })
 
 await assert.rejects(

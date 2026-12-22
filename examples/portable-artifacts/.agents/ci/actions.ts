@@ -6,7 +6,7 @@ const checkout = CI.step("artifact checkout", function* () {
   return yield* source.checkout()
 })
 
-export const build = CI.step<CI.WorkspaceArtifact>("publish build", function* () {
+export const build = CI.step("publish build", function* () {
   const workspace = yield* checkout
   const built = yield* workspace.exec("mkdir -p dist && echo worker > dist/worker.js")
 

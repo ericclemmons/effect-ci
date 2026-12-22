@@ -16,4 +16,4 @@ export const deploy = CI.step("deploy with retries", function* () {
   const workspace = yield* checkout
 
   return yield* workspace.exec("echo deploy")
-}, { retries: { limit: 2, delay: 0 } }).pipe(CI.rollback(rollback))
+}).pipe(CI.retry({ times: 2 }), CI.rollback(rollback))

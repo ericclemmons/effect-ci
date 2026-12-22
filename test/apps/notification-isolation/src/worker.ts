@@ -72,7 +72,7 @@ export class ProviderIsolation extends WorkflowEntrypoint<{ WORKER_METADATA: { i
         finally { receipt[Symbol.dispose]?.(); }
       }) },
     ], (provider, key, deliver) => step.do(`provider:${provider}:${key}`, once, deliver));
-    const business = CI.step<string>("business", function* () {
+    const business = CI.step("business", function* () {
       if (mode === "business-failure" || mode === "observer-business-failure") throw Error("Original owned business failure");
       return "business succeeded";
     });

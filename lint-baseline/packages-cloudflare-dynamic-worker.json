@@ -11,10 +11,10 @@
  },
  "packages/cloudflare-dynamic-worker/src/local.ts": {
   "async-function": 3,
-  "extends-native-error": 2,
   "global-json": 4,
   "global-timers": 1,
   "new-promise": 1,
+  "new-schema-class": 3,
   "no-throw": 10,
   "no-try": 2
  },

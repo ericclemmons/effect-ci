@@ -10,10 +10,10 @@ test("typed and thrown action failures compensate the failed action then complet
     const calls: string[] = [];
     const original = Error("business failure");
     let attempt: CI.WorkflowAttempt | undefined;
-    const rollbackFirst = CI.step<void>("undo first", function* () { calls.push("undo first"); });
-    const first = CI.step<void>("first", function* () { calls.push("first"); }).pipe(CI.rollback(rollbackFirst));
-    const rollbackSecond = CI.step<void>("undo second", function* () { calls.push("undo second"); });
-    const second = CI.step<void>("second", function* () {
+    const rollbackFirst = CI.step("undo first", function* () { calls.push("undo first"); });
+    const first = CI.step("first", function* () { calls.push("first"); }).pipe(CI.rollback(rollbackFirst));
+    const rollbackSecond = CI.step("undo second", function* () { calls.push("undo second"); });
+    const second = CI.step("second", function* () {
       calls.push("second");
       if (thrown) throw original;
       return yield* Effect.fail(original);
@@ -35,13 +35,13 @@ test("typed and thrown action failures compensate the failed action then complet
 test("a thrown compensation failure retains both errors and does not abandon older compensations", async () => {
   const original = Error("business failure"), rollbackError = Error("compensation failure");
   const calls: string[] = [];
-  const undoFirst = CI.step<void>("undo first", function* () { calls.push("undo first"); });
-  const first = CI.step<void>("first", function* () {}).pipe(CI.rollback(undoFirst));
-  const undoSecond = CI.step<void>("undo second", function* () {
+  const undoFirst = CI.step("undo first", function* () { calls.push("undo first"); });
+  const first = CI.step("first", function* () {}).pipe(CI.rollback(undoFirst));
+  const undoSecond = CI.step("undo second", function* () {
     calls.push("undo second");
     throw rollbackError;
   });
-  const second = CI.step<void>("second", function* () { return yield* Effect.fail(original); }).pipe(CI.rollback(undoSecond));
+  const second = CI.step("second", function* () { return yield* Effect.fail(original); }).pipe(CI.rollback(undoSecond));
   const result = await Effect.runPromiseExit(CI.run(CI.workflow("failed-compensation", function* () {
     yield* first;
     yield* second;
@@ -57,8 +57,8 @@ test("a thrown compensation failure retains both errors and does not abandon old
 test("success and interruption-only exits do not initiate failure compensation", async () => {
   for (const interrupt of [false, true]) {
     let rollbacks = 0;
-    const rollback = CI.step<void>("undo", function* () { rollbacks++; });
-    const first = CI.step<void>("first", function* () {}).pipe(CI.rollback(rollback));
+    const rollback = CI.step("undo", function* () { rollbacks++; });
+    const first = CI.step("first", function* () {}).pipe(CI.rollback(rollback));
     const result = await Effect.runPromiseExit(CI.run(CI.workflow("no-failure", function* () {
       yield* first;
       if (interrupt) yield* Effect.interrupt;

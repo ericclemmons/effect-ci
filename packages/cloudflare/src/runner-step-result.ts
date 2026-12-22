@@ -1,11 +1,14 @@
 import type * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { runnerReceiptDigest } from "./runner-check-receipt.ts"
 
-class RunnerStepResultError extends Error {
-  readonly _tag = "RunnerStepResultError"
+class RunnerStepResultError extends Schema.TaggedError<RunnerStepResultError>()("RunnerStepResultError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): RunnerStepResultError {
-    return new RunnerStepResultError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new RunnerStepResultError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 

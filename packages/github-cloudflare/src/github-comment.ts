@@ -1,10 +1,9 @@
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import type { NotificationProvider, NotificationReceipt, RunSnapshot } from "./notification-service.ts"
 import { healthMetricsMarkdown } from "./health-metrics.ts"
 
-class GithubCommentError extends Error {
-  readonly _tag = "GithubCommentError"
-}
+class GithubCommentError extends Schema.TaggedError<GithubCommentError>()("GithubCommentError", { message: Schema.String }) {}
 
 export interface GitHubCommentOptions {
   readonly repository: string
@@ -58,7 +57,7 @@ export const githubCommentProvider = (options: GitHubCommentOptions): Notificati
     deliver: (run, previous) => Effect.tryPromise({
       try: async (): Promise<NotificationReceipt> => {
         const repository = run.identity.repository.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")
-        if (repository.toLowerCase() !== options.repository.toLowerCase()) throw new GithubCommentError("Wrong notification repository")
+        if (repository.toLowerCase() !== options.repository.toLowerCase()) throw new GithubCommentError({ message: "Wrong notification repository" })
         const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([
           options.repository.toLowerCase(), options.pullRequest, run.identity.instanceId, run.identity.revision,
         ])))
@@ -73,9 +72,9 @@ export const githubCommentProvider = (options: GitHubCommentOptions): Notificati
               "content-type": "application/json", "user-agent": "effect-ci", "x-github-api-version": "2026-03-10" },
             ...(value ? { body: JSON.stringify(value) } : {}),
           })
-          if (!response.ok) { await response.body?.cancel(); throw new GithubCommentError("GitHub comment delivery failed") }
+          if (!response.ok) { await response.body?.cancel(); throw new GithubCommentError({ message: "GitHub comment delivery failed" }) }
           const reader = response.body?.getReader()
-          if (!reader) throw new GithubCommentError("Missing GitHub response")
+          if (!reader) throw new GithubCommentError({ message: "Missing GitHub response" })
           const chunks: Uint8Array[] = []
           let length = 0
           try {
@@ -83,7 +82,7 @@ export const githubCommentProvider = (options: GitHubCommentOptions): Notificati
               const chunk = await reader.read()
               if (chunk.done) break
               length += chunk.value.length
-              if (length > 2 * 1024 * 1024) throw new GithubCommentError("GitHub response exceeds notification limit")
+              if (length > 2 * 1024 * 1024) throw new GithubCommentError({ message: "GitHub response exceeds notification limit" })
               chunks.push(chunk.value)
             }
           } finally { await reader.cancel() }
@@ -99,29 +98,29 @@ export const githubCommentProvider = (options: GitHubCommentOptions): Notificati
         let comment: any
         if (previous) {
           if (previous.identity !== identity || !/^[1-9][0-9]*$/.test(previous.commentId ?? "") ||
-            !positiveId(Number(previous.commentId))) throw new GithubCommentError("Invalid comment receipt")
+            !positiveId(Number(previous.commentId))) throw new GithubCommentError({ message: "Invalid comment receipt" })
           comment = await request(`/issues/comments/${previous.commentId}`)
-          if (!owned(comment) || String(comment.id) !== previous.commentId) throw new GithubCommentError("Comment ownership mismatch")
+          if (!owned(comment) || String(comment.id) !== previous.commentId) throw new GithubCommentError({ message: "Comment ownership mismatch" })
         } else {
           for (let page = 1; page <= 5; page++) {
             const comments = await request(`/issues/${options.pullRequest}/comments?per_page=100&page=${page}`)
-            if (!Array.isArray(comments) || comments.length > 100) throw new GithubCommentError("Invalid GitHub comment page")
+            if (!Array.isArray(comments) || comments.length > 100) throw new GithubCommentError({ message: "Invalid GitHub comment page" })
             for (const item of comments.filter(owned)) {
-              if (comment) throw new GithubCommentError("Ambiguous notification comment")
+              if (comment) throw new GithubCommentError({ message: "Ambiguous notification comment" })
               comment = item
             }
             if (comments.length < 100) break
-            if (page === 5) throw new GithubCommentError("Comment discovery limit reached")
+            if (page === 5) throw new GithubCommentError({ message: "Comment discovery limit reached" })
           }
         }
         const result = comment
           ? comment.body === body ? comment : await request(`/issues/comments/${comment.id}`, "PATCH", { body })
           : await request(`/issues/${options.pullRequest}/comments`, "POST", { body })
-        if (!owned(result) || (comment && result.id !== comment.id)) throw new GithubCommentError("Invalid GitHub comment acknowledgement")
+        if (!owned(result) || (comment && result.id !== comment.id)) throw new GithubCommentError({ message: "Invalid GitHub comment acknowledgement" })
         return { identity, commentId: String(result.id) }
       },
       // Neither API error bodies nor transport errors may leak tokens/URLs into events.
-      catch: () => new GithubCommentError("GitHub comment notification failed"),
+      catch: () => new GithubCommentError({ message: "GitHub comment notification failed" }),
     }),
   }
 }

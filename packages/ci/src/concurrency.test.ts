@@ -114,14 +114,14 @@ test("actions see the services the runner provides on the workflow", async () =>
   const Runner = Context.Reference<string>("test/Runner", { defaultValue: () => "missing" })
   const seen: Record<string, string> = {}
   const logged: string[] = []
-  const command = (id: string) => CI.step<void>(id, function* () {
+  const command = (id: string) => CI.step(id, function* () {
     yield* checkout
     yield* Effect.sleep(20)
     seen[id] = yield* Runner
     yield* Effect.logInfo(id)
   })
   const lint = command("lint"), build = command("build")
-  const deploy = CI.step<void>("deploy", function* () {
+  const deploy = CI.step("deploy", function* () {
     yield* build
     seen.deploy = yield* Runner
   })
@@ -142,7 +142,7 @@ test("a failed check stops what the workflow yields after it", async () => {
   const lint = CI.step("lint", function* () {
     if ((yield* CI.executionMode) === "execute") return yield* Effect.fail(Error("lint failed"))
   })
-  const deploy = CI.step<void>("deploy", function* () { if ((yield* CI.executionMode) === "execute") deployed = true })
+  const deploy = CI.step("deploy", function* () { if ((yield* CI.executionMode) === "execute") deployed = true })
   const workflow = CI.workflow("gate", function* () { yield* lint; yield* deploy })
   await assert.rejects(CI.runPromise(workflow, { output: "silent" }), /lint failed/)
   assert.equal(deployed, false)

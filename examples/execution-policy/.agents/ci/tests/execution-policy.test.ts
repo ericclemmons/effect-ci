@@ -9,9 +9,7 @@ const retried = await CI.runPromise(workflow, { output: "silent" })
 
 assert.equal(actions.attemptCount(), 3)
 assert.equal(retried.plan.nodes[0]?.status, "complete")
-assert.deepEqual(retried.plan.nodes[0]?.options, {
-  retries: { limit: 2, delay: 0, backoff: "constant" },
-})
+assert.deepEqual(retried.plan.nodes[0]?.options, { retries: 2 })
 
 await assert.rejects(
   CI.runPromise(CI.workflow("timeout-policy", () => actions.slow), { output: "silent" }),

@@ -109,7 +109,7 @@ const imageWorkflow = (image: string) => {
       ">/tmp/build.log 2>&1 || { tail -c 4000 /tmp/build.log; exit 1; }; " +
       `echo "REPLAY_BUILD seconds=$(( $(date +%s) - start )) bytes=$(docker image inspect --format '{{.Size}}' effect-replay/${image})"; ` +
       "grep -E 'DONE|pnpm-store|/images' /tmp/build.log | tail -c 600")
-  }, { timeout: "60 minutes" })
+  }).pipe(CI.timeout("60 minutes"))
   const push = CI.step("push image", function* () {
     const repository = yield* build
     return yield* repository.exec([
@@ -119,7 +119,7 @@ const imageWorkflow = (image: string) => {
       `docker push "$REGISTRY_REPOSITORY:${image}" >/tmp/push.log 2>&1 || { tail -c 3000 /tmp/push.log; exit 1; }`,
       "tail -3 /tmp/push.log",
     ].join("\n"))
-  }, { timeout: "30 minutes" })
+  }).pipe(CI.timeout("30 minutes"))
   return CI.workflow(`build ${image}`, () => push)
 }
 
@@ -150,7 +150,7 @@ export class ReplayWorkflow extends WorkflowEntrypoint<Environment, ReplayParame
       await Cloudflare.planWorkspaceFanout(runner, jobStep, definition, runEvent)
       return (await Effect.runPromise(CI.run(definition, {
         ci: true, env: "cloudflare", event: runEvent, output: "silent", source: runner.source,
-        executor: runner.executor, actionExecutor: runner.actionExecutor,
+        executor: runner.executor,
         workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence,
       }))).plan
     }

@@ -50,7 +50,9 @@ for (const [name, workflow, expected] of [
       ["Vite+ cache", "vite-plus-cache"],
       ["source-only checks", "dynamic-worker-checks"],
     ]).get(name)
-    const run = (event: CI.Event) => CI.runPromise<unknown>(workflow, {
+    const run = (event: CI.Event) =>
+    // A plan runs no body, so it needs no service its host provides (project checks).
+    CI.runPromise<unknown>(workflow as CI.Workflow, {
       mode: "plan",
       output: "silent",
       event,
@@ -169,8 +171,8 @@ test("deployment hook lockfile installs registry dependencies on a fresh runner"
 })
 
 test("different workflows can run concurrently with the same action name", async () => {
-  const left = CI.step<void>("shared", function* () {}, { timeout: 100 })
-  const right = CI.step<void>("shared", function* () {}, { timeout: 200 })
+  const left = CI.step("shared", function* () {}).pipe(CI.timeout(100))
+  const right = CI.step("shared", function* () {}).pipe(CI.timeout(200))
   const options = { mode: "plan", output: "silent" } as const
   const results = await Promise.all([
     CI.runPromise(CI.workflow("left", () => left), options),
@@ -182,8 +184,8 @@ test("different workflows can run concurrently with the same action name", async
 })
 
 test("different actions with the same name still fail within one workflow", async () => {
-  const left = CI.step<void>("duplicate", function* () {})
-  const right = CI.step<void>("duplicate", function* () {})
+  const left = CI.step("duplicate", function* () {})
+  const right = CI.step("duplicate", function* () {})
   const workflow = CI.workflow("duplicates", function* () {
     yield* left
     yield* right

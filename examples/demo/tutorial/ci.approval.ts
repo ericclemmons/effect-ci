@@ -1,8 +1,5 @@
 import * as CI from "effect-ci";
-import {
-  directoryDeployment,
-  type DirectoryDeploymentReceipt,
-} from "effect-ci/directory-deployment";
+import { directoryDeployment } from "effect-ci/directory-deployment";
 import { fileURLToPath, URL } from "node:url";
 
 const site = directoryDeployment({
@@ -16,7 +13,7 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build");
 });
 
-const deploy = CI.step<DirectoryDeploymentReceipt | undefined>("publish local site", function* () {
+const deploy = CI.step("publish local site", function* () {
   const workspace = yield* build;
   const approval = yield* CI.Approval;
   yield* approval.request({

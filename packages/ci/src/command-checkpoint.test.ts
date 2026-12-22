@@ -34,33 +34,20 @@ test("reading a Node version needs no installer; a failed installation stops the
   assert.deepEqual(commands, [install])
 })
 
-test("a command checkpoint keeps the step deadline without a long-running action checkpoint", async () => {
-  let actions = 0
-  const commands: CI.WorkflowStepConfig[] = []
-  const check = CI.step("test", function* () {
+test("a host is told a step's shortest timeout, for a runtime with a shorter one of its own", async () => {
+  const timeouts: Array<number | undefined> = []
+  const run = CI.step("run", function* () {
     yield* CI.Workspace.local("/fixture").exec("node --test")
-  }, { timeout: "30 minutes", checkpoint: "command" })
-
-  const result = await CI.runPromise(CI.workflow("command checkpoint", () => check), {
-    output: "silent",
-    actionExecutor: {
-      execute: () => {
-        actions++
-        return Effect.die("command-checkpoint checks must not use an outer action checkpoint")
-      },
-    },
-    executor: {
-      handlesStepOptions: true,
-      execute: ({ options }) => {
-        commands.push(options)
-        return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" })
-      },
-    },
   })
-
-  assert.equal(result.attempt.conclusion, "success")
-  assert.equal(actions, 0)
-  assert.deepEqual(commands, [{ timeout: "30 minutes" }])
+  const executor: CI.CommandExecutor = { execute: ({ timeout }) => {
+    timeouts.push(timeout)
+    return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" })
+  } }
+  for (const step of [run, run.pipe(CI.timeout("30 minutes")), run.pipe(CI.timeout("30 minutes"), CI.timeout("20 minutes"))]) {
+    const result = await CI.runPromise(CI.workflow("timeout", () => step), { output: "silent", executor })
+    assert.equal(result.attempt.conclusion, "success")
+  }
+  assert.deepEqual(timeouts, [undefined, 1_800_000, 1_200_000])
 })
 
 test("a step that runs a workspace command without returning it never commits that workspace", async () => {
@@ -75,7 +62,7 @@ test("a step that runs a workspace command without returning it never commits th
   const test = CI.step("test", function* () {
     const workspace = yield* install
     yield* workspace.exec("node --test")
-  }, { timeout: "30 minutes", checkpoint: "command" })
+  }).pipe(CI.timeout("30 minutes"))
 
   const result = await CI.runPromise(CI.workflow("check result", () => test), {
     output: "silent",

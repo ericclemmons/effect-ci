@@ -9,7 +9,7 @@ const request = {
   command: "build",
   stepId: "build",
   workspace: CI.Workspace.remote("test", "/workspace"),
-  options: { retries: { limit: 2, delay: 0, backoff: "constant" as const }, timeout: 1000 },
+  timeout: 1000,
 }
 
 test("lost native command ACK is not a fabricated process exit and does not rerun", async () => {
@@ -19,7 +19,7 @@ test("lost native command ACK is not a fabricated process exit and does not reru
     await callback()
     throw Error("Attempt failed due to internal workflows error")
   } } as unknown as Pick<WorkflowStep, "do">
-  await assert.rejects(executeCommandStep(step, { ...request, options: {} }, async () => {
+  await assert.rejects(executeCommandStep(step, request, async () => {
     executions++
     return { exitCode: 0, stdout: "effect already happened", stderr: "" }
   }), error => {
@@ -79,28 +79,7 @@ test("check-cache reuse does not renumber later native commands", async () => {
   assert.deepEqual(names, ['command:["build",3]'])
 })
 
-test("command failure reaches the native retry boundary, not its cached result", async () => {
-  let attempts = 0
-  let config: WorkflowStepConfig | undefined
-  const step = {
-    async do(_name: string, options: WorkflowStepConfig, callback: () => Promise<CI.CommandExecutionResult>) {
-      config = options
-      for (let retry = 0; ; retry++) {
-        try { return await callback() }
-        catch (error) { if (retry >= options.retries!.limit) throw new Error(String((error as Error).message)) }
-      }
-    },
-  } as unknown as Pick<WorkflowStep, "do">
-  const result = await executeCommandStep(step, request, async () => {
-    attempts++
-    return { exitCode: attempts < 3 ? 1 : 0, stderr: "", stdout: `attempt ${attempts}` }
-  })
-  assert.equal(attempts, 3)
-  assert.equal(result.stdout, "attempt 3")
-  assert.deepEqual(config, request.options)
-})
-
-test("no explicit retry policy means one attempt, matching the local runner", async () => {
+test("a native checkpoint never repeats a command: retries belong to Effect", async () => {
   let attempts = 0
   let config: WorkflowStepConfig | undefined
   const step = {
@@ -109,29 +88,12 @@ test("no explicit retry policy means one attempt, matching the local runner", as
       return callback()
     },
   } as unknown as Pick<WorkflowStep, "do">
-  await assert.rejects(executeCommandStep(step, { ...request, options: {} }, async () => {
+  await assert.rejects(executeCommandStep(step, request, async () => {
     attempts++
     return { exitCode: 7, stderr: "build failed", stdout: "" }
   }), (error) => error instanceof CI.CommandError && error.exitCode === 7)
   assert.equal(attempts, 1)
   assert.equal(config?.retries?.limit, 0)
-})
-
-test("exhausted retries preserve the final command failure", async () => {
-  let attempts = 0
-  const step = {
-    async do(_name: string, options: WorkflowStepConfig, callback: () => Promise<CI.CommandExecutionResult>) {
-      for (let retry = 0; ; retry++) {
-        try { return await callback() }
-        catch (error) { if (retry >= options.retries!.limit) throw new Error((error as Error).message) }
-      }
-    },
-  } as unknown as Pick<WorkflowStep, "do">
-  await assert.rejects(executeCommandStep(step, request, async () => {
-    attempts++
-    return { exitCode: 7, stderr: `failure ${attempts}`, stdout: "" }
-  }), (error) => error instanceof CI.CommandError && error.exitCode === 7 && error.details === "failure 3")
-  assert.equal(attempts, 3)
 })
 
 test("native error serialization preserves BOTH bounded output streams without rerunning", async () => {
@@ -143,7 +105,7 @@ test("native error serialization preserves BOTH bounded output streams without r
       catch (error) { throw new Error((error as Error).message) } // Native message-only boundary.
     },
   } as unknown as Pick<WorkflowStep, "do">
-  await assert.rejects(executeCommandStep(step, { ...request, options: {} }, async () => {
+  await assert.rejects(executeCommandStep(step, request, async () => {
     executions++
     return { exitCode: 7, stdout: "compiler context\n", stderr: "missing export\n" }
   }), error => {
@@ -152,5 +114,32 @@ test("native error serialization preserves BOTH bounded output streams without r
     assert.deepEqual(error.output, { stdout: "compiler context\n", stderr: "missing export\n", truncated: false })
     return true
   })
+  assert.equal(executions, 1)
+})
+
+test("a run that a newer host continues reads the errors the older one stored, and runs what has no result", async () => {
+  // As the release before errors were `Schema.TaggedError` stored them.
+  const stored = new Map([
+    ["failed", 'Command failed (7): build\nb\n[effect-ci-command-error-v1]{"version":1,"stepId":"build","command":"build","cwd":"/workspace","exitCode":7,"output":{"stdout":"a","stderr":"b","truncated":false}}'],
+    ["without output", "Command failed (7): build\nb"],
+    ["lost", "CommandExecutionError: Container command result unavailable (stage=container-execution; process exit unknown): build. External effects may already exist; reconcile the same identity, never retry automatically"],
+  ])
+  const step = { do: async (name: string, _options: WorkflowStepConfig, callback: () => Promise<CI.CommandExecutionResult>) => {
+    if (stored.has(name)) throw new Error(stored.get(name))
+    return callback()
+  } } as unknown as Pick<WorkflowStep, "do">
+  let executions = 0
+  const run = (name: string) => executeCommandStep(step, request, async () => {
+    executions++
+    return { exitCode: 0, stdout: "", stderr: "" }
+  }, name)
+  for (const name of ["failed", "without output"]) await assert.rejects(run(name), error => {
+    assert.ok(error instanceof CI.CommandError)
+    assert.deepEqual([error.exitCode, error.details], [7, "b"])
+    return true
+  })
+  await assert.rejects(run("lost"), CIInternal.CommandExecutionError)
+  assert.equal(executions, 0)
+  await run("not stored yet")
   assert.equal(executions, 1)
 })

@@ -10,7 +10,7 @@ end.
 In `.agents/ci/actions.ts`, check out from `CI.Source` instead of naming a
 location. A check then reads from the checked-out workspace:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {5}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {10}")
 
 The workflow runs that check:
 
