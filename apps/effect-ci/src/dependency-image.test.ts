@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, imageNeeds, projectInstall, standaloneSetup } from "./standalone-program.ts";
@@ -212,6 +212,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.equal(branch.build, undefined);
   assert.equal(branch.imageRef, undefined);
   assert.match(branch.reason!, /one is built when they land/);
+  assert.equal(branch.key, key, "known without an image: what passes here counts in one with the same dependencies");
   const landed = await choose(undefined, true);
   assert.equal(landed.build?.name, name);
   assert.match(landed.reason!, /this run started its build/);
@@ -230,16 +231,6 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.notEqual(older, name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, false), { key, imageRef: "ref-a" });
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, true), { key, imageRef: "ref-a", build: { name, dependencies } });
-});
-
-test("a landed commit's run starts from what its queue run did, so the passes that landed it count", () => {
-  const ready = { key: "k", imageRef: "new" }, before = { key: "k", imageRef: "old" };
-  assert.deepEqual(landedDependencies(ready, undefined), ready, "it never queued");
-  assert.deepEqual(landedDependencies(ready, ready), ready);
-  assert.deepEqual(landedDependencies(ready, before), before);
-  assert.equal(landedDependencies(ready, { reason: "none yet" }).imageRef, undefined, "the image became ready in between");
-  const build = { name: "dependencies-new", dependencies: {} as Dependencies };
-  assert.deepEqual(landedDependencies({ reason: "building", build }, before), { ...before, build }, "and still builds the next one's");
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {
@@ -514,11 +505,10 @@ test("another Node.js drops what was installed, never what the project committed
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("a run that gave up on a slow read has no image and starts no build, and its landing agrees with it", async () => {
+test("a run that gave up on a slow read has no image, no key and starts no build", async () => {
   const image = { name: "dependencies-a", ref: "ref-a", key: "a" };
-  const queued = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
-  assert.deepEqual(queued, { reason: "the host took too long to read the commit's dependencies" });
-  assert.equal(landedDependencies({ key: "a", imageRef: "ref-a" }, queued).imageRef, undefined);
+  const slow = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
+  assert.deepEqual(slow, { reason: "the host took too long to read the commit's dependencies" });
 });
 
 test("an image no check can run in fails its setup with one line that says what it lacks", () => {

@@ -12,6 +12,7 @@ import { planProgram } from "./plan-runtime.ts";
 import { splitPlan } from "./standalone-program.ts";
 import { dispatchArtifactsPush, forcedRun, landedRunId, startLandedRun, startQueueRun } from "./artifacts-push.ts";
 import { commitChecks } from "./commit-checks.ts";
+import { dependencyKey, type DependencySource } from "./dependency-image.ts";
 import { run } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
@@ -19,19 +20,21 @@ const sha = (text: string) => createHash("sha1").update(text).digest("hex");
 
 /** An Artifacts repository: each commit is its files. */
 const repository = () => {
-  const commits = new Map<string, string>(), trees = new Map<string, Entry[]>();
+  const commits = new Map<string, string>(), trees = new Map<string, Entry[]>(), blobs = new Map<string, string>();
   const tree = (files: Readonly<Record<string, string>>): string => {
     const names = [...new Set(Object.keys(files).map(path => path.split("/")[0]!))].sort();
     const entries = names.map((name): Entry => name in files ? { name, type: "blob", mode: "100644", hash: sha(files[name]!) }
       : { name, type: "tree", mode: "040000", hash: tree(Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith(`${name}/`)).map(([path, text]) => [path.slice(name.length + 1), text]))) });
     const hash = sha(JSON.stringify(entries));
     trees.set(hash, entries);
+    for (const text of Object.values(files)) blobs.set(sha(text), text);
     return hash;
   };
   return {
     commit: (files: Readonly<Record<string, string>>) => { const hash = tree(files), id = sha(`${commits.size} ${hash}`); commits.set(id, hash); return id; },
     artifacts: { get: async () => ({ info: async () => ({ defaultBranch: "main" }), log: async () => [],
       readCommit: async (id: string) => commits.has(id) ? { treeHash: commits.get(id) } : null, readTree: async (hash: string) => trees.get(hash) ?? null,
+      readBlob: async (hash: string) => blobs.has(hash) ? new Response(blobs.get(hash)) : null,
       createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts,
   };
 };
@@ -108,16 +111,21 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
   let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
-    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined } = {}) => {
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined,
+    /** On a host with dependency images: the commit's own is ready, or its checks install. */
+    dependencies = undefined as "image" | "install" | undefined } = {}) => {
     if (!rerun) revision = commit(files);
     let asked = 0, shipped = 0;
+    const image = dependencies === "image" ? await dependencyKey(await artifacts.get("app") as unknown as DependencySource, revision, version) : undefined;
+    assert.ok(!image || "key" in image, JSON.stringify(image));
     const did: string[] = [];
     if (lands && !rerun) landed.splice(late ? 1 : 0, 0, revision);
     const { failure, output } = await run({ repository: url, revision, ...(queue ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref }), ...(force ? { force } : {}), ...(schedule ? { schedule } : {}) }, {
       plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted", ...(dependencies ? { CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}),
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
-      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
+      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
+        dependencyImage: async () => image && { image: { key: image.key, ref: "registry/app@sha256:1", name: "dependencies-1" } } },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
       onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
@@ -411,14 +419,15 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 });
 
 /** A commit from its branch's push through the merge queue to main, each run started as the host starts it. check-b is granted a secret. */
-const landing = () => {
+/** `project`: its dependency image, on a host that has them. */
+const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }) => {
   const { commit, artifacts } = repository(), landed: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const store = { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
-    runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); } };
+    runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image } };
   const binding = { get: async () => ({ ...await artifacts.get("app"), info: async () => ({ defaultBranch: "main", remote: url }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
-  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding };
+  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}) };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
   type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
@@ -442,7 +451,7 @@ const landing = () => {
     return ran.sort();
   };
   return {
-    commit, landed,
+    commit, landed, artifacts,
     push: async (name: string, revision: string, options?: Options) => {
       const before = created.length;
       await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, after: revision } }, environment, workflow, store as never);
@@ -636,4 +645,96 @@ test("a no undoes the deploy before it, unless a newer commit landed while it wa
     // Both checks shipped and asked.
     assert.deepEqual(ran, newer ? [] : ["undo", "undo"]);
   }
+});
+
+test("a pass counts whether the project's dependencies came from its image or an install, when both are the same", async t => {
+  const installs = { "package.json": JSON.stringify({ name: "app", engines: { node: "24" } }), "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n" };
+  const files = { ...tree, ...installs }, none = { secrets: [] };
+  const project = () => {
+    const state: NonNullable<Parameters<typeof landing>[0]> = {}, host = landing(state);
+    return { ...host, /** The host built the image `revision` needs. */ ready: async (revision: string) => {
+      const dependencies = await dependencyKey(await host.artifacts.get("app") as unknown as DependencySource, revision, "1.2.3");
+      assert.ok("key" in dependencies, JSON.stringify(dependencies));
+      state.image = { key: dependencies.key, ref: "registry/app@sha256:1", name: "dependencies-1" };
+    }, gone: () => { delete state.image; } };
+  };
+  await t.test("the image becomes ready, then only the README changes: nothing runs", async () => {
+    const { commit, push, queue, land, ready } = project(), first = commit(files), readme = commit({ ...files, "readme.txt": "2" });
+    assert.deepEqual(await queue(first, none), both);
+    assert.deepEqual(await land(first, none), []);
+    await ready(first);
+    assert.deepEqual(await push("feature", readme, none), []);
+    assert.deepEqual(await queue(readme, none), []);
+    assert.deepEqual(await land(readme, none), []);
+  });
+  await t.test("a new lockfile lands, its image becomes ready, then only the README changes: nothing runs", async () => {
+    const { commit, push, queue, land, ready } = project(), first = commit(files);
+    await ready(first);
+    await queue(first, none);
+    await land(first, none);
+    const next = { ...files, "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# new\n` }, locked = commit(next), readme = commit({ ...next, "readme.txt": "2" });
+    assert.deepEqual(await queue(locked, none), both, "it installs something else");
+    assert.deepEqual(await land(locked, none), []);
+    await ready(locked);
+    assert.deepEqual(await push("feature", readme, none), []);
+    assert.deepEqual(await queue(readme, none), []);
+    assert.deepEqual(await land(readme, none), []);
+  });
+  await t.test("a deploy counts by the same rules as before: an image alone is no reason to ship again", async () => {
+    const { commit, queue, land, ready } = project(), first = commit(files), secret = { secrets: ["TOKEN"] };
+    assert.deepEqual(await queue(first, secret), both);
+    await land(first, secret);
+    await ready(first);
+    const readme = commit({ ...files, "readme.txt": "2" }), app = commit({ ...files, "app.txt": "2" });
+    assert.deepEqual(await queue(readme, secret), []);
+    assert.deepEqual(await land(readme, secret), []);
+    assert.deepEqual(await queue(app, secret), both, "what it read changed");
+  });
+  await t.test("the queue installs, and main starts from the image", async () => {
+    const { commit, queue, land, ready } = project(), first = commit(files);
+    assert.deepEqual(await queue(first, none), both);
+    await ready(first);
+    assert.deepEqual(await land(first, none), []);
+  });
+  await t.test("passed in the image, then the next run installs", async () => {
+    const { commit, queue, land, ready, gone } = project(), first = commit(files), readme = commit({ ...files, "readme.txt": "2" });
+    await ready(first);
+    assert.deepEqual(await queue(first, none), both);
+    await land(first, none);
+    gone();
+    assert.deepEqual(await queue(readme, none), []);
+  });
+  for (const [name, change] of Object.entries({
+    "the lockfile": { "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# changed\n` },
+    ".node-version": { ".node-version": "26" },
+    "devEngines": { "package.json": JSON.stringify({ name: "app", engines: { node: "24" }, devEngines: { runtime: { name: "node", version: "26" } } }) },
+    "engines": { "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) },
+    "to one with no key": { "yarn.lock": "" },
+  })) for (const image of [true, false]) await t.test(`${name} changes, ${image ? "passed in the image" : "passed after an install"}: both run`, async () => {
+    // Its checks never say they read the file: only the key can tell.
+    const { commit, queue, land, ready } = project(), first = commit(files);
+    if (image) await ready(first);
+    assert.deepEqual(await queue(first, none), both);
+    await land(first, none);
+    assert.deepEqual(await queue(commit({ ...files, ...change }), none), both);
+  });
+  await t.test("another CLI, --force, and CI.always run", async () => {
+    const { commit, queue, land, ready } = project(), first = commit(files), next = () => commit({ ...files, "readme.txt": "2" });
+    await queue(first, none);
+    await land(first, none);
+    await ready(first);
+    assert.deepEqual(await queue(next(), { ...none, version: "1.2.4" }), both);
+    assert.deepEqual(await queue(next(), { ...none, force: true }), both);
+    assert.deepEqual(await queue(next(), { ...none, always: true }), both);
+  });
+});
+
+test("an approval given in a run that installed counts in one from the image with the same dependencies, never with others", async () => {
+  const lock = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n", project = { ...files, "package.json": '{"name":"app"}', "pnpm-lock.yaml": lock };
+  const push = approvals();
+  assert.equal(await push(project, { dependencies: "install" }), ran);
+  assert.equal(await push({ ...project, "readme.txt": "2" }, { dependencies: "image" }), again);
+  assert.equal(await push({ ...project, "readme.txt": "3" }, { dependencies: "install" }), again);
+  assert.equal(await push({ ...project, "pnpm-lock.yaml": `${lock}# changed\n` }, { dependencies: "image" }), ran);
+  assert.equal(await push({ ...project, "pnpm-lock.yaml": `${lock}# changed\n`, "package.json": '{"name":"app","engines":{"node":"26"}}' }, { dependencies: "install" }), ran);
 });

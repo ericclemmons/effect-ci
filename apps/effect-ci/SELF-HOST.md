@@ -352,6 +352,11 @@ While your lockfile stays the same, checks install nothing: they start from an i
   its own checkout.
 - **Each check says which it did:** `dependencies: from the project's image, no install`, or
   `dependencies: installing here:` and why.
+- **A pass counts in both:** one from an install counts in the image, and the other way round, while what the install
+  depends on is the same.
+- **Pin a version if the exact one matters to you**, such as `24.20.0` in `.node-version`. With a range, or none, the image
+  and an install can have different ones, and a pass counts for both.
+- **The image has no package store:** `pnpm install --offline` can pass after an install and fail in the image.
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**

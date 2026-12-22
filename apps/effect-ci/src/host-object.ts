@@ -155,14 +155,6 @@ export class Host extends DurableObject<HostEnvironment> {
     const builds = await this.ctx.storage.get<DependencyBuilds>(`#dependencies-attempts/${repo}`);
     if (builds) await this.ctx.storage.put(`#dependencies-attempts/${repo}`, { ...builds, unusedImages: builds.unusedImages.filter(name => name !== failed.name) });
   }
-  /** What the merge queue's run of `revision` started from: the landed run starts from it too. */
-  async setQueuedDependencies(slot: string, revision: string, choice: DependencyChoice): Promise<void> {
-    const queued = await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`) ?? [];
-    await this.ctx.storage.put(`#dependencies-queued/${slot}`, [[revision, choice] as const, ...queued.filter(([other]) => other !== revision)].slice(0, 100));
-  }
-  async queuedDependencies(slot: string, revision: string): Promise<DependencyChoice | undefined> {
-    return (await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`))?.find(([queued]) => queued === revision)?.[1];
-  }
   /** Whether a landing that wants the image `name` builds it. After two builds no run started from (each landing changes
    * its dependencies or its CI.image), only one that wants what the landing before it wanted. */
   async buildsDependencyImage(slot: string, name: string): Promise<boolean> {
