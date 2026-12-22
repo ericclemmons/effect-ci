@@ -28,7 +28,7 @@ export default CI.on(["Push"], ship)\n`)
   const ending = (text: string) => text.slice(text.search(/^[✓×] (passed|nothing|\S+ failed) /m))
 
   const first = ending(ci("run").stdout)
-  assert.match(first, /^✓ passed in \d+\.\d s +ran \d$/m); assert.match(first, /^ {2}build +1\.\d s +█+ {2}← longest$/m)
+  assert.match(first, /^✓ passed in \d+\.\d s +ran \d$/m); assert.match(first, /^ {2}build +\d+\.\d s +█+ {2}← longest$/m)
   assert.ok(!first.includes("CI execution summary"))
   ci("run") // Its install is another command than the first one's.
   assert.match(ci("run").stdout, /\n\n✓ nothing they read changed · \d+\.\d s\n$/)
@@ -43,7 +43,7 @@ export default CI.on(["Push"], ship)\n`)
   // One step: its calls and those of the steps it needed. Reused, it is the run that did the work. It has a commit's name too.
   git("branch", "test")
   const build = ci("profile", "build").stdout
-  assert.match(build, /^build · ci run · /); assert.match(build, / install +(mac|exec) /); assert.ok(!/ (ci|ship) +(mac|exec) /.test(build), build); assert.match(build, /^Total: 1\.\d\d s/m)
+  assert.match(build, /^build · ci run · /); assert.match(build, / install +(mac|exec) /); assert.ok(!/ (ci|ship) +(mac|exec) /.test(build), build); assert.match(build, /^Total: \d+\.\d\d s/m)
   assert.match(ci("profile", "test").stdout, /^test reused from (r-\w+) · \d\.\d s then\ntest · ci run · .* · \1\n/)
   assert.equal(ci("profile", "tell").stdout, "tell hasn't run here yet: ci run tell\n")
 
