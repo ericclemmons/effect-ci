@@ -148,7 +148,7 @@ export const gitPush = async (root: string, target: HostRemote, refspecs: Readon
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
   show: boolean, onApproval: OnPushApproval | undefined, branch: string | undefined): Promise<PushResult> => new Promise((resolve, reject) => {
-  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch}`] : []), "push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
+  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []), "push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()

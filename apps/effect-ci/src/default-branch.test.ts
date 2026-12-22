@@ -297,3 +297,19 @@ test("a project with no other home than the host pushes main: nothing to warn ab
   assert.equal(output.match(protects)?.[2], "main", output);
   assert.doesNotMatch(output, warned);
 });
+
+// A header is Latin-1 where Git sends UTF-8.
+for (const name of ["größe", "日本", "100%25"]) test(`${name} is named as it is, in a new repository and in one that exists`, async t => {
+  const context = await setup(), { work, commit } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "cloudflare", context.remote);
+  const first = commit("first");
+  addOrigin(context, name, first);
+  cloned(work, name, first);
+  git(work, "checkout", "-q", "-B", name);
+  assert.ok((await ciPush(context)).output.includes(`${name} can't be protected`));
+  assert.equal((await context.push("HEAD:refs/heads/main")).status, 0);
+  commit("second");
+  const { output } = await ciPush(context);
+  assert.ok(output.includes(`${name} isn't protected`), output);
+});
