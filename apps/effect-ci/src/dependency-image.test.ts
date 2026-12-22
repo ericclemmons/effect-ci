@@ -182,8 +182,8 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.equal((await choose({ image: { name, ref: "old", key: "other" } }, false)).imageRef, undefined);
   assert.notEqual(await dependencyImageName("other", dependencies), name);
   // A failed build says which run failed; the image in use stays for its own key.
-  assert.match((await choose({ image: { name: "x", ref: "old", key: "other" }, failed: { name, run: "dependencies-x" } }, false)).reason!, /build failed \(run dependencies-x\)/);
-  assert.equal((await choose({ image: { name, ref: "ref-a", key }, failed: { name: "y", run: "r" } }, false)).imageRef, "ref-a");
+  assert.match((await choose({ image: { name: "x", ref: "old", key: "other" }, failed: { name, run: "dependencies-x", why: "no disk" } }, false)).reason!, /^the image build failed: no disk \(run dependencies-x\)$/);
+  assert.equal((await choose({ image: { name, ref: "ref-a", key }, failed: { name: "y", run: "r", why: "no" } }, false)).imageRef, "ref-a");
   // A release that changes only the CLI's own files needs no new image. One with other dependencies does: a landed
   // run builds it, and every run uses the one there is until then.
   assert.equal(await dependencyImageName("app", { ...dependencies, cliVersion: "2.0.0" } as Dependencies), name);
