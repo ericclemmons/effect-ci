@@ -141,7 +141,8 @@ test("the self-host provisions the managed image as root, then runs project comm
 
 test("a baked image's effect-ci CLI is kept only at the host's version", () => {
   const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
-  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  // Up to where the next item starts, which a Linux machine prints.
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version')).split("\ndate '+effect-ci-setup")[0]!;
   const root = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   try {
     const bin = join(root, "bin"), installed = join(root, "lib/effect-ci"), next = join(root, "next/package");
@@ -182,7 +183,8 @@ test("a baked image's effect-ci CLI is kept only at the host's version", () => {
 
 test("a Container that starts before npm serves the host's version waits for the download, past the CDN's cached 404", () => {
   const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
-  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  // Up to where the next item starts, which a Linux machine prints.
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version')).split("\ndate '+effect-ci-setup")[0]!;
   const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   const stub = (name: string, script: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   const integrity = `sha512-${createHash("sha512").update("the release").digest("base64")}`;
