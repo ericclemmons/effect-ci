@@ -4,7 +4,7 @@ Your Git remote on Cloudflare: a push runs its checks as Cloudflare Workflows, a
 `main` moves only when they pass. Project commands run in Containers, not in the host.
 No GitHub App and no Slack by default; the [demo host](./DEMO-HOST.md) adds both.
 
-- [Try the Vite walkthrough](../../examples/demo/README.md).
+- [Try the Vite walkthrough](../../examples/walkthrough/README.md).
 - [Deploy your own host](./SELF-HOST.md): one command, Artifacts-only, behind Cloudflare Access.
 - [Deploy the complete demo host](./DEMO-HOST.md): GitHub App, Slack, repair and runner.
 - [Keep GitHub Actions YAML with the optional runner](../github-actions-runner/README.md).
@@ -41,7 +41,7 @@ push restores what the previous run of the same recipe stored.
 [Example Workflow and container cleanup](./src/example-workflow.ts#symbol=ExampleCIWorkflow "source")
 
 There is no HMD gate or separate release broker in this path. The tutorial under
-`examples/demo` and test hosts under `test/apps` are tested, never automatically
+`examples/walkthrough` and test hosts under `test/apps` are tested, never automatically
 deployed. Supporting GitHub Actions jobs do not hold Cloudflare deployment credentials.
 
 Cloudflare and registry credentials stay in the host Worker's environment/memory.

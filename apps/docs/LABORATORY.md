@@ -39,7 +39,7 @@ deployment commands as per-process environment values, not command arguments or
 workspace files. Check/build/fixture commands do not receive them. The local
 workflow uses your existing CLI login.
 
-`examples/demo` is a human tutorial/template, not a monorepo deployment target.
+`examples/walkthrough` is a human tutorial/template, not a monorepo deployment target.
 Its copied repository owns its own `main` and eventual release policy. The
 monorepo's App webhook no longer starts the legacy demo preview or human release
 gate. Repair/AI apps and verification fixtures are also excluded from this
@@ -49,7 +49,7 @@ enrolled platform deployment path. Discovery alone never grants CD authority.
 
 - `apps/effect-ci`: the native CI host.
 - `apps/github-actions-runner`: optional GitHub OIDC credentials and Actions execution.
-- `examples/demo`: the standalone, copy-out human tutorial; tested, not deployed.
+- `examples/walkthrough`: the standalone, copy-out human tutorial; tested, not deployed.
 - `test/apps`: deployable test hosts (repair, HMD, preview, notification and
   hosted-example fixtures). They are not required product installations or CD targets.
 - `test/fixtures/demo`: the retained hosted demo/proof app and its original evidence.

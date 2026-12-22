@@ -13,7 +13,7 @@ test("the same hosted app verifies its OFF-mode proposal independently while ori
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject} from 'cloudflare:workers';
-    import manifest from '../../../examples/demo/package.json';
+    import manifest from '../../../examples/walkthrough/package.json';
     export {ShowcaseCIWorkflow} from './showcase-workflow.ts';
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     const snapshots=new Map(),commands=[],messages=[],github=[];let sequence=0,message=0,unknown=false,verificationFails=false;

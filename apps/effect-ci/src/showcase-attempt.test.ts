@@ -11,7 +11,7 @@ test("an explicit compute rerun preserves the previous attempt and restores prer
   const counts = { checkout: 0, install: 0, lint: 0, test: 0, build: 0 };
   let owner = firstOwner;
   const checkout = CI.step("checkout", function* () {
-    if ((yield* CI.executionMode) === "execute") counts.checkout++; return CI.Workspace.remote(owner, "/workspace/repository/examples/demo");
+    if ((yield* CI.executionMode) === "execute") counts.checkout++; return CI.Workspace.remote(owner, "/workspace/repository/examples/walkthrough");
   });
   const install = CI.step("install", function* () {
     const workspace = yield* checkout;

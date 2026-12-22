@@ -17,7 +17,7 @@ after(() => {
   for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true });
 });
 
-const template = resolve("examples/demo");
+const template = resolve("examples/walkthrough");
 
 /** The tutorial's project outside the monorepo, with this checkout's effect-ci installed and its first publish done. */
 const published = async () => {
