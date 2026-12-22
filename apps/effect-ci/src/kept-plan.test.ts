@@ -1,0 +1,184 @@
+// A push that changes nothing its checks read starts no run: the host's real runs (EffectCIWorkflow) of a
+// branch's commits, and its real answer to the next one (standalone-worker.ts `answered`).
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { traceBinary } from "@effect-ci/ci/trace";
+import { answer, run, type Platform } from "./standalone-run.test-support.ts";
+
+type Files = Readonly<Record<string, string | null>>;
+/** A real repository, read as the host reads Artifacts. */
+const repository = (t: TestContext) => {
+  // As deep as a Container's checkout below: pnpm links by relative path.
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-kept-plan-"))), origin = join(folder, "repository");
+  mkdirSync(origin);
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  return {
+    origin,
+    commit: (files: Files = {}) => {
+      for (const [path, text] of Object.entries(files)) if (text === null) rmSync(join(origin, path)); else { mkdirSync(dirname(join(origin, path)), { recursive: true }); writeFileSync(join(origin, path), text); }
+      git("add", "-A"); git("commit", "-qm", "c", "--allow-empty");
+      return git("rev-parse", "HEAD");
+    },
+    artifacts: { get: async () => ({ info: async () => ({ defaultBranch: "main" }), log: async () => [],
+      readCommit: async (id: string) => ({ treeHash: git("rev-parse", `${id}^{tree}`), parents: [] }),
+      readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [mode, type, hash, name] = line.split(/\s/); return { mode, type, hash, name }; }),
+      readBlob: async (hash: string) => new Blob([execFileSync("git", ["cat-file", "blob", hash], { cwd: origin })]),
+      createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts,
+  };
+};
+const storage = () => {
+  const values = new Map<string, unknown>();
+  return {
+    get: async (key: string) => structuredClone(values.get(key)),
+    put: async (key: string | object, value?: unknown) => { for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry)); },
+    delete: async (keys: string | ReadonlyArray<string>) => { for (const name of [keys].flat()) values.delete(name); },
+    list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))),
+  } as unknown as ConstructorParameters<typeof BranchState>[0];
+};
+
+const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
+/** One host: `push` is the checks a push ran, or "answered". */
+const hostOf = (artifacts: Artifacts, more: object, platform: (revision: string) => Platform) => {
+  const branches = new Map<string, BranchState>(), plans = new Map<string, unknown>();
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
+  let runs = 0;
+  return async (revision: string, { token = "one", red = false }: { readonly token?: string; readonly red?: boolean } = {}) => {
+    const host: Platform = {
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: token, ...more },
+      store: { keptPlan: async (repo: string, ref: string) => structuredClone(plans.get(`${repo}/${ref}`)), keepPlan: async (repo: string, ref: string, plan: unknown) => { plans.set(`${repo}/${ref}`, structuredClone(plan)); } },
+      object: (name, id) => name === "Branch" ? branch(id) : undefined, tracesPlan: true, ...platform(revision),
+    };
+    const pushed = { repository: url, ref: "refs/heads/feature", revision };
+    if (await answer(pushed, host)) return "answered";
+    const { started, failure } = await run(pushed, host, `run-${++runs}`);
+    assert.equal(!!failure, red, String(failure));
+    return started.map(name => name.match(/:step=(.*)$/)?.[1] ?? "plan").sort();
+  };
+};
+const superseded = (options: any, { stepId, command, root, cwd, supersede }: any, machine: object) => runSuperseded({ ...options, subscribe: async () => async () => {} },
+  { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {}, ...machine as any });
+
+/** `check-a` and `check-b` read their own folder, and check-a the variables `names`; ci.ts plans them, in the sandbox
+ * or (`container`) in a Container, where the plan is traced. */
+const host = (t: TestContext, { names = [], always = false, secret = false, container = false }: { readonly names?: ReadonlyArray<string>; readonly always?: boolean; readonly secret?: boolean; readonly container?: boolean } = {}) => {
+  const { origin, commit, artifacts } = repository(t);
+  const planned = JSON.stringify({ plan: { plan: { nodes: ["check-a", "check-b"].map(id => ({ id, target: id, dependencies: [], after: [], ...(secret && id === "check-a" ? { secrets: ["TOKEN"] } : {}), ...(always && id === "check-a" ? { always: true } : {}) })) } } });
+  const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async () => ({ needed: [], ...(container ? { refusals: ["asks for something it can't have"] } : { refusals: [], planned }) }) }) }) };
+  return { commit, push: hostOf(artifacts, { LOADER }, (revision, wrote = { plan: "" }) => ({ plan: () => wrote.plan, onLaunch: async (launch, options) => {
+    const { stepId, root } = launch, plan = stepId === "project workflow";
+    if (!launch.supersede) return;
+    return superseded(options, launch, {
+      // check-b fails on a commit that has b/red.txt.
+      execute: async () => (plan && (wrote.plan = planned), { exitCode: stepId === "check-b" && spawnSync("git", ["cat-file", "-e", `${revision}:b/red.txt`], { cwd: origin }).status === 0 ? 1 : 0, stdout: "", stderr: plan ? `planned ${createHash("sha256").update(planned).digest("hex")}\n` : "" }),
+      readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(stepId === "check-a" ? names : []) : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n"
+        : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [plan ? `${root}/.agents/ci.ts` : `${root}/${stepId.at(-1)}/input.txt`], readDirs: [], writes: [] }) });
+  } })) };
+};
+const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
+/** One of our examples, with no CI file: pushed to a host whose Containers run its real install and checks, traced. */
+const pushes = (t: TestContext, example: string, lock: string) => {
+  const { origin, commit, artifacts } = repository(t), machines = new Map<string, string>(), { EFFECT_CI_TRACED: _, ...env } = process.env;
+  cpSync(new URL(`../../../examples/${example}`, import.meta.url), origin, { recursive: true, filter: path => !/\/(node_modules|dist|\.agents|\.github)$/.test(path) });
+  if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n");
+  execFileSync("sh", ["-c", lock], { cwd: origin, stdio: "ignore" });
+  /** Container `name`: a folder with `revision` checked out, and the host's CLI. */
+  const machine = (revision: string, name: string) => {
+    const known = machines.get(`${revision} ${name}`);
+    const workspace = known ?? realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-machine-"))), directory = join(workspace, "repository");
+    if (!known) {
+      machines.set(`${revision} ${name}`, workspace); t.after(() => rmSync(workspace, { recursive: true, force: true }));
+      execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory });
+      mkdirSync(join(workspace, "bin")); writeFileSync(join(workspace, "bin/effect-ci"), `#!/bin/sh\nexec node ${cli} "$@"\n`, { mode: 0o755 });
+    }
+    return {
+      // The Container's paths and Linux's tools, in this folder.
+      execute: async (command: string) => {
+        const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("/home/node", process.env.HOME!)
+          .replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")], { cwd: directory, encoding: "utf8", env: { ...env, CI: "true", PATH: `${join(workspace, "bin")}:${env.PATH}` } });
+        return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr };
+      },
+      // A plan is what it wrote, by its hash.
+      readFile: async (path: string) => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(path.includes("effect-ci-plan") ? "/workspace" : workspace, "/workspace") : undefined,
+    };
+  };
+  const push = hostOf(artifacts, {}, revision => ({
+    files: (name, path) => machine(revision, name).readFile(path),
+    onLaunch: async (launch, options, name) => {
+      const at = machine(revision, name);
+      return launch.supersede ? superseded(options, launch, at) : await at.execute(launch.command);
+    } }));
+  const change = (path: string, text: string) => commit({ [path]: readFileSync(join(origin, path), "utf8") + text });
+  return { commit, change, push: async (revision: string) => {
+    const started = Date.now(), ran = await push(revision);
+    t.diagnostic(`${ran === "answered" ? "answered" : `ran ${ran.join(", ") || "nothing"}`} in ${Date.now() - started} ms`);
+    return ran;
+  } };
+};
+const e2e = { skip: !traceBinary() && "no tracer here", timeout: 600_000 };
+
+test("npm scripts and no CI file: an empty commit and a README change start no run", e2e, async t => {
+  const { commit, change, push } = pushes(t, "zero-config", "true");
+  assert.deepEqual(await push(commit()), ["build", "lint", "plan", "test"]);
+  assert.equal(await push(commit()), "answered");
+  assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
+  assert.deepEqual(await push(change("app/index.js", "// changed\n")), ["build", "lint", "test"], "planned with no Container");
+  assert.deepEqual(await push(change("package.json", "\n")), ["build", "lint", "plan", "test"]);
+});
+
+test("a Vite+ project and no CI file: an empty commit and a README change start no run", e2e, async t => {
+  const { commit, change, push } = pushes(t, "vite-react-cloudflare", "pnpm install --lockfile-only --prefer-offline");
+  assert.deepEqual(await push(commit()), ["build", "lint", "plan"]);
+  assert.equal(await push(commit()), "answered");
+  assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
+  assert.deepEqual(await push(change("vite.config.ts", "// changed\n")), ["build", "lint", "plan"]);
+});
+
+const files: Files = { ".agents/ci.ts": "export default 1", "README.md": "1", "a/input.txt": "1", "b/input.txt": "1" };
+
+for (const container of [false, true]) test(`planned in ${container ? "a Container" : "the sandbox"}: an empty commit and a README change start no run; a changed input or ci.ts does`, async t => {
+  const { commit, push } = host(t, { container }), all = container ? ["check-a", "check-b", "plan"] : ["check-a", "check-b"];
+  assert.deepEqual(await push(commit(files)), all);
+  assert.equal(await push(commit(files)), "answered");
+  assert.equal(await push(commit({ ...files, "README.md": "2" })), "answered");
+  assert.deepEqual(await push(commit({ ...files, "b/input.txt": "2" })), ["check-b"], "planned with no Container, and check-a is reused");
+  const other = { ...files, "b/input.txt": "2", ".agents/ci.ts": "export default 2" };
+  assert.deepEqual(await push(commit(other)), container ? ["plan"] : [], "a run plans the new ci.ts");
+  assert.equal(await push(commit(other)), "answered");
+});
+
+test("a check that reads the commit starts a run on every push", async t => {
+  const { commit, push } = host(t, { names: ["EFFECT_CI_REVISION"] });
+  await push(commit(files));
+  assert.deepEqual(await push(commit(files)), ["check-a"]);
+});
+
+test("a CI.always check starts a run on every push", async t => {
+  const { commit, push } = host(t, { always: true });
+  await push(commit(files));
+  assert.deepEqual(await push(commit(files)), ["check-a"]);
+});
+
+test("a changed secret starts a run", async t => {
+  const { commit, push } = host(t, { secret: true });
+  await push(commit(files));
+  assert.equal(await push(commit(files)), "answered");
+  assert.deepEqual(await push(commit(files), { token: "two" }), ["check-a"]);
+});
+
+test("red runs before the first green one: a Container plans each, and the next push is answered", async t => {
+  const { commit, push } = host(t, { container: true }), red = { ...files, "b/red.txt": "" };
+  await push(commit(red), { red: true });
+  await push(commit(red), { red: true });
+  await push(commit({ ...red, "b/input.txt": "2" }), { red: true });
+  await push(commit({ "b/red.txt": null }));
+  assert.equal(await push(commit()), "answered");
+});

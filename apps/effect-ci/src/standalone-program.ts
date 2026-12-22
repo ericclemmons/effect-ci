@@ -476,10 +476,14 @@ const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`
  * the run's): the project's plan (`effect-ci plan --format=json`). */
 export const planScript = `import { exec } from "node:child_process"
+import { createHash } from "node:crypto"
 exec(process.env.R + " plan " + process.env.GOALS + " " + process.env.FLAGS + " --format=json", { maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => {
   let plan
   try { plan = JSON.parse(stdout) } catch {}
-  process.stdout.write(JSON.stringify({ plan }))
+  const text = JSON.stringify({ plan })
+  process.stdout.write(text)
+  // Its record names what it answered: a kept plan is used only for the very answer it is (kept-plan.ts).
+  console.error("planned " + createHash("sha256").update(text).digest("hex"))
 })`;
 
 /** The checks to fork from a project's plan (`planScript`'s output): every step the
@@ -765,8 +769,19 @@ export interface StandaloneOptions {
   readonly versions?: () => Promise<CliVersions | undefined>;
   /** Plans the project with no Container (plan-isolate.ts): planScript's output and what it read, or
    * why it can't (the host then plans in a Container, and the run says so). `image`: as if in that one. */
+  /** What a push of the same files, or of files no check read, is answered from (kept-plan.ts): how this run was planned. */
+  readonly planned?: (plan: RunPlan) => void;
+  /** An earlier Container's plan, when nothing it read changed: this run plans with no Container. */
+  readonly keptPlan?: () => Promise<RunPlan | undefined>;
   readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, image?: string) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
 }
+
+/** A command as the host's reuse question names it (`options.reuse`). */
+export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
+/** A run's plan: its checks, and what it depends on: files the sandbox read, or the command a Container ran, traced as a check is. */
+export type RunPlan = { readonly checks: ReadonlyArray<string> } & (
+  | { readonly reads: ReadonlyArray<string>; readonly dirs: ReadonlyArray<string> }
+  | { readonly asked: AskedCommand; readonly text: string });
 
 export interface SandboxPlan {
   /** `planned.imaged`: the steps that ask for another image, when only some steps do. */
@@ -989,9 +1004,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${checks.length} checks with no Container`);
+      options.planned?.({ checks: checks.map(check => check.stepId), reads: isolated.reads, dirs: isolated.dirs });
       return { checks, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
     // Never silent: planning here costs a checkout and a Container on every push (4-9 s).
+    const kept = !planning && !targets.length && !workflow ? yield* Effect.promise(async () => options.keptPlan?.().catch(() => undefined)) : undefined;
+    const again = kept && "text" in kept ? JSON.parse(kept.text) as unknown : undefined, keptChecks = plannedChecks(again, options.event);
+    if (kept && keptChecks?.length) {
+      yield* Effect.logInfo("planned with no Container: nothing the last plan read changed");
+      options.planned?.(kept);
+      return { checks: keptChecks, ...noticedWith([...differs, ...skippedSteps(again, options.event)]) };
+    }
     const notice = isolated ? `planned in a Container, not the sandbox: ${isolated.refused}` : undefined;
     if (notice) yield* Effect.logWarning(notice);
     const notices = [...differs, ...notice ? [notice] : []];
@@ -1012,12 +1035,16 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planFlags = flags.filter(flag => flag.startsWith("--workflow")).join(" ");
       // As the host workspace, as each check's `effect-ci run` is: a local run's `git status`
       // reads every file, and the traced plan would depend on the whole tree.
-      const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1`,
+      const planCommand = [...cli, `${checkRunMarker} ${CIInternal.planCheckMarker} R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1`,
         `node --input-type=module > ${written} <<'EFFECT_CI_PLAN' || true\n${planScript}\nEFFECT_CI_PLAN`].join(" ");
+      // Traced as a check is, so a later run knows what it read.
+      const asked = `# effect-ci plan\nrm -f ${written}; ${planCommand}`;
+      let text: string | undefined;
       const planIn = (workspace: CI.Workspace) => Effect.gen(function* () {
-        yield* workspace.exec(`rm -f ${written}; ${planCommand}`, { [CIInternal.uncached]: true });
-        const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
-        return text ? yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
+        yield* workspace.exec(asked, { [CIInternal.uncached]: true });
+        text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
+        const plan = text;
+        return plan ? yield* Effect.try(() => JSON.parse(plan) as unknown).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
       });
       // The CLI brings its own @effect-ci/ci and effect, so most workflows plan before any
       // install (seconds, not the install's minute). One that imports the project's own
@@ -1036,6 +1063,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan, options.event);
       if (checks?.length) {
+        options.planned?.({ checks: checks.map(check => check.stepId), asked: { stepId: "project workflow", command: asked, cwd: checkDirectory, secrets: [] }, text: text! });
         return { checks, checkedOut: true, ...skipped };
       }
       const shared = sharedSecrets(plan, options.event);

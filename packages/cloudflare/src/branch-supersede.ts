@@ -844,7 +844,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
 
   // The merge queue passed this exact commit and landed it: that pass is this run's.
   // (Only awaited when there is one: an extra await here reorders BranchState's log writes.)
-  const fresh = runsAlways(check) || justApproved(check) || options.forced
+  const fresh = runsAlways(check) || justApproved(check) || options.forced || check.command.includes(CIInternal.planCheckMarker)
   const landed = options.landedFrom && !fresh ? await landedResult(options, check) : undefined
   if (landed) return landed
 

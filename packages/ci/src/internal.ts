@@ -321,6 +321,9 @@ export const tracerCannotStart = "the tracer can't start in this image"
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
 export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
 
+/** In the host's plan command: a later run may use what it answered, but where it was already asked for, it runs. */
+export const planCheckMarker = "EFFECT_CI_PLAN_CHECK=1"
+
 /** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
 export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"
 
