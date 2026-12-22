@@ -204,7 +204,7 @@ test("a project's own install scripts keep an install's order: dependencies firs
 test("only a landed commit builds an image, and a run uses only its own repository's image of its own key", async () => {
   const dependencies = await built(project());
   const name = await dependencyImageName("app", dependencies);
-  const { key, inputs } = dependencies;
+  const { key, made } = dependencies;
   const choose = (current: DependencyImage | undefined, landed: boolean) =>
     chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => dependencies, current: async () => current });
   // An unlanded branch: never builds, installs, and says why.
@@ -216,8 +216,8 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const landed = await choose(undefined, true);
   assert.equal(landed.build?.name, name);
   assert.match(landed.reason!, /this run started its build/);
-  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key } }, false), { key, inputs, imageRef: "ref-a" });
-  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key } }, true), { key, inputs, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key } }, false), { key, made, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key } }, true), { key, made, imageRef: "ref-a" });
   // Another key's image is never used; another repository's is recorded apart, under a name of its own.
   assert.equal((await choose({ image: { name, ref: "old", key: "other" } }, false)).imageRef, undefined);
   assert.notEqual(await dependencyImageName("other", dependencies), name);
@@ -229,8 +229,8 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.equal(await dependencyImageName("app", { ...dependencies, cliVersion: "2.0.0" } as Dependencies), name);
   const older = await dependencyImageName("app", dependencies, { effect: "0.0.1" });
   assert.notEqual(older, name);
-  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, false), { key, inputs, imageRef: "ref-a" });
-  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, true), { key, inputs, imageRef: "ref-a", build: { name, dependencies } });
+  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, false), { key, made, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, true), { key, made, imageRef: "ref-a", build: { name, dependencies } });
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {

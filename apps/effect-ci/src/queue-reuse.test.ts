@@ -734,7 +734,8 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await because(first), { "check-a": undefined, "check-b": undefined }, "nothing ran before it");
     await ready(first);
     assert.equal(await run({ "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# changed\n` }), "pnpm-lock.yaml changed");
-    assert.equal(await run({ ".node-version": "26" }), ".node-version changed");
+    const scripts = { "package.json": JSON.stringify({ name: "app", engines: { node: "24" }, scripts: { test: "true" } }) };
+    assert.equal(await run({ ".node-version": "26", ...scripts }), ".node-version changed", "not package.json, which no install reads that of");
     assert.equal(await run({ "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) }), "package.json changed");
     assert.equal(await run({ "yarn.lock": "" }), "what its dependencies are installed from changed");
     assert.equal(await run({ "app.txt": "2" }), "app.txt changed");

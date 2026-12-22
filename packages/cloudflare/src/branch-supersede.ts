@@ -36,6 +36,10 @@ export interface CheckResult {
  * host's keyed hash (`BranchState.seal`), null for none. */
 export type CheckVariables = Readonly<Record<string, { readonly secret: boolean; readonly seen: string | null }>>
 
+/** What an install of a commit's dependencies depends on: its hash, which is part of `environment`, and each file it is made from
+ * with a hash of its own, to name the one that changed. */
+export interface InstalledFrom { readonly key: string; readonly made: Readonly<Record<string, string>> }
+
 /** One run of one check command on one commit. */
 export interface CheckAttempt {
   readonly id: string
@@ -56,8 +60,8 @@ export interface CheckAttempt {
   /** The exact versions of the tools it ran with, by name, as its Container said (`ReadsSummary.tools`). Only shown: its pass
    * counts whatever they are, as `key` holds those the project declares. */
   readonly tools?: Readonly<Record<string, string>>
-  /** What an install of its commit's dependencies depends on, as one hash (`SupersedeOptions.installed`). */
-  readonly installed?: string
+  /** What an install of its commit's dependencies depends on. */
+  readonly installed?: InstalledFrom
   /** Why it ran, for people: what changed since the check's run before it (`pnpm-lock.yaml changed`). Absent on its first. */
   readonly because?: string
   /** Absent: it was given none, or it ran before the host kept them. */
@@ -473,9 +477,7 @@ export interface SupersedeOptions {
   /** Everything a check runs in besides its checkout: its image and the installed CLI. A check may read
    * any file of it, so a pass counts only in the same one. */
   readonly environment: string
-  /** What an install of this commit's dependencies depends on: its hash, which is part of `environment`, and the files it is made
-   * from, to name the one that changed. */
-  readonly installed?: { readonly key: string; readonly inputs: ReadonlyArray<string> }
+  readonly installed?: InstalledFrom
   /** What the host gives this run's checks: `given` has the values of `secrets`, null for one it gets
    * none of, and `plain` everything else it gives them. A check's CLI reports which plain variables
    * it read (`hostVariablesName`). A pass counts for another run only when that run is given the same. */
@@ -537,9 +539,7 @@ export const branchSupersede = (options: {
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
-  /** What an install of this commit's dependencies depends on: its hash, which is part of `environment`, and the files it is made
-   * from, to name the one that changed. */
-  readonly installed?: { readonly key: string; readonly inputs: ReadonlyArray<string> }
+  readonly installed?: InstalledFrom
   readonly variables?: SupersedeOptions["variables"]
   readonly forced?: boolean
   readonly tracer?: string
@@ -765,15 +765,18 @@ const changedInput = (input: string) => /^(its result|what ran since|a variable 
 const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<string | undefined> => {
   const step = checkStep(check), before = await options.coordinator.previous(step, check.run) ?? await options.fallback?.previous(step, check.run)
   if (!before) return undefined
-  const changes = await options.changes(before.commit, check.commit)
-  if (before.installed !== options.installed?.key) {
-    return `${options.installed?.inputs.find(path => changes.files.has(path)) ?? "what its dependencies are installed from"} changed`
+  const was = before.installed, now = options.installed
+  // It had none, or ran before the host kept it: not known.
+  if (now && !was) return undefined
+  if (was?.key !== now?.key) {
+    const file = was && now && Object.keys({ ...now.made, ...was.made }).find(path => was.made[path] !== now.made[path])
+    return `${file ?? "what its dependencies are installed from"} changed`
   }
   const [, environment, , command] = JSON.parse(before.key) as ReadonlyArray<string>
   if (environment !== options.environment) return "the host's base image, its setup or its Effect CI version changed"
   if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return "its command changed"
   if (before.state !== "passed") return endedBefore(before)
-  const input = changedRead(before.reads, changes) ?? await changedVariable(options, before, check)
+  const input = changedRead(before.reads, await options.changes(before.commit, check.commit)) ?? await changedVariable(options, before, check)
   return input === undefined ? undefined : changedInput(input)
 }
 
@@ -955,7 +958,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
-  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed.key } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
   if (inTurn) {
     await turn(options, check, id, say)
     // Its own run was stopped while it waited: it ships nothing. (No answer: it has its turn, so it runs.)
