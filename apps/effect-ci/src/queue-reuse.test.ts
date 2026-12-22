@@ -106,11 +106,11 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
-  const plan = JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
-    ...behind.map((id, index) => ({ id, target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}) }))]) });
+  const plan = JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [], secrets: behind.length ? [] : ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
+    ...behind.map((id, index) => ({ id, secrets: id.endsWith("deploy") ? ["TOKEN", "CLOUDFLARE_API_TOKEN"] : [], target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}), ...(id.startsWith("always") ? { always: true } : {}) }))]) });
   let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
-  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
+  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, broken = "", exits = 0,
     ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined,
     /** On a host with dependency images: the commit's own is ready, or its checks install. */
     dependencies = undefined as "image" | "install" | undefined } = {}) => {
@@ -131,8 +131,8 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         if (behind.includes(stepId)) return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
-          execute: async () => { did.push(stepId); return { exitCode: 0, stdout: "", stderr: "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/${stepId}.txt`], readDirs: [], writes: [] }) });
+          execute: async () => { did.push(stepId); return { exitCode: stepId === broken ? 1 : 0, stdout: "", stderr: "" }; },
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: stepId === broken ? 1 : 0, incomplete: null, followed: true, reads: [`${root}/${stepId}.txt`], readDirs: [], writes: [] }) });
         // As the CLI does: the decision counts only for the request it was given for.
         const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
@@ -201,7 +201,7 @@ test("main asks again when anything the person approved may differ", async t => 
 });
 
 // `yield* approve; yield* build; yield* deploy`: `approve` read nothing that changed, but what it approved did.
-test("an approval in a step of its own is asked for every commit, whatever comes behind it", async t => {
+test("an approval in a step of its own is asked again when what comes behind it changed", async t => {
   const main = async (behind: ReadonlyArray<string>) => { const push = approvals([], [], behind); await push({ ...files, "deploy.txt": "1" }); return push; };
   const next = { ...files, "deploy.txt": "2" }, asked = "passed: asked 1, ran deploy";
   assert.equal(await (await main(["deploy"]))(next), asked);
@@ -210,6 +210,43 @@ test("an approval in a step of its own is asked for every commit, whatever comes
     const push = await main(["deploy"]);
     assert.equal(await push(next), asked);
     assert.equal(await push(next, { rerun: true }), "passed: asked 0, ran nothing");
+  });
+  const quiet = "passed: asked 0, ran nothing", first = { ...files, "deploy.txt": "1" }, readme = { ...first, "readme.txt": "2" };
+  await t.test("not again when nothing new would ship: an empty commit, or a file none of them read", async () => {
+    const push = await main(["build", "deploy"]);
+    assert.equal(await push(first), quiet, "an empty commit");
+    assert.equal(await push(readme), quiet);
+    assert.equal(await push({ ...readme, "deploy.txt": "2" }), asked);
+  });
+  await t.test("again when something else shipped in between", async () => {
+    const push = await main(["deploy"]);
+    assert.equal(await push(next), asked);
+    assert.equal(await push(first), asked, "back on the first content");
+  });
+  await t.test("a deploy that failed ships again: only the same files count", async () => {
+    for (const [changed, result] of [[first, "passed: asked 0, ran deploy"], [readme, asked]] as const) {
+      const push = approvals([], [], ["deploy"]);
+      assert.equal(await push(first, { broken: "deploy" }), "failed: asked 1, ran deploy");
+      assert.equal(await push(changed), result);
+    }
+  });
+  await t.test("a deploy that always runs: only the same files count", async () => {
+    const push = await main(["always deploy"]);
+    assert.equal(await push(first), "passed: asked 0, ran always deploy");
+    assert.equal(await push(readme), "passed: asked 1, ran always deploy");
+  });
+  for (const [what, changed] of [["secret", { token: "two" }], ["account", { account: "f".repeat(32) }]] as const) await t.test(`again when the ${what} of the deploy changed, on an empty commit`, async () => {
+    for (const behind of [["deploy"], ["build", "deploy"], ["always deploy"]]) {
+      const deploy = behind.at(-1)!, again = `passed: asked 1, ran ${deploy}`;
+      const push = await main(behind);
+      assert.equal(await push(first, { ...changed, answer: "rejected" }), "failed: asked 1, ran nothing");
+      assert.equal(await push(first, changed), again);
+      assert.equal(await push(first, changed), deploy === "deploy" ? quiet : "passed: asked 0, ran always deploy", "once");
+      assert.equal(await push(first), again, "and back");
+      const failed = approvals([], [], behind);
+      await failed(first, { broken: deploy });
+      assert.equal(await failed(first, changed), again, "after a failed deploy");
+    }
   });
   await t.test("a refusal stays one", async () => {
     const push = await main(["build", "deploy"]);

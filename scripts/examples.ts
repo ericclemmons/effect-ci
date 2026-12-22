@@ -171,7 +171,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
     }
     const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start()).get(stepId)!
-    const ran = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
+    const ran = new Set<string>(), /** Those that ran up to a question answered before. */ approved = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
     let asked = 0, failure: unknown
     const check = (stepId: string, command: string) => ({ root, cwd: root, commit: revision, run: `${on} ${revision}`, stepId, command })
     const program = standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
@@ -179,7 +179,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       planInIsolate: async (goals, workflowPath, image, failed) => await sandbox.plan({ folder: origin, run: { ref, revision, ...queue }, goals, workflowPath, cwd: root, image, failed }) as { readonly refused: string },
       event: CIInternal.eventFromName(event.EFFECT_CI_EVENT!, { provider: "cloudflare", ref }),
       reuse: async ({ stepId, command }) => { const pass = !!await reusedResult(options, check(stepId, command)); if (pass) reused.push(stepId); return pass },
-      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameCommit }) => !!await approvedResult(options, { ...check(stepId, command), asked, sameCommit }) } : {}),
+      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameFiles, later }) => { const pass = !!await approvedResult(options, { ...check(stepId, command), asked, sameFiles, later: later?.map((each) => check(each.stepId, each.command)) }); if (pass) approved.add(stepId); return pass } } : {}),
     })
     const started = Date.now()
     try {
@@ -213,7 +213,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       ...(failure && !fails ? [`failed: ${(failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.slice(0, 160)}`] : []),
       ...(!failure && fails ? ["passed, and should have failed"] : []),
       ...(!failure && !ran.size && !always.size && !reused.length ? ["ran nothing"] : []),
-      ...(reuses && names.length ? [`not reused: ${names.join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []),
+      ...(reuses && names.some((step) => !approved.has(step)) ? [`not reused: ${names.filter((step) => !approved.has(step)).join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []),
       ...(checks && names.join() !== [...checks].sort().join() ? [`ran ${names.join(", ") || "nothing"}, not ${checks.join(", ")}`] : []),
       ...(!any && !reuses && on === "main" && !no && !checks && !fails && asked !== (example.asks ?? 0) ? [`asked ${asked} times, not ${example.asks ?? 0}`] : []),
       ...(prints && !output.includes(prints) ? [`never printed ${prints}`] : []),
