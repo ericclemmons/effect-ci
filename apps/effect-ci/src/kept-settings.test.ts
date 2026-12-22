@@ -34,6 +34,14 @@ test("setup again with no flags changes no setting; a flag changes only its own"
   assert.deepEqual(setup({ EFFECT_CI_INSTANCE_TYPE: "default" }, first.live).settings, others);
 });
 
+test("a host set up when only main could deploy lets each repository's default branch deploy after an update; a ref someone chose stays", () => {
+  const old = setup({ EFFECT_CI_DEPLOY_REFS: "refs/heads/main" });
+  assert.equal(old.settings.EFFECT_CI_DEPLOY_REFS, "refs/heads/main");
+  assert.equal(setup({}, old.live).settings.EFFECT_CI_DEPLOY_REFS, undefined);
+  const own = setup({ EFFECT_CI_DEPLOY_REFS: "refs/heads/none" });
+  assert.equal(setup({}, own.live).settings.EFFECT_CI_DEPLOY_REFS, "refs/heads/none");
+});
+
 test("setup with only a secret changes no setting: size, limits, people, image and tokens stay", () => {
   const first = setup({ ...chosen, EFFECT_CI_SECRET_OTHER: "x" });
   const rotated = setup({ EFFECT_CI_SECRET_TOKEN: "new" }, first.live);

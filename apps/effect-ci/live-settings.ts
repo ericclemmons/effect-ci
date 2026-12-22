@@ -77,6 +77,8 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     console.error(`${name} runs in an image of its own that it doesn't record: without --image or EFFECT_CI_DOCKERFILE, it goes back to the default one.`)
   const settings = Object.fromEntries(Object.entries({
     ...Object.fromEntries(plain.map(key => [key, text(key)])),
+    // What every host was given before its default was each repository's own default branch.
+    ...(text("EFFECT_CI_DEPLOY_REFS") === "refs/heads/main" ? { EFFECT_CI_DEPLOY_REFS: undefined } : {}),
     EFFECT_CI_MAX_RUNS: versions?.[0]?.concurrency?.limit ? String(versions[0].concurrency.limit) : undefined,
     EFFECT_CI_WORKSPACE_IMAGE: custom,
     ...(fromMain ? { EFFECT_CI_DEPLOY_FROM_MAIN: "1" } : {}),
