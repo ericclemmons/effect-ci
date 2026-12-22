@@ -44,11 +44,7 @@ $ cd examples/cloudflare-toolchain
 $ EFFECT_CI_EVENT=workflow_dispatch effect-ci run
 Successfully built effect_ci_toolchain-0.0.0.tar.gz and effect_ci_toolchain-0.0.0-py3-none-any.whl
 
-CI execution summary: effect-ci-cloudflare-toolchain-fixture
-Environment: local-container
-
-✓ checkout
-✓ build python package depends on checkout
+✓ passed in <…> s
 ```
 
 ## Run it on Cloudflare

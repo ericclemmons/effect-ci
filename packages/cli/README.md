@@ -49,14 +49,19 @@ $ ci run lint build
 ✓ build
 ✓ lint
 
-CI execution summary: port-app/lint+build
-Environment: development
+✓ passed in 2.1 s                                               ran 3 · reused 1
 
-✓ checkout
-✓ install depends on checkout
-✓ build depends on install
-✓ lint depends on install
+  ⚡ 1 reused  checkout
+  install   0.1 s                ██
+  lint      0.4 s                          ██████████
+  build     0.9 s                             ███████████████████████  ← longest
+
+ci profile · every call
 ```
+
+It ends with what ran and when. A step of your own `ci.ts` also says why, when there
+is room: `src/port.ts changed`. A run that had nothing to do says so in one line,
+`✓ nothing they read changed · 0.5 s`. [`ci profile`](#commands) shows every call.
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
 until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
@@ -72,15 +77,17 @@ $ ci run lint build
   lint    │ $ vp lint src ⚡ cached
   build   │ $ vp build ⚡ cached
 …
-✓ lint ⚡ reused depends on install
-✓ build ⚡ reused depends on install
+✓ passed in 1.3 s                                               ran 1 · reused 3
+
+  ⚡ 3 reused  checkout, build, lint
+  install  0.1 s                                ███
 ```
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
 Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
 
 A script that starts several Vite+ tasks says how many of them were reused:
-`✓ ready ⚡ 1 of 2 Vite+ tasks reused`.
+`1 of 2 tasks reused`.
 
 `--force` runs everything again.
 
@@ -119,12 +126,10 @@ A script that starts several Vite+ tasks says how many of them were reused:
 $ ci run lint
 $ vp lint ⚡ cached
 …
-CI execution summary: walkthrough/lint
-Environment: development
+✓ passed in 1.1 s                                               ran 1 · reused 2
 
-✓ checkout
-✓ install depends on checkout
-✓ lint depends on install
+  ⚡ 2 reused  checkout, lint
+  install  0.1 s                                ███
 ```
 
 A run without a name runs your workflow's default export. A project without a
@@ -534,7 +539,7 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, your last push from this checkout, with all its runs. A run is its id or the URL `ci push` prints. |
+| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
 | `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |

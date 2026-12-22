@@ -14,7 +14,7 @@ $ NTFY_TOPIC=<your-topic> EFFECT_CI_EVENT=flag_changed \
   EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true,"delivery":"d1"}' effect-ci run
 ✓ announce new-checkout
 $ EFFECT_CI_EVENT=slack_reaction EFFECT_CI_EVENT_PAYLOAD='{"reaction":"eyes","message":{"channel":"C1","ts":"1"}}' effect-ci run
-CI execution summary: event-routing
+Nothing ran: no workflow handles slack_reaction.
 ```
 
 ## Send it to a host

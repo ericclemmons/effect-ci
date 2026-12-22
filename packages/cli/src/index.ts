@@ -1,5 +1,7 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
+import { followRun, localRuns, localTimeline, type RunRecord } from "./run-record.ts"
+import { renderWaterfall } from "./waterfall.ts"
 import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote, type PushResult } from "./push.ts"
 import type { PushTimes } from "./push-times.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
@@ -385,6 +387,15 @@ const profiledRuns = async (connection: ReturnType<typeof hostConnection>, cwd: 
   return { revision, runs: await commitRuns(connection, root, revision) }
 }
 
+/** The local run `ci profile` is about: the one named, or the last one when no push from here came after it. */
+const localRun = (root: string, asked: string | undefined): RunRecord | undefined => {
+  const runs = localRuns(cacheRoot(root))
+  if (asked !== undefined) return runs.find(run => run.id === asked)
+  let pushed = 0
+  try { pushed = (JSON.parse(readFileSync(lastPushFile(root), "utf8")) as LastPush).at } catch { /* No `ci push` here yet. */ }
+  return runs[0] && runs[0].at > Math.max(pushed, (existsSync(join(root, ".git")) && pushedByGit(root)?.at) || 0) ? runs[0] : undefined
+}
+
 /** After a push: the runs it followed against the project's budgets. Said, never fatal: the commit
  * already landed, and one run's times are noisy. `ci profile <runs> --budgets` is the check that fails. */
 const budgetsAfterPush = async (root: string, connection: ReturnType<typeof hostConnection>, lines: ReadonlyArray<string>) => {
@@ -416,8 +427,8 @@ const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: O
        ci [--env-file <path>] profile <run>... --budgets[=<file>] [--format=text|json]
 
 Show where CI's time went: every call with its start and its time, and the time
-none of them covers. Without a run, that is this checkout's last push, with all its
-runs. A run is its id or its URL; a commit is anything Git can name. With two runs,
+none of them covers. Without a run, that is the last ci run or push from this
+checkout, whichever was later. A run is its id or its URL; a commit is anything Git can name. With two runs,
 compare their phases before → after.
 --budgets fails when the runs' median time in a phase is over its budget in
 .agents/budgets.json. Give three runs, so one slow Container fails nothing.
@@ -436,6 +447,13 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     if (!report.ok) throw new CliFailure("CI_WORKFLOW_FAILED", ExitCode.workflowFailure, `Over budget: ${report.failures.join("; ")}`, report)
     if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", budgets: report }))
     return
+  }
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  const local = runs.length > 1 ? undefined : localRun(root ?? cwd, runs[0])
+  if (local) {
+    const timeline = localTimeline(local)
+    if (format === "json") return console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", run: local, timeline }))
+    return console.log(`${local.command} · ${new Date(local.at).toLocaleString()} · ${local.id}\n${renderTimeline(timeline, { colour: inColour() })}`)
   }
   const connection = hostConnection(cwd)
   if (runs.length < 2) {
@@ -1142,6 +1160,12 @@ export const main = async (
   // On a host: the one step asked for, and whether it failed itself.
   let only: string | undefined, ownFailure = false, neededFailure = false, crashed = true
   const asked = new Map<string, CI.ApprovalRequest>()
+  let runEnded: ((ok: boolean) => RunRecord | undefined) | undefined
+  const waterfall = (ok: boolean) => {
+    const run = runEnded?.(ok)
+    runEnded = undefined
+    if (run && format === "text") console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+  }
 
   try {
     const invocation = parseInvocation(args, value => { format = value })
@@ -1205,6 +1229,9 @@ export const main = async (
     }
     const rerun = invocation.command === "run" ? passedSteps(root, process.env) : undefined
     let ended: CI.WorkflowAttempt | undefined
+    // On a host each check is a run of its own, and the push says how all of them went.
+    const followed = invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
+    if (followed) runEnded = ok => failedPlan && followed.end(cacheRoot(root), failedPlan, ok)
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
@@ -1224,6 +1251,7 @@ export const main = async (
           ...configured,
           onEvent: (event) => {
             if (event.type === "workflow.plan") failedPlan = event.plan
+            followed?.event(event)
             if (event.type === "step.status" && event.stepId === only) ownFailure = event.status === "failed"
             if (event.type === "approval.requested") asked.set(event.stepId, event.approval)
             return configured.onEvent?.(event)
@@ -1239,7 +1267,7 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.PrintsPlan, !followed), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } catch (error) {
         if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
           keepPassedSteps(root, ended)
@@ -1256,6 +1284,7 @@ export const main = async (
     const event = configured.event
     const unhandled = event && CIInternal.workflowRoutes.has(workflow) && !CIInternal.routesOf(workflow).includes(event._tag)
       ? event.raw.name ?? "push" : undefined
+    if (!unhandled) waterfall(true)
 
     if (format === "json") {
       printJson({
@@ -1280,6 +1309,7 @@ export const main = async (
 
     return ExitCode.success
   } catch (error) {
+    waterfall(false)
     const failure = classifyFailure(error)
     const question = error instanceof CI.ApprovalError ? asked.get(error.stepId) : undefined
     const details = question && failure.details && typeof failure.details === "object"

@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, recordCall,
+  memoryMib, PrintsPlan, recordCall, recordWhy, type Why,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -1896,9 +1896,9 @@ export interface StepResultCache {
 }
 
 /** `work`'s time under `name`, for `ci profile` (internal.ts `recordCall`). */
-const recorded = <A, E, R>(name: string | undefined, work: Effect.Effect<A, E, R>) => name === undefined ? work : Effect.suspend(() => {
+const recorded = <A, E, R>(name: string | undefined, stepId: string, work: Effect.Effect<A, E, R>) => name === undefined ? work : Effect.suspend(() => {
   const began = Date.now()
-  return Effect.ensuring(work, Effect.sync(() => recordCall(name, began)))
+  return Effect.ensuring(work, Effect.sync(() => recordCall(name, began, Date.now(), stepId)))
 })
 // Optional cache availability must not become a business failure or a false hit.
 // Suspend the callback too: adapters can throw before returning an Effect.
@@ -2966,6 +2966,7 @@ const makeRuntime = (
         const attemptReplay = Effect.gen(function* () {
           const directory = (yield* StepCacheRoot)(), secretWrites = yield* SecretWrites
           const workflowFile = (yield* WorkflowModule)()
+          if (mode === "execute" && definition.always) recordWhy(id, { reason: "always" })
           if (mode !== "execute" || definition.always || !directory || !workflowFile) return undefined
           if (definition.source === undefined) {
             if (definition.opaque) yield* Effect.logInfo(`${id}: not cached: its body is an Effect, which can't be told from another; write it as function* () { … }`)
@@ -3010,14 +3011,21 @@ const makeRuntime = (
               given ??= givenTo(id)
               if (opened) return Effect.void
               opened = true
+              const began = Date.now()
               const stored = StepReplay.readStep(root, segmentKey())
               const unknown = Object.keys(given).find(from => given![from] === undefined)
               const field = stored && EventInputs.changedField(event, stored.event)
               const value = stored && StepReplay.changedValue(given as Record<string, string>, stored.given)
               const changed = stored && Trace.changedInput(root, stored)
-              const miss = workflowCode.why ?? replay.why ?? (unknown !== undefined ? `what ${unknown} gave it can't be compared` : !stored ? "no previous run"
-                : field !== undefined ? `the event's ${field} changed` : value !== undefined ? `what ${value} gave it changed`
-                : changed !== undefined ? `'${changed}' changed` : undefined)
+              const own = workflowCode.why ?? replay.why
+              const [miss, why]: readonly [string?, Why?] = own !== undefined ? [own, { reason: "not-reusable", name: own }]
+                : unknown !== undefined ? [`what ${unknown} gave it can't be compared`, { reason: "not-reusable", name: `what ${unknown} gave it can't be compared` }]
+                : !stored ? ["no previous run", { reason: "no-earlier-pass" }]
+                : field !== undefined ? [`the event's ${field} changed`, { reason: "setting-changed", name: `the event's ${field}` }]
+                : value !== undefined ? [`what ${value} gave it changed`, { reason: "dependency-ran", step: value }]
+                : changed !== undefined ? [`'${changed}' changed`, { reason: "inputs-changed", files: [changed] }] : []
+              if (why) recordWhy(id, why)
+              if (stored) recordCall("compare what it read", began, Date.now(), id)
               if (miss !== undefined || !stored) return Effect.logInfo(`cache miss, ${miss}`)
               // What it used then, the steps after it and the host still depend on.
               for (const used of Object.keys(stored.event)) runtime.readEvent(id, used)
@@ -3093,7 +3101,8 @@ const makeRuntime = (
                 && (workflowCode.why ?? attempt.replay.why) === undefined
                 ? StepReplay.checkoutKey(attempt.root, attempt.key() + JSON.stringify([...workflowCode.commands, ...attempt.replay.commands].map(({ record }) => [record?.files, record?.dirs]))) : undefined
               if (checkout === undefined) {
-                const reason = recordStep(attempt, value)
+                const began = Date.now(), reason = recordStep(attempt, value)
+                recordCall("keep what it read", began, Date.now(), id)
                 if (reason !== undefined) yield* (reason.includes("may hold a secret") || reason.endsWith("isn't known") || reason.endsWith("replay wouldn't") ? Effect.logWarning : Effect.logInfo)(`${id}: not cached: ${reason}`)
               } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
               else StepReplay.rememberCheckout(attempt.root, checkout)
@@ -3534,7 +3543,7 @@ const makeRuntime = (
             }
             const definition = definitions.get(stepId)
             const definitionOptions = definition?.options
-            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(execOptions?.[displayedCommand] ?? command)}`, commandExecutor.execute({
+            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(execOptions?.[displayedCommand] ?? command)}`, stepId, commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
@@ -4148,9 +4157,9 @@ const interpret = <A>(
 
 export const run = <A>(workflowDefinition: Workflow<A>, options: RunOptions = {}) =>
   interpret(workflowDefinition, options.mode ?? "execute", options).pipe(
-    Effect.tap(({ plan }) => options.output === "silent"
+    Effect.tap(({ plan }) => Effect.flatMap(PrintsPlan, (prints) => options.output === "silent" || !prints
       ? Effect.void
-      : Effect.sync(() => console.log(`\n${formatPlan(plan)}`))),
+      : Effect.sync(() => console.log(`\n${formatPlan(plan)}`)))),
   )
 
 export const runPromise = <A>(workflowDefinition: Workflow<A>, options?: RunOptions) =>

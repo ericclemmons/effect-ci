@@ -1,0 +1,65 @@
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import test from "node:test"
+import { fileURLToPath } from "node:url"
+import type { StepTime } from "./run-record.ts"
+import { renderWaterfall } from "./waterfall.ts"
+
+test("ci run ends with its waterfall: what ran and why, what failed and what waits for it, one line when nothing changed; ci profile shows the run's calls", { timeout: 120_000 }, t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-waterfall-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, ".agents")); mkdirSync(join(root, "src"))
+  const write = (name: string, text: string) => writeFileSync(join(root, name), text)
+  write("package.json", '{"name":"app","type":"module","private":true}'); write(".gitignore", ".effect-ci\nnode_modules\n"); write("src/a.txt", "a\n"); write("src/b.txt", "b\n")
+  write(".agents/ci.ts", `import * as CI from ${JSON.stringify(new URL("../../ci/src/index.ts", import.meta.url).href)}
+export const lint = CI.step("lint", function* () { const w = yield* CI.workspace; yield* w.exec("cat src/a.txt") })
+export const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("cat src/b.txt") })
+export const build = CI.step("build", function* () { yield* CI.all([lint, test]); const w = yield* CI.workspace; yield* w.exec("sleep 1; cat src/a.txt; test ! -e src/bad") })
+export const tell = CI.step("tell", function* () { const w = yield* CI.workspace; yield* w.exec("echo $API_KEY", { env: { API_KEY: "hunter2-hunter2" } }) })
+export const ship = CI.step("ship", function* () { yield* build; const w = yield* CI.workspace; yield* w.exec("cat package.json") })
+export default CI.on(["Push"], ship)\n`)
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root })
+  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "first")
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|AI_AGENT|EFFECT_CI|FORCE_COLOR|NODE_)/.test(name)))
+  const ci = (...args: ReadonlyArray<string>) => spawnSync(process.execPath, [fileURLToPath(new URL("effect-ci.ts", import.meta.url)), ...args, "--format=text"], { cwd: root, encoding: "utf8", env })
+  const ending = (text: string) => text.slice(text.search(/^[✓×] (passed|nothing|\S+ failed) /m))
+
+  const first = ending(ci("run").stdout)
+  assert.match(first, /^✓ passed in \d+\.\d s +ran \d$/m); assert.match(first, /^ {2}build +1\.\d s +█+ {2}← longest$/m)
+  assert.ok(!first.includes("CI execution summary"))
+  ci("run") // Its install is another command than the first one's.
+  assert.match(ci("run").stdout, /\n\n✓ nothing they read changed · \d+\.\d s\n$/)
+
+  write("src/a.txt", "a2\n")
+  const changed = ending(ci("run").stdout)
+  assert.match(changed, /^ {2}⚡ \d reused {2}.*test/m); assert.match(changed, /^ {2}lint +\d\.\d s +█+ {2}src\/a\.txt changed$/m)
+  // What `ci profile` shows is the last run's calls, and it runs nothing.
+  const profile = ci("profile").stdout
+  assert.match(profile, /^ci run · /); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
+
+  write("src/bad", "")
+  write("src/b.txt", "b2\n")
+  const failed = ci("run")
+  assert.equal(failed.status, 1)
+  assert.match(ending(failed.stdout), /^× build failed in /); assert.match(ending(failed.stdout), /^ {2}build .*█ {2}× failed/m); assert.match(ending(failed.stdout), /^ {2}– ship waits for build$/m)
+  assert.match(ending(ci("run").stdout), /^ {2}build .*× failed/m)
+
+  assert.match(ending(ci("run", "tell").stdout), /^✓ passed/)
+  const kept = join(root, ".effect-ci/cache/node_modules/runs"), records = readdirSync(kept)
+  assert.equal(records.length, 7)
+  assert.ok(!records.some(name => readFileSync(join(kept, name), "utf8").includes("hunter2")))
+  for (const line of `${first}\n${changed}\n${failed.stdout.slice(-900)}`.split("\n")) if (line.includes("█")) assert.ok(line.length <= 80, line)
+})
+
+test("a waterfall of many steps keeps the longest and the failed ones, says how short the others were, and fits 80 columns", () => {
+  const step = (id: string, startMs: number, durationMs: number, more: Partial<StepTime> = {}): StepTime => ({ id, status: "ran", startMs, durationMs, ...more })
+  const steps = [...Array.from({ length: 27 }, (_, index) => step(`check ${index}`, index * 100, 300 + index)), step("a-very-long-name-for-one-single-check", 0, 30_000), step("broken", 100, 10, { status: "failed" }),
+    ...Array.from({ length: 30 }, (_, index): StepTime => ({ id: `kept ${index}`, status: "reused" })), { id: "ship", status: "skipped", why: { reason: "waits-for", step: "broken" } } satisfies StepTime]
+  const lines = renderWaterfall({ ok: false, totalMs: 31_000, steps }).split("\n")
+  assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
+  assert.ok(lines.slice(2, -2).length <= 12)
+  assert.match(lines.join("\n"), /30\.0 s .*← longest/); assert.match(lines.join("\n"), /broken .*× failed/); assert.match(lines.join("\n"), /^ {2}20 others {2}under 0\.4 s each$/m)
+})

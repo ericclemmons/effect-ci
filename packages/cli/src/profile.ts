@@ -102,6 +102,8 @@ export interface TimelineRow {
 }
 /** CI, from when the host had the code; without `push`, from when the first run's Workflow is created. */
 export interface Timeline {
+  /** A run on this machine. */
+  readonly local?: true
   /** Before it, in negative time. */
   readonly push?: { readonly hostOnly?: true; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
   readonly runs: ReadonlyArray<string>; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
@@ -221,7 +223,7 @@ const inOrder = (a: TimelineRow, b: TimelineRow) => a.startMs - b.startMs || Num
 const colours: Record<Where, number> = { mac: 214, network: 245, worker: 33, "step.do": 37, exec: 208, workflow: 245 }
 
 /** The push, then its runs, as a waterfall, a bar for each call. Those under `leastMs` are counted, not drawn. */
-export const renderTimeline = ({ push, runs, totalMs, uncoveredMs, rows }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
+export const renderTimeline = ({ local, push, runs, totalMs, uncoveredMs, rows }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
   const shown = [...push?.rows ?? [], ...rows].filter(row => row.endMs - row.startMs >= leastMs)
   const s = (ms: number) => `${(ms / 1000).toFixed(2)}`.padStart(7)
   const labelOf = (row: TimelineRow) => row.uncovered ? "" : row.where
@@ -240,7 +242,7 @@ export const renderTimeline = ({ push, runs, totalMs, uncoveredMs, rows }: Timel
       ...own.flatMap(({ lane, machine }) => machine ? [`machine of ${lane}: ${[`${machine.cpus} CPUs`, machine.model, `counted in ${machine.cpuMs} ms`, machine.location, machine.size, `started from ${machine.from}`].filter(Boolean).join(", ")}`] : [])]
   }
   const answering = rows.filter(row => row.runId === "push")
-  return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
+  return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : local ? "0 = ci started." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
     ...(push ? [...table("PUSH", push.rows, -push.totalMs, push.totalMs), `PUSH total: ${(push.totalMs / 1000).toFixed(2)} s, not covered: ${(push.uncoveredMs / 1000).toFixed(2)} s`,
       ...(push.hostOnly ? ["This is the host's part of the push. Git's own isn't measured when it runs a hook or a trace of yours."] : [])] : []),
     ...(answering.length ? table("CI, the host for the push itself", answering, 0, totalMs) : []),
