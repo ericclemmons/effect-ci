@@ -242,6 +242,8 @@ export interface PushApproval extends PromptableApproval {
   /** The host's approval route: POST {"decision":"approved"|"rejected"}. */
   readonly url: string
   readonly runUrl: string
+  /** The run's page in Cloudflare's dashboard, where a person can answer too. */
+  readonly detailsUrl?: string
 }
 
 const optional = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined
@@ -256,14 +258,14 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
   const summary = optional(value.summary) ?? ""
   if (!requestId || !stepId || !title || !url || !runUrl) return undefined
   try { new URL(url); new URL(runUrl) } catch { return undefined }
-  const [approveLabel, rejectLabel] = [optional(value.approveLabel), optional(value.rejectLabel)]
-  return { requestId, stepId, title, summary, url, runUrl, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}) }
+  const [approveLabel, rejectLabel, detailsUrl] = [value.approveLabel, value.rejectLabel, value.detailsUrl].map(optional)
+  return { requestId, stepId, title, summary, url, runUrl, ...(detailsUrl ? { detailsUrl } : {}), ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}) }
 }
 
-/** Where to answer a pushed run's request: for output that shows no Git lines (JSON). */
+/** A pushed run's request and the one link that answers it, as the host's Git output shows them. */
 export const pushApprovalText = (approval: PushApproval): string =>
-  `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}  Run: ${approval.runUrl}\n` +
-  `  Answer: POST {"decision":"approved"} or {"decision":"rejected"} to ${approval.url}\n`
+  `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}` +
+  (approval.detailsUrl ? `  Answer: ${approval.detailsUrl}\n` : `  Run: ${approval.runUrl}\n`)
 
 /** The pushed run waits on the host, not on this process. An interactive terminal
  * may answer it with the push's own host sign-in; Enter, no terminal or JSON output
@@ -280,7 +282,11 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch
 }): Promise<CI.ApprovalDecision | undefined> => {
-  if (options.format !== "text") { process.stderr.write(pushApprovalText(approval)); return undefined }
+  if (options.format !== "text") {
+    // JSON output is for scripts and agents: they get the host's route too.
+    process.stderr.write(`${pushApprovalText(approval)}  POST {"decision":"approved"} or {"decision":"rejected"} to ${approval.url}\n`)
+    return undefined
+  }
   if (!options.interactive) return undefined
   const route = new URL(approval.url)
   if (route.origin !== options.origin) return undefined
@@ -288,7 +294,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   const ask = options.prompt ?? ((request, signal) => promptApproval(request, { waiting: true, signal }))
   const decision = await ask(approval, options.signal).catch(() => undefined)
   if (options.signal.aborted) return undefined
-  if (!decision) { console.log("  Left waiting; answer it from the Run link."); return undefined }
+  if (!decision) { console.log("  Left waiting; answer it from the link above."); return undefined }
   const headers = new Headers(await options.headers())
   headers.set("content-type", "application/json")
   headers.set("origin", route.origin)
@@ -299,7 +305,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   await response?.body?.cancel().catch(() => {})
   console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
     : reason ? `  ${reason}`
-    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting. Answer it from the Run link.`)
+    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting. Answer it from the link above.`)
   return response?.ok ? decision : undefined
 }
 

@@ -208,7 +208,7 @@ test("real git: a run that waits for approval says where to answer it, and the p
   commit("first");
   assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
   commit("ship it");
-  const answer = /remote: effect-ci:   Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/;
+  const answer = /remote: effect-ci: ::effect-ci-push-approval::.*"url":"([^"]+)"/;
   let asked = false;
   const result = await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "HEAD:refs/heads/release"], {
     onOutput: output => {
@@ -219,7 +219,7 @@ test("real git: a run that waits for approval says where to answer it, and the p
     },
   });
   assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci:   Answer: /, result.output);
+  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci: ::effect-ci-push-approval::/, result.output);
   assert.match(result.output, /remote: effect-ci: ✓ release \w{7}: checks passed/, result.output);
   assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }]);
 });
@@ -253,7 +253,7 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   // What the person saw, without the terminal's cursor moves.
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nremote: effect-ci: {3}Answer: [^\n]+\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
+  assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
   assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
@@ -303,7 +303,7 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   let asked = false;
   const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
     process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: output => {
-    const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
+    const url = output.match(/  Run: (\S+)/)?.[1]?.concat("/approvals/deploy-request");
     if (asked || !url || !output.includes("[y/n, Enter to answer later]")) return;
     asked = true;
     void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
@@ -326,13 +326,13 @@ test("effect-ci push --format=json: says where to answer on stderr, keeps follow
   const { bin, env } = cli(context);
   let asked = false;
   const result = await run(work, [bin, "push", "--format=json"], { command: process.execPath, env, onOutput: output => {
-    const url = output.match(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
+    const url = output.match(/POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
     if (!url || asked) return;
     asked = true;
     void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
   } });
   assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}Answer: /m);
+  assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}POST /m);
   const failure = JSON.parse(result.output.slice(result.output.indexOf("\n{\n") + 1));
   assert.match(failure.error.message, /^✗ release \w{7}: checks failed$/);
   assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
@@ -390,10 +390,10 @@ test("effect-ci merge ends once main decides, even while the branch pushed with 
   const answered = new Set<string>();
   const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env, timeout: 40_000, onOutput: output => {
     // main's: the queue run, then main's own run of the landed commit, which the push follows after landing.
-    for (const [, url] of output.matchAll(/Answer: POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+(?:artifacts-(?:queue|landed)-\S+))/g)) {
-      if (answered.has(url!)) continue;
-      answered.add(url!);
-      void fetch(url!, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
+    for (const [, run] of output.matchAll(/  Run: (\S+artifacts-(?:queue|landed)-\S+)/g)) {
+      if (answered.has(run!)) continue;
+      answered.add(run!);
+      void fetch(`${run}/approvals/deploy-request`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) });
     }
   } });
   assert.equal(answered.size, 2, merged.output);

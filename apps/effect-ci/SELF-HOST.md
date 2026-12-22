@@ -392,8 +392,8 @@ the host's Artifacts namespace and adds `cloudflare` → `https://<host>/git/my-
 Each push streams the commit's run back as `remote:` lines until it finishes, and
 the default branch moves only to a commit that passed (see
 [Push to your host](../../packages/cli/README.md#push-to-your-host)). A run that
-reaches `approval.request(…)` prints the request and its approval URL on the
-push; `effect-ci push` asks in the terminal (see
+reaches `approval.request(…)` prints the request and a link to answer it in Cloudflare's dashboard;
+`effect-ci push` also asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
 
 A new repository protects your project's default branch, whichever branch you push
