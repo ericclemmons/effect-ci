@@ -40,6 +40,8 @@ A workflow may only decide by what a step returns, `if (yield* detect) yield* ap
 variable that a step sets can skip the approval.
 
 On a host, the steps that passed before the question don't run again after the yes: a deploy goes out once.
+After a no, their `CI.rollback` steps run; one made inside the workflow's own function can't, and the run says so.
+Once a newer commit has landed on main they don't run: they would undo its deploy.
 Cleanup such as `Effect.ensuring` runs when the run stops to wait, so don't tear down there a preview you need after
 the yes.
 

@@ -23,7 +23,7 @@ import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-serv
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
 import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
-import { keepPassedSteps, passedSteps } from "./passed-steps.ts"
+import { keepPassedSteps, passedSteps, rollbacksOf } from "./passed-steps.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { runLogin } from "./login.ts"
 import { hostRepoName, projectHost } from "./project-host.ts"
@@ -1159,7 +1159,8 @@ export const main = async (
             return configured.onEvent?.(event)
           },
           onAttempt: (attempt) => { ended = attempt; return configured.onAttempt?.(attempt) },
-          ...(rerun ? { rerun } : {}),
+          // A rollback run by its id is a workflow of its own.
+          ...(rerun ? { rerun: { ...rerun, previous: { ...rerun.previous, workflowId: workflow.id } } } : {}),
           mode: invocation.command === "plan" ? "plan" : "execute",
           ...(invocation.force ? { force: true } : {}),
           log: invocation.log,
@@ -1170,7 +1171,11 @@ export const main = async (
             : {}),
         }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } catch (error) {
-        if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) keepPassedSteps(root, ended)
+        if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
+          keepPassedSteps(root, ended)
+          const undo = rollbacksOf(ended.plan)
+          if (undo.length) process.stderr.write(`${CIInternal.approvalUndoMarker}${JSON.stringify(undo)}\n`)
+        }
         throw error
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }

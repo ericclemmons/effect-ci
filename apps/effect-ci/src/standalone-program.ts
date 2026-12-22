@@ -69,6 +69,15 @@ export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequ
   } catch { return undefined; }
 };
 
+/** The rollbacks to run if the answer is no, as the workspace CLI reported them. */
+const undoOf = (error: CI.CommandError): ReadonlyArray<string> => {
+  const line = `${error.output?.stderr ?? ""}\n${error.details ?? ""}`.split("\n").reverse().find(line => line.startsWith(CIInternal.approvalUndoMarker));
+  try {
+    const value = JSON.parse(line?.slice(CIInternal.approvalUndoMarker.length) ?? "[]") as unknown;
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+};
+
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
 
@@ -672,6 +681,8 @@ export interface StandaloneOptions {
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
+  /** The newest commit that landed on the default branch after this run's own; "" when the host can't tell. */
+  readonly landedLater?: () => Promise<string | undefined>;
   /** Called once for each check as it ends. Never throws. */
   readonly ended?: (end: CheckEnd) => void;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
@@ -806,6 +817,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
       "--format=text"].join(" ");
 
+  /** After a no: undoes a step that passed before the question. No check, and nothing it proves is recorded. */
+  const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
+    "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
+
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
@@ -865,7 +880,16 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
-          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }));
+          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
+            const undo = undoOf(error);
+            if (!undo.length) return;
+            // The answer may come hours later: what is live by then is the newer commit's.
+            const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
+            if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
+            const restored = yield* saved.restore();
+            for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
+              Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
+          }))));
           const restored = yield* saved.restore();
           yield* writeEvidence(restored);
           return yield* attempt(restored, next);

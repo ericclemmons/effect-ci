@@ -192,6 +192,9 @@ export const approvedRequestPrefix = "EFFECT_CI_APPROVED_REQUEST_"
 export const hostedApprovals = new WeakSet<object>()
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"
+/** After the request: the rollbacks of what passed before it, in order. The host runs them if the answer is no. */
+export const approvalUndoMarker = "::effect-ci-approval-undo::"
+export const undoVariable = "EFFECT_CI_UNDO"
 
 /** The `git push` progress line a host writes when the pushed run waits for
  * approval; `effect-ci push` reads it to ask in the terminal. */
