@@ -44,6 +44,17 @@ const git = (root: string, ...args: ReadonlyArray<string>): string | undefined =
   catch { return undefined }
 }
 
+/** The host's Git URL for a project: the remote it already has, or its own name on the host. */
+export const projectRemote = (root: string, hostOrigin: string): HostRemote =>
+  hostRemote(root, "origin", hostOrigin) ?? hostRemote(root, "cloudflare", hostOrigin) ??
+    { remote: `${hostOrigin}/git/${hostRepoName(root)}.git`, repo: hostRepoName(root) }
+
+/** Where a push from `cwd`'s project goes; undefined outside a Git repository. */
+export const pushUrl = (cwd: string, hostOrigin: string): string | undefined => {
+  const root = git(cwd, "rev-parse", "--show-toplevel")
+  return root ? projectRemote(root, hostOrigin).remote : undefined
+}
+
 /** `ci setup` in a project: the host builds its image (tools and dependencies) from the commit it landed
  * last, and this follows the build. The push that asks for it holds an empty commit: no source leaves
  * this machine. The image is a shortcut: without it each check installs, so nothing here fails setup. */
@@ -54,8 +65,7 @@ export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (l
   const tree = git(root, "hash-object", "-w", "-t", "tree", "--stdin")
   const empty = tree && git(root, "-c", "user.name=effect-ci", "-c", "user.email=effect-ci@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "ci setup")
   if (!empty) return log("Git couldn't ask the host for the project's image. The next commit that lands builds it.")
-  const target = hostRemote(root, "origin", hostOrigin) ?? hostRemote(root, "cloudflare", hostOrigin) ??
-    { remote: `${hostOrigin}/git/${hostRepoName(root)}.git`, repo: hostRepoName(root) }
+  const target = projectRemote(root, hostOrigin)
   log(`Asking the host for ${target.repo}'s image, with its tools and dependencies. Ctrl-C doesn't stop a build.`)
   const result = await pushUntilFound(() => push(root, target, [`${empty}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
   if (result.status !== 0) log("The host couldn't be asked for the image. The next commit that lands builds it; until then each check installs.")
