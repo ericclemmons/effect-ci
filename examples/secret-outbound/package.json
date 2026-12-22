@@ -9,7 +9,7 @@
     "trigger": "node ../../scripts/local-workflow.ts effect-ci-secret-outbound"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*"
   },
   "devDependencies": {

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": { "check": "tsc --noEmit", "test": "node --test src/standalone.test.ts", "build": "cf build", "deploy": "cf deploy", "dev": "cf dev" },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*",
     "effect": "4.2.1"
   },

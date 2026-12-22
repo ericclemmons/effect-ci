@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
 import * as Glob from "effect/Glob"
 import { smallChange, type SmallChangeEvidence, type SmallChangeDecision } from "../../packages/github/src/small-change.ts"

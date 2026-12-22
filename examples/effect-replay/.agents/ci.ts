@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
 
 /** One GitHub job (or matrix entry) of Effect-TS/effect's `.github/workflows/check.yml`.

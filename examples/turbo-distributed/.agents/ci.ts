@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import { makeSnapshotRunner } from "@effect-ci/local-container/snapshots"
 
 export const local = ({ root }: { readonly root: string }) => makeSnapshotRunner({ root, paths: ["app"] })
