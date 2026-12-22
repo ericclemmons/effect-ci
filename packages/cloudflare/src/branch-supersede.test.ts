@@ -77,7 +77,7 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
       }, seconds * 1000)
       stop = () => { clearTimeout(timer); reject(Error("Container stopped")) }
     }),
-    readFile: async path => path.endsWith(".before") ? "null\n//\n" : trace,
+    readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace,
     interrupt: async () => stop?.(),
   })
   return { result, executed: () => executed }
@@ -161,7 +161,7 @@ for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last"
           live = commits[commit]!["a/input.txt"]!
           return { exitCode: 0, stdout: "", stderr: "" }
         },
-        readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })).exitCode
+        readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })).exitCode
     }
     await main.push("c1"); await main.push("c2")
     const [older, newer] = await Promise.all([deploy("A", "c1", aStart, aTakes), deploy("B", "c2", bStart, bTakes)])
@@ -186,7 +186,7 @@ for (const deploys of [true, false]) test(`a run stopped from outside never hold
     ...(deploys ? { landed: async () => ["c2"] } : {}), alive: async name => { if (name === "stopped") asked.push(name); return name !== "stopped" || alive } }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
-    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
+    readFile: async path => path.endsWith(".reads") ? undefined : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
   const passes = async () => ({ exitCode: 0, stdout: "", stderr: "" })
   await main.push("c2")
   await start("first", "c2", true, passes)
@@ -205,7 +205,7 @@ for (const deploys of [true, false]) test(`its run is stopped while a later one 
     ...(deploys ? { landed: async () => ["c2"] } : {}), alive: async name => name !== "stopped" || alive }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
-    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
+    readFile: async path => path.endsWith(".reads") ? undefined : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
   const passes = async () => ({ exitCode: 0, stdout: "", stderr: "" })
   await main.push("c2")
   void start("stopped", "c2", () => new Promise(() => {}))
@@ -229,7 +229,7 @@ test("a pass in the fallback image, not the one the host chose, counts for no ot
     stepId: "test", command: "node --test", root, cwd: root, run: name, commit: "c0",
     execute: async () => { executed++; return { exitCode: 0, stdout: "", stderr: "" } },
     // What the command leaves where `CIInternal.otherImageFile` exists.
-    readFile: async () => JSON.stringify({ incomplete: "ran in another image" }), interrupt: async () => {},
+    readFile: async path => path.endsWith(".reads") ? undefined : JSON.stringify({ incomplete: "ran in another image" }), interrupt: async () => {},
   })
   assert.equal((await run("run0")).exitCode, 0)
   assert.equal((await run("run1")).exitCode, 0)
@@ -347,7 +347,7 @@ test("a check that read tens of thousands of files is reused, and each one still
     await main.push(commit)
     const { exitCode, stderr } = await runSuperseded({ ...branch(main, "main"), changes: async (from, to) => Supersede.changesOf(from, to, from === to ? [] : changed) }, {
       stepId: "big", command: "vp test", root, cwd: root, run: name, commit, interrupt: async () => {},
-      execute: async () => (executed++, { exitCode: 0, stdout: "", stderr: "" }), readFile: async path => path.endsWith(".before") ? "null\n//\n" : trace })
+      execute: async () => (executed++, { exitCode: 0, stdout: "", stderr: "" }), readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace })
     assert.equal(exitCode, 0)
     assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, more than a record holds: it runs again on every push\n")
     return executed
@@ -494,7 +494,7 @@ test("main's own run of a commit the merge queue landed reuses the queue run's p
   const run = (options: SupersedeRun, name: string, commit: string) => runSuperseded(options, {
     stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit,
     execute: async () => { executed.push(`${name}@${commit}`); return { exitCode: 0, stdout: `checked ${commit}\n`, stderr: "" } },
-    readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+    readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
     interrupt: async () => {},
   })
   await queue.push("c2")
@@ -570,7 +570,7 @@ test("a pass doesn't count again after a commit that changed what it read, thoug
     if (await reusedResult(branch(main, "main"), check)) return "reused"
     await runSuperseded(branch(main, "main"), { ...check, root, interrupt: async () => {},
       execute: async () => { ran = true; return { exitCode: 0, stdout: "", stderr: "" } },
-      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+      readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
     return ran ? "ran" : "reused"
   }
   await main.push("c1")
@@ -628,7 +628,7 @@ const mergeQueue = () => {
     if (!queue) await options(commit, queue, environment, forced).coordinator.push(commit)
     await runSuperseded(options(commit, queue, environment, forced), { ...check, root,
       execute: async () => { executed.push(name); return { exitCode, stdout: "", stderr: "" } },
-      readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+      readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
       interrupt: async () => {} })
     return executed.length > before ? "ran" : "reused"
   }
