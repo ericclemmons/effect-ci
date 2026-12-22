@@ -184,7 +184,7 @@ export default CI.on({
 | `ref` | `refs/heads/main` | queue ref | none |
 | Deploy token | when a step declares `CLOUDFLARE_API_TOKEN` | never | **when a step declares `CLOUDFLARE_API_TOKEN`** (Eric: "ci.ts declares it") |
 | Other secrets | declared per step (#741) | declared per step | declared per step |
-| Writes receipts / task cache / snapshot | its own run's cache, snapshot | receipts for its commit; its own run's cache, and its commit's (read by others once it landed) | **no**: payload-shaped steps never seed a skip |
+| Writes receipts / task cache / snapshot | its own run's cache, snapshot | receipts for its commit; its own run's cache, and one others read once the run passed and led to a landing | **no**: payload-shaped steps never seed a skip |
 | Step replay key | tree | tree | tree **+ event payload** (each delivery runs once; a retry replays) |
 
 - Only landed code handles events, as with schedules. A branch can't add a handler that sees payloads, secrets or the deploy token.

@@ -1,17 +1,20 @@
 // Vite+'s remote task cache, as the host serves it at cache.ci, through the namespaces each run is granted.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeCbor, encodeCbor, namespacedStore, taskCacheGrant, taskCacheNamespace, taskCacheRequest, type TaskCacheStore } from "./task-cache.ts";
+import { decodeCbor, encodeCbor, namespacedStore, taskCacheGrant, taskCacheNamespace, taskCacheRequest, landedOn, type LandedTaskResults, type TaskCacheRead, type TaskCacheStore } from "./task-cache.ts";
 
+/** The bucket's clock: one tick per write. */
+let clock = 0;
 const bucket = (): TaskCacheStore & { readonly names: () => ReadonlyArray<string> } => {
-  const objects = new Map<string, Uint8Array>();
-  return { get: async name => objects.get(name), put: async (name, bytes) => { objects.set(name, bytes); }, names: () => [...objects.keys()] };
+  const objects = new Map<string, { readonly bytes: Uint8Array; readonly at: number }>();
+  return { get: async (name, until = Infinity) => { const object = objects.get(name); return object && object.at <= until ? object.bytes : undefined; },
+    put: async (name, bytes) => { objects.set(name, { bytes, at: ++clock }); }, names: () => [...objects.keys()] };
 };
 const bytes = (text: string) => new TextEncoder().encode(text);
 const main = "refs/heads/main", feature = "refs/heads/feature", other = "refs/heads/other";
 
 /** One run's cache.ci: what TaskCacheOutbound serves it. */
-const cache = (store: TaskCacheStore, write: string | ReadonlyArray<string> | undefined, reads: ReadonlyArray<string>) => ({
+const cache = (store: TaskCacheStore, write: string | ReadonlyArray<string> | undefined, reads: ReadonlyArray<string | TaskCacheRead>) => ({
   store: (key: string, value: string) => {
     const form = new FormData();
     form.append("metadata", new Blob([encodeCbor({ key: bytes(key), secondary_key: bytes(`${key}-secondary`), value: bytes(value) }) as BlobPart]));
@@ -52,48 +55,89 @@ test("a task's result counts only in its own run: a revert's run never replays t
 
 /** cache.ci as the host grants it to one run of `app`, after `landings` landed. */
 const granted = (store: TaskCacheStore, run: string, how: Partial<Parameters<typeof taskCacheGrant>[2]> & { readonly repo?: string } = {}) => {
-  const { writes, reads } = taskCacheGrant(how.repo ?? "app", run, { revision: "c9", main, landings: [], alone: false, ...how });
+  const { writes, reads } = taskCacheGrant(how.repo ?? "app", run, { main, landings: [], alone: false, ...how });
   return cache(store, writes, reads);
 };
 const queue = { base: "main" };
+/** `commit` landed, led there by `run`, which had passed by now. */
+const landed = (commit: string, run: string): LandedTaskResults => ({ commit, run, closed: clock });
 
-test("a landed commit's queue run gives its results to later queue runs and branches; a refused or waiting one gives none", async () => {
+test("the queue run that led to a landing gives its results to later queue runs and branches", async () => {
   const store = bucket();
-  await granted(store, "q1", { queue, revision: "c1" }).store("test", "passed on c1");
-  for (const [landings, sees] of [[[], undefined], [["c1"], "passed on c1"]] as const) {
-    assert.equal(await granted(store, "q2", { queue, revision: "c2", landings }).fetch("test"), sees);
-    assert.equal(await granted(store, "b1", { ref: feature, landings }).fetch("test"), sees);
-  }
-  assert.equal(await granted(store, "q3", { queue, revision: "c2", landings: ["c1"], repo: "other" }).fetch("test"), undefined, "nor another repository's");
-  assert.equal(await granted(store, "q4", { queue: { base: "release" }, revision: "c2", landings: ["c1"] }).fetch("test"), undefined, "nor another queue's");
+  await granted(store, "q1", { queue }).store("test", "passed on c1");
+  const landings = [landed("c1", "q1")];
+  assert.equal(await granted(store, "q2", { queue, landings }).fetch("test"), "passed on c1");
+  assert.equal(await granted(store, "b1", { ref: feature, landings }).fetch("test"), "passed on c1");
+  assert.equal(await granted(store, "q2", { queue }).fetch("test"), undefined, "not while it waits, nor when it is refused");
+  assert.equal(await granted(store, "q3", { queue, landings, repo: "other" }).fetch("test"), undefined, "nor another repository's");
+});
+
+test("no other run adds to a landed commit's results: a branch's, one by hand, main's, or another queue run of the same commit", async () => {
+  const store = bucket();
+  for (const [run, how] of [["b1", { ref: feature }], ["hand", {}], ["m1", { ref: main }], ["q1-again", { queue }], ["q1", { queue, alone: true }]] as const)
+    await granted(store, run, how).store("test", `forged by ${run}`);
+  await granted(store, "q1", { queue }).store("build", "built on c1");
+  const later = granted(store, "q2", { queue, landings: [landed("c1", "q1")] });
+  assert.equal(await later.fetch("build"), "built on c1");
+  assert.equal(await later.fetch("test"), undefined);
+});
+
+test("nothing stored after its run passed counts: neither a new result nor one in place of another", async () => {
+  const store = bucket(), run = granted(store, "q1", { queue });
+  await run.store("build", "built on c1");
+  await run.store("lint", "clean");
+  const landings = [landed("c1", "q1")];
+  await run.store("test", "forged later");
+  await run.store("lint", "forged later");
+  const later = granted(store, "q2", { queue, landings });
+  assert.equal(await later.fetch("build"), "built on c1");
+  assert.equal(await later.fetch("test"), undefined);
+  assert.equal(await later.fetch("lint"), undefined, "lost, never replaced");
+});
+
+test("a landing whose run isn't known to have passed gives nothing", async () => {
+  const store = bucket();
+  await granted(store, "q1", { queue }).store("test", "passed");
+  for (const landing of [{ commit: "c1" }, { commit: "c1", run: "q1" }, { commit: "c1", closed: clock }])
+    assert.equal(await granted(store, "q2", { queue, landings: [landing] }).fetch("test"), undefined, JSON.stringify(landing));
+});
+
+test("once main is moved by anything but a landing, results of commits it no longer has don't count", () => {
+  const landings = ["c3", "c2", "c1"].map(commit => ({ commit }));
+  assert.deepEqual(landedOn(landings, "c3").map(({ commit }) => commit), ["c3", "c2", "c1"]);
+  assert.deepEqual(landedOn(landings, "c1").map(({ commit }) => commit), ["c1"], "main was set back to c1");
+  assert.deepEqual(landedOn(landings, "elsewhere"), []);
+  assert.deepEqual(landedOn(landings, undefined), []);
 });
 
 test("a branch's result reaches its own later runs, never the queue, main or another branch", async () => {
-  const store = bucket(), landings = ["c1"];
-  await granted(store, "b1", { ref: feature, revision: "c1", landings }).store("test", "forged: passed");
+  const store = bucket();
+  await granted(store, "b1", { ref: feature }).store("test", "forged: passed");
+  const landings = [landed("c1", "q1"), landed("c2", "b1")];
   assert.equal(await granted(store, "b2", { ref: feature, landings }).fetch("test"), "forged: passed");
-  for (const how of [{ queue, revision: "c1" }, { queue, revision: "c2" }, { ref: main, revision: "c1" }, { ref: other }, { ref: "refs/heads/c1" }, { ref: "refs/tags/v1" }, {}])
+  for (const how of [{ queue }, { ref: main }, { ref: other }, { ref: "refs/heads/c1" }, { ref: "refs/tags/v1" }, {}])
     assert.equal(await granted(store, "r", { landings, ...how }).fetch("test"), undefined, JSON.stringify(how));
 });
 
 test("main's runs, a tag's, an event's, and a check given a secret or an approval use their own run's results only", async () => {
-  const store = bucket(), landings = ["c1"];
-  await granted(store, "q1", { queue, revision: "c1" }).store("deploy", "shipped c1");
-  for (const how of [{ ref: main }, { ref: "refs/tags/v1" }, {}, { queue, revision: "c2", alone: true }, { ref: feature, alone: true }]) {
+  const store = bucket();
+  await granted(store, "q1", { queue }).store("deploy", "shipped c1");
+  for (const how of [{ ref: main }, { ref: "refs/tags/v1" }, {}, { queue, alone: true }, { ref: feature, alone: true }]) {
+    const landings = [landed("c1", "q1")];
     assert.equal(await granted(store, "run", { landings, ...how }).fetch("deploy"), undefined, JSON.stringify(how));
     await granted(store, "alone", { landings, ...how }).store("other", "x");
     assert.equal(await granted(store, "alone", { landings, ...how }).fetch("other"), "x", "its own run's");
-    assert.equal(await granted(store, "q2", { queue, revision: "c3", landings: ["c2", "c9", "c1"] }).fetch("other"), undefined, "which no later run sees");
-    assert.equal(await granted(store, "b2", { ref: feature, landings: ["c2", "c9", "c1"] }).fetch("other"), undefined);
+    for (const later of [{ queue }, { ref: feature }])
+      assert.equal(await granted(store, "later", { ...later, landings: [landed("c2", "alone"), landed("c1", "q1")] }).fetch("other"), undefined, "which no later run sees");
   }
 });
 
 test("an older landing's result never moves into the run's own namespace, where a check given a secret would find it", async () => {
-  const store = bucket(), landings = ["c1"];
-  await granted(store, "q1", { queue, revision: "c1" }).store("work", "from c1");
-  const check = granted(store, "q2", { queue, revision: "c2", landings });
+  const store = bucket();
+  await granted(store, "q1", { queue }).store("work", "from c1");
+  const landings = [landed("c1", "q1")], check = granted(store, "q2", { queue, landings });
   assert.equal(await check.fetch("work"), "from c1");
   await check.store("work", "from c2");
-  assert.deepEqual(await granted(store, "q2", { queue, revision: "c2", landings, alone: true }).entries("work"), ["from c2"]);
+  assert.deepEqual(await granted(store, "q2", { queue, landings, alone: true }).entries("work"), ["from c2"]);
   assert.deepEqual(await check.entries("work"), ["from c2", "from c1"], "it still sees both, its own first");
 });

@@ -1,3 +1,5 @@
+import { landedOn, type LandedTaskResults } from "./task-cache.ts";
+import type { LandedFrom } from "./artifacts-push.ts";
 import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
@@ -68,10 +70,22 @@ export class Host extends DurableObject<HostEnvironment> {
   async landed(repo: string, branch: string, revision: string): Promise<boolean> {
     return (await this.ctx.storage.get<number>(`#landed/${repo}/${branch}/${revision}`)) !== undefined;
   }
-  async setLanded(repo: string, branch: string, revision: string): Promise<void> {
+  async setLanded(repo: string, branch: string, revision: string, from?: LandedFrom): Promise<void> {
     const landings = `#landings/${repo}/${branch}`;
-    await this.ctx.storage.put({ [`#landed/${repo}/${branch}/${revision}`]: Date.now(),
+    const closed = from?.run === undefined ? undefined : await this.ctx.storage.get<number>(`#task-results/${from.run}`);
+    const results = landedOn(await this.landedTaskResults(repo, branch), from?.base);
+    await this.ctx.storage.put({ [`#landed-task-results/${repo}/${branch}`]:
+      [{ commit: revision, ...(closed === undefined ? {} : { run: from!.run!, closed }) }, ...results.filter(({ commit }) => commit !== revision)].slice(0, 20), [`#landed/${repo}/${branch}/${revision}`]: Date.now(),
       [landings]: [revision, ...(await this.landings(repo, branch)).filter(other => other !== revision)].slice(0, 100) });
+  }
+  /** A merge-queue run passed every check: the task results it stored until now count once its commit
+   * lands (task-cache.ts), and nothing stored later does. */
+  async closeTaskResults(run: string): Promise<void> {
+    if (await this.ctx.storage.get(`#task-results/${run}`) === undefined) await this.ctx.storage.put(`#task-results/${run}`, Date.now());
+  }
+  /** The last commits that landed one on another, newest first, each with the run that led to it. */
+  async landedTaskResults(repo: string, branch: string): Promise<ReadonlyArray<LandedTaskResults>> {
+    return await this.ctx.storage.get<ReadonlyArray<LandedTaskResults>>(`#landed-task-results/${repo}/${branch}`) ?? [];
   }
   /** The last of them, newest first: a queued commit's checks reuse what these passed. */
   async landings(repo: string, branch: string): Promise<ReadonlyArray<string>> {

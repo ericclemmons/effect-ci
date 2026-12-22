@@ -22,6 +22,20 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         await host.setLanded("repo", "main", "a".repeat(40));
         for (const commit of ["b", "c", "b"]) await host.setLanded("repo", "main", commit.repeat(40));
         const landings = (await host.landings("repo", "main")).map(commit => commit[0]);
+        // What a queue run's task results count for (task-cache.ts): it passed, and led to the landing.
+        const land = (name, base, run) => host.setLanded("tasks", "main", name, { base, run });
+        const results = async () => (await host.landedTaskResults("tasks", "main")).map(({ commit, run, closed }) => [commit, ...(closed ? [run] : [])].join(" "));
+        const before = Date.now();
+        for (const run of ["run-a", "run-b", "run-d", "run-e"]) await host.closeTaskResults(run);
+        const taskResults = [];
+        await land("a", "0", "run-a"); await land("b", "a", "run-b"); await land("c", "b", "run-c"); taskResults.push(await results());
+        const [{ closed }] = (await host.landedTaskResults("tasks", "main")).slice(-1);
+        // Passed twice (a retried step): the first time stands, so nothing stored in between counts.
+        await host.closeTaskResults("run-f"); await new Promise(resolve => setTimeout(resolve, 20)); const again = Date.now(); await host.closeTaskResults("run-f");
+        await land("d", "a", "run-d"); taskResults.push(await results()); // main was set back to a.
+        await land("e", "elsewhere", "run-e"); taskResults.push(await results());
+        await land("f", "e", "run-f");
+        const once = closed >= before && (await host.landedTaskResults("tasks", "main"))[0].closed < again;
         const first = await host.acquire("run-1", "check");
         const second = await host.acquire("run-2", "check");
         const held = await host.inspect();
@@ -37,7 +51,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         await host.forgetDependencyImage("image-1");
         dependencies.left = await host.replacedDependencyImages(9000);
         return Response.json({ first, second, held: Object.keys(held.leases), cap: held.cap, receipts: receipts.map(r => r.claim.evidence),
-          run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)), landings,
+          run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)), landings, taskResults, once,
           after: Object.keys(after.leases), dependencies });
       } };
     ` },
@@ -53,6 +67,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
     const result = await (await runtime.dispatchFetch("https://fixture.invalid")).json();
     assert.deepEqual(result, {
       first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true, landings: ["b", "c", "a"],
+      taskResults: [["c", "b run-b", "a run-a"], ["d run-d", "a run-a"], ["e run-e"]], once: true,
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],
       dependencies: { now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["image-1"], left: [] },

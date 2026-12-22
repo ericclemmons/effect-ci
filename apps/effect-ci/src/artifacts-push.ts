@@ -1,4 +1,5 @@
 import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
+import type { LandedTaskResults } from "./task-cache.ts";
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 import { runEventName } from "./deploy-credentials.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
@@ -34,7 +35,9 @@ export interface RunIndex {
   /** Commits the host itself landed on `branch` after their MergeQueue run passed. Only these
    * run as the branch with its deploy token and its receipt namespace. */
   landed?(repo: string, branch: string, revision: string): Promise<boolean>;
-  setLanded?(repo: string, branch: string, revision: string): Promise<void>;
+  setLanded?(repo: string, branch: string, revision: string, from?: LandedFrom): Promise<void>;
+  closeTaskResults?(run: string): Promise<void>;
+  landedTaskResults?(repo: string, branch: string): Promise<ReadonlyArray<LandedTaskResults>>;
   /** The last of them, newest first. */
   landings?(repo: string, branch: string): Promise<ReadonlyArray<string>>;
   /** The host's budget (spend.ts): `refused` once it is used, and then nothing new starts. A commit
@@ -47,6 +50,9 @@ export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | un
   await index?.budgetNotice?.().catch(error => { console.warn("[budget] not read", String(error)); return undefined; }) ?? { lines: [] };
 
 export interface PendingMerge { readonly branch: string; readonly base: string }
+
+/** A landing: the commit the branch was at, and the merge-queue run that passed and led to it. */
+export interface LandedFrom { readonly base: string; readonly run?: string }
 
 /** The Artifacts repository name of a run's checkout remote in this host's namespace. */
 export const artifactsRepoName = (environment: ArtifactsEnvironment, repository: string): string | undefined => {
@@ -458,12 +464,12 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
  * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
-  branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {
+  branch: string, base: string, revision: string, run: string): Promise<"ok" | "moved" | string> => {
   const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
-  if (moved === "ok") await index?.setLanded?.(repo, branch, revision);
+  if (moved === "ok") await index?.setLanded?.(repo, branch, revision, { base, run });
   if (moved === "ok") console.info("[artifacts-gate] landed", { repo, branch, base, revision });
   return moved;
 };
@@ -537,7 +543,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
     // Checked as a MergeQueue run already: the push is a landing, when the branch is still there.
     const { head } = await repositoryAt(environment.ARTIFACTS!, repo, ref);
     if (head !== after) return { skipped: "the branch moved again" };
-    await index.setLanded?.(repo, defaultBranch, after);
+    await index.setLanded?.(repo, defaultBranch, after, { base: before });
     const landed = await startLandedRun(environment, workflow, repo, defaultBranch, after);
     if (!landed) throw Error(`Could not start ${defaultBranch}'s run of ${after}`);
     console.info("[artifacts-gate] a raw push of a checked commit stays", { repo, branch: defaultBranch, after });
@@ -568,16 +574,16 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
  * fast-forward of wherever the branch is now (another commit landed first). Any other run of the
  * commit lands nothing: only the queue checks a commit for the branch. */
 export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string,
-  workflow: Workflow<WorkflowParameters> | undefined, run: { readonly queue?: unknown }) => {
+  workflow: Workflow<WorkflowParameters> | undefined, run: { readonly id: string; readonly queue?: unknown }) => {
   if (!run.queue || !environment.ARTIFACTS) return null;
   const pending = await index.takePendingMerge?.(repo, revision);
   if (!pending) return null;
-  let moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
+  let moved = await landGated(environment, index, repo, pending.branch, pending.base, revision, run.id);
   if (moved === "moved") {
     const head = await branchHead(environment, repo, pending.branch);
     using artifacts = await environment.ARTIFACTS.get(repo);
     if (head !== zero && head !== revision && await descends(artifacts, revision, head))
-      moved = await landGated(environment, index, repo, pending.branch, head, revision);
+      moved = await landGated(environment, index, repo, pending.branch, head, revision, run.id);
   }
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
   if (moved === "ok" && workflow) await startLandedRun(environment, workflow, repo, pending.branch, revision);

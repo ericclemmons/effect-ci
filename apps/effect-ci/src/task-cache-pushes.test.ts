@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import * as Supersede from "@effect-ci/ci/supersede";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { BranchState, branchSupersede, reusedResult, runSuperseded, untracedCheckMarker, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts";
-import { namespacedStore, taskCacheGrant, taskCacheRequest } from "./task-cache.ts";
+import { namespacedStore, taskCacheGrant, taskCacheRequest, type LandedTaskResults } from "./task-cache.ts";
 
 const bin = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)));
@@ -53,7 +53,7 @@ export default CI.on({ Push: () => check, MergeQueue: () => check })\n`,
   });
   execFileSync("pnpm", ["install"], { cwd: origin, stdio: "ignore" });
 
-  const bucket = new Map<string, Uint8Array>(), landed: string[] = [], objects = new Map<string, BranchState>();
+  const bucket = new Map<string, { readonly bytes: Uint8Array; readonly at: number }>(), landed: string[] = [], landings: LandedTaskResults[] = [], objects = new Map<string, BranchState>();
   const namespace = { getByName: (id: string) => objects.get(id) ?? objects.set(id, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(id)! } as unknown as DurableObjectNamespace;
   /** The queue checks `revision`; it lands when it passes. Whether the check ran, its exit, and whether the task itself ran. */
   const push = async (revision: string) => {
@@ -67,8 +67,10 @@ export default CI.on({ Push: () => check, MergeQueue: () => check })\n`,
     execFileSync("git", ["clone", "-q", origin, dir]);
     execFileSync("git", ["checkout", "-q", revision], { cwd: dir });
     execFileSync("pnpm", ["install", "--frozen-lockfile"], { cwd: dir, stdio: "ignore" });
-    const grant = taskCacheGrant("pushes", `run-${revision}`, { revision, queue: { base: "main" }, main: "refs/heads/main", landings: landed, alone: false });
-    const store = namespacedStore({ get: async name => bucket.get(name), put: async (name, bytes) => { bucket.set(name, bytes); } }, grant.writes, grant.reads);
+    const grant = taskCacheGrant("pushes", `run-${revision}`, { queue: { base: "main" }, main: "refs/heads/main", landings, alone: false });
+    const store = namespacedStore({
+      get: async (name, until = Infinity) => { const object = bucket.get(name); return object && object.at <= until ? object.bytes : undefined; },
+      put: async (name, bytes) => { bucket.set(name, { bytes, at: Date.now() }); } }, grant.writes, grant.reads);
     const server = createServer((request, response) => void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -90,7 +92,7 @@ export default CI.on({ Push: () => check, MergeQueue: () => check })\n`,
       },
       readFile: async path => { const at = path.startsWith("/") ? path.replace("/workspace", base) : join(dir, path); return existsSync(at) ? readFileSync(at, "utf8").replaceAll(base, "/workspace") : undefined; } });
     server.close();
-    if (result.exitCode === 0) landed.unshift(revision);
+    if (result.exitCode === 0) { landed.unshift(revision); landings.unshift({ commit: revision, run: `run-${revision}`, closed: Date.now() }); }
     return `exit ${result.exitCode}, task ${ran() === before ? "restored" : "ran"}`;
   };
 

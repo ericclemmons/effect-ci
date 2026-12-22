@@ -175,7 +175,7 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const landed = await landGated(environment, index, repo, branch, head, entry.built!);
+      const landed = await landGated(environment, index, repo, branch, head, entry.built!, entry.runId);
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;

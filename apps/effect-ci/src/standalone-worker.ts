@@ -17,7 +17,7 @@ import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
-import { taskCacheGrant } from "./task-cache.ts";
+import { landedOn, taskCacheGrant } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -183,11 +183,14 @@ const taskCacheEnvironment = async (environment: Environment, parameters: GitHub
   if (!environment.TASK_CACHE || !repo) return {};
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined, main = await defaultRef(environment, parameters);
   const base = queue?.base ?? main?.replace(/^refs\/heads\//, "");
-  const { writes, reads } = taskCacheGrant(repo, run.instanceId, { ref: parameters.ref, revision: parameters.revision, queue, main,
-    landings: base === undefined ? [] : await runIndex(run.exports).landings?.(repo, base).catch(() => []) ?? [],
-    alone: run.secrets.length > 0 || run.command.includes(CIInternal.approvedRequestPrefix) || run.command.includes(CIInternal.alwaysCheckMarker) });
-  const within = (namespaces: ReadonlyArray<string>) => namespaces.map(namespace => `${namespace}@${imageContents(parameters)}`).join(" ");
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: within(writes), EFFECT_CI_CACHE_READS: within(reads) };
+  const alone = run.secrets.length > 0 || run.command.includes(CIInternal.approvedRequestPrefix) || run.command.includes(CIInternal.alwaysCheckMarker);
+  // The branch as it is now: what landed before it was moved by anything but a landing doesn't count.
+  const landings = alone || base === undefined ? [] : await Promise.all([runIndex(run.exports).landedTaskResults?.(repo, base) ?? [], branchHead(environment, repo, base)])
+    .then(([landings, head]) => landedOn(landings, head), () => []);
+  const { writes, reads } = taskCacheGrant(repo, run.instanceId, { ref: parameters.ref, queue, main, landings, alone });
+  const image = encodeURIComponent(imageContents(parameters)), within = (namespace: string) => `${namespace}@${image}`;
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: writes.map(within).join(" "),
+    EFFECT_CI_CACHE_READS: JSON.stringify(reads.map(read => ({ ...read, namespace: within(read.namespace) }))) };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -866,6 +869,10 @@ export class EffectCIWorkflow extends RunWorkflow {
         // An image whose content wasn't readable has a name of this run alone: no later run could use one built on it.
         async (needed): Promise<DependencyChoice> => needed.name === await unreadImageName(event.instanceId, needed.path) ? { reason: "the host couldn't read its CI.image's files" }
           : choose(`${needed.image}: dependencies`, needed));
+      // Every check passed and its Container was let go: what they stored by now counts once this commit lands.
+      if (event.payload.trigger === "remote" && event.payload.queue && environment.TASK_CACHE)
+        await step.do("close task results", async () => { await runIndex(this.ctx.exports).closeTaskResults?.(event.instanceId); })
+          .catch(error => console.warn("[task-cache] results don't count", String(error)));
       passed = true;
       return result;
     }
@@ -886,7 +893,7 @@ export class EffectCIWorkflow extends RunWorkflow {
         // MergeQueue run lands it: any other run of the commit checked another event.
         land: async () => {
           if (repo && event.payload.trigger === "remote" && event.payload.queue) {
-            const run = { queue: event.payload.queue };
+            const run = { id: event.instanceId, queue: event.payload.queue };
             await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
               effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], run));
           }

@@ -492,6 +492,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       }
     })()
     this.ctx.waitUntil(work.then(async outcome => {
+      // What the host granted this command ends with it, before anyone hears that it ended.
+      try { if (this.container().running) await this.configureOutbound() }
+      catch { await this.interrupt("Its grants could not be taken back").catch(() => undefined) }
       // Kept until it is sent, so a new incarnation of this Object can send it (resumeLaunches).
       await this.ctx.storage.put(key, { instance: launch.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
       this.launching.delete(key)

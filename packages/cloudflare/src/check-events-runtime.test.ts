@@ -23,7 +23,9 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
-      async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
+      container(){return {running:true};}
+      async configureOutbound(...granted){if(!granted.length)await this.ctx.storage.put('grantsEnded',!await this.ctx.storage.get('told'));}
+      async notifyRun(instance,type,payload){await this.ctx.storage.put('told',true);await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
       async execute(command){
         const launches=(await this.ctx.storage.get('launches')??0)+1;await this.ctx.storage.put('launches',launches);
         await new Promise(resolve=>setTimeout(resolve,1500));
@@ -80,6 +82,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
       }
       const actual = await call("inspect", mode)
       assert.equal(actual.launches, 1, `${mode}: the command ran once`)
+      assert.equal(actual.grantsEnded, true, `${mode}: what the host granted the command ended before the run heard of its end`)
     }
   } finally { await runtime.dispose() }
 })
@@ -108,6 +111,7 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
+      container(){return {running:false};}
       async claimLineage(){return false;}
       async hasForkCheckout(id){return !!await this.ctx.storage.get('running')&&await this.ctx.storage.get('forkCheckout')===id;}
       async startFork(){}

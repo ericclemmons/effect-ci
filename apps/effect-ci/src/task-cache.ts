@@ -8,24 +8,35 @@ import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 
 /** The object store: R2's `get`/`put`, reduced to bytes. */
 export interface TaskCacheStore {
-  readonly get: (name: string) => Promise<Uint8Array | undefined>
+  /** `until`: nothing stored after that time (milliseconds, the store's own clock). */
+  readonly get: (name: string, until?: number) => Promise<Uint8Array | undefined>
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
 
 /** The namespace of one run of `repo` (`run`, its instance): its checks share what they build. */
 export const taskCacheNamespace = (repo: string, run: string): string => sharedDigest("task-cache", repo, run);
 
-/** How many landings back a task's result is looked for: one read each. */
-const landingsLimit = 20;
+/** A commit that landed, the merge-queue run that led to it, and when that run had passed every check. */
+export interface LandedTaskResults { readonly commit: string; readonly run?: string; readonly closed?: number }
 
+/** The landings `head` is built on, newest first. None when it isn't one of them: the branch was moved
+ * by something else than a landing, so nothing says what is still in its history. */
+export const landedOn = (landings: ReadonlyArray<LandedTaskResults>, head: string | undefined): ReadonlyArray<LandedTaskResults> => {
+  const at = landings.findIndex(({ commit }) => commit === head);
+  return at < 0 ? [] : landings.slice(at);
+};
+
+/** Where a command reads: a namespace, as it was at `until`. */
+export interface TaskCacheRead { readonly namespace: string; readonly until?: number }
 /** The namespaces a command may use. Every one writes its own run's. */
-export interface TaskCacheGrant { readonly writes: ReadonlyArray<string>; readonly reads: ReadonlyArray<string> }
+export interface TaskCacheGrant { readonly writes: ReadonlyArray<string>; readonly reads: ReadonlyArray<TaskCacheRead> }
 
 /**
  * Which other runs' task results a command of `run` may use, and which runs may use its own.
  *
- * - A merge-queue run writes under its own commit. Others read that only once the host landed the
- *   commit (`landings`, newest first), so a refused or waiting commit's results reach no other run.
+ * - A merge-queue run's results reach others only once every check of it passed and it led to its
+ *   commit's landing (`landings`, the host's own record), as they were when it passed. Another run of
+ *   that commit adds nothing to them.
  * - A branch's run writes under its branch, and reads that and the landed commits'.
  * - Any other run (the default branch's, a tag's, an event's), and a command that may act outside its
  *   checkout (`alone`: given a secret or an approval), has its own run's only. An older result would
@@ -34,18 +45,19 @@ export interface TaskCacheGrant { readonly writes: ReadonlyArray<string>; readon
  * A run's own Container can forge what it stores: a branch fools only itself, and a commit others
  * only once it landed, as its code could anyway.
  */
-export const taskCacheGrant = (repo: string, run: string, { ref, revision, queue, main, landings, alone }: {
-  readonly ref?: string | undefined; readonly revision: string; readonly queue?: { readonly base: string } | undefined;
+export const taskCacheGrant = (repo: string, run: string, { ref, queue, main, landings, alone }: {
+  readonly ref?: string | undefined; readonly queue?: { readonly base: string } | undefined;
   /** The default branch's ref. */
-  readonly main: string | undefined; readonly landings: ReadonlyArray<string>; readonly alone: boolean }): TaskCacheGrant => {
-  const own = taskCacheNamespace(repo, run), base = queue?.base ?? main?.replace(/^refs\/heads\//, "");
-  const branch = !queue && ref?.startsWith("refs/heads/") && ref !== main ? ref : undefined;
-  if (alone || base === undefined || !(queue || branch)) return { writes: [own], reads: [own] };
-  const queued = (commit: string) => sharedDigest("task-cache", repo, "queue", base, commit);
-  const landed = landings.filter(commit => commit !== revision).slice(0, landingsLimit).map(queued);
-  if (!branch) return { writes: [own, queued(revision)], reads: [own, ...landed] };
+  readonly main: string | undefined; readonly landings: ReadonlyArray<LandedTaskResults>; readonly alone: boolean }): TaskCacheGrant => {
+  const own = taskCacheNamespace(repo, run), read = { namespace: own };
+  const branch = !queue && main !== undefined && ref?.startsWith("refs/heads/") && ref !== main ? ref : undefined;
+  if (alone || !(queue || branch)) return { writes: [own], reads: [read] };
+  // Apart from `own`, which also holds what checks given a secret stored.
+  const queued = (run: string) => sharedDigest("task-cache", repo, "queue", run);
+  const landed = landings.flatMap(({ run, closed }) => run === undefined || closed === undefined ? [] : [{ namespace: queued(run), until: closed }]);
+  if (!branch) return { writes: [own, queued(run)], reads: [read, ...landed] };
   const shared = sharedDigest("task-cache", repo, "branch", branch);
-  return { writes: [own, shared], reads: [own, shared, ...landed] };
+  return { writes: [own, shared], reads: [read, { namespace: shared }, ...landed] };
 };
 
 /** A task cache store seen through namespaces. */
@@ -58,16 +70,16 @@ export interface NamespacedStore {
    * never move into it. */
   readonly update: (name: string, make: (previous: Uint8Array | undefined) => Uint8Array) => Promise<void>
 }
-export const namespacedStore = (store: TaskCacheStore, write: string | ReadonlyArray<string> | undefined, reads: ReadonlyArray<string>): NamespacedStore => {
+export const namespacedStore = (store: TaskCacheStore, write: string | ReadonlyArray<string> | undefined, reads: ReadonlyArray<string | TaskCacheRead>): NamespacedStore => {
   const at = (namespace: string, name: string) => `ns/${encodeURIComponent(namespace)}/${name}`;
-  const writes = write === undefined ? [] : [write].flat();
-  const all = async (name: string, from = reads) => (await Promise.all(from.map(namespace => store.get(at(namespace, name))))).filter(bytes => bytes !== undefined);
+  const writes = write === undefined ? [] : [write].flat(), from = reads.map(read => typeof read === "string" ? { namespace: read } : read);
+  const all = async (name: string, from: ReadonlyArray<TaskCacheRead>) => (await Promise.all(from.map(({ namespace, until }) => store.get(at(namespace, name), until)))).filter(bytes => bytes !== undefined);
   return {
-    all: name => all(name),
+    all: name => all(name, from),
     // Those it writes hold the same bytes, up to 64 MB: one of them at a time.
     first: async name => {
-      for (const namespace of reads.filter(namespace => writes.includes(namespace))) { const bytes = await store.get(at(namespace, name)); if (bytes) return bytes; }
-      return (await all(name, reads.filter(namespace => !writes.includes(namespace))))[0];
+      for (const { namespace } of from.filter(({ namespace }) => writes.includes(namespace))) { const bytes = await store.get(at(namespace, name)); if (bytes) return bytes; }
+      return (await all(name, from.filter(({ namespace }) => !writes.includes(namespace))))[0];
     },
     update: async (name, make) => {
       for (const namespace of writes) await store.put(at(namespace, name), make(await store.get(at(namespace, name))));

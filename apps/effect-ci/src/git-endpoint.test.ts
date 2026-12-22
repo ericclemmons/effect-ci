@@ -91,6 +91,8 @@ const host = () => {
   } as unknown as Artifacts;
   const store = new Map<string, string>();
   const pending = new Map<string, PendingMerge>();
+  /** Each landing, as the host recorded it: the commit, what it landed on, and the run that led to it. */
+  const landings: Array<ReadonlyArray<string | undefined>> = [];
   const index: RunIndex = {
     runFor: async (repo, revision) => store.get(`c/${repo}/${revision}`),
     setRunFor: async (repo, revision, id) => { store.set(`c/${repo}/${revision}`, id); },
@@ -98,7 +100,7 @@ const host = () => {
     forgetHostMove: async (repo, branch, before, after) => { store.delete(`h/${repo}/${branch}/${before}/${after}`); },
     takeHostMove: async (repo, branch, before, after) => store.delete(`h/${repo}/${branch}/${before}/${after}`),
     landed: async (repo, branch, revision) => store.has(`l/${repo}/${branch}/${revision}`),
-    setLanded: async (repo, branch, revision) => { store.set(`l/${repo}/${branch}/${revision}`, "1"); },
+    setLanded: async (repo, branch, revision, from) => { store.set(`l/${repo}/${branch}/${revision}`, "1"); landings.push([revision, from?.base, from?.run]); },
     setPendingMerge: async (repo, revision, merge) => { pending.set(`${repo}/${revision}`, merge); },
     pendingMerge: async (repo, revision) => pending.get(`${repo}/${revision}`),
     takePendingMerge: async (repo, revision) => { const merge = pending.get(`${repo}/${revision}`); pending.delete(`${repo}/${revision}`); return merge; },
@@ -191,7 +193,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, params, workflow, queue, push, pushAll, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { refs, states, created, params, workflow, queue, push, pushAll, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, landings, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -269,7 +271,7 @@ test("a commit pushed straight to Artifacts lands only once its run's deploy cre
     await dispatch(revision);
     assert.equal(refs.get("refs/heads/main"), base, "taken back while it is checked");
     return settleRun({ passed: true, revoke, nudge: async () => {},
-      land: () => landPendingMerge(environment, index, "walkthrough", revision, workflow, { queue: { base: "main" } }) });
+      land: () => landPendingMerge(environment, index, "walkthrough", revision, workflow, { id: "run", queue: { base: "main" } }) });
   };
   await assert.rejects(run(fresh, async () => { throw Error("Cloudflare API 500"); }), /could not be revoked/);
   assert.equal(refs.get("refs/heads/main"), base, "main does not move");
@@ -295,7 +297,7 @@ test("two pushes race for main: both land, in line; the second is rebased onto t
 });
 
 test("ten agents push at once: all land in the order they queued, a broken one is refused without blocking the rest", async t => {
-  const { refs, commit, push, history, holdRuns, release, restore } = host();
+  const { refs, created, commit, push, history, landings, holdRuns, release, restore } = host();
   t.after(restore);
   // Hold the runs so every push is in line before any lands.
   holdRuns();
@@ -312,6 +314,11 @@ test("ten agents push at once: all land in the order they queued, a broken one i
   // The ones stacked on the broken commit were rebuilt without it.
   assert.ok(results[5]!.progress.filter(line => line.includes("rebased")).length >= 2, results[5]!.progress.join("\n"));
   assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
+  // Task results count by the run that led to a landing: each on the last, and never one stacked on the refused commit.
+  landings.forEach(([revision, on, run], n) => assert.deepEqual([on, run], [landings[n - 1]?.[0] ?? base, queueRunId("walkthrough", revision!)]));
+  const landed = new Set(landings.map(([, , run]) => run)), queued = created.filter(id => id.startsWith("artifacts-queue-"));
+  assert.equal(landed.size, 9);
+  assert.ok(queued.length > 10 && queued.some((id, n) => n > 4 && !landed.has(id)), "runs stacked on the refused commit led to no landing");
 });
 
 test("a run waiting for approval at the front: pushes behind it hear why they wait, and a re-push joins its entry", async t => {
@@ -456,9 +463,9 @@ test("a push straight to Artifacts' main is taken back, then lands when its run 
   assert.deepEqual(await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: "walkthrough" },
     payload: { ref: "refs/heads/main", before: fresh, after: base } }, environment, workflow, index), { skipped: "the host's own move" });
   // Another run of the commit (its push to a branch) lands nothing: only its MergeQueue run does.
-  assert.equal(await landPendingMerge(environment, index, "walkthrough", fresh, workflow, {}), null);
+  assert.equal(await landPendingMerge(environment, index, "walkthrough", fresh, workflow, { id: "run" }), null);
   states.set(queueRunId("walkthrough", fresh), "complete");
-  assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh, workflow, { queue: { base: "main" } }))?.moved, "ok");
+  assert.equal((await landPendingMerge(environment, index, "walkthrough", fresh, workflow, { id: "run", queue: { base: "main" } }))?.moved, "ok");
   assert.equal(refs.get("refs/heads/main"), fresh);
   assert.deepEqual(params.get(landedRunId("walkthrough", "main", fresh)), { ref: "refs/heads/main" }, "landed: main's own run");
   assert.equal(refs.has(queueRef("main", fresh)), false);

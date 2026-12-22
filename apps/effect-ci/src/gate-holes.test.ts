@@ -37,7 +37,7 @@ const host = () => {
     pendingMerge: async (_r: string, rev: string) => kv.get(`pending:${rev}`) as push.PendingMerge | undefined,
     takePendingMerge: async (_r: string, rev: string) => { const m = kv.get(`pending:${rev}`); kv.delete(`pending:${rev}`); return m as push.PendingMerge | undefined; },
     landed: async (_r: string, b: string, rev: string) => kv.get(`landed:${b}:${rev}`) === true,
-    setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); }, landings: async () => [], budgetNotice: async () => ({ lines: [] }),
+    setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); }, landings: async () => [], closeTaskResults: async () => {}, landedTaskResults: async () => [], budgetNotice: async () => ({ lines: [] }),
   };
   const ARTIFACTS = {
     get: async () => ({
@@ -72,7 +72,7 @@ const host = () => {
   const passed = async (id: string) => {
     finish(id);
     const { params } = runs.get(id)!;
-    return push.landPendingMerge(environment, index, "demo", params.revision, workflow, params);
+    return push.landPendingMerge(environment, index, "demo", params.revision, workflow, { id, ...params });
   };
   return { refs, runs, workflow, index, environment, event, rawPush, dispatch, runsOf, finish, passed };
 };
