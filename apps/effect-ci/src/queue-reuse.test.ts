@@ -687,3 +687,22 @@ test("a no undoes the deploy before it, unless a newer commit landed while it wa
     assert.deepEqual(ran, newer ? [] : ["undo", "undo"]);
   }
 });
+
+// GitHub holds the merge button: the PR's job pushes GitHub's test merge commit to gh/pr-<n> (again on every update,
+// with --force), then main's push brings GitHub's own merge commit or a squash: a new commit with the same files.
+test("main's push after a GitHub merge takes what the pull request's last push passed", async t => {
+  const none = { secrets: [] }, readme = { ...tree, "readme.txt": "2" }, first = { ...tree, "app.txt": "first" };
+  await t.test("no check starts", async () => {
+    const { commit, push, queue, land } = landing();
+    assert.deepEqual(await push("gh/pr-1", commit(first), none), both, "the PR's first version");
+    assert.deepEqual(await push("gh/pr-1", commit(tree), none), both, "its update, other files");
+    const merged = commit(tree);
+    assert.deepEqual(await queue(merged, none), [], "the merge commit or the squash");
+    assert.deepEqual(await land(merged, none), []);
+  });
+  await t.test("main moved after the PR's last check: they run", async () => {
+    const { commit, push, queue } = landing();
+    await push("gh/pr-1", commit(tree), none);
+    assert.deepEqual(await queue(commit(first), none), both);
+  });
+});
