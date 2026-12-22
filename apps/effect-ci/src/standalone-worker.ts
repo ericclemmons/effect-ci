@@ -468,8 +468,8 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
   const event = planEvent(parameters.trigger === "remote" ? { revision: parameters.revision, ...(parameters.ref ? { ref: parameters.ref } : {}),
     ...(parameters.queue ? { queue: parameters.queue } : {}), ...(parameters.schedule ? { schedule: parameters.schedule } : {}),
     ...(parameters.event ? { event: parameters.event } : {}) } : {});
-  return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters)) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
-    image, loader, artifacts, repo, revision: parameters.revision });
+  return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters), failed?: ReadonlyArray<CIInternal.FailedCheck>) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
+    image, failed, loader, artifacts, repo, revision: parameters.revision });
 };
 
 /** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
