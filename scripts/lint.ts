@@ -15,6 +15,7 @@ import { join } from "node:path"
 
 interface Diagnostic {
   readonly message: string
+  readonly help?: string
   readonly code: string
   readonly filename: string
   readonly url?: string
@@ -92,7 +93,7 @@ if (failing.length) {
     const allowed = baseline[file]?.[rule] ?? 0
     console.error(`${file}: ${count - allowed} new ${rule}${allowed ? ` (${allowed} already there)` : ""}`)
     const here = diagnostics.filter(diagnostic => diagnostic.filename === file && ruleOf(diagnostic) === rule)
-    for (const { labels, message } of here.slice(0, 10)) console.error(`  ${file}:${labels[0]?.span.line ?? 1}:${labels[0]?.span.column ?? 1} ${message.split("\n")[0]}`)
+    for (const { labels, message, help } of here.slice(0, 10)) console.error(`  ${file}:${labels[0]?.span.line ?? 1}:${labels[0]?.span.column ?? 1} ${message.split("\n")[0]}${rule === "typescript(tsconfig-error)" && help ? `: ${help}` : ""}`)
     if (here.length > 10) console.error(`  … ${here.length - 10} more`)
   }
   fail(`\nNew code type-checks and follows every Effect rule. If you only moved code between files: node scripts/lint.ts --move`)
