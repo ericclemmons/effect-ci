@@ -1498,7 +1498,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
-      const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before) ?? "it read nothing in the checkout"
+      const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before, bindings ? undefined : command) ?? "it read nothing in the checkout"
       // It runs again every time: said without --verbose.
       yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${command}: not cached: ${reason}`)
     }
@@ -3013,7 +3013,7 @@ const makeRuntime = (
           if (secret !== undefined) return secret
           stepReads.set(id, [combined])
           try {
-            StepReplay.writeStep(root, key(), { version: 11, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
+            StepReplay.writeStep(root, key(), { version: 12, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
           } catch {
             // The next run only loses the replay.
           }
@@ -4147,6 +4147,9 @@ export const packageManagerOf = (
 const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
   manager === "npm" && !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE)
 
+/** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
+const keptInstall = (install: string): ExecOptions => install === lockedInstall.npm ? {} : { [uncached]: true }
+
 /**
  * The install a ready workspace runs: the manager's locked install when the project has
  * a lockfile, else a plain install. No package.json: nothing to install.
@@ -4178,7 +4181,7 @@ export const workspace: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>
   const checkout = yield* source.checkout()
   const install = yield* installCommand(checkout)
   if (install) {
-    return yield* checkout.exec(install, { [uncached]: true })
+    return yield* checkout.exec(install, keptInstall(install))
   }
   return checkout
 })
@@ -4229,7 +4232,7 @@ export const fromPackageJson = (manifest: {
   })
   const install = step(privateName("install"), function* () {
     const workspace = yield* checkout, manager = yield* packageManagerOf(workspace)
-    return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], { [uncached]: true })
+    return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], keptInstall(lockedInstall[manager]))
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.

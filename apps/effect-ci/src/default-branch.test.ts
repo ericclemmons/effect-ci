@@ -258,7 +258,10 @@ test("two first pushes at once: the one that comes second hears that its default
   const context = await setup(), { work, commit, push } = context;
   t.after(context.close);
   git(work, "remote", "add", "cloudflare", context.remote);
-  addOrigin(context, "trunk", commit("first"));
+  const first = commit("first");
+  addOrigin(context, "trunk", first);
+  // As `git clone` leaves it: once main has landed, only the clone's own word tells the host that trunk is the default here.
+  cloned(work, "trunk", first);
   git(work, "checkout", "-q", "-B", "trunk");
   const [mine] = await Promise.all([ciPush(context), push("HEAD:refs/heads/main")]);
   if (context.storageGit("symbolic-ref", "--short", "HEAD") === "trunk") return assert.match(mine.output, protects);

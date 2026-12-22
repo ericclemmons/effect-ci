@@ -65,6 +65,14 @@ export interface TraceRecord {
   readonly replaced: ReadonlyArray<string>
   /** Folders the command made. A hit makes them again, empty ones too. */
   readonly folders?: ReadonlyArray<string>
+  /** What `npm ci` left in `node_modules`: never copied, so it counts only while it is still there, untouched. */
+  readonly installed?: Installed
+}
+
+/** Each `node_modules` folder an `npm ci` made. `by`: the Node, npm and npm settings it ran with. */
+export interface Installed {
+  readonly by: string
+  readonly folders: Readonly<Record<string, { readonly digest: string; /** Its own dot entries, such as `.package-lock.json`. */ readonly dots: ReadonlyArray<string> }>>
 }
 
 interface FileHash { readonly size: number; readonly mtimeMs: number; readonly ctimeMs: number; readonly ino: number; readonly digest: string }
@@ -173,6 +181,40 @@ export const packagesFolder = (path: string): string => {
   const parts = path.split("/")
   return parts.slice(0, parts.indexOf("node_modules") + 1).join("/")
 }
+
+/** The one install that starts over every time, so it's worth skipping: every other manager sees by itself that nothing changed. */
+const startsOver = /^\s*npm (ci|clean-install)( --[\w.:/@=-]+)*\s*$/
+
+const installedBy = (root: string, env: NodeJS.ProcessEnv = process.env): string => sha256(JSON.stringify([...["node", "npm"].map(name => programIdentity(name, root, env)),
+  Object.entries(env).filter(([name]) => /^npm_config_/i.test(name)).map(([name, value]) => [name, keyed(value ?? "")]).sort()]))
+
+/**
+ * An installed folder by each entry's name, size, mode, inode and times: any write changes one of them. A dot entry that
+ * the install didn't leave at its top is a tool's, not a package (npm allows no such name), so it doesn't count.
+ */
+const installedFolder = (root: string, folder: string, dots?: ReadonlyArray<string>): Installed["folders"][string] | undefined => {
+  const hash = createHash("sha256"), kept: Array<string> = []
+  const visit = (path: string, top: boolean) => {
+    for (const entry of readdirSync(join(root, path), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
+      const child = `${path}/${entry.name}`
+      if (toolCache(child)) continue
+      if (top && entry.name.startsWith(".")) {
+        if (dots && entry.name !== ".bin" && !dots.includes(entry.name)) continue
+        kept.push(entry.name)
+      }
+      const { ino, size, mode, mtimeMs, ctimeMs } = lstatSync(join(root, child))
+      hash.update(JSON.stringify(entry.isDirectory() ? [child, mode] : [child, mode, ino, size, mtimeMs, ctimeMs]))
+      if (entry.isDirectory()) visit(child, false)
+    }
+  }
+  try { visit(folder, true) } catch { return undefined }
+  return { digest: hash.digest("hex"), dots: kept }
+}
+
+/** The first installed folder that isn't as `npm ci` left it, or what else it ran with. */
+export const changedInstall = (root: string, installed: Installed): string | undefined =>
+  installed.by !== installedBy(root) ? "Node, npm or its settings"
+    : Object.entries(installed.folders).find(([folder, { digest, dots }]) => installedFolder(root, folder, dots)?.digest !== digest)?.[0]
 
 /** Every folder above `path`, nearest first. */
 const ancestors = function* (path: string) {
@@ -434,6 +476,8 @@ const temporary = [
   /^vp_run-\d+(\/[a-z_]+_[0-9a-f]{16,32}(\.[a-z]+)?)?$/,
 ]
 
+const npmCacheFolder = () => process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE || join(homedir(), ".npm")
+
 /** npm's own log of a run. */
 const npmLog = /^\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d{3}Z-debug-\d+\.log$/
 
@@ -448,7 +492,7 @@ const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
   })
   // As given, and with links followed: a trace may name either.
   const both = (path: string) => [resolve(path), real(path)]
-  const npmCache = env.npm_config_cache || env.NPM_CONFIG_CACHE || join(homedir(), ".npm")
+  const npmCache = npmCacheFolder()
   const npmLogs = both(env.npm_config_logs_dir || env.NPM_CONFIG_LOGS_DIR || join(npmCache, "_logs"))
   const npmChecked = both(npmCache).map(folder => join(folder, "_update-notifier-last-checked"))
   // npm writes its log beside older ones, then lists that folder to delete some.
@@ -588,14 +632,15 @@ const hiddenProgram = (trace: RawTrace): string | undefined => {
   return hidden.find(path => path !== "/usr/bin/sed" || !shim())
 }
 
-/** Why a finished run can't be cached, or undefined when it can. */
-export const uncacheable = (root: string, trace: RawTrace, before?: Before): string | undefined => {
+/** Why a finished run can't be cached, or undefined when it can. `install`: its command, when no secret was given to it. */
+export const uncacheable = (root: string, trace: RawTrace, before?: Before, install?: string): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
   if (trace.incomplete) return trace.incomplete
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
   const written = trace.writes.map(path => inside(root, path) ?? "")
   const cache = notInstalls(written)
-  if (written.some(path => isInstalledDependency(path) && !cache(path))) return "it installs dependencies"
+  const installs = written.filter(path => isInstalledDependency(path) && !cache(path))
+  if (installs.length > 0 && !(install && startsOver.test(install) && installs.every(path => !before?.tracked.has(packagesFolder(path))))) return "it installs dependencies"
   const hidden = hiddenProgram(trace)
   if (hidden) return `it ran ${hidden}, whose reads macOS hides (one from Homebrew is traced)`
   const git = changedGit(root, trace)
@@ -956,24 +1001,30 @@ const throughOwnLinks = (root: string, trace: RawTrace, before: Before): RawTrac
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
 export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, secrets: SecretWrites, bound: boolean, held: Held = new Map()): TraceRecord | undefined => {
-  if (uncacheable(root, trace, before)) {
+  if (uncacheable(root, trace, before, bound ? undefined : command)) {
     if (bound) unseenWrites(secrets, root, before.at)
     // It may have copied one.
     else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
     return undefined
   }
   const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
-  const writes = inputs.writes
+  // The packages an install made: it deleted what was there, and they aren't copied.
+  const made = new Set([...inputs.writes].filter(isInstalledDependency).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
+  const installed: Record<string, Installed["folders"][string]> = {}
+  for (const folder of made) { const left = installedFolder(root, folder); if (left) installed[folder] = left }
+  const writes = new Set([...inputs.writes].filter(path => !own(path)))
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   // One the run rewrote or removed is what it was before.
-  for (const path of inputs.files) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
-  for (const path of inputs.dirs) dirs[path] = listing(root, path)
+  for (const path of inputs.files) if (!own(path)) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
+  for (const path of inputs.dirs) if (!own(path)) dirs[path] = listing(root, path)
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
   // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.
   const read = Object.keys(files).length > 0 || Object.keys(dirs).length > 0
-  for (const path of inputs.outside) files[path] = fileDigest(root, path)
-  for (const path of inputs.outsideDirs) dirs[path] = listing(root, path)
+  // npm's downloads say nothing about an install: the lockfile names each one by its hash.
+  const downloads = `${join(npmCacheFolder(), "_cacache")}/`, download = (path: string) => made.size > 0 && `${path}/`.startsWith(downloads)
+  for (const path of inputs.outside) if (!download(path)) files[path] = fileDigest(root, path)
+  for (const path of inputs.outsideDirs) if (!download(path)) dirs[path] = listing(root, path)
   // What a command given a secret wrote may hold it, and so may what a later command makes of that.
   const marked = new Set<string>(), clean = new Set<string>()
   const mark = (path: string, why: string) => {
@@ -1000,12 +1051,12 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const blobs = join(ensureCacheDirectory(root), "blobs")
   // Everything inside a folder the command made is its output: tools such as tar, ditto, rsync and
   // `cp -c` write files the macOS tracer doesn't see.
-  const made = (path: string): Array<string> => readdirSync(join(root, path), { withFileTypes: true })
+  const below = (path: string): Array<string> => readdirSync(join(root, path), { withFileTypes: true })
     .flatMap(entry => {
       const child = `${path}/${entry.name}`
-      return toolCache(child) ? [] : entry.isDirectory() ? [child, ...made(child)] : [child]
+      return toolCache(child) ? [] : entry.isDirectory() ? [child, ...below(child)] : [child]
     })
-  for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory()) for (const child of made(path)) writes.add(child)
+  for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory()) for (const child of below(path)) if (!own(child)) writes.add(child)
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute)) continue
@@ -1034,7 +1085,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 8, command, files, dirs, outputs, folders, replaced }
+  return { version: 8, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
 }
 
 /**
@@ -1043,7 +1094,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
  * Any other must hold what the run left there, or be missing as it was before the run: anything else
  * is someone's change, which a replay would overwrite.
  */
-export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders">): string | undefined => {
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed">): string | undefined => {
   const replaced = new Set(record.replaced)
   for (const [path, digest] of Object.entries(record.outputs)) {
     // An input too: what the step found there is checked below.
@@ -1059,7 +1110,7 @@ export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "
     const others = (list: ReadonlyArray<string> | null) => list?.filter(name => !own.has(path ? `${path}/${name}` : name)).join("\0")
     if (others(listing(root, path)) !== others(names)) return `${path}/`
   }
-  return undefined
+  return record.installed && changedInstall(root, record.installed)
 }
 
 /** What the workflow's own code read or listed, as an input; undefined for what says nothing about the project. */
