@@ -356,12 +356,19 @@ const sharedRead = <A>(key: string, read: () => Promise<A>): Promise<A> => {
 }
 type ArtifactHandle = Awaited<ReturnType<Artifacts["get"]>>
 type TreeEntry = { readonly name: string; readonly hash: string; readonly mode: string; readonly type: string }
+/** Artifacts lacks an object a commit names: what changed there isn't known. */
+class NotInArtifacts extends Error {}
 const sharedTree = (repo: string, hash: string, handle: () => Promise<ArtifactHandle>) =>
-  sharedRead(`${repo}\ntree\n${hash}`, async () => ((await (await handle()).readTree(hash)) ?? []) as ReadonlyArray<TreeEntry>)
+  sharedRead(`${repo}\ntree\n${hash}`, async () => {
+    const entries = await (await handle()).readTree(hash)
+    // Only Git's empty tree has none.
+    if (!entries?.length && hash !== "4b825dc642cb6eb9a060e54bf8d69288fbee4904") throw new NotInArtifacts(`Tree ${hash} is not in ${repo}`)
+    return (entries ?? []) as ReadonlyArray<TreeEntry>
+  })
 const sharedRoot = (repo: string, commit: string, handle: () => Promise<ArtifactHandle>) =>
   sharedRead(`${repo}\ncommit\n${commit}`, async () => {
     const read = await (await handle()).readCommit(commit)
-    if (!read) throw Error(`Commit ${commit} is not in ${repo}`)
+    if (!read) throw new NotInArtifacts(`Commit ${commit} is not in ${repo}`)
     return read.treeHash
   })
 
@@ -400,6 +407,11 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
           }
           await walk(await tree(from), await tree(to), "")
           return Supersede.changesOf(from, to, paths)
+        } catch (error) {
+          if (!(error instanceof NotInArtifacts)) throw error
+          console.warn("[supersede] changes not known", String(error))
+          known.delete(key)
+          return { from, to, files: new Set<string>(), dirs: new Set<string>(), unknown: true as const }
         } finally { if (opened) (await opened.catch(() => undefined))?.[Symbol.dispose]?.() }
       })()
       changes.catch(() => known.delete(key))

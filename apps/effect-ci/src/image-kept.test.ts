@@ -43,15 +43,15 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
   mkdirSync(origin); git("init", "-q", "-b", "main")
   // `prepare` as Husky and Vite+ write it: it asks Git for a setting, and Git reads HEAD to find the repository.
   commit({ "package.json": JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", packageManager: `${manager}@${version}`,
-    dependencies: { ms: manager === "pnpm" ? "catalog:" : "2.1.3", ...(program ? { lib: manager === "pnpm" ? "workspace:*" : "1.0.0" } : {}), ...(kind === "folder" ? { folder: "file:./folder" } : {}) }, ...(manager === "npm" ? { workspaces: ["lib"] } : {}), scripts: { preinstall: "echo preinstall >> ran.log", prepare: "git config --get core.hooksPath || true; echo prepare >> ran.log", own: "node a.mjs" } }),
+    dependencies: { ms: manager === "pnpm" ? "catalog:" : "2.1.3", ...(program ? { lib: manager === "pnpm" ? "workspace:*" : "1.0.0" } : {}), ...(kind === "folder" ? { folder: "file:./folder" } : {}) }, ...(manager === "npm" ? { workspaces: ["lib"] } : {}), scripts: { preinstall: "echo preinstall >> ran.log", prepare: "git config --get core.hooksPath || true; echo prepare >> ran.log; cp AGENTS.md agents.txt", own: "node a.mjs" } }),
     // With an override from the catalog, pnpm 11 doesn't take its shortcut in a new checkout: it goes through the whole install.
     ...(manager === "pnpm" ? { "pnpm-workspace.yaml": "packages: [lib]\ncatalog:\n  ms: 2.1.3\noverrides:\n  ms: 'catalog:'\n" } : {}),
     // An install script's output that the check reads.
     "lib/package.json": JSON.stringify({ name: "lib", version: "1.0.0", ...(program ? { bin: { "lib-program": "built.mjs" } } : {}),
       scripts: { postinstall: "node -e \"fs.writeFileSync('built.mjs', '#!/usr/bin/env node\\nexport default 1', { mode: 0o755 })\"" } }),
     ...(kind === "folder" ? { "folder/package.json": JSON.stringify({ name: "folder", version: "1.0.0" }) } : {}),
-    "fixtures/a/node_modules/dep/index.mjs": "1", "readme.md": "1", ".gitignore": "node_modules\n!/fixtures/*/node_modules\n.effect-ci\nbuilt.mjs\nran.log\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
-    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}${manager} run own && node fixtures/a/node_modules/dep/index.mjs") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
+    "fixtures/a/node_modules/dep/index.mjs": "1", "AGENTS.md": "1", "readme.md": "1", ".gitignore": "agents.txt\nnode_modules\n!/fixtures/*/node_modules\n.effect-ci\nbuilt.mjs\nran.log\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}${manager} run own && node fixtures/a/node_modules/dep/index.mjs && cmp AGENTS.md agents.txt") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
   execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "ignore" })
   const first = commit({})
   const source = { readCommit: async (revision: string) => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
@@ -103,4 +103,8 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
   assert.equal(await push(first), "passed")
   assert.equal(await push(commit({ "readme.md": "2" })), "reused")
   assert.equal(await push(commit({ "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(2)" })), "passed", "a file the check reads")
+  // `prepare` reads AGENTS.md, as b2b-saas-starter's does: no new image for it, and the check has what the script made of this commit's.
+  const other = commit({ "AGENTS.md": "2" })
+  assert.deepEqual(await dependencyKey(source, other, "1.0.0"), image)
+  assert.equal(await push(other), "passed")
 })
