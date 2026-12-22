@@ -849,9 +849,12 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await because(unread), {}, "nothing ran, so there is no reason why");
     assert.deepEqual(await run({ "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# changed\n` }), { reason: "inputs-changed", files: ["pnpm-lock.yaml"] });
     const scripts = { "package.json": JSON.stringify({ name: "app", engines: { node: "24" }, scripts: { test: "true" } }) };
-    assert.deepEqual(await run({ ".node-version": "26", ...scripts }), { reason: "inputs-changed", files: [".node-version"] }, "not package.json, which no install reads that of");
+    assert.deepEqual(await run({ ".node-version": "26", ...scripts }), { reason: "inputs-changed", files: [".node-version", "package.json"] }, "an install reads package.json whole");
     assert.deepEqual(await run({ "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) }), { reason: "inputs-changed", files: ["package.json"] });
-    assert.equal(await run({ "yarn.lock": "" }), undefined, "no key: as when the host can't read it in time");
+    assert.deepEqual(await run({ "yarn.lock": "" }), { reason: "inputs-changed", files: ["yarn.lock"] });
+    const { "pnpm-lock.yaml": _, ...unlocked } = files, keyless = commit(unlocked);
+    assert.deepEqual(await queue(keyless, none), both);
+    assert.equal((await because(keyless))["check-a"], undefined, "no key: as when the host can't read it in time");
     assert.deepEqual(await run({ "app.txt": "2" }), { reason: "inputs-changed", files: ["app.txt"] });
     assert.deepEqual(await run({}, { version: "1.2.4" }), { reason: "setting-changed", name: "effect-ci", from: "1.2.3", to: "1.2.4" });
     assert.deepEqual(await run({ "readme.txt": "2" }, { force: true }), { reason: "forced" });
