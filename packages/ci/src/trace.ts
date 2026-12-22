@@ -607,7 +607,7 @@ const changedGit = (root: string, trace: RawTrace): string | undefined => {
 export const uncacheable = (root: string, trace: RawTrace, before?: Before, install?: string): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
   const hidden = hiddenProgram(trace)
-  if (trace.incomplete && (hidden === undefined || !before)) return trace.incomplete
+  if (trace.incomplete && (hidden === undefined || !before)) return incompleteText(trace)
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
   const written = trace.writes.map(path => inside(root, path) ?? "")
   const cache = notInstalls(written)
@@ -619,9 +619,15 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before, inst
   if (before) for (const path of before.files.keys()) if (before.tracked.has(path) && !isPresent(join(root, path))) return `it removes '${path}'`
   if (hidden !== undefined && before) {
     const changed = checkoutState(root, before)
-    if ("changed" in changed) return `${trace.incomplete}, and '${changed.changed}' changed while it ran`
+    if ("changed" in changed) return `${incompleteText(trace)}, and '${changed.changed}' changed while it ran`
   }
   return undefined
+}
+
+/** Why a trace doesn't tell everything, for people: a program by its name, not its path. */
+export const incompleteText = (trace: RawTrace): string | undefined => {
+  const hidden = hiddenProgram(trace)
+  return hidden === undefined ? trace.incomplete ?? undefined : `it ran ${basename(hidden)}, whose reads macOS hides`
 }
 
 /** The program that kept a trace from telling everything, when that is all that is missing from it. */

@@ -338,7 +338,7 @@ test("a step that ran a program macOS hides is reused while nothing at all chang
 test("a step that ran a program macOS hides isn't reused after a run that changed the checkout, and says why", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
   // Nothing tells that `awk` wrote it, so it may as well be someone's edit.
   using at = project(["/usr/bin/awk '{ print > \"out.txt\" }' in.txt"], { "in.txt": "one\n" })
-  assert.match(at.run().output, /not cached: it ran \/usr\/bin\/awk, whose reads macOS hides, and 'out\.txt' changed while it ran/)
+  assert.match(at.run().output, /not cached: it ran awk, whose reads macOS hides, and 'out\.txt' changed while it ran/)
   // The next run leaves it as it is.
   assert.equal(at.run().reused, false)
   const third = at.run()
