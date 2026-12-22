@@ -427,6 +427,17 @@ const givenPlain = async (environment: Environment, exports: unknown, parameters
   return Object.fromEntries(Object.entries(plain).filter(([name]) => !Object.hasOwn(held, name) && name !== deployTokenName));
 };
 
+/** The newest commit on the default branch, when it landed after this run's. An event's or a schedule's run has no ref. */
+const landedLater = async (host: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<string | undefined> => {
+  const repo = artifactsRepoName(host, parameters.repository);
+  if (!repo || !host.ARTIFACTS || (parameters.trigger === "remote" && parameters.queue)) return undefined;
+  using artifacts = await host.ARTIFACTS.get(repo);
+  const branch = (await artifacts.info()).defaultBranch || "main", index = runIndex(exports);
+  if ((parameters.ref && parameters.ref !== `refs/heads/${branch}`) || !await index.landed?.(repo, branch, parameters.revision)) return undefined;
+  const [newest] = await index.landings?.(repo, branch) ?? [];
+  return newest === parameters.revision ? undefined : newest;
+};
+
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
@@ -571,6 +582,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameCommit: check.sameCommit, cwd: check.cwd,
             variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
         } }),
+        landedLater: () => landedLater(environment as unknown as Environment, exports, parameters),
         replaced: async stepId => replacedCommit(await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId), stepId),
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},

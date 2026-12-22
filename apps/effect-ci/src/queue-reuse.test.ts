@@ -421,19 +421,20 @@ const landing = () => {
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
   /** Runs what the host started last: which checks ran. */
-  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], secrets = ["TOKEN"], plan }: Options = {}) => {
+  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], secrets = ["TOKEN"], plan, no }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure } = await run({ ...params, ...(force ? { force } : {}) }, {
       plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store,
-      object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
+      object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => { no?.(); return no ? "rejected" : "approved"; },
+      onCommand: (_container, command) => { if (command.includes(CIInternal.undoVariable)) ran.push("undo"); },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? CIInternal.checkExit.own : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
-          execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` : "" }; },
+          execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${no ? `${CIInternal.approvalUndoMarker}["undo"]\n` : ""}` : "" }; },
           readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
       },
     }, id);
@@ -441,7 +442,7 @@ const landing = () => {
     return ran.sort();
   };
   return {
-    commit,
+    commit, landed,
     push: async (name: string, revision: string, options?: Options) => {
       const before = created.length;
       await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, after: revision } }, environment, workflow, store as never);
@@ -575,4 +576,13 @@ test("a check named after something every object has runs, and passes, like any 
   assert.equal(failure, undefined, String(failure));
   assert.deepEqual(ran.sort(), names);
   assert.equal(commitChecks("run", { status: "complete", output }).status, "passed");
+});
+
+test("a no undoes the deploy before it, unless a newer commit landed while it waited", async () => {
+  for (const newer of [false, true]) {
+    const { commit, land, landed } = landing(), revision = commit({ "app.txt": "1" }), later = commit({ "app.txt": "2" });
+    const ran = await land(revision, { asks: true, no: () => { if (newer) landed.unshift(later); } });
+    // Both checks shipped and asked.
+    assert.deepEqual(ran, newer ? [] : ["undo", "undo"]);
+  }
 });

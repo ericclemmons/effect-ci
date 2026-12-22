@@ -681,6 +681,8 @@ export interface StandaloneOptions {
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
+  /** The newest commit that landed on the default branch after this run's own; "" when the host can't tell. */
+  readonly landedLater?: () => Promise<string | undefined>;
   /** Called once for each check as it ends. Never throws. */
   readonly ended?: (end: CheckEnd) => void;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
@@ -881,6 +883,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
             const undo = undoOf(error);
             if (!undo.length) return;
+            // The answer may come hours later: what is live by then is the newer commit's.
+            const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
+            if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
             const restored = yield* saved.restore();
             for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
               Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));

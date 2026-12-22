@@ -103,6 +103,7 @@ const internalEnvironment = {
   EFFECT_CI_HOST_VARIABLES: "set by the host on a check: where its CLI writes the names of the plain variables the check read (branch-supersede.ts)",
   EFFECT_CI_CLI_PACKAGE: "testing only: a host deploy run with it set runs an unreleased CLI tarball",
   EFFECT_CI_HOSTED_APPROVALS: "set by the host so the CLI reports approvals instead of prompting",
+  EFFECT_CI_UNDO: "set by the host after a no: the one rollback step it runs may use what the steps before the question returned (passed-steps.ts)",
   EFFECT_CI_DEPENDENCY_KEY: "set by the host on a run that starts in its project's dependency image: the key the image must have",
   EFFECT_CI_DEPENDENCY_REASON: "set by the host on a run with no dependency image: why its checks install",
   EFFECT_CI_HOST_REPOSITORY: "set by the host on run commands: the repository on it this run is of, whose images a deploy may then remove (workflow-images.ts)",
