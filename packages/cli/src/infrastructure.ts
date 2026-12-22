@@ -92,6 +92,8 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (values["deploy-from-main"] && values["no-deploy-from-main"]) throw Error("Pass --deploy-from-main or --no-deploy-from-main, not both")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
+  // An empty one, such as an unset variable, must not become a list of nobody or of someone else.
+  if (values.email?.some(email => !email.trim())) throw Error("--email needs an address: it names everyone who may sign in")
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
     EFFECT_CI_OPERATORS_CHOSEN: values.email ? "1" : undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,

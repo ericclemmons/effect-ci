@@ -100,6 +100,7 @@ const internalEnvironment = {
   EFFECT_CI_DEPENDENCY_KEY: "set by the host on a run that starts in its project's dependency image: the key the image must have",
   EFFECT_CI_DEPENDENCY_REASON: "set by the host on a run with no dependency image: why its checks install",
   EFFECT_CI_HOST_VERSION: "set on the host Worker by its deploy: the effect-ci version that deployed it, which an older setup refuses to replace (live-settings.ts)",
+  EFFECT_CI_ACCESS_APPLICATION: "set by infrastructure.ts prepareDeployment for its own stack: the host's Access application, where it was renamed and its Worker is gone",
   EFFECT_CI_OPERATORS_CHOSEN: "set by ci setup when --email is passed: only then does a deploy change who may sign in (live-settings.ts)",
   EFFECT_CI_IMAGE: "set by the host: the image a run is in, for CI.image",
   EFFECT_CI_ALWAYS_CHECK: "set by the host in the command of a CI.always check: no earlier pass counts for it (internal.ts)",

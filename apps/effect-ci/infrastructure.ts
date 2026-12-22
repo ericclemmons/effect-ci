@@ -29,7 +29,8 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
-import { keepOperators, keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
+import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
+import { confirmOperators, keepOperators, keepSettings, liveHost, refuseOlder, type SignIn } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, deployedContent, workflowImages } from "./workflow-images.ts"
@@ -71,6 +72,7 @@ const sourceVersion = (source: HostSource): string => source.kind === "prebuilt"
  * older than the live host is refused. */
 export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean } = {}) => {
   const login = await cloudflareLogin()
+  let access: SignIn | undefined
   if (options.host) {
     const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
     if (options.source) {
@@ -78,6 +80,8 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
       keepOperators(process.env, name, live.access)
     }
     keepSettings(process.env, live.settings)
+    access = live.access
+    if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
   }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
@@ -90,7 +94,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   if (!process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
   process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
   process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
-  return login
+  return { ...login, access }
 }
 
 /** Build the repository browser (repo-browser/) the Worker serves at /repos.
@@ -98,17 +102,6 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
 export const buildRepoBrowser = (app: string) =>
   execFileSync(process.execPath, [join(app, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "repo-browser/vite.config.ts"), "--logLevel", "warn"],
     { cwd: app, stdio: ["ignore", "inherit", "inherit"] })
-
-// Discover the existing Access application once when adopting a host.
-const ExistingHost = Action("ExistingHost", Effect.gen(function* () {
-  const { accountId } = yield* yield* CloudflareEnvironment
-  return ({ name }: { name: string }) => Effect.gen(function* () {
-    const apps = yield* Access.listAccessApplicationsForAccount.items({ accountId }).pipe(Stream.runCollect)
-    const matches = apps.filter(app => app.name === name)
-    if (matches.length > 1) throw Error("Multiple Access applications have the host name")
-    return { accessId: matches[0]?.id ?? undefined }
-  })
-}))
 
 // Access applications need the account's Zero Trust organization. A fresh account has
 // none, so create it (Cloudflare picks its team domain); an existing one is left as it is.
@@ -169,7 +162,7 @@ const issuerToken = () => {
   return token
 }
 
-const cloudflareProviders = () => Layer.mergeAll(Providers.providers, Providers.withCredentials(
+const cloudflareProviders = () => Layer.mergeAll(Providers.providers, HostAccessProvider.pipe(Layer.provide(Providers.providers)), Providers.withCredentials(
   "Cloudflare.ApiToken.UserApiToken", Cloudflare.ApiToken.UserApiTokenProvider(), Providers.tokenCredentials(issuerToken()),
 ).pipe(Layer.provide(Providers.providers))) as typeof Providers.providers
 // Always registered: a CI deploy forgets the retained GitHub rows, which needs the
@@ -231,7 +224,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) throw Error("EFFECT_CI_SERVICE_TOKEN_VERSION must be a positive integer")
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
   const { accountId } = yield* yield* CloudflareEnvironment
-  const existing = yield* ExistingHost({ name: profile.name })
+  const existing = yield* existingHost(profile.name)
   yield* ZeroTrustOrganization({ accountId })
   // R2 off on the account (10042): the host runs without the task cache.
   // A CI deploy token minted before the task cache can't read R2 yet: this deploy
@@ -243,13 +236,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       () => Effect.sync(() => (console.log("Task cache off for this deploy: the deploy token can't read R2 yet. This deploy grants it; the next deploy adds the task cache."), false))),
     Effect.orDie)
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
-  const access = yield* Cloudflare.Access.Application("Access", {
-    applicationId: existing.accessId, name: profile.name, type: "self_hosted", sessionDuration: "24h", appLauncherVisible: false,
-    policies: [
-      { name: "operators", decision: "allow", include: emails.map(email => ({ email: { email } })) },
-      { name: "agents", decision: "non_identity", include: [{ serviceToken: { tokenId: agents.serviceTokenId } }] },
-    ],
-  })
+  // Renamed on Cloudflare with its Worker gone, only live-settings.ts finds it.
+  const access = yield* hostAccess({ name: profile.name, emails, agents: agents.serviceTokenId, applicationId: process.env.EFFECT_CI_ACCESS_APPLICATION || existing.accessId })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
   const token = issuerToken()
   const tokens = deployFromMain() ? yield* Effect.gen(function* () {
@@ -412,7 +400,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }))
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  await prepareDeployment({ host: true, source, adopt: options.adopt })
+  const { access, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
@@ -421,7 +409,9 @@ export const deployHost = async (source: HostSource, options: { plan: boolean; a
     return yield* Alchemist.apply(plan)
   })
   // Setup supplies the cf login's credentials itself: don't announce them as environment variables.
-  return runAlchemist(program)
+  const result = await runAlchemist(program)
+  await confirmOperators(login, process.env.EFFECT_CI_WORKER_NAME || "effect-ci", process.env, access, { plan: options.plan })
+  return result
 }
 
 const runAlchemist = <A>(program: Effect.Effect<A, unknown, any>) =>
