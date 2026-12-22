@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -14,6 +15,10 @@ import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/bra
 import { commitChecks } from "./commit-checks.ts";
 import { deployedContent } from "../workflow-images.ts";
 
+registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
+  ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
+const { Host } = await import("./host-object.ts") as unknown as { readonly Host: new (ctx: object, env: object) =>
+  { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void> } };
 const account = "0db135ec469e2f216fcea26426f29755";
 type Files = Readonly<Record<string, string | { readonly link: string }>>;
 
@@ -53,7 +58,7 @@ const host = (t: TestContext) => {
   const repo = (name: string) => { let found = repositories.get(name); if (!found) repositories.set(name, found = repository(t)); return found; };
   const records = new Map<string, string>(), registry = new Map<string, string>(), builds: string[] = [];
   let objects: string | undefined;
-  const lastLanded = new Map<string, string>();
+  const counted = new Map<string, unknown>(), hosted = new Host({ storage: { get: async (key: string) => counted.get(key), put: async (key: string, value: unknown) => { counted.set(key, value); } }, exports: {} }, {});
   /** Builds the host started, and those that still run (they never end here). */
   const started: string[] = [], running = new Set<string>();
   const store = {
@@ -69,7 +74,7 @@ const host = (t: TestContext) => {
       baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
     },
     dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
-    landsSameImage: async (slot: string, name: string) => { const last = lastLanded.get(slot); lastLanded.set(slot, name); return last === undefined || last === name; },
+    buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
     dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
@@ -276,11 +281,9 @@ test("a run in a CI.image starts from its dependencies on that very image, and o
   const before = builds();
   assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
   assert.equal(builds(), before);
-  // A changed Dockerfile that landed: once the next landing keeps it, it gets its dependencies.
+  // A changed Dockerfile that landed: its own image first, then one with the dependencies on top of it.
   const changed = baked.get(slot)!.key;
   assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label)).image, evil));
-  assert.equal(baked.get(slot)!.key, changed);
-  assert.ok(is((await push("app", commit({ ...project, [path]: evil, "app.txt": "2" }), label)).image, evil));
   assert.notEqual(baked.get(slot)!.key, changed);
   assert.equal((await push("app", commit({ ...project, [path]: evil, "app.txt": "3" }), label)).image, ownRef);
   // A build that failed is no image: checks install in the project's own, as before.
@@ -291,12 +294,18 @@ test("a run in a CI.image starts from its dependencies on that very image, and o
   assert.equal(builds(), count, "nothing is built that no run could use");
 });
 
-test("a Dockerfile beside the app's source, changed by every landing, starts one build and no more", async t => {
-  const { repo, push, started } = host(t), { commit } = repo("app");
+test("a Dockerfile beside the app's source, changed by every landing, starts two builds and no more until a landing keeps it", async t => {
+  const { repo, push, started, ownRef } = host(t), { commit } = repo("app");
   const file = "apps/web/Dockerfile", project: Files = { [file]: "FROM node:24\n", "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
-  for (let n = 1; n <= 4; n++) await push("app", commit({ ...project, "apps/web/a.ts": `${n}` }), "image-0123456789ab", file);
-  // The other one is for the host's own image, which every run starts in.
-  assert.equal(started.length, 2);
+  const land = (app: string, other = "") => push("app", commit({ ...project, "apps/web/a.ts": app, other }), "image-0123456789ab", file);
+  for (let n = 1; n <= 5; n++) await land(`${n}`);
+  // One more is for the host's own image, which every run starts in.
+  assert.equal(started.length, 3);
+  await land("5", "changed");
+  assert.equal(started.length, 4);
+  assert.equal((await land("5", "again")).image, ownRef, "used, so the next change is built at once");
+  await land("6");
+  assert.equal(started.length, 5);
 });
 
 test("a step's pass is reused only in the image it passed in: its CI.image, its dependency image or the host's own", async t => {

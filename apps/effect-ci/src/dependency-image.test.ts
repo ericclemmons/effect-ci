@@ -7,7 +7,7 @@ import test from "node:test";
 import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
-import { dependencyMarker, dependencyScripts, projectInstall, standaloneSetup } from "./standalone-program.ts";
+import { dependencyMarker, dependencyScripts, imageNeeds, projectInstall, standaloneSetup } from "./standalone-program.ts";
 
 const lock = (extra = "") => `---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\n  'packages/@scope/lib': {}\n\n  packages/app:\n    dependencies:\n      lib:\n        specifier: workspace:*\n        version: link:../@scope/lib\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-${extra}}\n`;
 const project = (): Record<string, string> => ({
@@ -418,4 +418,24 @@ test("a run that gave up on a slow read has no image and starts no build, and it
   const queued = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
   assert.deepEqual(queued, { reason: "the host took too long to read the commit's dependencies" });
   assert.equal(landedDependencies({ key: "a", imageRef: "ref-a" }, queued).imageRef, undefined);
+});
+
+test("an image no check can run in fails its setup with one line that says what it lacks", () => {
+  const setup = (...tools: ReadonlyArray<string>) => {
+    const bin = mkdtempSync(join(tmpdir(), "effect-ci-needs-"));
+    try {
+      // `id` answers for root, and for `node` only when the image has that user.
+      const user = tools.includes("root") ? 0 : 1000;
+      for (const tool of tools.filter(tool => tool !== "root" && tool !== "user")) writeFileSync(join(bin, tool), "#!/bin/sh\n", { mode: 0o755 });
+      writeFileSync(join(bin, "id"), `#!/bin/sh\n[ "$1" = -u ] && { echo ${user}; exit; }\nexit ${tools.includes("user") ? 0 : 1}\n`, { mode: 0o755 });
+      const { status, stderr } = spawnSync("/bin/sh", ["-c", imageNeeds], { encoding: "utf8", env: { PATH: bin } });
+      return status === 0 ? "" : stderr;
+    } finally { rmSync(bin, { recursive: true, force: true }); }
+  };
+  const node = ["node", "npm", "user", "root"];
+  assert.equal(setup(...node, "apt-get"), "", "apt installs the rest");
+  assert.equal(setup(...node, "git", "curl", "python3"), "", "nothing to install");
+  assert.equal(setup("root", "apt-get"), "this image can't run checks: it lacks Node.js with npm, a user named node. Start its Dockerfile FROM node:24-trixie-slim and end it as root, or add what it lacks.\n");
+  assert.match(setup(...node, "curl"), /lacks git, python3\. /);
+  assert.match(setup("node", "npm", "user", "apt-get"), /lacks root as its last USER\. /);
 });
