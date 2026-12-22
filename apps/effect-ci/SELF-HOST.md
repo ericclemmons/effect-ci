@@ -123,8 +123,11 @@ Rerun the same command to update the host: setup updates the resources it
 created before, in place. `--plan` lists the changes without deploying.
 Setup never takes over what it didn't make: when something else already has one
 of the host's names, it stops before any change and lists it. Its record is the
-only proof of what is the host's. Without it, setup and teardown stop and list
-what they see, for you to delete by hand.
+only proof of what is the host's, and a name is no proof. The Worker is the host's
+when it was deployed with the Access application in the record, or has the
+Cloudflare id there. The bucket, Workflows and images follow from that Worker or
+their own ids. When one thing isn't shown to be the host's, setup and teardown
+stop and list it, and change nothing.
 
 Setup records what it deployed under `~/.config/effect-ci/` and encrypts the
 secret values in that record with a key it generates on the first deployment
@@ -227,12 +230,13 @@ Remove it, then set the host up again with the settings you want (repositories s
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default, `default` goes back to it. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
-| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
+| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot; one waiting for an approval holds none |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
 | `--members`, `--no-members` | | on for a new host | Every member of the Cloudflare account [may sign in](#who-may-sign-in) |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
 | `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
+| | `EFFECT_CI_DEPENDENCY_IMAGES` | off | `1`: checks start from an image with the project's [dependencies](#dependencies) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
@@ -283,6 +287,7 @@ remote: effect-ci: Change: ci setup --budget 25    (or: --budget off)
 ### Instance size
 
 Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
+Background processes end with the check that started them, and an install's end with the install.
 That is the CPU of a public GitHub `ubuntu-latest` runner. Memory and disk are billed on what a
 container is given, used or not.
 
@@ -321,8 +326,9 @@ the plan.
 
 ### Dependencies
 
-Checks don't install. The host builds an image with your project's `node_modules`, and checks
-start from it:
+Each check installs. With `EFFECT_CI_DEPENDENCY_IMAGES=1` at setup, the host builds an image with your
+project's `node_modules`, and checks start from it (`0` turns it off again). It is off because a check
+that starts from the image is not yet faster than one that installs.
 
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.
@@ -340,7 +346,7 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - a `CI.image` built from the repository's root, or whose directory changes with every commit
+  - a `CI.image` that changes with every commit, such as `COPY .` beside your app's source
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
@@ -379,6 +385,11 @@ the default branch moves only to a commit that passed (see
 reaches `approval.request(…)` prints the request and its approval URL on the
 push; `effect-ci push` asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
+
+A new repository protects your project's default branch, whichever branch you push
+first. `effect-ci push` asks `origin` for it, else takes your `main` or `master`.
+Plain `git push` protects `main`, or `master` when that is what you push. The push
+says which. It can't be changed later: push to a new repository name instead.
 
 Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
@@ -530,7 +541,7 @@ equivalent dependencies.
 
 ## Deploy from main with short-lived credentials
 
-Each run on `main` gets its own Cloudflare token for `cf deploy`. The token
+Each run on the default branch gets its own Cloudflare token for `cf deploy`. The token
 lasts 30 minutes, can only write Workers in this account, and is revoked when
 the run ends. Runs on other branches get no token. You never copy a token.
 
@@ -579,7 +590,7 @@ redacted.
 
 | Variable (at setup) | Default | Meaning |
 | --- | --- | --- |
-| `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
+| `EFFECT_CI_DEPLOY_REFS` | each repository's default branch | Space-separated refs whose runs get a token, of those the host lands on |
 | `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
 The workflow code itself can read the token with `CI.secret`. Only list a
@@ -735,26 +746,40 @@ export default CI.on(["Push", "MergeQueue"], runImage)
 ```
 
 The path resolves from the workflow file; a missing Dockerfile fails the plan,
-locally too. A run starts only in an image built from its own commit's
-Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
-never rebuilt, and a branch can't choose the image `main` runs in. Give the
-Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
-The image needs Node.js, a `node` user, and either `apt-get` or Git, curl and Python 3: without them its checks fail.
+locally too. A run starts only in an image built from its own commit's Dockerfile and what that copies,
+in its own repository, so a branch can't choose the image `main` runs in:
+
+| You change | |
+|---|---|
+| `ci.ts`, or anything the Dockerfile doesn't copy | Same image |
+| The Dockerfile, a file or folder it copies, a `.dockerignore` or `.gitattributes` | New image |
+| Any file beside a Dockerfile with `COPY .`, `COPY *`, `COPY $FILE` or `RUN --mount=type=bind` | New image |
+
+The build gets only the files it names. If a base image copies files of yours (`ONBUILD`), name them in a `COPY` too.
+The image needs Node.js, a `node` user, `root` as its last `USER`, and either `apt-get` or Git, curl and Python 3.
+Without them its checks fail, and say what it lacks.
 A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. When only a later step asks for it, the checks before that step run first, in the
 host's image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
-Repositories that share a host keep their own images. One goes when its repository lands a
-commit without it, or at `ci teardown`. `ci setup` removes none, and lists those it kept:
+`ci setup` (Docker required) builds the images your project's `.agents/ci.ts` and its imports name. One they no
+longer name stays for one more update, so you can roll the host back. Then it goes, from the registry too, unless a
+run is in progress. `--plan` lists what goes:
+
+```console
+Not needed any more, but kept to roll back to the version before this one: image-8df00dd04e81. The next update removes them.
+Not needed any more, but a run in progress may use them: image-8df00dd04e81. A later update removes them.
+```
+
+Repositories that share a host keep their own:
 
 ```console
 Kept on effect-ci, though this repository doesn't declare them: image-8df00dd04e81 (my-app)
 ```
 
-A host deploy (Docker required) builds every `CI.image` named in the project's
-`.agents/` source files. When a run needs an image the host lacks, such as a pull
+When a run needs an image the host lacks, such as a pull
 request's changed Dockerfile, the run builds it itself, so that pull request
 runs in its own image:
 
@@ -840,12 +865,14 @@ event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. Its Container images and snapshots go too:
 those of the container application in the record, and the images its runs built
-(`<worker>-ci-images`). Anything else with one of the host's names stays, and
-teardown lists it. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
+(`<worker>-ci-images`). Afterwards teardown looks at the account again. It says
+"Removed" only when nothing by the host's names is left. Otherwise it lists what
+is, and what each can still do or cost. If it stops half way, run it again: it
+goes on from there. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
 
 Teardown stops, and deletes nothing, when the host is there but its record isn't
-(another computer set it up), and when you are signed in to another Cloudflare
+or is of an earlier host by that name (another computer set it up), and when you are signed in to another Cloudflare
 account than the one the host was set up in. Setup stops in that second case too.
 
 Kept: the account's Zero Trust organization, the GitHub environment setup wrote,

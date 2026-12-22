@@ -2,7 +2,7 @@
 // its shards. A Container's speed varies between runs by up to ~2x, so each unit gets its median:
 //
 //   cf workflows instances step get <run> --workflow-name <host> --type waitForEvent \\
-//     --name 'command:["test 1 of 6",3]:result-1' > run-1.json     (each shard, a few runs)
+//     --name 'command:["test 1 of 2",3]:result-1' > run-1.json     (each shard, a few runs)
 //   node scripts/test-weigh.ts run-*.json
 //
 // Files no log mentions keep the weights they have.

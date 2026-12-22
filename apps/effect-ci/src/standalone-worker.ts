@@ -19,7 +19,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, deploy
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
-import { planEvent, workflowManifest } from "./plan-manifest.ts";
+import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
@@ -61,6 +61,8 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
+  /** "1": build and use dependency images (dependency-image.ts). */
+  readonly EFFECT_CI_DEPENDENCY_IMAGES?: string;
   /** Images the host's deploy built from the project's CI.image Dockerfiles, by content (image-source.ts boundImage). */
   readonly EFFECT_CI_IMAGES?: string;
   /** This host's name: its registry repository for images runs build is `<name>-ci-images`. */
@@ -112,7 +114,7 @@ const hostContainer = (environment: unknown, parameters: GitHubCloudflare.Workfl
   const host = environment as Environment;
   // What the host chose for the run (imageHost), never the name its workflow asked for.
   const chosen = (value: unknown) => builtImageRef(value, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
-    (typeof value === "string" && /^image-[0-9a-f]{12}$/.test(value) ? value : undefined);
+    (CIInternal.isHostImageName("image", value) ? value : undefined);
   const imageRef = chosen((parameters as { imageRef?: unknown }).imageRef);
   if (GitHubCloudflare.runImage(parameters) && !imageRef) throw Error("The host chose no image for this run's CI.image");
   return {
@@ -377,9 +379,10 @@ const instance = (environment: Environment): Cloudflare.ContainerInstance =>
 /** The image build a run asked for (`build`, set only by the host, below). */
 const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): IdentifiedImage | undefined => {
   const image = GitHubCloudflare.runBuild(parameters);
-  const { path, name } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown } }).build ?? {};
-  return image && isImageRecordName(name) && typeof path === "string" && /^[A-Za-z0-9_@./-]{1,300}$/.test(path) &&
-    path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path, name } : undefined;
+  const { path, name, inputs } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown; readonly inputs?: unknown } }).build ?? {};
+  const plain = (path: unknown): path is string => typeof path === "string" && /^[A-Za-z0-9_@+./-]{1,300}$/.test(path) && path.split("/").every(part => part !== "" && part !== "." && part !== "..");
+  if (!image || !isImageRecordName(name) || !plain(path) || (inputs !== undefined && !(Array.isArray(inputs) && inputs.every(plain)))) return undefined;
+  return { image, path, name, ...(inputs ? { inputs } : {}) };
 };
 
 /** The value this run's commands get for each of `secrets`, null for none. The deploy token is minted for
@@ -468,6 +471,14 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
     image, loader, artifacts, repo, revision: parameters.revision });
 };
 
+/** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
+const cliVersions = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const host = environment.EFFECT_CI_CLI_VERSION, repo = artifactsRepoName(environment, parameters.repository), artifacts = environment.ARTIFACTS;
+  if (!host || !repo || !artifacts || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
+  const project = await commitCliVersion({ artifacts, repo, revision: parameters.revision });
+  return project ? { host, project } : undefined;
+};
+
 /** The host's name and account, for a project step that deploys the host (.agents/ci.ts `deploy host`).
  * Plain variables, not secrets: a secret's value is scrubbed from all output, and a name like
  * `effect-ci` would scrub the CLI's own markers. */
@@ -492,8 +503,9 @@ const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readon
 
 /** Stops a Container for good: its Object writes that down before this returns, and a call lost to
  * the Object's restart (a deploy) is made again, on a fresh stub. */
-const releaseContainer = (environment: Environment, name: string, reason: string) => retryInternal(() =>
-  (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason), 500, 5, () => true);
+const releaseContainer = (exports: unknown, name: string, reason: string) => retryInternal(() =>
+  (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason), 500, 5, () => true)
+  .catch(error => { console.warn("[workspace] not released", reason, String(error)); throw error; });
 
 /** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
 const imageAsks = new WeakMap<object, ImageAsk>();
@@ -506,8 +518,11 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const image = GitHubCloudflare.runBuild(parameters);
     const dependencies = dependencyBuild(parameters);
     if (image && dependencies) return buildAndPush(image, writtenBuildCommand(image, dependencyDockerfile(dependencies), dependencies.inputs, dependencies.base));
-    const build = buildRequest(parameters);
-    if (build) return imageBuildProgram(build);
+    if (image) {
+      const build = buildRequest(parameters);
+      if (!build) throw new Error(`The build of ${image} has no Dockerfile the host can read`);
+      return imageBuildProgram(build);
+    }
     const workspace = GitHubCloudflare.runWorkspaceId(parameters, instanceId);
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
@@ -534,11 +549,11 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
-        releasePlan: () => releaseContainer(environment as unknown as Environment, workspace, "Planned"),
+        releasePlan: () => releaseContainer(exports, workspace, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: async stepId => {
           await Promise.allSettled([
-            releaseContainer(environment as unknown as Environment, Cloudflare.forkedWorkspaceName(workspace, stepId), "Check finished"),
+            releaseContainer(exports, Cloudflare.forkedWorkspaceName(workspace, stepId), "Check finished"),
             // Its slot in the host's Container budget, for the next check waiting (or its place in the queue).
             containerBudget(exports).release(instanceId, stepId),
           ]);
@@ -551,7 +566,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         // A scheduled run always asks: its step may do something else than on a push.
         ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
-          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, cwd: check.cwd,
+          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameCommit: check.sameCommit, cwd: check.cwd,
             variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
         } }),
         replaced: async stepId => replacedCommit(await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId), stepId),
@@ -560,6 +575,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => checkEnds.get(parameters)?.(end),
+        versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
   },
   {
@@ -575,7 +591,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
     containerSlots: (_environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
-      acquire: async stepId => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId),
+      acquire: async (stepId, turn) => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId, turn),
+      release: stepId => containerBudget(exports).release(instanceId, stepId),
       eventType: containerSlotEventType,
     },
     remoteGitHubCheckout: true,
@@ -669,9 +686,9 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
       const repo = environment.ARTIFACTS && artifactsRepoName(environment, parameters.repository);
       const content = repo ? await committed(repo, path) : undefined;
       if (!repo || !content) return { name: await unreadImageName(instanceId, path) };
-      const name = await imageRecordName(repo, content);
-      const ref = boundImage(environment.EFFECT_CI_IMAGES, content) ?? await store.useImage(name, Date.now());
-      return { name, ...(ref ? { ref } : {}) };
+      const name = await imageRecordName(repo, content.key);
+      const ref = boundImage(environment.EFFECT_CI_IMAGES, content.key) ?? await store.useImage(name, Date.now());
+      return { name, ...(ref ? { ref } : {}), ...(content.inputs ? { inputs: content.inputs } : {}) };
     },
     // Building needs a Containers token.
     builder: containersApiEnabled(environment) ? {
@@ -744,9 +761,9 @@ const startDependencies = async (environment: Environment, exports: unknown, par
       key: () => dependencyKey(remembered.source, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
       current: () => store.dependencyImage(slot) });
     const { build: wanted, ...choice } = await landed ? landedDependencies(chosen, await store.queuedDependencies(slot, parameters.revision)) : chosen;
-    // With its Dockerfile beside the app's source, each landing has a CI.image of its own: no run would start from a build on it.
-    const build = !base || !await landed || await store.landsSameImage(slot, base.name) ? wanted : undefined;
-    if (wanted && !build && !choice.imageRef) Object.assign(choice, { reason: "this commit changed its CI.image; the next one that lands and keeps it builds an image" });
+    if (choice.imageRef) await store.usesDependencyImage(slot);
+    const build = wanted && await store.buildsDependencyImage(slot, wanted.name) ? wanted : undefined;
+    if (wanted && !build && !choice.imageRef) Object.assign(choice, { reason: `the last images with its dependencies were never used, as each landing changed them${base ? " or its CI.image" : ""}; the next landing that doesn't builds one` });
     const objects = remembered.objects();
     if (objects) await store.setDependencyObjects(repo, objects).catch(error => console.warn("[dependencies] objects not kept", String(error)));
     if (parameters.trigger === "remote" && parameters.queue) await store.setQueuedDependencies(slot, parameters.revision, choice);
@@ -825,8 +842,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       return repo && branch ? markReplaced(result, replacedChecks.get(payload) ?? {}, commit => landedRunId(repo, branch, commit)) : result;
     }
     finally {
-      if (!done) this.ctx.waitUntil(releaseContainer(this.env as unknown as Environment, GitHubCloudflare.runWorkspaceId(event.payload, event.instanceId), "Run over")
-        .catch(error => console.warn("[workspace] not released", String(error))));
+      if (!done) this.ctx.waitUntil(releaseContainer(this.ctx.exports, GitHubCloudflare.runWorkspaceId(event.payload, event.instanceId), "Run over").catch(() => undefined));
     }
   }
 
@@ -837,7 +853,9 @@ export class EffectCIWorkflow extends RunWorkflow {
       // it runs once more, from a fresh checkout and with its own step names, in that image.
       // A host that lacks the image builds it first, in steps of this run.
       const environment = this.env as unknown as Environment;
-      if (dependencyBuild(event.payload)) {
+      // Throws on a build it doesn't recognize, before anything of the project's starts.
+      if (GitHubCloudflare.runBuild(event.payload)) {
+        if (!dependencyBuild(event.payload)) throw new Error("Only a dependency image is built in a run of its own");
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
           () => this.#attempt(event, prefixedSteps(step, "build: ")));
       }

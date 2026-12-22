@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 import { noDependencyImages } from "./dependency-image.ts";
 import assert from "node:assert/strict";
@@ -5,16 +6,18 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkEndLines, eventLines } from "./git-endpoint.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, skippedSteps, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
+import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 
 test("standalone uid/non-login policy cannot restore the old root runner's transport snapshot", async () => {
@@ -38,7 +41,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    maxRuns: 20, runContainers: 20, maxContainers: 20, deployRefs: "refs/heads/main",
+    maxRuns: 20, runContainers: 20, maxContainers: 20,
   });
   assert.deepEqual(
     hostProfile({
@@ -51,7 +54,7 @@ test("standalone is the default deployment, with its own configurable identity; 
       EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
     { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
-      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20, deployRefs: "refs/heads/main" },
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20 },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },
@@ -93,15 +96,16 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
 const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
   encoding: "utf8", env: { ...process.env, CI: "", EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
   stdio: ["ignore", "pipe", "pipe"],
-}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string };
+}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string; dependencyImages?: string };
 
-test("a host deployed with its defaults builds dependency images; one whose owner chose an image doesn't", () => {
+test("a host builds dependency images only when its owner turned them on, and not with an image of its own", () => {
   const why = (env: Record<string, string>) => {
-    const { image, tokenEnv } = compileStack(env);
-    return noDependencyImages({ EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
+    const { image, dependencyImages, tokenEnv } = compileStack(env);
+    return noDependencyImages({ EFFECT_CI_DEPENDENCY_IMAGES: dependencyImages, EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
   };
-  assert.equal(why({}), undefined);
-  assert.equal(why({ EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
+  assert.equal(why({}), "dependency images are off on this host");
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1" }), undefined);
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
 });
 
 test("a plain setup creates no user API tokens: one account token reaches only the Containers API", () => {
@@ -237,33 +241,32 @@ test("only images with Docker Engine start a daemon; node may use it", () => {
   assert.equal(execFileSync("/bin/sh", ["-c", `${docker}; echo ready`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), "ready\n");
 });
 
-test("the host deploy builds every CI.image Dockerfile its workflows name, by content", async () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-images-"));
-  const named = (path: string) => `yield* CI.image(new URL(${JSON.stringify(path)}, import.meta.url))`;
+test("the host deploy builds the CI.image Dockerfiles its project's own workflow names, by content", async () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-images-")), project = join(root, "a");
+  const named = (path: string) => `yield* CI.image(new URL(${JSON.stringify(path)}, import.meta.url))\n`;
+  const write = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   try {
     const dockerfile = "FROM node:24\nRUN apt-get install docker.io\n";
-    // a keeps its Dockerfile in a helper directory; b keeps it beside ci.ts.
-    mkdirSync(join(root, "a/.agents/ci"), { recursive: true });
-    writeFileSync(join(root, "a/.agents/ci/Dockerfile"), dockerfile);
-    writeFileSync(join(root, "a/.agents/ci.ts"), named("./ci/Dockerfile"));
-    mkdirSync(join(root, "b/.agents"), { recursive: true });
-    writeFileSync(join(root, "b/.agents/Dockerfile"), dockerfile);
-    writeFileSync(join(root, "b/.agents/ci.ts"), named("./Dockerfile"));
-    mkdirSync(join(root, "node_modules/x/.agents"), { recursive: true });
-    writeFileSync(join(root, "node_modules/x/.agents/ci.ts"), named("./missing"));
-    // Identical Dockerfiles are one image, named as the run names it; paths resolve from the workflow file.
-    const images = workflowImages(root);
+    // ci.ts, and what it imports: paths resolve from the file that names them.
+    write("a/.agents/ci.ts", `import "./ci/build.ts"\nimport * as CI from "effect-ci"\nconst later = await import("../tools/image.ts")\n${named("./ci/Dockerfile")}`);
+    write("a/.agents/ci/build.ts", `import { x } from "../ci.ts"\n${named("./Dockerfile")}`);
+    write("a/.agents/ci/Dockerfile", dockerfile);
+    write("a/tools/image.ts", named("./Dockerfile")); write("a/tools/Dockerfile", "FROM node:26\n");
+    // Another workflow in the repository, an example's or a skill's, is no part of it.
+    write("a/examples/x/.agents/ci.ts", named("./Dockerfile")); write("a/examples/x/.agents/Dockerfile", "FROM bun\n");
+    write("a/.agents/skills/ci/example.ts", named("./missing"));
+    const found = workflowImages(project);
+    assert.deepEqual(found.map(image => image.dockerfile).sort(), [join(project, ".agents/ci/Dockerfile"), join(project, "tools/Dockerfile")]);
+    // Named as the run names it.
+    const images = found.filter(image => image.name === CIInternal.imageName(dockerfile));
     assert.equal(images.length, 1);
-    assert.equal(images[0]!.name, CIInternal.imageName(dockerfile));
-    assert.equal(images[0]!.dockerfile, join(root, "a/.agents/ci/Dockerfile"));
     assert.match(images[0]!.name, /^image-[0-9a-f]{12}$/);
-    writeFileSync(join(root, "a/.agents/ci/build.ts"), named("./Dockerfil"));
-    assert.throws(() => workflowImages(root), /a\/\.agents\/ci\/build\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
-    rmSync(join(root, "a/.agents/ci/build.ts"));
-    writeFileSync(join(root, "b/.agents/ci.ts"), named("./Dockerfil"));
-    assert.throws(() => workflowImages(root), /b\/\.agents\/ci\.ts: CI\.image/);
-    writeFileSync(join(root, "b/.agents/ci.ts"), named("../../a/.agents/ci/Dockerfile"));
-    assert.throws(() => workflowImages(root), /inside the project/);
+    write("a/.agents/ci/build.ts", named("./Dockerfil"));
+    assert.throws(() => workflowImages(project), /^Error: \.agents\/ci\/build\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
+    write("b/Dockerfile", dockerfile);
+    write("a/.agents/ci/build.ts", named("../../../b/Dockerfile"));
+    assert.throws(() => workflowImages(project), /inside the project/);
+    assert.deepEqual(workflowImages(root), [], "no workflow, no image");
 
     // In the run: a typo fails everywhere; otherwise a no-op locally, passes in its
     // own image, and elsewhere asks for it by its path, for the run to build.
@@ -324,13 +327,9 @@ test("an image is named after its Dockerfile and the context files it copies, li
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("this repository's container recipes name four CI.image images", () => {
-  // traced-cache's Dockerfile matches customize-container's, so they share one image.
-  const images = workflowImages(fileURLToPath(new URL("../../../examples", import.meta.url)));
-  assert.deepEqual(images.map(image => image.dockerfile.split("/examples/")[1]).sort(), [
-    "cloudflare-toolchain/.agents/Dockerfile", "customize-container/.agents/ci/Dockerfile",
-    "docker-in-docker/.agents/ci/Dockerfile", "system-package/.agents/Dockerfile",
-  ]);
+test("this repository's host gets its own workflow's image, and none of its examples'", () => {
+  const repository = fileURLToPath(new URL("../../../", import.meta.url));
+  assert.deepEqual(workflowImages(repository).map(image => relative(repository, image.dockerfile)), [".agents/ci/deploy-host.Dockerfile"]);
 });
 
 test("two checkouts of one repository give the same image resources: setup from either plans no image change", () => {
@@ -342,7 +341,7 @@ test("two checkouts of one repository give the same image resources: setup from 
     const resources = checkouts.map(checkout => {
       cpSync(examples, join(checkout, "examples/system-package"), { recursive: true });
       mkdirSync(join(checkout, ".git"));
-      const project = setupProject(checkout, ".");
+      const project = setupProject(checkout, "examples/system-package");
       return workflowImages(project).map(image => ({ name: image.name, ...buildContext(image, checkout) }));
     });
     assert.deepEqual(resources[0], [{ name: resources[0]![0]!.name, context: "examples/system-package/.agents", dockerfile: "Dockerfile" }]);
@@ -479,8 +478,10 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void,
-  stderr: (stepId: string) => string = () => "effect-ci: superseded\n") => {
+  stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {},
+  stdout: (stepId: string) => string = () => "") => {
   let runCheckouts = 0;
+  const asked: string[] = [], answered: number[] = [];
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
@@ -502,6 +503,9 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
       onAttempt: attempt => { outputs = attempt.outputs; },
       output: "silent",
       ci: true,
+      // A person: no to "No?", yes to anything else, after a while to "Later?".
+      approval: { request: ({ title }) => Effect.promise(async () => { asked.push(title); if (title === "Later?") await new Promise(done => setTimeout(done, 3_000));
+        answered.push(Date.now()); return { decision: title === "No?" ? "rejected" as const : "approved" as const }; }) },
       source: { checkout: Effect.sync(() => { runCheckouts++; return CI.Workspace.local(project); }) },
       workspaceFileSystem: {
         readFile: (workspace, path, stepId) =>
@@ -518,11 +522,11 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
           if (code !== undefined) {
             commands.push({ stepId, command, started, ended: started, secrets });
-            return resolve({ exitCode: code, stdout: "", stderr: stderr(stepId) });
+            return resolve({ exitCode: code, stdout: stdout(stepId), stderr: stderr(stepId) });
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
-            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
+            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...event, ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
             commands.push({ stepId, command, started, ended: Date.now(), secrets });
             resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
@@ -532,7 +536,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     });
   } catch (error) { failure = error; }
   finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
-  return { commands, failure, outputs, runCheckouts };
+  return { commands, failure, outputs, runCheckouts, asked, answered };
 };
 
 /** A temporary copy of examples/supersede-by-inputs: check-a reads a/, check-b reads b/. */
@@ -561,6 +565,90 @@ test("the host plans a project in one Container, then runs each check in its own
     assert.ok(a.started < b.ended && b.started < a.ended, "the two checks ran at the same time");
     assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 2, "nothing ran the whole workflow");
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/** `twoChecks` with a gated deploy in its Push handler, as `gate` writes it. */
+const gatedDeploy = (gate: string) => {
+  const project = twoChecks();
+  writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const run = (command: string) => function* () { const source = yield* CI.Source; return yield* (yield* source.checkout()).exec(command) }
+export const test = CI.step("test", run("node check.mjs a"))
+export const deploy = CI.step("deploy", run("echo deployed"))
+export default CI.on({
+  Push: function* () { yield* test; yield* ${gate} },
+  MergeQueue: function* () { yield* test; yield* ${gate} },
+  Schedule: function* () { yield* test; yield* ${gate} },
+})\n`);
+  return project;
+};
+/** What the push prints of the plan, without why these runs plan in a Container. */
+const printed = (outputs: Readonly<Record<string, unknown>>) =>
+  eventLines({ type: "step_completed", output: { kind: "value", data: outputs["project workflow"] } }).filter(line => !line.startsWith("planned in a Container"));
+const hostEvent = (name: string, ref: string) => CIInternal.eventFromName(name, { provider: "cloudflare", ref });
+
+// proofs ffc8599: the host ran the steps planned before the throw and called it passed. Main landed it with no deploy.
+test("a workflow that throws partway through its plan fails the run with its error, and runs nothing", async () => {
+  for (const [throws, error] of [["CI.when(CI.Condition.ref('refs/heads/main') as any, deploy as any)", /couldn't be planned, so no check ran: CI\.when expects/],
+    ["(() => { throw new Error('half way') })()", /couldn't be planned, so no check ran: .*half way/]] as const) {
+    const project = gatedDeploy(throws);
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }));
+      assert.match(String(failure), error);
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")), []);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a sandbox plan with an error, or no steps, fails the run too", async () => {
+  const nodes = [{ id: "check-a", target: "checkA", dependencies: [], after: [] }];
+  for (const planned of [{ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message: "half way" }, plan: { nodes } } },
+    { plan: { plan: { nodes }, error: { message: "half way" } } }, { plan: { plan: {} } }, {}, undefined]) {
+    const { commands, failure } = await runSandboxed({ planned, reads: [], dirs: [], goals: [] });
+    assert.match(String(failure), /couldn't be planned, so no check ran/, JSON.stringify(planned));
+    assert.deepEqual(commands, []);
+  }
+});
+
+test("a gated deploy runs on a push to main, and not on a branch, in the merge queue or on a schedule", async () => {
+  const project = gatedDeploy('deploy.pipe(CI.when(CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"))))');
+  try {
+    for (const [name, ref, expected, lines] of [["push", "refs/heads/main", ["deploy", "test"], []], ["push", "refs/heads/feature", ["test"], ["deploy: skipped, only on main"]],
+      ["merge_group", "refs/heads/effect-ci-queue/main/abc", ["test"], ["deploy: skipped, only on Push and on main"]],
+      ["schedule", "refs/heads/main", ["test"], ["deploy: skipped, only on Push"]]] as const) {
+      const { commands, failure, outputs } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent(name, ref) }),
+        undefined, undefined, undefined, { EFFECT_CI_EVENT: name, GITHUB_REF: ref });
+      assert.equal(failure, undefined, String(failure));
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")).map(({ stepId }) => stepId).sort(), expected, `${name} ${ref}`);
+      // What the push prints of it.
+      assert.deepEqual(printed(outputs), lines);
+    }
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("a project whose effect-ci isn't the host's is told so, and a failed plan names both", async () => {
+  for (const [version, throws] of [["0.1.5", false], ["0.1.9", false], ["0.1.5", true]] as const) {
+    const project = gatedDeploy(throws ? "(() => { throw new Error('half way') })()" : "deploy");
+    try {
+      const { failure, outputs } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined,
+        { containers: 20, event: hostEvent("push", "refs/heads/main"), versions: async () => ({ host: "0.1.9", project: version }) }));
+      const line = `This host runs effect-ci 0.1.9; the project installs ${version}.`;
+      if (throws) assert.ok(String(failure).includes(`half way\n${line}`), String(failure));
+      else assert.deepEqual(printed(outputs), version === "0.1.9" ? [] : [line]);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("the project's effect-ci is its lockfile's", () => {
+  const asks = (range: string) => JSON.stringify({ devDependencies: { "effect-ci": range } });
+  for (const [range, lock, version] of [
+    ["^0.1.0", "importers:\n  .:\n    devDependencies:\n      effect-ci:\n        specifier: ^0.1.0\n        version: 0.1.5(effect@4.0.0)\npackages:\n  effect-ci@0.1.5:\n    resolution: {}\nsnapshots:\n  effect-ci@0.1.5(effect@4.0.0):\n", "0.1.5"],
+    ["^0.1.0", '{ "packages": { "node_modules/effect-ci": {\n      "version": "0.1.6",\n', "0.1.6"],
+    ["^0.1.0", 'effect-ci@^0.1.0:\n  version "0.1.7"\n', "0.1.7"],
+    ["^0.1.0", '"effect-ci@npm:^0.1.0":\n  version: 0.1.7\n', "0.1.7"],
+    ["^0.1.0", '    "effect-ci": ["effect-ci@0.1.8", "", {}],\n', "0.1.8"],
+    ["0.1.4", "", "0.1.4"], ["^0.1.0", "", undefined], ["workspace:*", "", undefined],
+    ["^0.1.0", "  effect-ci@0.1.5:\n  effect-ci@0.1.6:\n", undefined],
+  ] as const) assert.equal(projectCliVersion(asks(range), lock), version, `${range} ${lock}`);
 });
 
 // Least privilege on the host: a secret reaches only the `effect-ci run` command of a check whose
@@ -611,11 +699,51 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
     assert.deepEqual(await ends({}, ["check-b"]), { "check-a": { result: "passed" }, "check-b": { result: "reused" } });
     // Exit 130 with other words is the check's own failure.
     assert.deepEqual(await ends(words), {
-      "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" }, "check-b": { result: "failed" } });
+      "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" },
+      "check-b": { result: "failed", failure: { exitCode: 130, lines: ["Terminated"], target: "checkB" } } });
     // check-b comes after check-a.
     const ci = join(project, ".agents/ci.ts");
     writeFileSync(ci, readFileSync(ci, "utf8").replace("CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
-    assert.deepEqual(await ends({ "check-a": [1, "broken"] }), { "check-a": { result: "failed" }, "check-b": { result: "cancelled", why: "check-a failed" } });
+    assert.deepEqual(await ends({ "check-a": [1, "broken"] }), {
+      "check-a": { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkA" } }, "check-b": { result: "cancelled", why: "check-a failed" } });
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/** What `effect-ci run` prints for a failing Vitest suite of 1,000 tests: the failure is in stderr, the end of stdout is noise. */
+const longVitest = () => {
+  const step = "  check-a │ ", passed = (n: number) => `${step}\u001b[32m✓\u001b[39m src/f${n}.test.ts (17 tests) 9ms\n${step}stdout | src/f${n}.test.ts > case 1\n${step}rendering route ${n} ${"x".repeat(200)}\n`;
+  return {
+    stdout: `${Array.from({ length: 1000 }, (_, n) => passed(n)).join("")}${step} Test Files  1 failed | 1000 passed (1001)\n${step}      Tests  1 failed | 17000 passed (17001)\n× check-a  2.4s  failed\n`,
+    stderr: `${step}\u001b[31m FAIL \u001b[39m src/cart.test.ts > adds the tax\n${step}AssertionError: expected 2 to be 3\n${step} ❯ src/cart.test.ts:6:113\n` +
+      `${Array.from({ length: 400 }, (_, n) => `${step}Warning ${n}: an update was not wrapped in act(…)\n`).join("")}Error [CI_COMMAND_FAILED]: Command failed (1): vitest run\n`,
+  };
+};
+
+test("every check that fails says why: the failing test out of a long output, a silent one, one killed for memory", async () => {
+  const project = twoChecks();
+  try {
+    const long = longVitest();
+    const heard = new Map<string, CheckEnd>();
+    const run = async (b: readonly [number, string]) => {
+      await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+        containers: 20, ended: end => { heard.set(end.check, JSON.parse(JSON.stringify(end))); } }),
+        stepId => stepId === "check-a" ? 1 : b[0], undefined, stepId => stepId === "check-a" ? long.stderr : b[1], {}, stepId => stepId === "check-a" ? long.stdout : "");
+      return checkEndLines(heard.get("check-b")!);
+    };
+    const silent = await run([3, ""]);
+    // Both failed: neither hides the other's reason.
+    const a = checkEndLines(heard.get("check-a")!);
+    assert.equal(a[0], "× check-a: failed (exit 1)");
+    for (const line of ["   FAIL  src/cart.test.ts > adds the tax", "  AssertionError: expected 2 to be 3", "   ❯ src/cart.test.ts:6:113", "        Tests  1 failed | 17000 passed (17001)"])
+      assert.ok(a.includes(line), `${line}\n---\n${a.join("\n")}`);
+    assert.ok(a.length < 70 && a.join("\n").length < 10_000, `${a.length} lines`);
+    assert.ok(!a.some(line => /✓|\u001b|│/.test(line)), a.join("\n"));
+    assert.ok(a.includes("  Everything it prints: ci run checkA"));
+    assert.deepEqual(silent.slice(0, 3), ["× check-b: failed (exit 3)", "  It printed nothing.", "  Everything it prints: ci run checkB"]);
+    // The kernel killed the test runner; `effect-ci run` itself ended with 1.
+    const hint = "The step's Container (4 GiB) ran out of memory.";
+    assert.deepEqual((await run([1, `Error [CI_COMMAND_FAILED]: Command failed (137): vitest run\n\n${hint}\n`])).slice(0, 3),
+      ["× check-b: failed (exit 137)", "  Error [CI_COMMAND_FAILED]: Command failed (137): vitest run", `  ${hint}`]);
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
@@ -749,6 +877,10 @@ test("the host plans as the host workspace, as its checks run", async () => {
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+/** `nodes` as a plan lists them for a ci.ts with these exports: name to step id. */
+const exportedAs = <Node extends { readonly id: string }>(nodes: ReadonlyArray<Node>, names: Readonly<Record<string, string>>) =>
+  nodes.map(node => ({ ...node, target: Object.keys(names).find(name => names[name] === node.id) }));
+
 test("a project's checks are the actions nothing else runs on its way; ordering and rollbacks hold", () => {
   const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
   const nodes = [
@@ -757,24 +889,22 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
     node("restore", ["checkout"], { rollbackFor: "deploy" }),
     node("e2e", ["build"], { optional: true }),
   ];
-  // What `effect-ci run` selects: export names, each the action its own plan runs.
+  // What `effect-ci run` selects: export names, each of the step itself.
   const targets = { lint: "lint", test: "unit tests", build: "build", deploy: "deploy", e2e: "e2e" };
-  const planned = (goals: ReadonlyArray<string> = [], exported: object = targets) => plannedChecks({ plan: { plan: { nodes } }, targets: exported }, goals);
+  const planned = (exported: Readonly<Record<string, string>> = targets) => plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, exported) } } });
   assert.deepEqual(planned(), [
     { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
-    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [], followed: true },
     // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
     { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
     { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
   ]);
-  // Goals: only those, and a goal another goal runs on its way is not run twice.
-  assert.deepEqual(planned(["build", "deploy"])?.map(check => check.target), ["deploy"]);
   // A check `effect-ci run` can't select (not exported) runs the whole workflow instead.
-  assert.equal(planned([], { lint: "lint", test: "unit tests", deploy: "deploy" }), undefined);
+  assert.equal(planned({ lint: "lint", test: "unit tests", deploy: "deploy" }), undefined);
   // A project action named like a host step keeps its target, under another step name.
-  assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout")] } }, targets: { checkout: "checkout" } }, []),
+  assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout", [], { target: "checkout" })] } } }),
     [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false, secrets: [] }]);
-  assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } }, targets: {} }, []), undefined);
+  assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } } }), undefined);
 });
 
 test("a step the run's event skips (CI.when) is no check: a gated deploy runs only on main pushes", () => {
@@ -783,7 +913,7 @@ test("a step the run's event skips (CI.when) is no check: a gated deploy runs on
   // As `effect-ci plan` lists it: every step, the gated one with its condition.
   const nodes = [node("checkout"), node("test", ["checkout"]), node("deploy", ["checkout", "test"], { condition: onMain })];
   const targets = { test: "test", deploy: "deploy" };
-  const checks = (name?: string, ref?: string) => plannedChecks({ plan: { plan: { nodes } }, targets }, [],
+  const checks = (name?: string, ref?: string) => plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, targets) } } },
     name ? CIInternal.eventFromName(name, { provider: "cloudflare", ...(ref ? { ref } : {}) }) : undefined)?.map(check => check.target);
   assert.deepEqual(checks("push", "refs/heads/main"), ["deploy"]);
   assert.deepEqual(checks("push", "refs/heads/feat"), ["test"]);
@@ -791,6 +921,87 @@ test("a step the run's event skips (CI.when) is no check: a gated deploy runs on
   assert.deepEqual(checks("schedule", "refs/heads/main"), ["test"]);
   // Without a known event (a direct workflow binding), nothing is filtered, as before.
   assert.deepEqual(checks(), ["deploy"]);
+});
+
+test("a check waits for what's ahead of a step the event skips, and for what that step yields", async () => {
+  const { planProgram } = await import("./plan-runtime.ts");
+  const run = (command: string) => function* () { yield* (yield* CI.workspace).exec(command); };
+  const [tests, build, deploy] = ["tests", "build", "deploy"].map(id => CI.step(id, run(id))) as any[];
+  const nightly = CI.step("nightly", run("nightly")), full = CI.step("full", function* () { yield* tests; yield* run("full")(); });
+  const nightlyOnly = CI.when(CI.Condition.event("Schedule"));
+  const smoke = CI.step("smoke", function* () { yield* tests; yield* run("smoke")(); });
+  const canary = CI.step("canary", function* () { yield* CI.optional(deploy); yield* run("canary")(); });
+  const checks = async (body: () => Generator<any, any, any>) => {
+    const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), tests, nightly, full, build, deploy, smoke, canary }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
+    return plannedChecks(planned, CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" }))!;
+  };
+  const after = async (body: () => Generator<any, any, any>) => (await checks(body)).find(check => check.target === "deploy")?.after;
+  assert.deepEqual(await after(function* () { yield* tests; yield* nightly.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
+  assert.deepEqual(await after(function* () { yield* tests; yield* nightly.pipe(nightlyOnly); yield* build.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
+  assert.deepEqual(await after(function* () { yield* tests; yield* full.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
+  // `canary` uses the deploy first, but may go on without it: the deploy is a check of its own, behind what's ahead of `canary`.
+  assert.deepEqual(await after(function* () { yield* tests; yield* canary; yield* deploy; }), ["tests"]);
+  // `smoke` runs `tests` too, but after the deploy: `tests` is a check of its own, or the two would wait for each other.
+  assert.deepEqual((await checks(function* () { yield* tests; yield* deploy; yield* smoke; })).map(check => [check.target, check.after]),
+    [["deploy", ["tests"]], ["smoke", ["deploy"]], ["tests", []]]);
+});
+
+// The plan orders a step where it is first used: here in a step the event skips, or one that may go on without it.
+test("a check started late still waits for what's ahead of the step that used it first", async () => {
+  const plan = async (top: ReadonlyArray<string>, steps: Readonly<Record<string, ReadonlyArray<string>>>) => {
+    const { planProgram } = await import("./plan-runtime.ts"), made: Record<string, any> = {};
+    const use = (text: string) => { const [id, how] = text.split("|"); return how === "optional" ? CI.optional(made[id!]) : how ? made[id!].pipe(CI.when(CI.Condition.event("Schedule"))) : made[id!]; };
+    for (const id of Object.keys(steps).reverse()) made[id] = CI.step(id, function* (): any { for (const each of steps[id]!) yield* use(each); });
+    const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", function* (): any { for (const each of top) yield* use(each); }), ...made }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
+    return Object.fromEntries(plannedChecks(planned, hostEvent("push", "refs/heads/main"))!.map(check => [check.stepId, check.after]));
+  };
+  // Uses the event skips count in the order they came: `ship`'s own `build` comes after the one in `approve`.
+  assert.deepEqual((await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] })).deploy, ["ship"]);
+  // The workflow never asks for the deploy itself.
+  assert.deepEqual((await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] })).deploy, ["approve"]);
+  assert.deepEqual((await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] })).deploy, ["approve"]);
+});
+
+test("a deploy never starts before its approval, wherever else the workflow uses it", async () => {
+  // How often the yes ships: each check that uses the deploy runs it again in its own Container.
+  const workflows = {
+    "yield* nightly.pipe(night); yield* approve; yield* deploy": 1,
+    "yield* approve; yield* release; yield* deploy": 1,
+    "yield* approve; yield* canary; yield* deploy": 2,
+    "yield* approve; yield* tells; yield* again": 3,
+    "yield* approve; yield* CI.all([CI.optional(again), deploy.pipe(night)]); yield* deploy": 2,
+    // These ask again after they shipped. A check that asks starts over with the answer.
+    "yield* approve; yield* shipsFirst": 2,
+    "yield* approve; yield* asksAgain; yield* deploy": 3,
+  };
+  for (const [workflow, ships] of Object.entries(workflows)) await Promise.all(["Later?", "No?", "a failing test"].map(async title => {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
+    try {
+      mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
+      writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const night = CI.when(CI.Condition.event("Schedule"))
+const run = command => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+export const approve = CI.step("approve", ${title === "a failing test" ? 'run("exit 1")' : `function* () { yield* CI.approval({ title: "${title}" }) }`})
+export const deploy = CI.step("deploy", run("date +%s >> ${shipped}"))
+export const nightly = CI.step("nightly", function* () { yield* deploy })
+export const release = CI.step("release", function* () { yield* deploy.pipe(night) })
+export const canary = CI.step("canary", function* () { yield* CI.optional(deploy) })
+export const notify = CI.step("notify", run("true"))
+export const tells = CI.step("tells", function* () { yield* CI.optional(deploy); yield* notify })
+export const again = CI.step("again", function* () { yield* deploy; yield* run("true")() })
+export const asksAgain = CI.step("asksAgain", function* () { yield* canary; yield* approve })
+export const shipsFirst = CI.step("shipsFirst", function* () { yield* deploy; yield* approve })
+export default CI.workflow("ci", function* () { ${workflow} })
+`);
+      const { failure, asked, answered } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }),
+        undefined, undefined, undefined, { EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main" });
+      assert.deepEqual([...new Set(asked)], title === "a failing test" ? [] : [title], workflow);
+      assert.equal(failure === undefined, title === "Later?", `${workflow}, ${title}: ${failure}`);
+      const times = existsSync(shipped) ? readFileSync(shipped, "utf8").trim().split("\n").map(Number) : [];
+      assert.equal(times.length, title === "Later?" ? ships : 0, `${workflow}, ${title}`);
+      assert.ok(times.every(time => time >= Math.floor(answered[0]! / 1000)), `${workflow}: shipped before the yes`);
+    } finally { rmSync(project, { recursive: true, force: true }); rmSync(shipped, { force: true }); }
+  }));
 });
 
 test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", () => {
@@ -802,7 +1013,7 @@ test("a landing that deploys runs 0 checks in the deploy's Container: the deploy
   const nodes = [node("checkout"), node("install", ["checkout"]), node("build", ["install"]),
     node("test", ["install"], { commands: [{ command: "node --test", trace: false }] }),
     node("deploy host", ["install"], { after: ["build", "test"], condition: onMain })];
-  const checks = plannedChecks({ plan: { plan: { nodes } }, targets: { build: "build", test: "test", deployHost: "deploy host" } }, [],
+  const checks = plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, { build: "build", test: "test", deployHost: "deploy host" }) } } },
     CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" }))!;
   assert.deepEqual(checks.map(check => [check.target, check.after, check.untraced ?? false]),
     [["build", [], false], ["test", [], true], ["deployHost", ["build", "test"], false]]);
@@ -822,7 +1033,7 @@ test("a check whose run has a trace: false command runs untraced on the host", (
   // .agents/ci.ts's shape: install feeds both; test's suite starts effect-ci and its tracer itself.
   const nodes = [node("checkout"), node("install", ["checkout"], [{ command: "pnpm install" }]),
     node("build", ["install"], [{ command: "pnpm build" }]), node("test", ["install"], [{ command: "node --test", trace: false }])];
-  const checks = plannedChecks({ plan: { plan: { nodes } }, targets: { build: "build", test: "test" } }, []);
+  const checks = plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, { build: "build", test: "test" }) } } });
   assert.deepEqual(checks, [
     { target: "build", stepId: "build", after: [], optional: false, secrets: [] },
     { target: "test", stepId: "test", after: [], optional: false, untraced: true, secrets: [] },
@@ -833,8 +1044,9 @@ test("a check that runs a CI.always step, its own or on its way, is marked: the 
   const smoke = CI.step("smoke", function* () {}).pipe(CI.always);
   const ship = CI.step("ship", function* () { yield* smoke; });
   const lint = CI.step("lint", function* () {});
+  CIInternal.nameSteps({ ship, lint });
   const { plan } = await Effect.runPromise(CI.run(CI.workflow("ci", () => CI.all([ship, lint])), { mode: "plan", output: "silent" }));
-  assert.deepEqual(plannedChecks({ plan: { plan }, targets: { ship: "ship", lint: "lint" } }, [])?.map(check => [check.target, check.always ?? false]).sort(),
+  assert.deepEqual(plannedChecks({ plan: { plan } })?.map(check => [check.target, check.always ?? false]).sort(),
     [["lint", false], ["ship", true]]);
 });
 
@@ -843,8 +1055,7 @@ test("a check asks for the most memory any step it runs asks for, prerequisites 
     ({ id, dependencies, after: [], ...(memory ? { options: { memory } } : {}) });
   const nodes = [node("checkout"), node("install", ["checkout"], "2 GiB"), node("lint", ["install"]),
     node("test", ["install"], "6 GiB"), node("docs", ["install"], "64 GiB"), node("odd", ["install"], "lots")];
-  const memory = Object.fromEntries((plannedChecks({ plan: { plan: { nodes } },
-    targets: { lint: "lint", test: "test", docs: "docs", odd: "odd" } }, []) ?? []).map(check => [check.target, check.memory]));
+  const memory = Object.fromEntries((plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, { lint: "lint", test: "test", docs: "docs", odd: "odd" }) } } }) ?? []).map(check => [check.target, check.memory]));
   // lint inherits install's 2 GiB; docs is clamped to 12 GiB; a malformed value asks for nothing more.
   assert.deepEqual(memory, { lint: "2 GiB", test: "6 GiB", docs: "12 GiB", odd: "2 GiB" });
 });
@@ -916,6 +1127,79 @@ test("a host run reports its passing checks for receipts from a monorepo subfold
   } finally { rmSync(repository, { recursive: true, force: true }); }
 });
 
+// A check runs as itself. A workflow that ends in it may skip it, let it fail, or do something else.
+test("a failing check fails the run, whatever else ci.ts exports around it", async () => {
+  const head = `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const sh = (command: string) => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+export const lint = CI.step("lint", sh("true"))
+`;
+  const unitTests = `const unitTests = CI.step("unit-tests", sh("exit 7"))\n`, scheduled = `CI.when(CI.Condition.event("Schedule"))`;
+  const all = `export default CI.workflow("ci", function* () { yield* CI.all([lint, unitTests]) })\n`;
+  const nightly = (body: string) => `export const nightly = CI.workflow("nightly", function* () { ${body} })\n`;
+  // The tests come first: what comes after them never starts.
+  const pack = (body: string) => `export const pack = CI.step("pack", function* () { yield* ${body} })\nexport default CI.workflow("ci", function* () { yield* unitTests; yield* pack })\n`;
+  const cases: Readonly<Record<string, readonly [ci: string, ran: string]>> = {
+    "a workflow skips it": [`export ${unitTests}${nightly(`yield* unitTests.pipe(${scheduled})`)}${all}`, "run unitTests"],
+    "a workflow lets it fail": [`export ${unitTests}${nightly("yield* CI.optional(unitTests)")}${all}`, "run unitTests"],
+    "a workflow catches it": [`export ${unitTests}${nightly("yield* unitTests.pipe(Effect.catch(() => Effect.void))")}${all}`, "run unitTests"],
+    // Asked for twice: it runs, and its failure counts, when either way says so.
+    "asked for plainly and only on a schedule": [`export ${unitTests}export default CI.workflow("ci", function* () { yield* unitTests.pipe(${scheduled}); yield* unitTests })\n`, "run unitTests"],
+    "asked for on a push and on a schedule": [`export ${unitTests}export default CI.workflow("ci", function* () { yield* unitTests.pipe(CI.when(CI.Condition.event("Push"))); yield* unitTests.pipe(${scheduled}) })\n`, "run unitTests"],
+    "another step skips it": [`export ${unitTests}${pack(`unitTests.pipe(${scheduled})`)}`, "run unitTests"],
+    "another step lets it fail": [`export ${unitTests}${pack("CI.optional(unitTests)")}`, "run unitTests"],
+    // Nothing runs it by itself: the whole workflow does.
+    "only a workflow holds it": [`${unitTests}${nightly(`yield* unitTests.pipe(${scheduled})`)}${all}`, "run "],
+    "another step has its name": [`${unitTests}export const quick = CI.step("unit-tests", sh("true"))\n${all}`, "run "],
+  };
+  for (const [name, [ci, ran]] of Object.entries(cases)) for (const sandbox of [false, true]) {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-itself-"));
+    // Here, so its imports resolve as this test's do.
+    const module = new URL(`./.itself-${process.pid}-${randomUUID()}.ts`, import.meta.url), cwd = process.cwd();
+    try {
+      mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
+      writeFileSync(join(project, ".agents/ci.ts"), head + ci);
+      writeFileSync(module, head + ci);
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20,
+        ...(sandbox ? { planInIsolate: async () => ({ planned: JSON.parse(JSON.stringify(await planProgram(await import(module.href), [], project))), reads: [], dirs: [], goals: [] }) } : {}) }));
+      const where = `${name}, planned in ${sandbox ? "the sandbox" : "a Container"}`;
+      assert.notEqual(failure, undefined, where);
+      assert.ok(commands.some(({ command }) => command.includes(`$r ${ran}`)) && !commands.some(({ command }) => /\$r run (nightly|quick|pack)/.test(command)),
+        `${where}: ${commands.map(({ command }) => /\$r run[^-]*/.exec(command)?.[0]).join("|")}`);
+    } finally { process.chdir(cwd); rmSync(module, { force: true }); rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+// A step runs when one use of it holds: all the gates around that use, and what uses it runs.
+test("a plan's gates decide as `effect-ci run` does, and a step nothing runs gets no secret", async () => {
+  const main = CI.Condition.ref("refs/heads/main"), push = CI.Condition.event("Push"), queue = CI.Condition.event("MergeQueue");
+  const deploy = CI.step("deploy", function* () { yield* CI.secret("TOKEN"); });
+  const needing = (id: string, use: Effect.Effect<unknown, unknown, any>) => CI.step(id, function* () { yield* use; });
+  const smoke = needing("smoke", deploy), gatedInside = needing("smoke", deploy.pipe(CI.when(main)));
+  const deploys: ReadonlyArray<readonly [name: string, body: () => Generator<any, any, any>, onMain: boolean, onFeature: boolean, inQueue: boolean]> = [
+    ["two gates", function* () { yield* deploy.pipe(CI.when(main), CI.when(push)); }, true, false, false],
+    ["the other order", function* () { yield* deploy.pipe(CI.when(push), CI.when(main)); }, true, false, false],
+    ["used with and without a gate", function* () { yield* deploy; yield* deploy.pipe(CI.when(main)); }, true, true, true],
+    ["used with two gates", function* () { yield* deploy.pipe(CI.when(main)); yield* deploy.pipe(CI.when(queue)); }, true, false, true],
+    ["what needs it is gated", function* () { yield* smoke.pipe(CI.when(main)); }, true, false, false],
+    ["both are gated", function* () { yield* deploy.pipe(CI.when(main)); yield* smoke.pipe(CI.when(main)); }, true, false, false],
+    ["what needs it isn't gated", function* () { yield* deploy.pipe(CI.when(main)); yield* smoke; }, true, true, true],
+    ["gated inside what uses it", function* () { yield* gatedInside; }, true, false, false],
+  ];
+  for (const [name, body, ...expected] of deploys) for (const [index, [event, ref]] of ([["push", "refs/heads/main"], ["push", "refs/heads/feature"], ["merge_group", "refs/effect-ci/queue/main/abc"]] as const).entries()) {
+    const at = CIInternal.eventFromName(event, { provider: "cloudflare", ref }), where = `${name}, ${event} ${ref}`;
+    let ran = false;
+    const { plan } = await Effect.runPromise(CI.run(CI.workflow("ci", body), { mode: "plan", output: "silent", event: at }));
+    await Effect.runPromise(CI.run(CI.workflow("ci", body), { output: "silent", event: at,
+      secrets: { resolve: () => Effect.sync(() => { ran = true; return Redacted.make("canary"); }) } }));
+    assert.equal(ran, expected[index], `in one process: ${where}`);
+    const checks = plannedChecks({ plan: { plan: { ...plan, nodes: plan.nodes.map(node => ({ ...node, target: node.id })) } } }, at) ?? [];
+    assert.equal(checks.some(check => check.secrets.includes("TOKEN")), expected[index], `on a host: ${where}`);
+    assert.equal(planSecrets({ plan: { plan } }, at).includes("TOKEN"), expected[index], `its secrets: ${where}`);
+    assert.ok(!expected[index] || !skippedSteps({ plan: { plan } }, at).some(line => line.startsWith("deploy")), `it says skipped: ${where}`);
+  }
+});
+
 /** A run whose sandbox answers `sandbox`: the commands it ran, and what each step returned. */
 const runSandboxed = async (sandbox: Awaited<ReturnType<NonNullable<StandaloneOptions["planInIsolate"]>>>) => {
   const project = twoChecks();
@@ -925,7 +1209,7 @@ const runSandboxed = async (sandbox: Awaited<ReturnType<NonNullable<StandaloneOp
 
 test("a workflow that exports no step runs whole from its sandbox plan: no Container plans it", async () => {
   const node = { id: "build", after: [], dependencies: [], secrets: ["TOKEN"] };
-  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [node] } }, targets: {} }, reads: [], dirs: [], goals: [] });
+  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [node] } } }, reads: [], dirs: [], goals: [] });
   assert.equal(failure, undefined, String(failure));
   assert.ok(!planCommands(commands).includes("plan"), "the workflow only runs");
   assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 1);
@@ -941,7 +1225,7 @@ test("a plan the sandbox refuses is made in a Container, and the push output say
 
 test("a sandbox plan that needs a CI.image ends the run before any Container starts, so the host starts the run again in it", async () => {
   const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "image-da9a5838c418" image (.agents/ci/deploy-host.Dockerfile), not "default"`;
-  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [] }, error: { message } }, targets: {} }, reads: [], dirs: [], goals: [] });
+  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [] }, error: { message } } }, reads: [], dirs: [], goals: [] });
   assert.match(String(failure), /CI_IMAGE_REQUIRED/);
   assert.deepEqual(commands, []);
 });

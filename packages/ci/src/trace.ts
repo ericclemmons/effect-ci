@@ -10,12 +10,16 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
-  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
+import { linkFollower } from "./links.ts"
+import type { TracedPaths } from "./supersede.ts"
+
+export { linkFollower }
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -26,14 +30,22 @@ export interface RawTrace {
   readonly readDirs: ReadonlyArray<string>
   /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
+  /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
+  readonly folders?: ReadonlyArray<string>
+  /** Each link it made, or moved, with the text in it: where the link led. */
+  readonly links?: ReadonlyArray<readonly [string, string]>
+  /** Each folder it moved, from and to. */
+  readonly moves?: ReadonlyArray<readonly [string, string]>
+  /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
+  readonly followed?: boolean
 }
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 7
+  readonly version: 8
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -283,6 +295,9 @@ export const ensureStateDirectory = (root: string): void => {
   mkdirSync(recordsDirectory(root), { recursive: true })
   const ignore = join(root, ".effect-ci", "cache", ".gitignore")
   if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
+  // It may make ~/.config: a command that lists the home folder (Bun lists every folder above the project) would
+  // see it appear between its first two runs. A host traces this process, and no check may depend on its Container's key.
+  if (!tracedEnvironment()) keyed("")
 }
 
 /**
@@ -689,63 +704,124 @@ export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "fil
   }
 })
 
-/** Where secrets may be in one run's checkout. Each run has its own: another run in this process says nothing about it. */
+/** Where secrets may be in one run's checkout. Each run has its own: another run in this process says nothing about it.
+ *
+ * The rule: a file may hold a secret when a command given one wrote it, when it was written while such a command left no
+ * record, or when it holds a value the run resolved, until a recorded command writes it without one. Moving it or adding
+ * to it changes nothing. Whatever reads such a file isn't stored. What the commit holds already is no news to a cache. */
 export interface SecretWrites {
-  /** Files that may hold one: a command given a secret wrote it, a later command made it from such a file,
-   * or it holds a value the run resolved. Kept for later runs, by name. */
-  readonly files: Set<string>
+  readonly run: string
+  /** Files that may hold one, and why. Kept for later runs, by name and by file: a moved file is the same file. */
+  readonly files: Map<string, string>
+  readonly ids: Set<string>
+  /** What a recorded command wrote without one, or a replay put back, and when. */
+  readonly clean: Map<string, number>
   /** The secret values this run resolved. */
   readonly values: Iterable<string>
   readonly started: number
-  /** What the runs in a checkout left, this one included, by root. */
-  readonly earlier: Map<string, KeptWrites>
+  /** From when to when, by root: what earlier runs left, and this one. */
+  readonly unseen: Map<string, Array<readonly [from: number, to: number]>>
+  /** The files of the checked-out commit, by root. */
+  readonly committed: Map<string, ReadonlyMap<string, string>>
 }
-/** `unseen`: from when to when a command given a secret, and whatever ran after it in that run, wrote files without
- * a record: any of them may hold it. An open end is a run still going, or killed. */
-interface KeptWrites { readonly files: ReadonlyArray<string>; readonly unseen: ReadonlyArray<readonly [number, number | null]> }
-export const secretWrites = (values: Iterable<string> = []): SecretWrites => ({ files: new Set(), values, started: Date.now(), earlier: new Map() })
+/** `unseen`: from when to when files were written with a secret around and no record. One without an end is a run still
+ * going, or killed: it is on disk before the first command that gets a secret starts. */
+interface KeptWrites {
+  readonly files: Readonly<Record<string, string>>
+  readonly unseen: ReadonlyArray<{ readonly from: number; readonly to?: number; readonly run?: string; readonly pid?: number }>
+}
+export const secretWrites = (values: Iterable<string> = []): SecretWrites =>
+  ({ run: randomUUID(), files: new Map(), ids: new Set(), clean: new Map(), values, started: Date.now(), unseen: new Map(), committed: new Map() })
 
-const keptPath = (root: string) => join(recordsDirectory(root), "secret-files.json")
+const byCommand = "a command given a secret wrote it"
+const fileId = (path: string): string | undefined => {
+  try { const { ino, birthtimeMs } = lstatSync(path); return `${ino} ${birthtimeMs}` } catch { return undefined }
+}
+const keptPath = (root: string) => join(recordsDirectory(root), "secret-writes.json")
 const readKept = (root: string): KeptWrites => {
-  try { return JSON.parse(readFileSync(keptPath(root), "utf8")) as KeptWrites } catch { return { files: [], unseen: [] } }
+  try { return JSON.parse(readFileSync(keptPath(root), "utf8")) as KeptWrites } catch { return { files: {}, unseen: [] } }
 }
 const keep = (root: string, change: (kept: KeptWrites) => KeptWrites): void => {
-  const kept = change(readKept(root))
+  const kept = change(readKept(root)), ended = kept.unseen.filter(({ to }) => to !== undefined)
   // Old ones are joined, which only suspects more files.
-  const unseen = kept.unseen.length > 200 ? [[kept.unseen[0]![0], kept.unseen.at(-200)![1]] as const, ...kept.unseen.slice(-199)] : kept.unseen
+  const unseen = ended.length > 200
+    ? [{ from: Math.min(...ended.slice(0, -199).map(({ from }) => from)), to: Math.max(...ended.slice(0, -199).map(({ to }) => to!)) }, ...ended.slice(-199), ...kept.unseen.filter(({ to }) => to === undefined)]
+    : kept.unseen
   ensureStateDirectory(root)
   const own = `${keptPath(root)}.${randomUUID()}`
   writeFileSync(own, JSON.stringify({ files: kept.files, unseen }))
   renameSync(own, keptPath(root))
 }
-const earlierWrites = (secrets: SecretWrites, root: string): KeptWrites => {
-  let kept = secrets.earlier.get(root)
-  if (!kept) {
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM" } }
+/** What earlier runs left, read once a run. */
+const earlierWrites = (secrets: SecretWrites, root: string): Array<readonly [number, number]> => {
+  const known = secrets.unseen.get(root)
+  if (known) return known
+  let kept = readKept(root)
+  // Killed: what it had started may have written until now.
+  const killed = (entry: KeptWrites["unseen"][number]) => entry.to === undefined && entry.run !== secrets.run && !alive(entry.pid ?? 0)
+  if (kept.unseen.some(killed)) {
+    keep(root, now => ({ ...now, unseen: now.unseen.map(entry => killed(entry) ? { from: entry.from, to: secrets.started } : entry) }))
     kept = readKept(root)
-    secrets.earlier.set(root, kept)
-    for (const path of kept.files) if (existsSync(join(root, path))) secrets.files.add(join(root, path))
   }
-  return kept
+  const unseen = kept.unseen.filter(({ run }) => run !== secrets.run).map(({ from, to }) => [from, to ?? Infinity] as const)
+  secrets.unseen.set(root, unseen)
+  for (const [path, id] of Object.entries(kept.files)) {
+    secrets.ids.add(id)
+    if (isPresent(join(root, path))) secrets.files.set(join(root, path), byCommand)
+  }
+  return unseen
 }
-/** A command given a secret writes, or wrote since `from`, what nobody records. */
-export const unseenWrites = (secrets: SecretWrites, root: string, from = Date.now()): void => {
+/** A secret is about to be given to a command, or was to a step's code. On disk first: a run that is killed says no more. */
+export const secretGiven = (secrets: SecretWrites, root: string): void => {
   // The checkout is on another machine (a workflow in a Worker, its commands in a Container): no records are kept for it here.
   if (!existsSync(root)) return
-  const earlier = earlierWrites(secrets, root)
-  if (earlier.unseen.some(([, to]) => to === Infinity)) return
-  secrets.earlier.set(root, { ...earlier, unseen: [...earlier.unseen, [from, Infinity]] })
-  keep(root, kept => ({ ...kept, unseen: [...kept.unseen, [from, null]] }))
+  earlierWrites(secrets, root)
+  if (readKept(root).unseen.some(({ run }) => run === secrets.run)) return
+  keep(root, kept => ({ ...kept, unseen: [...kept.unseen, { from: Date.now(), run: secrets.run, pid: process.pid }] }))
+}
+/** What a replay put back was stored, so it holds none. */
+export const restored = (secrets: SecretWrites, root: string, record: Pick<TraceRecord, "outputs">): void => {
+  for (const path of Object.keys(record.outputs)) isClean(secrets, join(root, path))
+}
+const isClean = (secrets: SecretWrites, absolute: string): void => {
+  secrets.files.delete(absolute)
+  const id = fileId(absolute)
+  if (id === undefined) return
+  secrets.ids.delete(id)
+  secrets.clean.set(id, statSync(absolute).ctimeMs)
+}
+/** A command given a secret writes, or wrote since `from`, what nobody records; so may what runs after it. */
+export const unseenWrites = (secrets: SecretWrites, root: string, from = Date.now(), to = Infinity): void => {
+  if (!existsSync(root)) return
+  secretGiven(secrets, root)
+  const unseen = earlierWrites(secrets, root)
+  if (!unseen.some(([start, to]) => to === Infinity && start <= from)) unseen.push([from, to])
 }
 /** The run ended: what is written in the checkout from now on isn't its. Workflow code can write a secret too,
  * which no trace shows: a file the run changed that holds one is found now, for later runs. */
 export const endWrites = (secrets: SecretWrites): void => {
-  for (const root of new Set([...secrets.earlier.keys(), cacheRoot(process.cwd())])) try {
-    const held = [...secrets.values].some(value => value.length >= 4) ? [...projectFiles(root).found].filter(path => {
-      try { return statSync(join(root, path)).ctimeMs >= secrets.started - 50 && holdsValue(secrets, join(root, path)) } catch { return false }
-    }) : []
-    const open = secrets.earlier.get(root)?.unseen.some(([, to]) => to === Infinity)
-    if (open || held.length) keep(root, kept => ({ files: [...new Set([...kept.files, ...held])].sort(),
-      unseen: open ? kept.unseen.map(([from, to]) => [from, to ?? Date.now()]) : kept.unseen }))
+  for (const root of new Set([...secrets.unseen.keys(), cacheRoot(process.cwd())])) try {
+    const kept = readKept(root), own = kept.unseen.some(({ run }) => run === secrets.run)
+    const moved = Object.entries(kept.files).filter(([path, id]) => fileId(join(root, path)) !== id && !isPresent(join(root, path)))
+    const values = [...secrets.values].some(value => value.length >= 4)
+    const held: Record<string, string> = {}
+    if (moved.length || values) {
+      const ids = new Set(moved.map(([, id]) => id))
+      for (const path of projectFiles(root).found) {
+        const absolute = join(root, path), id = fileId(absolute)
+        if (id === undefined) continue
+        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })!?.ctimeMs >= secrets.started - 50 && holdsValue(secrets, absolute) && !isCommitted(secrets, root, path))) held[path] = id
+      }
+    }
+    const unseen = (secrets.unseen.get(root) ?? []).filter(([from]) => from >= secrets.started - 50)
+    if (own || moved.length || Object.keys(held).length) {
+      const gone = new Set(moved.map(([path]) => path))
+      keep(root, now => ({
+        files: { ...Object.fromEntries(Object.entries(now.files).filter(([path]) => !gone.has(path))), ...held },
+        unseen: [...now.unseen.filter(({ run }) => run !== secrets.run), ...unseen.map(([from, to]) => ({ from, to: Math.min(to, Date.now()) }))],
+      }))
+    }
   } catch { /* A checkout that can't be written holds no records either. */ }
 }
 /** Whether a file has one of the run's secret values in it, as it is or as JSON writes it. */
@@ -757,31 +833,127 @@ const holdsValue = (secrets: SecretWrites, absolute: string): boolean => {
     return values.some(value => content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)))
   } catch { return false }
 }
-/** Whether a file an earlier run may have written unrecorded is still as that run left it. Clocks and file times differ a little. */
-const fromUnseen = (secrets: SecretWrites, root: string, absolute: string): boolean => {
-  const { unseen } = earlierWrites(secrets, root)
-  if (unseen.length === 0) return false
+/** Whether a file is as the checked-out commit has it. The commit as the run first saw it: a step may commit too. */
+const isCommitted = (secrets: SecretWrites, root: string, path: string): boolean => {
+  let files = secrets.committed.get(root)
+  if (!files) {
+    let listed = ""
+    try { listed = execFileSync("git", ["ls-tree", "-r", "-z", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 * 1024 }) } catch { /* no Git, or no commit */ }
+    files = new Map(listed.split("\0").filter(Boolean).map(entry => [entry.slice(entry.indexOf("\t") + 1), entry.slice(0, entry.indexOf("\t")).split(" ")[2]!]))
+    secrets.committed.set(root, files)
+  }
+  const blob = files.get(path)
+  if (!blob) return false
   try {
-    const { ctimeMs } = statSync(absolute)
-    return unseen.some(([from, to]) => ctimeMs >= from - 50 && ctimeMs <= (to ?? secrets.started) + 50)
+    const content = readFileSync(join(root, path))
+    return createHash(blob.length === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex") === blob
   } catch { return false }
 }
+/** Why a file may hold a secret, by what wrote it. Clocks and file times differ a little. */
+const markedWrite = (secrets: SecretWrites, root: string, path: string): string | undefined => {
+  const unseen = earlierWrites(secrets, root)
+  if (secrets.ids.size === 0 && secrets.files.size === 0 && unseen.length === 0) return undefined
+  const absolute = join(root, path)
+  let stat
+  try { stat = statSync(absolute) } catch { return undefined }
+  const id = `${stat.ino} ${stat.birthtimeMs}`
+  if (!stat.isFile() || secrets.clean.get(id) === stat.ctimeMs) return undefined
+  const why = secrets.files.get(absolute) ?? (secrets.ids.has(id) ? byCommand
+    // Packages come from a registry: an install that was given a token doesn't make every one suspect.
+    : !isInstalledDependency(path) && unseen.some(([from, to]) => stat.ctimeMs >= from - 50 && stat.ctimeMs <= to + 50) ? "it was written while a command given a secret left no record" : undefined)
+  return why !== undefined && !isCommitted(secrets, root, path) ? why : undefined
+}
+/** Why a file may hold a secret, or undefined. */
+export const mayHoldSecret = (secrets: SecretWrites, root: string, path: string): string | undefined =>
+  markedWrite(secrets, root, path) ??
+    (!isInstalledDependency(path) && holdsValue(secrets, join(root, path)) && !isCommitted(secrets, root, path) ? "it holds a secret's value" : undefined)
 
-/** Whether a record would keep a secret: it names a file that may hold one. Its files aren't stored, so it must not be either. */
-export const holdsSecret = (secrets: SecretWrites, root: string, record: Pick<TraceRecord, "files" | "outputs">): boolean =>
-  [...Object.keys(record.files), ...Object.keys(record.outputs)].some(path => secrets.files.has(join(root, path)))
+/** The files that may hold a secret before a command runs. */
+type Held = ReadonlyMap<string, { readonly path: string; readonly why: string; readonly size: number; readonly mtimeMs: number; readonly digest: string }>
+export const heldBefore = (secrets: SecretWrites, root: string, before: Before): Held => {
+  const held = new Map<string, { path: string; why: string; size: number; mtimeMs: number; digest: string }>()
+  const unseen = earlierWrites(secrets, root)
+  if (secrets.ids.size === 0 && secrets.files.size === 0 && unseen.length === 0) return held
+  for (const path of before.files.keys()) {
+    const why = markedWrite(secrets, root, path), absolute = join(root, path)
+    if (why === undefined) continue
+    const { size, mtimeMs } = statSync(absolute), id = fileId(absolute)!
+    held.set(id, { path, why, size, mtimeMs, digest: size > 256 * 1024 * 1024 ? "" : sha256(readFileSync(absolute)) })
+    // A command that moves it gives it a new time.
+    secrets.ids.add(id)
+  }
+  return held
+}
+/** Whether a file a command wrote still has what it had: the command moved it, or added to it. Written anew, even with the
+ * same content, it has what this command put there. */
+const stillHeld = (held: Held, absolute: string, path: string): string | undefined => {
+  const was = held.get(fileId(absolute) ?? "")
+  if (!was) return undefined
+  const { size, mtimeMs } = statSync(absolute)
+  if (size < was.size || (path === was.path && size === was.size && mtimeMs !== was.mtimeMs)) return undefined
+  return was.digest === "" || sha256(readFileSync(absolute).subarray(0, was.size)) === was.digest ? was.why : undefined
+}
+
+/** Why a record would keep a secret: it names a file that may hold one. Its files aren't stored, so it must not be either. */
+export const holdsSecret = (secrets: SecretWrites, root: string, record: Pick<TraceRecord, "files" | "outputs">): string | undefined => {
+  for (const path of [...Object.keys(record.files), ...Object.keys(record.outputs)]) {
+    const why = secrets.files.get(join(root, path))
+    if (why !== undefined) return `'${path}' may hold a secret: ${why}`
+  }
+  return undefined
+}
+/** Why a value a step's code returned or was given may hold a secret: it is in a file that may hold one. */
+export const valueHoldsSecret = (secrets: SecretWrites, root: string, value: unknown): string | undefined => {
+  const texts = new Set<string>(), seen = new Set<unknown>()
+  const visit = (item: unknown): void => {
+    if (typeof item === "string") { if (item.trim().length >= 4) texts.add(item.trim()) }
+    else if (typeof item === "object" && item !== null && !seen.has(item)) {
+      seen.add(item)
+      for (const [key, inner] of Object.entries(item)) { visit(key); visit(inner) }
+    }
+  }
+  visit(value)
+  if (texts.size === 0 || (earlierWrites(secrets, root).length === 0 && secrets.ids.size === 0 && secrets.files.size === 0)) return undefined
+  for (const path of projectFiles(root).found) {
+    const why = markedWrite(secrets, root, path)
+    if (why === undefined) continue
+    let content = ""
+    try { content = readFileSync(join(root, path), "utf8").trim() } catch { continue }
+    // A short word may be in any file; the whole of one is what the step read.
+    if ([...texts].some(text => (content.length >= 4 && text.includes(content)) || (text.length >= 8 && content.includes(text))))
+      return `what it returned or was given is in '${path}', which may hold a secret: ${why}`
+  }
+  return undefined
+}
+
+/** `trace` with everything its reads may have led to through the links the command made: they may be gone by now. */
+const throughOwnLinks = (root: string, trace: RawTrace, before: Before): RawTrace => {
+  if (!trace.links?.length && !trace.moves?.length) return trace
+  const real = realpathSync(root), known: Array<readonly [string, string]> = []
+  if (trace.moves?.length) for (const path of before.files.keys()) if (lstatSync(join(real, path), { throwIfNoEntry: false })?.isSymbolicLink()) known.push([join(real, path), readlinkSync(join(real, path))])
+  const follow = linkFollower({ lstatSync, readlinkSync }, trace, known)
+  const all = (paths: ReadonlyArray<string>) => [...new Set(paths.flatMap(path => {
+    const led = isAbsolute(path) && !machine.test(path) ? follow(path).paths : []
+    return led.length > 1 ? [path, ...led.map(one => one === real || one.startsWith(`${real}/`) ? root + one.slice(real.length) : one)] : [path]
+  }))]
+  // Everything in a folder that was moved may have been read or listed where it went.
+  const moved = (trace.moves ?? []).flatMap(([from]) => follow(from).paths.map(path => `${relative(real, path)}/`))
+  const within = (paths: Iterable<string>) => moved.length === 0 ? [] : [...paths].filter(path => moved.some(folder => `${path}/`.startsWith(folder))).map(path => join(root, path))
+  return { ...trace, reads: [...all(trace.reads), ...within(before.files.keys())], readDirs: [...all(trace.readDirs), ...within(before.folders)] }
+}
 
 /**
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
-export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, secrets: SecretWrites, bound: boolean): TraceRecord | undefined => {
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, secrets: SecretWrites, bound: boolean, held: Held = new Map()): TraceRecord | undefined => {
   if (uncacheable(root, trace, before)) {
     if (bound) unseenWrites(secrets, root, before.at)
+    // It may have copied one.
+    else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
     return undefined
   }
-  earlierWrites(secrets, root)
-  const inputs = tracedInputs(root, cwd, trace, before)
+  const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
@@ -794,12 +966,26 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   for (const path of inputs.outside) files[path] = fileDigest(root, path)
   for (const path of inputs.outsideDirs) dirs[path] = listing(root, path)
   // What a command given a secret wrote may hold it, and so may what a later command makes of that.
-  for (const path of Object.keys(files)) {
-    if (files[path] === null || isAbsolute(path) || path.startsWith(".git/")) continue
-    const absolute = join(root, path)
-    if (fromUnseen(secrets, root, absolute) || (!isInstalledDependency(path) && holdsValue(secrets, absolute))) secrets.files.add(absolute)
+  const marked = new Set<string>(), clean = new Set<string>()
+  const mark = (path: string, why: string) => {
+    secrets.files.set(join(root, path), why)
+    marked.add(path)
+    const id = fileId(join(root, path))
+    if (id) secrets.ids.add(id)
   }
-  const secret = bound || Object.keys(files).some(path => secrets.files.has(join(root, path)))
+  // As the command found them: it may have moved or rewritten one since.
+  const found = new Map([...held.values()].map(({ path, why }) => [path, why]))
+  let secret = bound ? byCommand : undefined
+  for (const path of Object.keys(files)) {
+    if (isAbsolute(path) || path.startsWith(".git/")) continue
+    const why = found.get(path) ?? (files[path] === null || writes.has(path) ? undefined : mayHoldSecret(secrets, root, path))
+    if (why === undefined) secrets.files.delete(join(root, path))
+    else {
+      secrets.files.set(join(root, path), why)
+      if (!writes.has(path)) mark(path, why)
+      secret ??= `it was made from '${path}', which may hold a secret`
+    }
+  }
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
@@ -811,24 +997,27 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
       return toolCache(child) ? [] : entry.isDirectory() ? [child, ...made(child)] : [child]
     })
   for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory()) for (const child of made(path)) writes.add(child)
-  const marked = new Set<string>(), clean = new Set<string>()
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute)) continue
     if (lstatSync(absolute).isDirectory()) folders.push(path)
     if (!lstatSync(absolute).isFile()) continue
     const digest = contentDigest(absolute, lstatSync(absolute).mode)
-    if (secret || holdsValue(secrets, absolute)) { secrets.files.add(absolute); marked.add(path) }
+    const why = secret ?? stillHeld(held, absolute, path) ?? (holdsValue(secrets, absolute) ? "it holds a secret's value" : undefined)
+    if (why !== undefined && !isCommitted(secrets, root, path)) mark(path, why)
     else {
-      if (secrets.files.delete(absolute)) clean.add(path)
+      isClean(secrets, absolute)
+      clean.add(path)
       mkdirSync(blobs, { recursive: true })
       if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))
     }
     outputs[path] = digest
   }
   // Before the caller decides on the record: a later run must know, whatever becomes of this one.
-  for (const path of Object.keys(files)) if (secrets.files.has(join(root, path))) marked.add(path)
-  if (marked.size || clean.size) keep(root, kept => ({ ...kept, files: [...new Set([...kept.files, ...marked])].filter(path => !clean.has(path) && existsSync(join(root, path))).sort() }))
+  const kept = readKept(root).files
+  if (marked.size || [...clean].some(path => path in kept)) keep(root, now => ({ ...now, files: {
+    ...Object.fromEntries(Object.entries(now.files).filter(([path]) => !clean.has(path))),
+    ...Object.fromEntries([...marked].flatMap(path => { const id = fileId(join(root, path)); return id ? [[path, id]] : [] })) } }))
   // A path through a linked folder is listed under the real one.
   const wasThere = (path: string) => {
     if (before.files.has(path)) return true
@@ -836,7 +1025,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 7, command, files, dirs, outputs, folders, replaced }
+  return { version: 8, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -864,6 +1053,17 @@ export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "
   return undefined
 }
 
+/** What the workflow's own code read or listed, as an input; undefined for what says nothing about the project. */
+export const codeInput = (root: string, kind: "file" | "folder", path: string): Pick<TraceRecord, "files" | "dirs"> | undefined => {
+  let absolute = path
+  try { absolute = join(realpathSync(dirname(path)), basename(path)) } catch { /* Its folder is missing too. */ }
+  const git = gitPaths(root).name(absolute), below = inside(root, absolute)
+  const name = git !== undefined ? git || undefined : absolute === root ? "" : below ?? (absolute.startsWith(`${root}/`) || machine.test(absolute) ? undefined : absolute)
+  if (name === undefined) return undefined
+  if (kind === "folder") return { files: {}, dirs: { [name]: listing(root, name) } }
+  return name === "" ? undefined : { files: { [name]: fileDigest(root, name) }, dirs: {} }
+}
+
 /** Writes the stored outputs back into the checkout. */
 export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs" | "folders">): void => {
   for (const path of record.folders ?? []) mkdirSync(join(root, path), { recursive: true })
@@ -879,7 +1079,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 7 ? record : undefined
+    return record.version === 8 ? record : undefined
   } catch {
     return undefined
   }
@@ -893,4 +1093,17 @@ export const writeRecord = (root: string, key: string, record: TraceRecord): voi
   const path = join(ensureCacheDirectory(root), `${key}.json`)
   writeFileSync(`${path}.tmp`, JSON.stringify(record))
   renameSync(`${path}.tmp`, path)
+}
+
+/** `record` with each path as the real one it leads to, and every link on the way: a commit changes those. */
+export const throughLinks = (root: string, record: TracedPaths): TracedPaths => {
+  const follow = linkFollower({ lstatSync, readlinkSync }), real = realpathSync(root), links: Record<string, unknown> = {}
+  const name = (path: string) => path === real ? "" : path.startsWith(`${real}/`) ? path.slice(real.length + 1) : path
+  const all = (paths: Readonly<Record<string, unknown>>) => Object.fromEntries(Object.entries(paths).map(([path, value]) => {
+    const below = path.endsWith("/**") ? "/**" : "", led = follow(resolve(real, below ? path.slice(0, -3) : path))
+    for (const link of led.through) links[name(link)] = null
+    return [name(led.path) + below, value]
+  }))
+  const files = all(record.files), dirs = all(record.dirs), outputs = all(record.outputs ?? {})
+  return { files: { ...links, ...files }, dirs, outputs }
 }

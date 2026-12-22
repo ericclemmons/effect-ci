@@ -1,44 +1,10 @@
 // Several repositories on one host: each deploy sees one of them, and must leave the others' images alone.
-// On the compiled stack, from a fake Cloudflare that answers as the live one does (kept-settings.fixture.ts).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { deploy, land, repositories, settled, without } from "./host-deploys.fixture.ts";
 import { boundImage } from "./image-source.ts";
 
-interface Host { readonly images: Record<string, string>; readonly built: ReadonlyArray<string>; readonly settings: Record<string, any>; readonly live: any; readonly stderr: string }
-const deploy = (project: string, live?: unknown, env: Record<string, string> = {}): Host => {
-  const { PATH, HOME } = process.env;
-  const run = spawnSync(process.execPath, [fileURLToPath(new URL("./kept-settings.fixture.ts", import.meta.url))],
-    { cwd: fileURLToPath(new URL("../../..", import.meta.url)), env: { PATH, HOME, SETUP_VERSION: "99.0.0", SETUP_PROJECT: project, ...env }, input: live === undefined ? "" : JSON.stringify(live), encoding: "utf8", timeout: 180_000 });
-  assert.equal(run.status, 0, run.stderr);
-  return { ...JSON.parse(run.stdout.trim().split("\n").at(-1)!), stderr: run.stderr };
-};
-/** A run of `name`'s landed main that deploys the host, as the host starts it (standalone-worker.ts). */
-const land = (project: string, name: string, live: unknown) => deploy(project, live, { CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare",
-  EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "login@example.invalid", EFFECT_CI_WORKER_NAME: "effect-ci", EFFECT_CI_HOST_REPOSITORY: name });
-
-const repositories = (t: { after: (clean: () => void) => void }) => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-shared-host-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  /** Commits a repository whose workflow uses these Dockerfiles. */
-  return (name: string, images: Record<string, string>) => {
-    const directory = join(root, name);
-    rmSync(directory, { recursive: true, force: true });
-    mkdirSync(join(directory, ".agents"), { recursive: true });
-    for (const [path, dockerfile] of Object.entries(images)) { mkdirSync(join(directory, ".agents", path)); writeFileSync(join(directory, ".agents", path, "Dockerfile"), dockerfile); }
-    writeFileSync(join(directory, ".agents/ci.ts"), Object.keys(images).map(path => `CI.image(new URL("./${path}/Dockerfile", import.meta.url));\n`).join(""));
-    const git = (...args: string[]) => execFileSync("git", ["-C", directory, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" });
-    git("init", "-q"); git("add", "-A"); git("commit", "-qm", "x");
-    return directory;
-  };
-};
-const without = (all: Record<string, string>, ...gone: string[]) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.includes(id)));
-
-test("setup from either repository, and a landing in either, keeps the other's images as they are", t => {
+test("a deploy that doesn't say whose it is, and a landing in either repository, keep the other's images as they are", t => {
   const repository = repositories(t);
   const a = repository("a", { one: "FROM a1\n", two: "FROM a2\n" }), b = repository("b", { tools: "FROM b1\n" }), none = repository("none", {});
 
@@ -64,27 +30,23 @@ test("setup from either repository, and a landing in either, keeps the other's i
   assert.match(landedB.stderr, /image-[0-9a-f]{12} \(a\), image-[0-9a-f]{12} \(a\)\n/);
   assert.equal(Object.keys(landedB.images).length, 3);
 
-  // Only a's landing removes a's: not setup, not even from a, and not b's landing.
+  // Only a's deploys remove a's: not one that doesn't say whose it is, and not b's landing.
   const smaller = repository("a", { one: "FROM a1\n" });
   assert.equal(Object.keys(deploy(smaller, landedB.live).images).length, 3);
   assert.equal(Object.keys(land(b, "b", landedB.live).images).length, 3);
-  const removed = land(smaller, "a", landedB.live);
+  const removed = settled(smaller, "a", land(smaller, "a", landedB.live));
   assert.equal(Object.keys(removed.images).length, 2);
   assert.equal(removed.images[tools], landedB.images[tools]);
   // A setup in between forgets no owner.
-  assert.deepEqual(Object.keys(land(none, "a", deploy(none, removed.live).live).images), [tools]);
+  assert.deepEqual(Object.keys(settled(none, "a", land(none, "a", deploy(none, removed.live).live)).images), [tools]);
 });
 
-test("a landing never removes an image whose owner isn't recorded, or that another repository also has", t => {
+test("a deploy never removes an image whose owner isn't recorded, or that another repository also has", t => {
   const repository = repositories(t);
   const a = repository("a", { one: "FROM a1\n" }), empty = repository("empty", {});
-  // Deployed by a release that recorded no owner, and one that recorded no content either.
+  // Nor one a deploy that doesn't say whose it is also declared, before or after: it may have been from another repository.
   const { live, images } = deploy(a);
-  const older = structuredClone(live) as any;
-  older.worker.bindings.find((binding: { name: string }) => binding.name === "EFFECT_CI_IMAGES").text = Object.keys(images)[0];
-  for (const host of [live, older]) assert.deepEqual(land(empty, "a", host).images, images);
-
-  // Nor one a setup also declared, before or after the landing: it may have been from another repository.
+  assert.deepEqual(land(empty, "a", live).images, images);
   assert.deepEqual(land(empty, "a", land(a, "a", live).live).images, images);
   assert.deepEqual(land(empty, "a", deploy(repository("c", { one: "FROM a1\n" }), land(a, "a", undefined).live).live).images, images);
 
@@ -93,7 +55,7 @@ test("a landing never removes an image whose owner isn't recorded, or that anoth
   assert.equal(Object.keys(shared.images).length, 1);
   const left = land(empty, "a", shared.live);
   assert.equal(Object.keys(left.images).length, 1);
-  assert.deepEqual(land(empty, "b", left.live).images, {});
+  assert.deepEqual(settled(empty, "b", land(empty, "b", left.live)).images, {});
 });
 
 test("two images with one name, from different files, are both kept and each starts for its own content", t => {

@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const packages = join(here, "..")
 const dist = join(here, "dist")
 const sdk = join(packages, "ci", "src")
-const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "ntfy", "google-chat"]
+const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "ntfy", "google-chat", "project-node-main"]
 
 const external: Plugin = {
   name: "external-npm-dependencies",
@@ -45,6 +45,8 @@ rmSync(host, { recursive: true, force: true })
 const declarations = node([join(here, "node_modules", "typescript", "bin", "tsc"), "-p", join(sdk, "..", "tsconfig.json"),
   "--noEmit", "false", "--declaration", "--emitDeclarationOnly", "--rewriteRelativeImportExtensions",
   "--rootDir", sdk, "--outDir", types])
+// The plan sandbox's SDK, from this checkout: an install leaves it out or as it was (apps/effect-ci/package.json postinstall).
+await node([join(app, "scripts", "plan-sdk.mjs")])
 // The repository browser the Worker serves at /repos.
 const browser = node([join(app, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(app, "repo-browser", "vite.config.ts"), "--logLevel", "warn"], app)
 // Either failing fails the build where it is awaited, not as an unhandled rejection before that.
@@ -54,6 +56,8 @@ const { metafile } = await build({
   entryPoints: [
     { in: join(packages, "cli", "src", "effect-ci.ts"), out: "effect-ci" },
     ...sdkEntries.map(name => ({ in: join(sdk, `${name}.ts`), out: name })),
+    // Run by a host in its Containers.
+    { in: join(packages, "cloudflare", "src", "check-reads-main.ts"), out: "check-reads-main" },
   ],
   absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node24",
   chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning", metafile: true,

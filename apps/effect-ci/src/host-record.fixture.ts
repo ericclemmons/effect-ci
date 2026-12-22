@@ -66,7 +66,7 @@ if (input.record) {
   const accountId = input.record === "without account" ? undefined : one;
   const row = (logicalId: string, resourceType: string, props: object, attr: object) => ({ kind: "resource", resourceType, namespace: undefined, fqn: logicalId, logicalId, instanceId: "0".repeat(32), providerVersion: 0,
     status: "created", downstream: [], bindings: [], props, attr: { ...attr, ...(accountId ? { accountId } : {}) } });
-  const rows = [row("Access", "Cloudflare.Access.Application", { name: "effect-ci" }, { applicationId: app, name: "effect-ci", type: "self_hosted" }),
+  const rows = [row("Access", "Cloudflare.Access.Application", { name: "effect-ci" }, { applicationId: app, aud: "audience", name: "effect-ci", type: "self_hosted" }),
     row("Host", "Cloudflare.Worker", { name: "effect-ci" }, { workerName: "effect-ci" })];
   await Effect.runPromise(Effect.gen(function* () {
     const state = yield* Effect.flatten(State);

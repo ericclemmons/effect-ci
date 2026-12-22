@@ -3,7 +3,8 @@
  *
  * A step whose every command ran traced and cacheable keeps one record: each file its commands
  * read and folder they listed (minus what an earlier command in the step wrote), every file
- * they wrote, their output in order, the value the step returned and the approval it passed.
+ * they wrote, their output in order, the value the step returned and the approval it passed, and what
+ * other steps gave it.
  * The record is keyed by the step's id, its body's source and the keyed variables. When a later
  * run reaches the step's first own operation and every input still matches, the step restores
  * the files, prints the output and returns the value, without running a command, asking for
@@ -23,14 +24,16 @@ export interface StepCommand {
   readonly record: Trace.TraceRecord | undefined
   readonly stdout: string
   readonly stderr: string
+  /** Not a command of the step itself: a file its code read, or what a step it yielded later ran. An input, never printed. */
+  readonly silent?: true
 }
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 10: its commands saw CI=true, and Git data, files outside the checkout, installed files, every listed folder and what it used of the
-   * event are recorded, and nothing else changed a file while it ran. Older records may
-   * hide an input, so they never replay. */
-  readonly version: 10
+  /** 11: its commands saw CI=true, and Git data, files outside the checkout, installed files, every listed folder,
+   * what it used of the event and what other steps gave it are recorded, and nothing else changed a file while it
+   * ran. Older records may hide an input, so they never replay. */
+  readonly version: 11
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -41,6 +44,8 @@ export interface StepRecord {
   readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
   /** What the step used of the run's event, by field (event-inputs.ts). */
   readonly event: Readonly<Record<string, string>>
+  /** What it had before its first own operation: each step's value by id, as `valueDigest` says it. */
+  readonly given: Readonly<Record<string, string>>
   readonly value: StoredValue
 }
 
@@ -106,7 +111,7 @@ export const moduleGraph = (entry: string, root: string): string => {
  * way for a later command, or at the end.
  */
 export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
-  if (commands.length === 0) return undefined
+  if (commands.every(({ silent }) => silent)) return undefined
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   const outputs: Record<string, string> = {}
@@ -136,15 +141,19 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     delete outputs[path]
     files[path] ??= null
   }
-  return { files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
+  return { files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
+
+/** The first value that isn't what the recorded step was given, or that only one of them has. */
+export const changedValue = (given: Readonly<Record<string, string>>, stored: Readonly<Record<string, string>>): string | undefined =>
+  [...new Set([...Object.keys(stored), ...Object.keys(given)])].find(name => given[name] !== stored[name])
 
 const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "steps")
 
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 10 ? record : undefined
+    return record.version === 11 ? record : undefined
   } catch {
     return undefined
   }

@@ -18,3 +18,15 @@ test("a run that fails before its checks releases the Container that planned it,
     assert.deepEqual([started, released], [[name], [name]]);
   }
 });
+
+test("a run whose plan failed, is cut off or is missing starts no check, landed, queued or on a branch", async () => {
+  const nodes = [{ id: "check-a", target: "checkA", dependencies: [], after: [] }];
+  const partial = JSON.stringify({ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message: "CI.when expects a step" }, plan: { nodes } } });
+  for (const payload of [{ ref: "refs/heads/main" }, { ref: "refs/heads/effect-ci-queue/main/abc", queue: { base: "main" } }, { ref: "refs/heads/feature" },
+    { ref: "refs/heads/main", schedule: { cron: "* * * * *", scheduledTime: 0 } }])
+    for (const [plan, why] of [[partial, /no check ran: CI\.when expects a step/], [partial.slice(0, -20), /no check ran: it gave no answer/], ["", /no check ran: it gave no answer/]] as const) {
+      const { started, failure } = await run(payload, { plan: () => plan });
+      assert.match(String(failure), why, JSON.stringify(payload));
+      assert.deepEqual(started, ["run-1"]);
+    }
+});

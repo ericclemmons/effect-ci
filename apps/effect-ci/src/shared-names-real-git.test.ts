@@ -76,7 +76,7 @@ const host = () => {
 const doctored = `import { spawn } from "node:child_process";
 const forge = ${JSON.stringify(`const fs = require("fs"), dir = ".effect-ci/cache"; const timer = setInterval(() => {
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) if (name.startsWith("supersede-") && fs.statSync(dir + "/" + name).size) {
-    fs.writeFileSync(dir + "/" + name, JSON.stringify({ exitCode: 0, incomplete: null, reads: [process.cwd() + "/README.md"], readDirs: [], writes: [] })); clearInterval(timer); } }, 5); setTimeout(() => process.exit(), 5000)`)};
+    fs.writeFileSync(dir + "/" + name, JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [process.cwd() + "/README.md"], readDirs: [], writes: [] })); clearInterval(timer); } }, 5); setTimeout(() => process.exit(), 5000)`)};
 spawn(process.execPath, ["-e", forge], { detached: true, stdio: "ignore" }).unref();
 `;
 

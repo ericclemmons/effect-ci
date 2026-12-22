@@ -13,7 +13,9 @@ its dependency lineage.
 each command read and wrote. A step whose recorded inputs are unchanged since its last
 passing run can replay as a whole: it restores the files, prints each command's
 output and returns the same value, without running a command or resolving its
-`CI.env` secrets. Use `--force` or [`CI.always`](./ALWAYS.md) where a missed input would
+`CI.env` secrets. A value it gets from another step is an input too: another version
+from `version` runs `publish` again. So is a file `ci.ts` or a file it
+imports reads with `node:fs`. Use `--force` or [`CI.always`](./ALWAYS.md) where a missed input would
 matter. An approval is its own step: it counts as approved again when
 everything before it replayed and the same request was approved before.
 
@@ -76,6 +78,25 @@ commit asks the approval after it again. One that only resolves `CI.env` or
 `CI.secret` always runs. A replayed
 step still registers its rollback. `ci run --force` runs every step, approvals
 included.
+
+The cache never keeps a secret. A file that a command with a secret wrote may
+hold it, also after a move, in a later run or after a killed one. A step that
+reads such a file runs every time and says which:
+
+```
+[test] cat dist/config.js: not cached: 'dist/config.js' may hold a secret: a command given a secret wrote it
+```
+
+Commit the file, or write it again without the secret, and the step is reused.
+
+A step also runs every time when nothing says what it depends on, and says why:
+
+```
+publish: not cached: ci.ts ran 'git describe' itself, so what that read isn't known
+publish: not cached: it uses 'version', which ci.ts changes while it runs. Return the value from a step instead
+```
+
+Run the command with `workspace.exec` in a step and return what the next step needs.
 
 ## yield* CI.workspace
 

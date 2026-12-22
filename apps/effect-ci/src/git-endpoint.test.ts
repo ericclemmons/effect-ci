@@ -404,6 +404,15 @@ for (const when of ["before", "while", "after"] as const) for (const behind of [
     assert.deepEqual([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")), []);
   });
 
+test("a push whose changes main already has leaves no candidate ref behind", async t => {
+  const { refs, commit, push, history, restore } = host();
+  t.after(restore);
+  const x = commit(base, { "x.txt": 20 }, "x"), again = commit(base, { "x.txt": 20 }, "x again");
+  for (const after of [other, x, again]) assert.equal((await push("refs/heads/main", base, after)).report[1], "ok refs/heads/main");
+  assert.deepEqual(history(), ["x", "other", "base"]);
+  assert.deepEqual([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")), []);
+});
+
 test("a push that holds only what the queue ahead has lands with it, or gets its own run when that fails", async t => {
   for (const fails of [false, true]) {
     const { refs, created, commit, push, history, holdRuns, release, restore } = host();
@@ -614,14 +623,19 @@ test("a push says how each check ended, once, and a failed run names every check
   let n = 0;
   const end = (check: string, output: object, image = "") => `${JSON.stringify({ eventId: ++n, type: "step_completed", stepName: `${image}${checkEndStep(check)}-1`, output: { check, ...output } })}\n`;
   const body = end("lint", { result: "reused" }) + end("build", { result: "passed", dependencies: "ready" }) +
-    end("test 1 of 2", { result: "failed", dependencies: "installed", why: "no image has these dependencies yet" }) + end("spelling", { result: "failed", optional: true }) +
+    end("test 1 of 2", { result: "failed", dependencies: "installed", why: "no image has these dependencies yet",
+      failure: { exitCode: 1, lines: [" FAIL  src/a.test.ts > adds", "✗ 1 of 9 failed"], target: "testOne" } }) + end("spelling", { result: "failed", optional: true }) +
     end("test 2 of 2", { result: "failed", dependencies: "ready" }, "image-0a1b:") + end("deploy", { result: "cancelled", why: "build failed" });
   setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
   assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused", "✓ build: passed, dependencies ready",
-    "× test 1 of 2: failed, dependencies installed: no image has these dependencies yet", "× spelling: failed (optional)",
-    "× test 2 of 2: failed, dependencies ready", "↷ deploy: cancelled, build failed"]);
+    "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
+    "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
+  // What failed, how to see the rest, and apart from both, where its dependencies came from.
+  const at = said.indexOf("× test 1 of 2: failed (exit 1)");
+  assert.deepEqual(said.slice(at + 1, at + 5), ["   FAIL  src/a.test.ts > adds", "  ✗ 1 of 9 failed", "  Everything it prints: ci run testOne",
+    "  dependencies installed: no image has these dependencies yet"]);
   assert.equal(said.filter(line => line.startsWith("✗")).join(), `✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`);
 });
 

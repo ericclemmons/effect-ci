@@ -53,6 +53,17 @@ To write a workflow, add the SDK (`npm i -D effect-ci`) and default-export a
 `CI.on({ Push, MergeQueue })` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
 live anywhere, such as `.agents/ci/actions.ts`.
 
+With pnpm 11 or later, first add this to `pnpm-workspace.yaml`:
+
+```yaml
+minimumReleaseAgeExclude:
+  - effect-ci
+```
+
+pnpm skips versions less than a day old. Without this, you get an older
+`effect-ci`, and your workflow can fail with `CI.on is not a function`; or a
+locked newer one fails with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`.
+
 ## Run CI on your own Cloudflare host
 
 One command deploys a host to your Cloudflare account, behind Cloudflare Access

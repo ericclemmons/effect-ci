@@ -39,7 +39,7 @@ try {
   const bindings = stack.bindings.Host!.flatMap(binding => binding.data.bindings ?? []);
   console.log(JSON.stringify({
     name: host.name, main: host.main, root: host.env.EFFECT_CI_PROJECT_ROOT,
-    instance: host.env.EFFECT_CI_INSTANCE_TYPE, image: host.env.EFFECT_CI_WORKSPACE_IMAGE,
+    instance: host.env.EFFECT_CI_INSTANCE_TYPE, image: host.env.EFFECT_CI_WORKSPACE_IMAGE, dependencyImages: host.env.EFFECT_CI_DEPENDENCY_IMAGES,
     concurrency: stack.resources.Run!.Props.concurrency,
     event: stack.resources.PushEvents!.Props.triggers[0].type,
     namespace: stack.resources.PushEvents!.Props.triggers[0].filter.namespace,

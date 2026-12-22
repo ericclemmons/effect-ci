@@ -147,7 +147,7 @@ optimization project.
 - Typecheck each oracle file after you edit it (Vitest strips types without
   checking them): `pnpm --filter @effect-ci/ci check`.
 - Oracle files: `packages/*/src/**/*.oracle.ts`, each package with its own
-  `vitest.oracle.config.ts`. Run them all with `node scripts/oracles.ts` (the packages at once; `node scripts/oracles.ts 2/6` runs the second of six shards, as CI does).
+  `vitest.oracle.config.ts`. Run them all with `node scripts/oracles.ts` (the packages at once; `node scripts/oracles.ts 2/6` runs the second of six shards; CI traces the files in `scripts/test-groups.json` and shards the rest).
   Gap check, from the package directory, with `--config vitest.oracle.config.ts --seed 20261205`:
   - `packages/ci`: `pnpm exec oracle-gaps --package . --source src/source-changes.ts,src/paths.ts,src/directory-deployment.ts,src/demand-order.ts …`
   - `packages/cli`: `pnpm exec oracle-gaps --package . --source src/source-comparison.ts …`

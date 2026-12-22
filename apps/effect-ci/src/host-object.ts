@@ -127,11 +127,18 @@ export class Host extends DurableObject<HostEnvironment> {
   async queuedDependencies(slot: string, revision: string): Promise<DependencyChoice | undefined> {
     return (await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`))?.find(([queued]) => queued === revision)?.[1];
   }
-  /** Records the CI.image a landing used, and says whether the landing before it used the same one (or there was none). */
-  async landsSameImage(slot: string, name: string): Promise<boolean> {
-    const last = await this.ctx.storage.get<string>(`#dependencies-base/${slot}`);
-    if (last !== name) await this.ctx.storage.put(`#dependencies-base/${slot}`, name);
-    return last === undefined || last === name;
+  /** Whether a landing that wants the image `name` builds it. After two builds no run started from (each landing changes
+   * its dependencies or its CI.image), only one that wants what the landing before it wanted. */
+  async buildsDependencyImage(slot: string, name: string): Promise<boolean> {
+    const { last, unused = 0 } = await this.ctx.storage.get<{ readonly last?: string; readonly unused?: number }>(`#dependencies-builds/${slot}`) ?? {};
+    const builds = unused < 2 || last === name;
+    if (last !== name) await this.ctx.storage.put(`#dependencies-builds/${slot}`, { last: name, unused: builds ? unused + 1 : unused });
+    return builds;
+  }
+  /** A run starts from the slot's image. */
+  async usesDependencyImage(slot: string): Promise<void> {
+    const builds = await this.ctx.storage.get<{ readonly last?: string; readonly unused?: number }>(`#dependencies-builds/${slot}`);
+    if (builds?.unused) await this.ctx.storage.put(`#dependencies-builds/${slot}`, { ...builds, unused: 0 });
   }
   /** The names of dependency images replaced before `before`. */
   async replacedDependencyImages(before: number): Promise<ReadonlyArray<string>> {
@@ -187,7 +194,7 @@ export class Host extends DurableObject<HostEnvironment> {
     const stepId = waiter.key.slice(waiter.instance.length + 1);
     try {
       const workflow = (this.ctx.exports as unknown as { EffectCIWorkflow: Workflow }).EffectCIWorkflow;
-      await (await workflow.get(waiter.instance)).sendEvent({ type: containerSlotEventType(stepId), payload: {} });
+      await (await workflow.get(waiter.instance)).sendEvent({ type: containerSlotEventType(stepId, waiter.turn), payload: {} });
       console.info("[container-budget] granted", waiter);
     } catch (error) {
       console.warn("[container-budget] run gone, freeing its slot", { ...waiter, error: String(error) });
@@ -195,16 +202,16 @@ export class Host extends DurableObject<HostEnvironment> {
     }
   }
 
-  /** A slot for this run's check now, or false: the run then waits for `containerSlotEventType(stepId)`. */
-  async acquire(instance: string, stepId: string): Promise<boolean> {
+  /** A slot for this run's check now, or false: the run then waits for `containerSlotEventType(stepId, turn)`. */
+  async acquire(instance: string, stepId: string, turn = 1): Promise<boolean> {
     const state = await this.state();
-    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now());
+    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), turn);
     await this.save(state, []);
     if (!granted) console.info("[container-budget] waiting", { instance, stepId, held: Object.keys(state.leases).length, cap: this.cap() });
     return granted;
   }
 
-  /** The check ended, or its run did while it waited. */
+  /** The check ended or waits for an approval, or its run ended while it waited. */
   async release(instance: string, stepId: string): Promise<void> {
     const state = await this.state();
     const granted = releaseSlot(state, this.cap(), `${instance}:${stepId}`, Date.now());

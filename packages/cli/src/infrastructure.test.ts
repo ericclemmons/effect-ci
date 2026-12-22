@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 import { budgetCommand } from "@effect-ci/app/budget-change"
 import type { HostBudget } from "@effect-ci/app/budget"
 import { removeGitCredentialHelpers } from "./git-credential.ts"
 import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, type SetupDependencies } from "./infrastructure.ts"
+import { hostRepository } from "./push.ts"
 
 const url = "https://effect-ci.example.workers.dev"
 const credentialsFile = "/home/me/.config/effect-ci/effect-ci.env"
@@ -33,7 +38,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, { ask, ...flags }) => { asks.push(ask !== undefined); deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
-    host: asked => ({ name: asked ?? "effect-ci", unclaimed: false }), link: () => undefined, login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, pushUrl: () => `${url}/git/my-app.git`,
+    host: asked => ({ name: asked ?? "effect-ci", unclaimed: false }), link: () => undefined, login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, repository: () => undefined, pushUrl: () => `${url}/git/my-app.git`,
     budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
@@ -214,9 +219,21 @@ test("teardown removes only the torn-down host's workers.dev credential helpers"
   assert.deepEqual(removeGitCredentialHelpers("bad name; rm", () => { throw Error("never") }), [])
 })
 
-test("setup in a terminal builds the project's image once signed in; its failure doesn't fail setup, and a script gets no build", async () => {
+test("setup in a terminal builds the project's image once signed in; its failure doesn't fail setup, and a script or a host without images gets no build", async t => {
+  const before = process.env.EFFECT_CI_DEPENDENCY_IMAGES
+  t.after(() => { if (before === undefined) delete process.env.EFFECT_CI_DEPENDENCY_IMAGES; else process.env.EFFECT_CI_DEPENDENCY_IMAGES = before })
   const built: string[] = []
-  const signedIn = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  // Off, as a host is unless its owner turned them on: not asked for, and not a word about it.
+  for (const off of ["", "0"]) {
+    process.env.EFFECT_CI_DEPENDENCY_IMAGES = off
+    const { lines } = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
+    assert.deepEqual(built, [])
+    assert.ok(lines.includes("Next:"))
+    assert.doesNotMatch(lines.join("\n"), /image/i)
+  }
+  // The deploy reads the host's own setting when this terminal has none.
+  delete process.env.EFFECT_CI_DEPENDENCY_IMAGES
+  const signedIn = await setup([], { deploy: async () => { process.env.EFFECT_CI_DEPENDENCY_IMAGES = "1"; return deployed }, projectImage: async (host, log) => { built.push(host); log("building the image") } })
   assert.deepEqual(built, [url])
   assert.ok(signedIn.lines.indexOf("building the image") > signedIn.lines.findIndex(line => line.startsWith("Signing in")))
   const failed = await setup([], { projectImage: async () => { throw new Error("no git") } })
@@ -239,4 +256,27 @@ test("--email, --members and --no-members say what setup may change; it asks onl
   assert.deepEqual(await chosen(["--no-members", "--email", "a@example.invalid", "--email", "b@example.invalid"]), ["emails,members", "a@example.invalid,b@example.invalid", "0"])
   await assert.rejects(setup(["--members", "--no-members"]), /not both/)
   assert.deepEqual([(await setup([])).asks, (await setup([], { interactive: false })).asks, (await setup(["--format=json"])).asks], [[true], [false], [false]])
+})
+
+test("setup names the project by the remote it has on that host, or by its own name", t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-names-"))), project = join(root, "My App"), before = process.env.XDG_CONFIG_HOME
+  t.after(() => { rmSync(root, { recursive: true, force: true }); if (before === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = before })
+  process.env.XDG_CONFIG_HOME = root
+  mkdirSync(join(root, "effect-ci")); mkdirSync(project)
+  assert.equal(hostRepository(project, "shop"), undefined)
+  execFileSync("git", ["init", "-q", project])
+  execFileSync("git", ["-C", project, "remote", "add", "cloudflare", "https://shop.example.invalid/git/storefront.git"])
+  assert.equal(hostRepository(project, "shop"), "my-app", "a host this computer doesn't know")
+  writeFileSync(join(root, "effect-ci/shop.env"), "EFFECT_CI_REMOTE_URL=https://shop.example.invalid\n")
+  writeFileSync(join(root, "effect-ci/other.env"), "EFFECT_CI_REMOTE_URL=https://other.example.invalid\n")
+  assert.deepEqual([hostRepository(project, "shop"), hostRepository(project, "other")], ["storefront", "my-app"])
+})
+
+test("teardown says Removed only when nothing is left; otherwise what is, what it can still do, and whether to run it again", () => {
+  const plan = [{ action: "delete", resource: "Host" }], left = [{ what: "3 Container snapshots", still: "storing them costs money" }]
+  assert.deepEqual(teardownText({ host: "scratch", removed: false, deleted: true, again: true, stopped: "R2 refused", plan, left }).split("\n").slice(0, 5),
+    ["Host scratch is not all gone. Still in the account:", "  3 Container snapshots: storing them costs money", "It stopped: R2 refused", "Go on with it:", "  ci teardown --name scratch --yes"])
+  assert.match(teardownText({ host: "scratch", removed: false, deleted: true, plan, left }), /Delete by hand what you know is the host's\./)
+  assert.match(teardownText({ host: "scratch", removed: false, plan: [], left }), /^Nothing recorded for host scratch [^]*\n {2}3 Container snapshots: /)
+  assert.match(teardownText({ host: "scratch", removed: false, plan, left }), /^Host scratch would remove:\n[^]*and stay:\n {2}3 Container snapshots: /)
 })

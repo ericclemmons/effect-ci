@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/plan-sdk.mjs",
+    "postinstall": "test -n \"$EFFECT_CI_INSTALL\" || node scripts/plan-sdk.mjs",
     "check": "node scripts/plan-sdk.mjs && tsc --noEmit && tsc -p repo-browser/tsconfig.json",
     "models": "zsh models/check.sh",
-    "build": "cf build",
+    "build": "node scripts/plan-sdk.mjs && cf build",
     "deploy": "alchemy deploy --stage effect-ci",
     "dev": "cf dev",
     "deploy:demo": "EFFECT_CI_PROFILE=demo varlock run --inject vars -- cf deploy --secrets-file secrets.env",

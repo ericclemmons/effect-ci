@@ -15,6 +15,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {checkFailure} from '../../../apps/effect-ci/src/check-failure.ts';
     // The real launchCheck, over a simulated process: the Workflow, RPCs, events and SQLite are real.
     export class WorkspaceContainer extends DurableObject {
       launching=new Set();launchHeartbeat=60000;
@@ -24,10 +25,13 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
       reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
       async checkSupersede(){return undefined;}
       async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
-      async execute(command){
+      async execute(command){await this.checkCapture?.begins();
         const launches=(await this.ctx.storage.get('launches')??0)+1;await this.ctx.storage.put('launches',launches);
         await new Promise(resolve=>setTimeout(resolve,1500));
-        if(command==='lost')throw Error('Container exited');
+        if(command==='lost'||command==='gone')throw Error('Container exited');
+        if(command==='vitest')return {exitCode:1,stdout:'✓ src/a.test.ts (9 tests) 4ms\\n'.repeat(60000)+' Tests  1 failed | 540000 passed\\n',
+          stderr:' FAIL  src/cart.test.ts > adds the tax\\nAssertionError: expected 2 to be 3\\n'+'Warning: not wrapped in act\\n'.repeat(3000)};
+        if(command==='killed')return {exitCode:1,stdout:'',stderr:'Error [CI_COMMAND_FAILED]: Command failed (137): vitest run\\n',outOfMemory:true};
         return {exitCode:command==='nonzero'?7:0,stdout:'x'.repeat(command==='loud'?600000:3)+'end',stderr:command==='nonzero'?'original failure':''};
       }
       async interrupt(){await this.ctx.storage.put('interrupted',true);}
@@ -36,8 +40,10 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     export class Native extends WorkflowEntrypoint {
       async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
         binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
-        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',options:{timeout:event.payload.mode==='lost'?'30 seconds':'1 minute'},
-          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
+        const result=await Effect.runPromise(runner.executor.execute({command:event.payload.mode,commandIndex:0,stepId:'test',options:{timeout:['lost','gone'].includes(event.payload.mode)?'30 seconds':'1 minute'},
+          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}})).catch(error=>{
+            if(['vitest','killed','gone'].includes(event.payload.mode))return checkFailure(error);throw error;});
+        if(result.lines)return result;
         return {exitCode:result.exitCode,length:result.stdout.length,end:result.stdout.slice(-3)};}
     }
     export default{async fetch(request,env,ctx){const p=await request.json();
@@ -54,7 +60,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     method: "POST", body: JSON.stringify({ op, mode }),
   })).json()
   try {
-    for (const mode of ["ok", "loud", "nonzero", "lost"]) {
+    for (const mode of ["ok", "loud", "nonzero", "lost", "vitest", "killed", "gone"]) {
       await call("start", mode)
       let status: any, waited = false
       for (let poll = 0; poll < 3000; poll++) {
@@ -72,6 +78,15 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
         assert.equal(status.status, "complete", JSON.stringify(status))
         assert.equal(status.output.end, "end")
         assert.ok(status.output.length < 300_000, String(status.output.length))
+      } else if (mode === "vitest" || mode === "killed" || mode === "gone") {
+        // What the push shows of it, from the real error the event became.
+        const { exitCode, lines } = status.output as { exitCode?: number; lines: string[] }
+        assert.equal(exitCode, { vitest: 1, killed: 137, gone: undefined }[mode], JSON.stringify(status))
+        const said = lines.join("\n")
+        if (mode === "vitest") for (const part of ["FAIL  src/cart.test.ts > adds the tax", "AssertionError: expected 2 to be 3", "Tests  1 failed | 540000 passed"]) assert.ok(said.includes(part), said)
+        else if (mode === "killed") assert.match(said, /The step's Container \(\d+ GiB\) ran out of memory\. Set .*memory: /)
+        else assert.ok(lines.length === 1 && lines[0]!.length > 20 && !said.includes("gone"), said)
+        assert.ok(lines.length <= 60 && !said.includes("✓"), said)
       } else {
         assert.equal(status.status, "errored", JSON.stringify(status))
         // The failed command's output reaches the run's error (and `git push`), not only "Command failed (7)".
@@ -114,9 +129,12 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
       async checkoutFork(id){await this.ctx.storage.put('forkCheckout',id);await this.ctx.storage.put('running',true);await push(this.ctx.storage,'log','checkout');}
       async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
       async execute(text){
+        // 'early': its Object is reset before the command starts, as while it waits for its turn.
+        if(text.includes('early')&&!await this.ctx.storage.get('started')){await push(this.ctx.storage,'log','waits');await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+        await this.checkCapture?.begins();
         await push(this.ctx.storage,'log',text);
-        const hangs=(await this.ctx.storage.get('log')).filter(line=>line==='test').length===1;
-        if(text==='test'&&hangs){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+        const hangs=(await this.ctx.storage.get('log')).filter(line=>line===text).length===1;
+        if(text.endsWith('test')&&hangs){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
         return{exitCode:0,stdout:text+' ok',stderr:''};}
       async interrupt(reason){await this.ctx.storage.put('running',false);await push(this.ctx.storage,'log','interrupt');}
       async reset(){this.ctx.abort('deploy');}
@@ -127,13 +145,13 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
         binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
         const workspace=CI.Workspace.remote(event.instanceId,'/workspace',{provider:'cloudflare-container',value:{id:'live:checkout',size:0,checkout:true}});
         const out=[];
-        for(const [commandIndex,command] of ['install','test'].entries())
+        for(const [commandIndex,command] of (event.instanceId==='early'?['EFFECT_CI_ALWAYS_CHECK=1 early']:['install',event.instanceId==='deploy'?'EFFECT_CI_ALWAYS_CHECK=1 test':'test']).entries())
           out.push((await Effect.runPromise(runner.executor.execute({command,commandIndex,stepId:'test',options:{timeout:'45 seconds'},workspace,onOutput(){}}))).stdout);
         return out;}
     }
     export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName(p.name??'lost');
-      if(p.op==='start'){await ctx.exports.Native.create({id:'lost',params:{}});return Response.json({ok:true});}
-      if(p.op==='status')return Response.json(await(await ctx.exports.Native.get('lost')).status());
+      if(p.op==='start'){await ctx.exports.Native.create({id:p.name??'lost',params:{}});return Response.json({ok:true});}
+      if(p.op==='status')return Response.json(await(await ctx.exports.Native.get(p.name??'lost')).status());
       if(p.op==='reset'){await object.reset().catch(()=>undefined);return Response.json({ok:true});}
       return Response.json(await object.inspect());}}
   ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
@@ -159,6 +177,34 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     assert.deepEqual(status.output, ["install ok", "test ok"], "the command's own result, as a fault-free run")
     // The lost launch's Container is stopped; a fresh one checks out and runs the step's earlier command first.
     assert.deepEqual((await call("inspect", fork)).log, ["checkout", "install", "test", "interrupt", "checkout", "install", "test"])
+
+    // A step that may ship something is never run twice: here one that always runs.
+    await call("start", "deploy")
+    const deploy = "deploy:step=test"
+    for (let poll = 0; poll < 1000 && !(await call("inspect", deploy)).started; poll++) await new Promise(resolve => setTimeout(resolve, 20))
+    await call("reset", deploy)
+    for (let poll = 0; poll < 2000; poll++) {
+      status = await call("status", "deploy")
+      if (["complete", "errored"].includes(status.status)) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(status.status, "errored", JSON.stringify(status))
+    assert.match(status.error.message, /Cloudflare restarted the host while it ran.*it wasn't run again: it may have done some of its work/)
+    assert.doesNotMatch(status.error.message, /memory/)
+    assert.deepEqual((await call("inspect", deploy)).log, ["checkout", "install", "EFFECT_CI_ALWAYS_CHECK=1 test"])
+
+    // Unless it surely never started.
+    await call("start", "early")
+    const early = "early:step=test"
+    for (let poll = 0; poll < 1000 && !(await call("inspect", early)).started; poll++) await new Promise(resolve => setTimeout(resolve, 20))
+    await call("reset", early)
+    for (let poll = 0; poll < 2000; poll++) {
+      status = await call("status", "early")
+      if (["complete", "errored"].includes(status.status)) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(status.status, "complete", JSON.stringify(status))
+    assert.deepEqual((await call("inspect", early)).log, ["checkout", "waits", "interrupt", "checkout", "EFFECT_CI_ALWAYS_CHECK=1 early"])
   } finally { await runtime.dispose() }
 })
 
@@ -185,7 +231,7 @@ test("event-driven checks: a deploy that restarts the Object while its Container
       async notifyRun(instance,type,payload){
         const sent=(await this.ctx.storage.get('sent')??0)+1;await this.ctx.storage.put('sent',sent);
         await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
-      async execute(){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+      async execute(){await this.checkCapture?.begins();await this.ctx.storage.put('started',true);await new Promise(()=>{});}
       // The Container the deploy left running: the command finished there and wrote its capture.
       container(){const storage=this.ctx.storage;return {running:true,async exec(argv){
         const script=argv[2]??'';const reply=(exitCode,stdout='',stderr='')=>({output:async()=>({exitCode,stdout:bytes(stdout),stderr:bytes(stderr)})});
@@ -233,6 +279,68 @@ test("event-driven checks: a deploy that restarts the Object while its Container
   } finally { await runtime.dispose() }
 })
 
+// Live on 2026-12-22: every check of a project went over the Object's 128 MB there, and was lost when its Container went too.
+test("event-driven checks: an Object reset while it reads what a finished command read reports that command's result, its Container gone or not", { timeout: 90_000 }, async () => {
+  const require = createRequire(import.meta.url)
+  const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
+  const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
+  const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
+  const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+    import {DurableObject,WorkflowEntrypoint} from 'cloudflare:workers';
+    import * as Effect from 'effect/Effect';
+    import * as CI from '@effect-ci/ci';
+    import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    const bytes=text=>new TextEncoder().encode(text).buffer;
+    export class WorkspaceContainer extends DurableObject {
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.branchListeners=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      alarm(){return Real.prototype.alarm.call(this);}
+      async runOver(){return false;}
+      launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
+      reportLaunch(...args){return Real.prototype.reportLaunch.apply(this,args);}
+      // A branch with nothing to reuse. Its command ran, and this Object goes over its memory limit reading the trace.
+      async checkSupersede(){const storage=this.ctx.storage;return {branch:'main',environment:'image',changes:async()=>undefined,coordinator:new Proxy({},{get:(_,name)=>name==='then'?undefined:async()=>undefined})};}
+      async readFile(){this.ctx.abort('exceeded its memory limit');await new Promise(()=>{});}
+      async notifyRun(instance,type,payload){
+        const sent=(await this.ctx.storage.get('sent')??0)+1;await this.ctx.storage.put('sent',sent);
+        await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
+      async execute(){await this.checkCapture?.begins();const runs=(await this.ctx.storage.get('runs')??0)+1;await this.ctx.storage.put('runs',runs);return {exitCode:0,stdout:'done',stderr:''};}
+      container(){return {running:false};}
+      async interrupt(){}
+      async inspect(){return Object.fromEntries(await this.ctx.storage.list());}
+    }
+    export class Native extends WorkflowEntrypoint {
+      async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
+        binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId},supersede:{check:()=>true}});
+        const result=await Effect.runPromise(runner.executor.execute({command:'test',commandIndex:0,stepId:'test',options:{timeout:'45 seconds'},
+          workspace:CI.Workspace.remote(event.instanceId,'/workspace'),onOutput(){}}));
+        return {exitCode:result.exitCode,stdout:result.stdout};}
+    }
+    export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName('finished');
+      if(p.op==='start'){await ctx.exports.Native.create({id:'finished',params:{}});return Response.json({ok:true});}
+      if(p.op==='status')return Response.json(await(await ctx.exports.Native.get('finished')).status());
+      return Response.json(await object.inspect());}}
+  ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "check-events-finished", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
+    exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Native: { type: "workflow", name: "check-events-finished" } },
+  } }] })
+  const call = async (op: string): Promise<any> => (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op }) })).json()
+  try {
+    await call("start")
+    let status: any
+    for (let poll = 0; poll < 2000; poll++) {
+      status = await call("status")
+      if (["complete", "errored"].includes(status.status)) break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(status.status, "complete", JSON.stringify(status.error ?? status))
+    assert.deepEqual(status.output, { exitCode: 0, stdout: "done" })
+    const state = await call("inspect")
+    assert.deepEqual([state.runs, state.sent], [1, 1], "run once, reported once")
+  } finally { await runtime.dispose() }
+})
+
 // Someone stops the run (the dashboard, `cf`): a terminated Workflow runs no code, so the command's own
 // Object notices, and stops it before it ships.
 test("event-driven checks: a run stopped from outside takes its running command with it", { timeout: 90_000 }, async () => {
@@ -255,7 +363,7 @@ test("event-driven checks: a run stopped from outside takes its running command 
       async sweepDueSnapshots(){} async stopDue(){}
       async checkSupersede(){return undefined;}
       container(){return {running:this.running};}
-      async execute(){this.log.push('ships');await new Promise((_,reject)=>{this.kill=()=>reject(Error('Container stopped'));});}
+      async execute(){await this.checkCapture?.begins();this.log.push('ships');await new Promise((_,reject)=>{this.kill=()=>reject(Error('Container stopped'));});}
       async interrupt(reason){this.log.push(reason);this.running=false;this.kill?.();}
       inspect(){return{log:this.log,beats:this.beats};}
     }

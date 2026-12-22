@@ -2,7 +2,7 @@ import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRepoName, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
-import { traceBinary } from "@effect-ci/ci/trace"
+import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -13,6 +13,8 @@ import { projectEnvironment } from "./project-env.ts"
 import { determineAgent } from "@vercel/detect-agent"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import { nodeRequest, nodeSatisfies } from "@effect-ci/ci/project-node"
+import { nodeFolders } from "@effect-ci/ci/project-node-install"
 import * as Effect from "effect/Effect"
 import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
@@ -27,6 +29,9 @@ import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
 import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
+import { followWorkflowCode } from "./sdk-loader.ts"
+import { reportCode } from "./workflow-code.ts"
+import { changedVariables } from "./changed-variables.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
@@ -695,6 +700,8 @@ export const loadProgram = async (
     return { args: selected.args, path: selected.path,
       program: inferJavaScriptProgram(projectRoot(selected.path)) }
   }
+  reportCode(CIInternal.codeUsed)
+  followWorkflowCode(pathToFileURL(selected.path).href)
   const module = await import(pathToFileURL(selected.path).href) as Readonly<Record<string, unknown>> & {
     readonly default?: CI.Workflow<unknown>
     readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
@@ -1038,6 +1045,7 @@ export const main = async (
   workflowPath: string = resolve(process.cwd(), ".agents/ci.ts"),
 ): Promise<ExitCode> => {
   let format: OutputFormat = detectedFormat()
+  CIInternal.nameSteps(program.steps ?? {})
   const logs: StepLog[] = []
   // What a failed run reports beside its error: the plan as far as it got, and the question it stopped on.
   let failedPlan: CI.WorkflowPlan | undefined
@@ -1094,6 +1102,12 @@ export const main = async (
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(workflow).length > 0, overrides.source), ...overrides }
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
+    if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") {
+      const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)
+      if (request && nodeSatisfies(request.version, { version: process.versions.node, lts: process.release.lts }) === false) {
+        console.error(`effect-ci: this is Node.js ${process.versions.node}; ${request.source} asks for ${request.version}, which a host uses`)
+      }
+    }
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
@@ -1101,6 +1115,7 @@ export const main = async (
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
       Effect.provideService(CIInternal.StepCacheRoot, () => root),
       Effect.provideService(CIInternal.WorkflowModule, () => workflowPath),
+      Effect.provideService(CIInternal.ChangedVariable, changedVariables(workflowPath)),
       Effect.provideService(CIInternal.ApprovalReplay, CIInternal.localApprovalReplay(root, workflowPath)),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),

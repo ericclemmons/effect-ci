@@ -243,8 +243,9 @@ export class BranchQueue implements MergeQueue {
     if (rebased.kind === "conflict")
       return { conflict: rebased.path };
     if (rebased.kind === "not-fast-forward") return { error: `is not a fast-forward of ${short(entry.before)}` };
-    // Nothing to store: the pushed commit already is on top of `onto`, or all of it is there already.
-    if (rebased.objects.size === 0) return { built: rebased.head };
+    // Nothing to store: the pushed commit already is on top of `onto`, or all of it is there already (a tree it
+    // merged on the way needs no candidate ref: nothing would drop it).
+    if (rebased.objects.size === 0 || rebased.head === onto) return { built: rebased.head };
     const { remote } = await artifacts.info();
     const write = await artifacts.createToken("write", 120);
     try {

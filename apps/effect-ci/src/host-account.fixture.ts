@@ -2,14 +2,17 @@
 // the next command, in a process of its own, finds the account and this computer's record as the last one left them.
 // argv: the folder both live in, and what to run. Prints what it said, what it changed and what the account then has.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string; unclaimed?: boolean };
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string; unclaimed?: boolean; computer?: string; fail?: string;
+  /** The project's files from now on, as its commit; how many runs are in progress, and the step that one waiting for approval did. */
+  files?: Record<string, string>; running?: number | "unreadable"; waiting?: string };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
-Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
+Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, `config${input.computer ?? ""}`), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
 const project = join(directory, "project"), template = join(directory, "template");
 if (!existsSync(project)) {
   mkdirSync(project, { recursive: true }); mkdirSync(template);
@@ -17,6 +20,24 @@ if (!existsSync(project)) {
   writeFileSync(join(template, "index.js"), "export default { fetch() { return new Response() } }");
 }
 process.chdir(project);
+if (input.files) {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args]);
+  git("rm", "-rqf", "--ignore-unmatch", ".");
+  for (const [path, text] of Object.entries(input.files)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); }
+  git("add", "-A"); git("commit", "-qm", "c", "--allow-empty");
+}
+// A docker that builds nothing: it says what it pushes, and what was in each build's context.
+const bin = join(directory, "bin"), pushed = join(directory, "pushed"), contexts = join(directory, "contexts");
+if (!existsSync(bin)) {
+  mkdirSync(bin); writeFileSync(pushed, ""); writeFileSync(contexts, "");
+  writeFileSync(join(bin, "docker"), `#!/bin/sh
+case " $* " in
+  *" push "*) for last; do :; done; echo "$last" >> '${pushed}';;
+  *" build "*) found=$(cd "$4" && find . -type f | sort | tr '\\n' ' '); echo "$found" >> '${contexts}';;
+esac
+`, { mode: 0o755 });
+}
+process.env.PATH = `${bin}:${process.env.PATH}`;
 
 // By API path; a list's items are also under their own path.
 const kept: Record<string, any> = existsSync(saved) ? JSON.parse(readFileSync(saved, "utf8")) : {
@@ -29,12 +50,15 @@ const kept: Record<string, any> = existsSync(saved) ? JSON.parse(readFileSync(sa
 };
 const listAt = (path: string): any[] | undefined => Array.isArray(kept[path]) ? kept[path] : path.endsWith("/r2/buckets") ? kept[path]?.buckets : undefined;
 const add = (list: string, item: any, id = item.id) => { listAt(list)!.push(item); kept[`${list}/${id}`] = item; };
+const drop = (bucket: string) => { for (const path of Object.keys(kept)) if (path === bucket || path.startsWith(`${bucket}/`)) delete kept[path]; const all = listAt(`${A}/r2/buckets`)!; all.splice(0, all.length, ...all.filter(each => !bucket.endsWith(`/${each.name}`))); };
 let ids = Date.now() % 1e8;
 const newId = () => `${String(++ids).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const theirs = {
   worker: () => { const at = `${A}/workers/scripts/${name}`; Object.assign(kept, { [`${at}/settings`]: { bindings: [{ name: "GREETING", type: "plain_text", text: "my own app" }], tags: [] }, [`${at}/script-settings`]: { tags: [] },
     [`${at}/subdomain`]: { enabled: true, previews_enabled: true }, [`${at}/versions`]: { items: [{ id: "v1", number: 1 }] }, [`${at}/deployments`]: { deployments: [] }, [`${at}/secrets`]: [] }); },
-  bucket: () => add(`${A}/r2/buckets`, { name: `${name}-cache` }, `${name}-cache`),
+  bucket: () => add(`${A}/r2/buckets`, { name: `${name}-cache`, creation_date: "2020-01-01T00:00:00.000Z" }, `${name}-cache`),
+  // The host's was deleted by hand, and its Worker still names it.
+  "another bucket": () => { drop(`${A}/r2/buckets/${name}-cache`); theirs.bucket(); },
   token: () => add(`${A}/access/service_tokens`, { id: "77777777-0000-4000-8000-000000000000", name: `${name}-agents`, client_id: "theirs.access" }),
   // The rules setup writes: emails, and one service token.
   app: () => add(`${A}/access/apps`, { id: "88888888-0000-4000-8000-000000000000", name, aud: "theirs", type: "self_hosted", domain: "admin.example.invalid", policies: [
@@ -63,6 +87,8 @@ const script = (path: string, body: any): unknown => {
       ? { ...binding, namespace_id: namespaces.find(each => each.script === worker && each.class === binding.class_name).id } : binding);
     Object.assign(kept, { [`${at}/script-settings`]: { tags: body.tags ?? [], logpush: false }, [`${at}/versions`]: { items: [version] }, [`${at}/deployments`]: { deployments: [{ id: newId(), versions: [{ version_id: version.id, percentage: 100 }] }] },
       [`${at}/settings`]: { bindings, tags: body.tags ?? [], compatibility_date: body.compatibility_date } });
+    kept[`${at}/versions/${version.id}`] = { ...version, resources: { script_runtime: { containers: body.containers ?? [] } } };
+    kept[`${at}/tag`] ??= newId();
     kept[`${at}/secrets`] ??= []; kept[`${at}/subdomain`] ??= { enabled: true, previews_enabled: true };
     return { ...version, id: worker, startup_time_ms: 1, deployment_id: "d", etag: "e", entry_point: "index.js", tags: body.tags };
   }
@@ -77,17 +103,19 @@ const bodyOf = async (request: Request): Promise<any> => {
   const form = await request.formData(), metadata = form.get("metadata") ?? form.get("settings");
   return metadata ? JSON.parse(typeof metadata === "string" ? metadata : await metadata.text()) : {};
 };
-const read = (path: string): Response => {
+const read = (path: string, status: string | null): Response => {
   if (path.startsWith(`${A}/triggers/`)) return ok({ triggers: Array.isArray(kept[path]) ? kept[path] : kept[path]?.triggers ?? [] });
   const [, namespace] = /containers\/applications\/(ns.+)$/.exec(path) ?? [], application = namespace && listAt(`${A}/containers/applications`)!.find(each => each.durable_objects?.namespace_id === namespace);
   if (application) return ok(application);
   if (path in kept) return ok(kept[path]);
   const [, bucket] = /^(.*\/r2\/buckets\/[^/]+)\//.exec(path) ?? [];
   if (bucket && bucket in kept) return ok({ domains: [], rules: [], enabled: false, domain: "x", bucketId: "b" });
-  if (path === `${A}/workers/scripts`) return ok(Object.keys(kept).flatMap(key => /scripts\/([^/]+)\/settings$/.exec(key)?.[1] ?? []).map(id => ({ id, tag: "0".repeat(32), tags: kept[`${A}/workers/scripts/${id}/settings`].tags })));
+  if (path === `${A}/workers/scripts`) return ok(Object.keys(kept).flatMap(key => /scripts\/([^/]+)\/settings$/.exec(key)?.[1] ?? []).map(id => ({ id, tag: kept[`${A}/workers/scripts/${id}/tag`] ?? "theirs", tags: kept[`${A}/workers/scripts/${id}/settings`].tags })));
   if (/\/(schedules|domains|routes|queues|consumers)$/.test(path)) return ok(path.endsWith("schedules") ? { schedules: [] } : []);
   const [, workflow] = /^(.*\/workflows\/[^/]+)\/versions$/.exec(path) ?? [];
   if (workflow && workflow in kept) return ok([{ id: "v", concurrency: kept[workflow].concurrency ?? { limit: 20 }, limits: kept[workflow].limits }]);
+  if (/\/instances$/.test(path) && input.running !== "unreadable") return ok(Array.from({ length: status === "running" ? input.running ?? 0 : status === "waiting" && input.waiting ? 1 : 0 }, (_, id) => ({ id: `run-${id}` })));
+  if (/\/instances\/run-0$/.test(path)) return ok({ steps: [{ name: input.waiting }] });
   const code = path.includes("/r2/") ? 10006 : path.includes("/workflows/") ? 10200 : path.includes("/tokens/") ? 1003 : path.includes("/access/apps") ? 11021 : path.includes("/service_tokens/") ? 12135 : path.includes("/containers/") ? 1609 : 10007;
   return Response.json({ success: false, errors: [{ code, message: path.includes("/access/apps") ? "access.api.error.unknown_application" : path.includes("/containers/") ? "Container application not found" : "not found" }] }, { status: 404 });
 };
@@ -97,14 +125,20 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   if (path.endsWith("/credentials")) return ok({ username: "u", password: "p" });
   if (url.hostname.endsWith(".workers.dev")) return new Response(null, { status: 302, headers: { location: "https://t.cloudflareaccess.com/cdn-cgi/access/login/x" } });
   if (url.hostname === "registry.cloudflare.com") {
+    for (const ref of readFileSync(pushed, "utf8").split("\n").filter(Boolean)) { const [at, to] = ref.replace("registry.cloudflare.com/", "").split(/:(?=[^:]*$)/) as [string, string]; kept.registry[at] = [...new Set([...kept.registry[at] ?? [], to])]; }
+    writeFileSync(pushed, "");
     const [, repository = "", tag = ""] = /^\/v2\/(.+)\/(?:manifests|tags)\/(.+)$/.exec(path) ?? [];
     if (path.endsWith("_catalog")) return Response.json({ repositories: Object.keys(kept.registry) });
     if (path.endsWith("/tags/list")) return Response.json({ tags: kept.registry[repository] ?? [] });
     if (method === "DELETE") { changes.push(`DELETE image ${repository.slice(account.length + 1)}:${tag}`); kept.registry[repository] = kept.registry[repository].filter((each: string) => each !== tag); }
-    return new Response(null, { status: method === "DELETE" ? 202 : 200, headers: { "docker-content-digest": `sha256:${"a".repeat(64)}` } });
+    if (method === "HEAD" && !tag.startsWith("sha256:") && !kept.registry[repository]?.includes(tag)) return new Response(null, { status: 404 });
+    return new Response(null, { status: method === "DELETE" ? 202 : 200, headers: { "docker-content-digest": tag.startsWith("sha256:") ? tag : `sha256:${createHash("sha256").update(`${repository} ${tag}`).digest("hex")}` } });
   }
   if (url.hostname !== "api.cloudflare.com") throw new Error(`no network: ${url.hostname}`);
-  if (method === "GET") return read(path);
+  if (path.endsWith("/containers/image-preparations")) return ok({ status: "ready" });
+  if (method === "GET") return read(path, url.searchParams.get("status"));
+  if (input.fail && new RegExp(`^(?:${input.fail})$`).test(`${method} ${path.replace(A, "")}`)) return method === "DELETE"
+    ? Response.json({ success: false, errors: [{ code: 10008, message: "The bucket you tried to delete is not empty" }] }, { status: 409 }) : Response.json({ success: false, errors: [{ code: 1000, message: "You need the Workers Paid plan" }] }, { status: 403 });
   const answer = await write(method, path, request);
   // Ctrl-C: Cloudflare did it, and the state never heard. What was made beside it is finished first.
   if (input.stopAfter === `${method} ${path.replace(A, "")}`) { await new Promise(resolve => setTimeout(resolve, 2_000)); writeFileSync(saved, JSON.stringify(kept)); console.log(`\n${JSON.stringify({ stopped: true, changes })}`); process.exit(0); }
@@ -114,6 +148,8 @@ const write = async (method: string, path: string, request: Request): Promise<Re
   const list = path.slice(0, path.lastIndexOf("/")), last = path.slice(path.lastIndexOf("/") + 1), body = method === "DELETE" ? {} : await bodyOf(request);
   changes.push(`${method} ${path.replace(A, "").replace("/client/v4", "")}${body?.name ? ` (${body.name})` : ""}`);
   if (method === "DELETE") {
+    if (!last) return Response.json({ success: false, errors: [{ code: 1000, message: "a delete without an id" }] }, { status: 400 });
+    if (list.endsWith("/r2/buckets")) { drop(path); return ok({ id: last }); }
     delete kept[path];
     const items = listAt(list), index = items?.findIndex(each => each.id === last || each.name === last) ?? -1;
     if (index >= 0) items!.splice(index, 1);
@@ -124,11 +160,11 @@ const write = async (method: string, path: string, request: Request): Promise<Re
   const uploaded = script(path, body);
   if (uploaded !== undefined) return ok(uploaded);
   if (method === "POST" && listAt(path)) {
-    const made = { id: newId(), ...body, ...(path.endsWith("/service_tokens") ? { client_id: `${newId()}.access`, client_secret: "s3cret" } : path.endsWith("/tokens") ? { value: "tokenvalue", status: "active" } : path.endsWith("/apps") ? { aud: `aud-${newId()}` } : path.endsWith("/applications") ? { account_id: account } : {}) };
+    const made = { id: newId(), ...body, ...(path.endsWith("/service_tokens") ? { client_id: `${newId()}.access`, client_secret: "s3cret" } : path.endsWith("/tokens") ? { value: "tokenvalue", status: "active" } : path.endsWith("/apps") ? { aud: `aud-${newId()}` } : path.endsWith("/applications") ? { account_id: account } : path.endsWith("/buckets") ? { creation_date: new Date().toISOString() } : {}) };
     add(path, made, path.endsWith("/buckets") ? body.name : made.id);
     return ok(made);
   }
-  const now = kept[path] = { ...kept[path], ...body, ...(path.includes("/workflows/") ? { name: last } : {}), id: kept[path]?.id ?? last };
+  const now = kept[path] = { ...kept[path], ...body, ...(path.includes("/workflows/") ? { name: last } : {}), id: kept[path]?.id ?? (path.includes("/workflows/") ? newId() : last) };
   const items = listAt(list), index = items?.findIndex(each => each.id === last) ?? -1;
   if (index >= 0) items![index] = now;
   return ok(now);
@@ -140,9 +176,9 @@ console.error = (line: string) => { said.push(String(line)); };
 const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", unclaimed: input.unclaimed }) : deployHost(source, { plan: input.op === "plan", unclaimed: input.unclaimed }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.error = log;
-const has = [...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),
+const has = [...listAt(`${A}/containers/applications`)!.map(each => `container app ${each.name}`), ...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),
   ...listAt("/client/v4/user/tokens")!.map(each => `user token ${each.name}`), ...listAt(`${A}/r2/buckets`)!.map(each => `bucket ${each.name}`), ...Object.keys(kept).flatMap(key => /scripts\/([^/]+)\/settings$/.exec(key)?.[1] ?? []).map(each => `worker ${each}`),
   ...Object.keys(kept).flatMap(key => /workflows\/([^/]+)$/.exec(key)?.[1] ?? []).map(each => `workflow ${each}`), ...listAt(`${A}/containers/snapshots`)!.map(() => "snapshot"), ...Object.entries(kept.registry as Record<string, string[]>).flatMap(([repository, tags]) => tags.map(tag => `image ${repository.slice(account.length + 1)}:${tag}`))].sort();
 writeFileSync(saved, JSON.stringify(kept));
-console.log(`\n${JSON.stringify({ ...result, said, changes, has })}`);
+console.log(`\n${JSON.stringify({ ...result, said, changes, has, contexts: readFileSync(contexts, "utf8").split("\n").filter(Boolean).map(line => line.trim()) })}`);
 process.exit(0);

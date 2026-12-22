@@ -45,23 +45,28 @@ export interface CommitChanges {
   readonly to: string
   readonly files: ReadonlySet<string>
   readonly dirs: ReadonlySet<string>
+  /** Those of `files` that are only a folder, that appeared or went. */
+  readonly folders?: ReadonlySet<string>
   /** The diff couldn't be read: anything may have changed. */
   readonly unknown?: true
 }
 
-/** One changed path between two commits: added, deleted, or modified (Git's name-status letters). */
-export type ChangedPath = readonly [status: string, path: string]
+/** One changed path between two commits: added, deleted, or modified (Git's name-status letters), and whether it is a folder. */
+export type ChangedPath = readonly [status: string, path: string, folder?: "folder"]
 
 /** What changed, from each changed path, a folder that appeared or went too: Git here, a tree walk on a Cloudflare host. */
 export const changesOf = (from: string, to: string, paths: Iterable<ChangedPath>): CommitChanges => {
   const files = new Set<string>()
   const dirs = new Set<string>()
-  for (const [status, path] of paths) {
+  const folders = new Set<string>(), others = new Set<string>()
+  for (const [status, path, folder] of paths) {
     files.add(path)
+    ;(folder ? folders : others).add(path)
     // It changes its own folder's listing. A parent's only changes when the folder itself is new or gone.
     if (status !== "M") dirs.add(dirname(path) === "." ? "" : dirname(path))
   }
-  return { from, to, files, dirs }
+  for (const path of others) folders.delete(path)
+  return { from, to, files, dirs, folders }
 }
 
 export const commitChanges = (root: string, from: string, to: string): CommitChanges => {
@@ -72,8 +77,8 @@ export const commitChanges = (root: string, from: string, to: string): CommitCha
   const paths: Array<ChangedPath> = []
   for (let index = 0; index + 1 < fields.length; index += 2) paths.push([fields[index]!, fields[index + 1]!])
   const [had, has] = [new Set(before), new Set(after)]
-  for (const folder of before) if (!has.has(folder)) paths.push(["D", folder])
-  for (const folder of after) if (!had.has(folder)) paths.push(["A", folder])
+  for (const folder of before) if (!has.has(folder)) paths.push(["D", folder, "folder"])
+  for (const folder of after) if (!had.has(folder)) paths.push(["A", folder, "folder"])
   return changesOf(from, to, paths)
 }
 
@@ -95,13 +100,24 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
   if (changes.unknown) return "an unreadable diff"
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
   const tree = changes.files.size > 0
+  // The path itself, or one above it that isn't just a folder: a link that came, went or leads elsewhere
+  // changes everything below it, and what a check looked for there in vain may be there now.
+  const changed = (path: string): boolean => {
+    if (changes.files.has(path)) return true
+    for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const above = path.slice(0, end)
+      if (changes.files.has(above) && !changes.folders?.has(above)) return true
+    }
+    return false
+  }
   for (const path of Object.keys(record.files))
-    if (changes.files.has(path) || (path === ".git/index" && tree) || (namesCommit(path) && changes.from !== changes.to)) return path
-  for (const path of Object.keys(record.outputs ?? {})) if (changes.files.has(path)) return path
+    if (changed(path) || (path === ".git/index" && tree) || (namesCommit(path) && changes.from !== changes.to)) return path
+  for (const path of Object.keys(record.outputs ?? {})) if (changed(path)) return path
   for (const path of Object.keys(record.dirs)) {
     if (path.endsWith("/**")) {
-      if ([...changes.files].some(file => file.startsWith(path.slice(0, -2)))) return path
-    } else if (changes.dirs.has(path) || (namesCommit(path) && changes.from !== changes.to)) return `${path}/`
+      const folder = path.slice(0, -3)
+      if ([...changes.files].some(file => file.startsWith(`${folder}/`)) || changed(`${folder}/`)) return path
+    } else if (changes.dirs.has(path) || changed(`${path}/`) || (namesCommit(path) && changes.from !== changes.to)) return `${path}/`
   }
   return undefined
 }

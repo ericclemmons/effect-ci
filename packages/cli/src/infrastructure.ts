@@ -8,7 +8,7 @@ import type { HostSource } from "@effect-ci/app/host-source"
 import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
 import { readUserConfig, runLogin } from "./login.ts"
 import { chooseHost, type HostChoice } from "./project-host.ts"
-import { buildProjectImage, linkProject, pushUrl } from "./push.ts"
+import { buildProjectImage, hostRepository, linkProject, pushUrl } from "./push.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 import { budgetText, parseBudget, type HostBudget } from "./setup-budget.ts"
 
@@ -48,6 +48,8 @@ export interface SetupDependencies {
   readonly projectImage?: (hostOrigin: string, log: (line: string) => void) => Promise<void>
   /** The host's Git URL for the project setup runs in, if it runs in one. */
   readonly pushUrl?: (hostOrigin: string) => string | undefined
+  /** The project's name on that host; undefined outside a Git repository. */
+  readonly repository?: (host: string) => string | undefined
   /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
   readonly ready?: (url: string) => Promise<void>
   /** Reads the host's budget and what is used of it and, given one, sets it first. */
@@ -91,9 +93,8 @@ container and Access applications. No API tokens unless --deploy-from-main.
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
-session for it is still valid. Run it in a project that has landed a commit:
-the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun ci setup to update the host:
-a setting you don't pass stays as it is.
+session for it is still valid. Rerun ci setup to update the host: a setting you
+don't pass stays as it is.
 
 --name <host>            Host name. Default: the host your project is on, else
                          effect-ci-<project>. Use it to share one host
@@ -141,7 +142,9 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     EFFECT_CI_OPERATORS_CHOSEN: [...(values.email ? ["emails"] : []), ...(members ? ["members"] : [])].join(",") || undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
     EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined,
-    EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined }
+    EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined,
+    // Whose images this update may remove.
+    EFFECT_CI_HOST_REPOSITORY: process.env.EFFECT_CI_HOST_REPOSITORY || (deps.repository ?? (host => hostRepository(process.cwd(), host)))(values.name || process.env.EFFECT_CI_WORKER_NAME || "effect-ci") }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
@@ -173,7 +176,8 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     }
   }
   // The host is up and signed in: a project's image is only a shortcut, so its failure is reported, not thrown.
-  try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
+  // Not asked for when the host builds none: the deploy set this to what the host has.
+  if (process.env.EFFECT_CI_DEPENDENCY_IMAGES === "1") try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
   catch (error) { log(`The project's image was not built: ${error instanceof Error ? error.message : String(error)}`) }
   log(["", ...nextText(result, true, push)].join("\n"))
 }
@@ -239,12 +243,19 @@ export interface TeardownDependencies {
 
 export interface TeardownResult {
   readonly host: string
+  /** Nothing of the host is left in the account. */
   readonly removed: boolean
+  /** Something was deleted. */
+  readonly deleted?: boolean
+  /** Why it couldn't go on. */
+  readonly stopped?: string
+  /** Another run goes on with what is left. */
+  readonly again?: boolean
   /** Where the host's pushed repositories live; teardown keeps them. */
   readonly artifactsNamespace?: string
   readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
-  /** What has a name of the host's and isn't in its state: not deleted. */
-  readonly left?: ReadonlyArray<string>
+  /** What Cloudflare still has by the host's names after it, or would have; `still`: what that can do or cost. */
+  readonly left?: ReadonlyArray<{ readonly what: string; readonly still: string }>
 }
 
 /** `ci teardown`: list what setup created for the host; delete it only with --yes. */
@@ -274,8 +285,10 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
   const result = await destroy(options.source, { confirm: values.yes ?? false, unclaimed: host.unclaimed })
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
-  if (result.removed) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
-  if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
+  if (result.removed || result.deleted && !result.left?.some(({ what }) => what.startsWith("Worker "))) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
+  const done = result.removed || !result.deleted
+  if (!done) process.exitCode = 1
+  if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: done, command: "teardown", ...result }))
   log(teardownText(result))
 }
 
@@ -284,16 +297,21 @@ const teardownCommand = (host: string) =>
   `ci teardown --name ${host} --yes`
 
 export const teardownText = (result: TeardownResult): string => {
-  if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
-  return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
-    ...result.plan.map(step => `  ${step.action} ${step.resource}`),
+  const left = (result.left ?? []).map(({ what, still }) => `  ${what}: ${still}`)
+  const byHand = "Teardown can't tell whose these are. Delete by hand what you know is the host's."
+  if (!result.plan.length && !result.deleted) return [`Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`,
+    ...(left.length ? ["Still in the account, by its names:", ...left, byHand] : [])].join("\n")
+  const steps = result.plan.map(step => `  ${step.action} ${step.resource}`)
+  return [...(result.removed ? [`Removed host ${result.host}:`, ...steps]
+    : result.deleted ? [`Host ${result.host} is not all gone.${left.length ? " Still in the account:" : ""}`, ...left, ...(result.stopped ? [`It stopped: ${result.stopped}`] : []),
+      ...(result.again ? ["Go on with it:", `  ${teardownCommand(result.host)}`] : [byHand])]
+    : [`Host ${result.host} would remove:`, ...steps]),
     "",
     ...(result.artifactsNamespace ? [`Kept: Artifacts repositories (your pushed code) in namespace ${result.artifactsNamespace}. To delete them too:`,
       `  cf artifacts namespaces repos list --namespace ${result.artifactsNamespace}`,
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
     "Kept: Workers your projects deployed.",
-    ...(result.left?.length ? ["Kept: these have a name of this host's, but aren't in its state. If they are left from an earlier host, delete them by hand:",
-      ...result.left.map(what => `  ${what}`)] : []),
-    ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])].join("\n")
+    ...(result.deleted ? [] : [...(left.length ? ["These have the host's name too, and stay:", ...left, byHand] : []),
+      ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])])].join("\n")
 }

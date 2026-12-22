@@ -24,8 +24,9 @@ export interface CheckLaunch {
 
 /** The completion event's payload: the command's result, or why there is none. */
 export type CheckOutcome =
-  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true }
-  | { readonly error: string }
+  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true }
+  /** `reason`: what is known of why, for the person who pushed. `neverStarted`: surely nothing of the command ran. */
+  | { readonly error: string; readonly reason?: string; readonly outOfMemory?: true; readonly neverStarted?: true }
 
 /** Event types allow `[a-zA-Z0-9_-]` only. */
 export const checkEventType = (id: string) => `check-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`
@@ -39,7 +40,7 @@ const outputLimit = 256 * 1024
 const tail = (text: string): [string, boolean] =>
   text.length <= outputLimit ? [text, false] : [`… (${text.length - outputLimit} characters cut)\n${text.slice(-outputLimit)}`, true]
 
-export const checkOutcome = (result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string }): CheckOutcome => {
+export const checkOutcome = (result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly outOfMemory?: true }): CheckOutcome => {
   const [stdout, cutOut] = tail(result.stdout), [stderr, cutErr] = tail(result.stderr)
-  return { exitCode: result.exitCode, stdout, stderr, ...(cutOut || cutErr ? { truncated: true as const } : {}) }
+  return { exitCode: result.exitCode, stdout, stderr, ...(cutOut || cutErr ? { truncated: true as const } : {}), ...(result.outOfMemory ? { outOfMemory: true as const } : {}) }
 }

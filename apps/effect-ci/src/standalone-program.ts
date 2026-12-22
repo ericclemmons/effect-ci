@@ -1,10 +1,13 @@
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
+import { nodeUnavailableExit, projectNodeHome } from "@effect-ci/ci/project-node";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -95,12 +98,23 @@ for (const name of fs.readdirSync(from)) fs.renameSync(join(from, name), join(to
 for (const path of Object.values(next.bin)) fs.chmodSync(join(to, path), 0o755)' "$t/package" "$d" && ` +
   `[ "$(effect-ci --version 2>/dev/null)" = '${version}' ]; r=$?; [ -z "\${t:-}" ] || rm -rf "$t"; [ $r = 0 ]; }`;
 
+/** Ends the setup of an image no check can run in, with what it lacks in one line, before a command fails on it. */
+export const imageNeeds = [
+  "l=; need() { l=\"$l${l:+, }$1\"; }",
+  "command -v node >/dev/null && command -v npm >/dev/null || need 'Node.js with npm'",
+  "id node >/dev/null 2>&1 || need 'a user named node'",
+  "command -v apt-get >/dev/null || for t in git curl python3; do command -v $t >/dev/null || need $t; done",
+  "[ \"$(id -u)\" = 0 ] || [ -w /workspace ] || need 'root as its last USER'",
+  "[ -z \"$l\" ] || { echo \"this image can't run checks: it lacks $l. Start its Dockerfile FROM node:24-trixie-slim and end it as root, or add what it lacks.\" >&2; exit 1; }",
+].join("\n");
+
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
+  imageNeeds,
   // The second list is what ubuntu-latest has, the slim image lacks, and many projects use (14 MB): pnpm 11
   // can't start without libatomic. An image without apt keeps what it has.
   "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
@@ -228,6 +242,8 @@ export interface PlannedCheck {
   readonly stepId: string;
   /** Checks that run before this one: the project ordered them (`after`). */
   readonly after: ReadonlyArray<string>;
+  /** Other checks wait for it. What it asks approval for is also what they do, which its own inputs don't tell. */
+  readonly followed?: true;
   readonly optional: boolean;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
@@ -241,16 +257,24 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always">>;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "followed">>;
 
 interface PlanNodeShape {
   readonly id: string;
+  readonly target?: unknown;
+  readonly required?: boolean;
+  readonly loose?: ReadonlyArray<string>;
+  readonly skips?: ReadonlyArray<string>;
+  readonly within?: ReadonlyArray<string>;
+  readonly ahead?: ReadonlyArray<string>;
+  readonly late?: ReadonlyArray<string>;
   readonly dependencies: ReadonlyArray<string>;
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
   readonly always?: boolean;
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
+  readonly unused?: boolean;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
@@ -273,12 +297,14 @@ const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const declaredSecrets = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): ReadonlyArray<string> =>
   [...new Set([...ids].flatMap(id => (nodes.get(id)?.secrets ?? []).filter(name => typeof name === "string" && secretName.test(name))))].sort();
 
-/** Every secret a planned workflow declares: what the host grants a run of the whole workflow. */
-export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
+/** This run's event skips the step (`CI.when`), or everything that uses it: it needs no secret. */
+const isSkipped = (node: PlanNodeShape | undefined, event?: CI.Event) => !!event && !!node?.condition && !CIInternal.matchesCondition(node.condition, event);
+/** Every secret the steps of a planned workflow declare: what the host grants a run of the whole workflow. */
+export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<string> => {
   const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } } | undefined)?.plan?.plan?.nodes;
   if (!Array.isArray(nodes)) return [];
   const byId = new Map((nodes as ReadonlyArray<PlanNodeShape>).filter(node => typeof node?.id === "string").map(node => [node.id, node] as const));
-  return declaredSecrets(byId, byId.keys());
+  return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
 /** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
@@ -304,19 +330,26 @@ const traceInstall = [
   "traced() {",
   "  o=$(mktemp -d $t/run-XXXXXX) || return 1",
   "  pwd > $o/cwd; [ -z \"${h:-}\" ] || : > $o/branch",
-  "  if [ -x /usr/local/bin/effect-ci-trace ]; then",
-  "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh -c \"$1\"; c=$?",
+  // Only Linux, where a host's installs run, can end all an install left.
+  "  e=; [ ! -d /proc/self ] || e=--end-leftovers",
+  // Whether it starts here is known first, so a tracer that is gone afterwards was ended by the install.
+  "  if [ -x /usr/local/bin/effect-ci-trace ] && EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $e $o/probe /bin/sh -c : >/dev/null 2>&1; then",
+  "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $e $o/trace.json /bin/sh -c \"$1\"; c=$?",
   // `dependencyScripts` ran to its end and asks for an install after it.
-  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ]; then`,
-  // What it left running may still write, and its trace is over.
-  "      if [ -d /proc/self ]; then ! grep -qs \"EFFECT_CI_INSTALL=$o\" /proc/[0-9]*/environ",
-  "      else ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F'; fi || touch $o/running",
+  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
+  // On Linux the tracer ended everything it left. Elsewhere that may still write, and its trace is over.
+  "      [ -d /proc/self ] || ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F' || touch $o/running",
   "      return $c",
   "    fi",
+  // The tracer was killed, or couldn't end all the install left: that could change the next try's record.
+  "    if [ $c -ge 127 ]; then echo \"the install ended with $c while it was traced: not run again, as something it started may still run\" >&2; return $c; fi",
   // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
   "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
   "  fi",
-  "  /bin/sh -c \"$1\"",
+  // Nothing it left may live on beside the check, whose record of what it read it could change.
+  "  if [ -d /proc/self ] && [ -x /usr/local/bin/effect-ci-trace ] && /usr/local/bin/effect-ci-trace --untraced /bin/sh -c : 2>/dev/null; then",
+  "    /usr/local/bin/effect-ci-trace --untraced /bin/sh -c \"$1\"",
+  "  else /bin/sh -c \"$1\"; fi",
   "}",
 ].join("\n");
 
@@ -325,23 +358,23 @@ const describeInstall = ["cat > $t/describe.mjs <<'DESCRIBE_END'",
 const [folder, out] = process.argv.slice(2), read = file => { try { return fs.readFileSync(file, "utf8") } catch { return undefined } }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
 // A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
-// A script may look for what isn't there: the nearest folder that is there says where it looked.
-const folders = new Map(), real = folder => {
-  if (!folders.has(folder)) { let at = folder; try { at = fs.realpathSync(folder) } catch { if (path.dirname(folder) !== folder) at = path.join(real(path.dirname(folder)), path.basename(folder)) } folders.set(folder, at) }
-  return folders.get(folder)
-}
-const inside = list => [...new Set(list.filter(file => file.startsWith(root + "/") || file === root).map(file => {
-  if (!file.includes("/node_modules/")) return file
-  const at = path.join(real(path.dirname(file)), path.basename(file))
-  return (at.startsWith(root + "/") ? at : file).replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")
-}))]
+${linkFollowerSource}
+const own = file => file === root || file.startsWith(root + "/")
+// Every path as the real one it led to, and each link on the way.
+const led = (list, follow) => { const links = [], real = []
+  for (const file of list) if (/^\\/(proc|sys|dev)(\\/|$)/.test(file)) continue; else { const at = follow(file); real.push(...at.paths); links.push(...at.through) }
+  return { real, links } }
+const inside = list => [...new Set(list.filter(own).map(file => file.replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")))]
 let untraced = read(folder + "/untraced")?.trim()
 const scripts = [], links = {}
 for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   const text = read(folder + "/" + name + "/trace.json"), trace = text && JSON.parse(text)
   if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside(trace.reads), readDirs: inside(trace.readDirs), writes: inside(trace.writes),
+  let reads, readDirs, writes
+  try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map((list, index) => led(list, index < 2 ? linkFollower(fs, trace) : linkFollower(fs))) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
+  const moved = movedFolders(trace, linkFollower(fs, trace))
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), writes: inside(writes.real),
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"
@@ -359,12 +392,31 @@ for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--
 fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), scripts, links }) + "\\n")`,
   "DESCRIBE_END",
   // Without a description, no check counts for another commit.
-  `node $t/describe.mjs $t $t.json >&2 || echo '{"untraced":"what the install did isn'\\''t known","scripts":[],"links":{}}' > $t.json`].join("\n");
+  `"$own" $t/describe.mjs $t $t.json >&2 || echo '{"untraced":"what the install did isn'\\''t known","scripts":[],"links":{}}' > $t.json`].join("\n");
+
+/** Which Node.js the dependencies in this Container were installed on. */
+export const installedNode = "/workspace/.effect-ci-installed-node";
+/** The CLI's own file that puts the project's Node.js in `projectNodeHome` (@effect-ci/ci's project-node-main.ts). */
+export const findProjectNode = `p="$(dirname "$(readlink -f "$(command -v effect-ci)")")/project-node-main.js"`;
+export const useProjectNode = `if [ -d ${projectNodeHome}/current ]; then PATH="${projectNodeHome}/current/bin:$PATH"; export PATH; fi`;
+
+/** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
+ * already here that another Node.js installed go: their native addons may not load in this one. */
+const chooseNode = (folder: string) => [
+  "own=$(command -v node)", findProjectNode, "r=; if [ -f \"$p\" ]; then",
+  `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
+  `  v=$("$own" --version); ${useProjectNode}`,
+  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
+  "    find . -name node_modules -type d -prune -exec rm -rf {} +; r=\"its image has another Node.js\"",
+  "  fi",
+  `  node --version > ${installedNode}`,
+  "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
+].join("\n");
 
 /** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
  * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
  * image whose build saw just what its key covers can be known to hold the same result. */
-export const projectInstall = (install: string) => ["# effect-ci install", "(",
+export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
   "export CI=true",
@@ -372,6 +424,7 @@ export const projectInstall = (install: string) => ["# effect-ci install", "(",
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
+  chooseNode(folder),
   // The host computed this commit's key and started its image: nothing to install. The project's own
   // scripts read its source, so they run on this checkout, never from the image.
   `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
@@ -380,7 +433,7 @@ export const projectInstall = (install: string) => ["# effect-ci install", "(",
   "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; describe; exit 0; }",
   `    [ $r -eq ${needsInstall} ] || exit $r`,
   "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
-  "  else EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"; fi",
+  "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   "s=$(date +%s%3N)",
@@ -394,74 +447,121 @@ export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project work
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`
- * the run's): the project's plan (`effect-ci plan --format=json`), and the action
- * each exported target (`effect-ci list`) selects, from that target's own plan. */
+ * the run's): the project's plan (`effect-ci plan --format=json`). */
 export const planScript = `import { exec } from "node:child_process"
-const run = args => new Promise(resolve => exec(process.env.R + " " + args + " " + process.env.FLAGS + " --format=json",
-  { maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => { try { resolve(JSON.parse(stdout)) } catch { resolve(undefined) } }))
-const [plan, list] = await Promise.all([run("plan " + process.env.GOALS), run("list")])
-const names = (list?.targets ?? []).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name))
-const targets = await Promise.all(names.map(async name => {
-  const nodes = (await run("plan " + name))?.plan?.nodes ?? []
-  const consumed = new Set(nodes.flatMap(node => node.dependencies))
-  const roots = nodes.filter(node => !consumed.has(node.id))
-  return [name, roots.length === 1 ? roots[0].id : undefined]
-}))
-process.stdout.write(JSON.stringify({ plan, targets: Object.fromEntries(targets.filter(([, id]) => id)) }))`;
+exec(process.env.R + " plan " + process.env.GOALS + " " + process.env.FLAGS + " --format=json", { maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => {
+  let plan
+  try { plan = JSON.parse(stdout) } catch {}
+  process.stdout.write(JSON.stringify({ plan }))
+})`;
 
-/** The checks to fork from a project's plan (`planScript`'s output): the requested
- * goals (every action, without goals) that no other requested one runs on its way.
+/** The checks to fork from a project's plan (`planScript`'s output): every step the
+ * goals ask for that no other one runs on its way.
  * Each runs its own prerequisites in its own Container, as a GitHub job does. A
- * rollback runs only inside its own action's run. Undefined when there is no plan,
- * or a check is no target `effect-ci run` can select (its action isn't exported). */
-export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
-  const { plan, targets = {} } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } }; readonly targets?: Record<string, unknown> };
+ * rollback runs only inside its own action's run. Undefined when there is no plan (`planFailure`),
+ * or a check can't run by itself: ci.ts doesn't export that very step (PlanNode.target). An exported
+ * workflow that ends in it never stands in for it: that workflow may skip it, or let it fail. */
+export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
+  const { plan } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } };
   const nodes = plan?.plan?.nodes;
-  if (!Array.isArray(nodes)) return undefined;
+  if (planFailure(planned) !== undefined || !Array.isArray(nodes)) return undefined;
   const byId = new Map<string, PlanNodeShape>();
   for (const node of nodes as ReadonlyArray<PlanNodeShape>) {
     if (typeof node?.id !== "string" || !Array.isArray(node.dependencies) || !Array.isArray(node.after)) return undefined;
     byId.set(node.id, node);
   }
-  const names = new Map<string, string>();
-  for (const [name, id] of Object.entries(targets))
-    if (typeof id === "string" && targetName.test(name) && (!names.has(id) || name === id)) names.set(id, name);
-  const closures = new Map<string, ReadonlySet<string>>();
-  const closure = (id: string): ReadonlySet<string> => {
-    let found = closures.get(id);
+  const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && targetName.test(target) ? target : undefined; };
+  const closures = new Map<string, ReadonlySet<string>>(), firmClosures = new Map<string, ReadonlySet<string>>();
+  /** What `id` runs on its way; with `firm`, without what it may skip or let fail. */
+  const closure = (id: string, firm = false): ReadonlySet<string> => {
+    const known = firm ? firmClosures : closures;
+    let found = known.get(id);
     if (found) return found;
     const seen = new Set<string>();
     const visit = (next: string) => {
       if (seen.has(next)) return;
       seen.add(next);
-      for (const dependency of byId.get(next)?.dependencies ?? []) visit(dependency);
+      const { dependencies = [], loose = [], skips = [] } = byId.get(next) ?? {};
+      for (const dependency of dependencies) if (!skips.includes(dependency) && (!firm || !loose.includes(dependency))) visit(dependency);
     };
     visit(id);
-    closures.set(id, found = seen);
+    known.set(id, found = seen);
     return found;
   };
-  const byName = new Map([...names].map(([id, name]) => [name, id] as const));
   // The plan lists every step with its `CI.when` condition; `effect-ci run <target>` runs
   // a target whatever its condition. A step whose condition this run's event fails (a
   // deploy on a branch or a merge-queue candidate) is no check here: the workflow skips it.
-  const skipped = (id: string) => !!event && !!byId.get(id)?.condition && !CIInternal.matchesCondition(byId.get(id)!.condition!, event);
-  const requested = (goals.length ? goals.map(goal => byName.get(goal) ?? goal) : [...byId.keys()])
-    .filter(id => byId.has(id) && !byId.get(id)!.rollbackFor && !skipped(id));
-  const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id)));
-  if (!leaves.length || leaves.some(id => !names.has(id))) return undefined;
+  const skipped = (id: string) => isSkipped(byId.get(id), event);
+  const requested = [...byId.keys()].filter(id => !byId.get(id)!.rollbackFor && !skipped(id));
+  const ends = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
+    // One the workflow asks for itself isn't proven by a check that may go on without it.
+    (byId.get(id)!.required !== true || (byId.get(other)!.optional !== true && closure(other, true).has(id)))));
+  // What proves a step the workflow asks for has to be a check of its own that must pass.
+  const proven = (id: string) => ends.some(end => byId.get(end)!.optional !== true && closure(end, true).has(id));
+  const missing = requested.filter(id => byId.get(id)!.required === true && !ends.includes(id) && !proven(id));
+  const leaves = [...ends, ...missing.filter(id => !missing.some(other => other !== id && closure(other, true).has(id)))];
+  /** What `id` uses itself, but too late in its own run: it waits for them too, and they are checks of their own. */
+  const lateOf = (id: string) => (byId.get(id)?.late ?? []).filter(step => requested.includes(step));
+  /** The steps `id` waits for. The plan gives a step only the nearest ones before it: one this event skips stands for all it yields and waits for itself.
+   * One an earlier step uses first waits for what's ahead of that step. */
+  const waits = (id: string): ReadonlySet<string> => {
+    const firm = closure(id, true), found = new Set(lateOf(id)), seen = new Set<string>();
+    const wait = (nodes: Iterable<string>) => { for (const node of nodes) for (const before of [...byId.get(node)?.after ?? [], ...byId.get(node)?.ahead ?? []]) if (!firm.has(before) && !seen.has(before)) {
+      seen.add(before);
+      const stands = skipped(before) ? closure(before) : [before];
+      for (const step of stands) if (!firm.has(step) && requested.includes(step)) found.add(step);
+      // Nor does an optional check that runs it say that it passed, or what's ahead of it: what it uses may be a check that must.
+      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) {
+        for (const step of closure(before)) if (!firm.has(step) && leaves.includes(step)) found.add(step);
+        wait(closure(before));
+      }
+    } };
+    wait([...closure(id), ...byId.get(id)?.within ?? []]);
+    return found;
+  };
+  const runsOf = (id: string, node: string) => leaves.includes(node) ? [node] : leaves.filter(other => other !== id && closure(other).has(node));
+  const afterOf = (id: string) => { const nodes = [...waits(id)].flatMap(node => runsOf(id, node)); return leaves.filter(other => nodes.includes(other)); };
+  /** `id` waits for `other`, maybe through others. */
+  const follows = (id: string, other: string, seen = new Set<string>()): boolean => afterOf(id).some(before => before === other || (!seen.has(before) && (seen.add(before), follows(before, other, seen))));
+  // `yield* test; yield* deploy; yield* smoke`, where `smoke` uses `test`: `deploy` can't wait for `smoke`, so `test` is a check too.
+  for (let count = -1; count !== leaves.length;) {
+    count = leaves.length;
+    const late = leaves.flatMap(id => [...waits(id)].filter(node => !leaves.includes(node) && (lateOf(id).includes(node) || runsOf(id, node).some(other => follows(other, id)))));
+    leaves.push(...new Set(late));
+  }
+  if (leaves.some(id => follows(id, id))) return undefined;
+  if (!leaves.length || leaves.some(id => !targetOf(id))) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
-  return leaves.map(id => {
-    const own = closure(id);
-    const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !own.has(node)));
-    const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
+  const checks = leaves.map((id): PlannedCheck => {
+    const own = closure(id), after = afterOf(id);
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
-    return { target: names.get(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
+    return { target: targetOf(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
       ...(untraced ? { untraced: true as const } : {}),
-      ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, own),
+      ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, [...own].filter(node => !skipped(node))),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
+  return checks.map(check => checks.some(other => other.after.includes(check.stepId)) ? { ...check, followed: true as const } : check);
+};
+
+const named = (refs: ReadonlyArray<string>) => refs.map(ref => ref.replace(/^refs\/(heads|tags)\//, "")).join(" or ");
+/** What this event lacks for a gated step to run, for people: `on main`. */
+const gateText = (condition: CI.Condition, event?: CI.Event): string => {
+  switch (condition._tag) {
+    case "event": return `on ${condition.oneOf.join(" or ")}`;
+    case "ref": return `on ${named(condition.oneOf)}`;
+    case "all": return condition.conditions.filter(inner => !event || !CIInternal.matchesCondition(inner, event))
+      .map(inner => inner._tag === "any" ? `(${gateText(inner, event)})` : gateText(inner, event)).join(" and ");
+    case "any": return condition.conditions.map(inner => inner._tag === "all" ? `(${gateText(inner)})` : gateText(inner)).join(" or ");
+    case "not": return `when not ${condition.condition._tag === "any" || condition.condition._tag === "all" ? `(${gateText(condition.condition)})` : gateText(condition.condition)}`;
+  }
+};
+/** A line for each step this run's event skips (`CI.when`), so a deploy that didn't run never looks like one that did. */
+export const skippedSteps = (planned: unknown, event?: CI.Event): ReadonlyArray<string> => {
+  const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes;
+  if (!event || planFailure(planned) !== undefined) return [];
+  return nodes!.flatMap(({ id, condition, unused }) => condition && !unused && !CIInternal.matchesCondition(condition, event) ? [`${id}: skipped, only ${gateText(condition, event)}`] : []);
 };
 
 /** The run ended because its plan asks for a CI.image. The message only says so: the host acts on `askImage`. */
@@ -476,6 +576,30 @@ export const replacedCommit = (replaced: Replaced | undefined, stepId: string): 
   replaced && Object.hasOwn(replaced, stepId) ? replaced[stepId] : undefined;
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
+/** Why a project has no plan, or undefined when it has one. A workflow that throws partway still lists the steps it
+ * reached: those are no plan, or a run would pass without the ones after them (proofs ffc8599: a deploy that never ran). */
+export const planFailure = (planned: unknown): string | undefined => {
+  const plan = (planned as { readonly plan?: { readonly ok?: unknown; readonly error?: { readonly message?: unknown; readonly code?: unknown }; readonly plan?: { readonly nodes?: unknown } } } | undefined)?.plan;
+  if (!plan) return "it gave no answer";
+  if (plan.ok === false || plan.error !== undefined) return [plan.error?.message, plan.error?.code].find(text => typeof text === "string" && text !== "") as string | undefined ?? "it gave no reason";
+  return Array.isArray(plan.plan?.nodes) ? undefined : "its answer lists no steps";
+};
+/** The project can't be planned: nothing of it ran, so nothing of it passed. */
+export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
+const planFailed = (why: string, versions?: CliVersions) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}${versions ? `\n${versionsText(versions)}` : ""}` });
+/** The effect-ci that plans and runs here, and the one the project's commit installs. */
+export interface CliVersions { readonly host: string; readonly project: string }
+const versionsText = ({ host, project }: CliVersions) => `This host runs effect-ci ${host}; the project installs ${project}.`;
+/** The effect-ci a commit installs: its lockfile's, or an exact version in its package.json. Undefined when it isn't clear. */
+export const projectCliVersion = (packageJson: string, lockfile = ""): string | undefined => {
+  const manifest = JSON.parse(packageJson) as { readonly dependencies?: Record<string, string>; readonly devDependencies?: Record<string, string> };
+  const asked = manifest.devDependencies?.["effect-ci"] ?? manifest.dependencies?.["effect-ci"];
+  if (!asked || /^(workspace|link|file|portal):/.test(asked)) return undefined;
+  // pnpm and Bun name it `effect-ci@1.2.3`, npm "node_modules/effect-ci", and Yarn gives the version under it.
+  const found = new Set([...lockfile.matchAll(/(?:^|["'\s])effect-ci@(\d+\.\d+\.\d+[\w.+-]*)|"node_modules\/effect-ci": \{\s*"version": "([^"]+)"|^"?effect-ci@[^\n]*:\n\s+version:? "?([\w.+-]+)/gm)]
+    .map(match => match[1] ?? match[2] ?? match[3]!));
+  return found.size === 1 ? [...found][0] : found.size === 0 && /^\d+\.\d+\.\d+/.test(asked) ? asked : undefined;
+};
 /** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
 export const imageAsked = (planned: unknown): string | undefined => {
   const message = planError(planned);
@@ -485,8 +609,8 @@ export const imageAsked = (planned: unknown): string | undefined => {
 /** The checks that run in the run's first image although a later step asks for its own (`CI.image` inside a step): those
  * every other check waits for, and no other check runs on its own way (its Container's image would have to match). What
  * passed them in that image counts, as on any run. `planned` is the whole plan, made as if in the image asked for. */
-export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string>, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> => {
-  const all = plannedChecks(planned, goals, event) ?? [];
+export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> => {
+  const all = plannedChecks(planned, event) ?? [];
   let before = all.filter(check => !imaged.includes(check.target));
   for (let count = -1; count !== before.length;) {
     count = before.length;
@@ -519,6 +643,8 @@ export interface CheckEnd {
   readonly dependencies?: "ready" | "installed";
   /** Why it was cancelled, or why it installed. */
   readonly why?: string;
+  /** How it failed, and the target that runs it (`ci run <target>`). */
+  readonly failure?: CheckFailure & { readonly target: string };
 }
 
 /** Whether a check installed, and why, from what `projectInstall` printed. */
@@ -542,8 +668,8 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -567,6 +693,8 @@ export interface StandaloneOptions {
   readonly askImage?: (ask: ImageAsk) => void;
   /** Frees the run's own Container once a plan that needed one is made. Never throws. */
   readonly releasePlan?: () => Promise<void>;
+  /** The host's effect-ci and the project's; undefined when the commit doesn't say. */
+  readonly versions?: () => Promise<CliVersions | undefined>;
   /** Plans the project with no Container (plan-isolate.ts): planScript's output and what it read, or
    * why it can't (the host then plans in a Container, and the run says so). `image`: as if in that one. */
   readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, image?: string) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
@@ -587,8 +715,8 @@ export interface SandboxPlan {
  * With `containers`, the host runs each check: `project workflow` plans the project
  * in a Container (`effect-ci plan --format=json`) and each planned check runs in
  * its own Container from the run's image, with its own checkout, up to
- * `containers` at once. A plan the CLI can't make runs the whole workflow there,
- * as one action. Without `containers`, the whole workflow is one action. */
+ * `containers` at once. A plan the CLI can't make fails the run.
+ * Without `containers`, the whole workflow is one action. */
 export function standaloneProgram(root: string, targets: ReadonlyArray<string> = [], workflow?: string, verbose?: 1 | 2, force?: true,
   trusted?: () => Promise<ReadonlyArray<TrustedEvidence>>, report?: (lines: string) => Promise<unknown>,
   options: StandaloneOptions = {}) {
@@ -628,7 +756,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
     yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), shown);
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, root), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -719,7 +847,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
           if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets }).catch(() => false)))) {
+            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
@@ -753,8 +881,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   });
 
   const fanOut = options.containers !== undefined;
-  /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
-   * workflow) runs the whole workflow here instead, so its error is the one shown. */
+  const noticedWith = (lines: ReadonlyArray<string>) => lines.length ? { notice: lines.join("\n") } : {};
+  /** Plans the project here. A workflow that can't be planned fails the run with its error: nothing runs, lands or deploys.
+   * One whose plan lists a check that isn't exported runs whole here instead. */
   const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string; readonly image?: string }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // Planned with no Container: this commit's manifest (plan-manifest.ts), made for each run.
@@ -762,32 +891,37 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       : root !== "." ? Promise.resolve({ refused: `the project is in ${root}, not the repository's root` })
       : options.planInIsolate?.(targets, workflow ?? ".agents/ci.ts").catch(error => ({ refused: error instanceof Error ? error.message : String(error) }))
         ?? Promise.resolve({ refused: "this host has no plan sandbox" });
+    const versions = planning ? undefined : yield* Effect.promise(async () => options.versions?.().catch(() => undefined));
+    const differs = versions && versions.host !== versions.project ? [versionsText(versions)] : [];
     const isolated = sandboxed && (yield* Effect.promise(() => sandboxed));
     if (isolated && !("refused" in isolated)) {
       // Its CI.image: the host starts the run again in it, once the checks that come first and need no image have passed here.
-      const asked = planError(isolated.planned), imaged = (isolated.planned as { readonly imaged?: ReadonlyArray<string> }).imaged;
+      const asked = planError(isolated.planned), imaged = (isolated.planned as { readonly imaged?: ReadonlyArray<string> } | undefined)?.imaged;
       const image = typeof asked === "string" ? /"(image-[0-9a-f]{12})"/.exec(asked)?.[1] : undefined;
       if (image && imaged) {
         const whole = yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", image).catch(() => ({ refused: "" })));
-        const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, isolated.goals, options.event);
+        const before = "refused" in whole || planError(whole.planned) !== undefined ? [] : checksBeforeImage(whole.planned, imaged, options.event);
         if (before.length) return { checks: before, image: asked as string };
       }
       if (imageAsked(isolated.planned)) return { image: imageAsked(isolated.planned)! };
-      const checks = plannedChecks(isolated.planned, isolated.goals, options.event);
+      const failure = planFailure(isolated.planned);
+      if (failure !== undefined) return yield* planFailed(failure, versions);
+      const checks = plannedChecks(isolated.planned, options.event);
       if (!checks?.length) {
         // It exports no step to run on its own: it runs whole, with nothing left to plan.
         yield* Effect.logInfo("planned with no Container: no check is an exported step, so the whole workflow runs here");
         const repository = yield* checkout;
-        yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned));
-        return {};
+        yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned, options.event));
+        return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${checks.length} checks with no Container`);
-      return { checks };
+      return { checks, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
     // Never silent: planning here costs a checkout and a Container on every push (4-9 s).
     const notice = isolated ? `planned in a Container, not the sandbox: ${isolated.refused}` : undefined;
     if (notice) yield* Effect.logWarning(notice);
-    const noticed = notice ? { notice } : {};
+    const notices = [...differs, ...notice ? [notice] : []];
+    let skipped = noticedWith(notices);
     const repository = yield* checkout;
     if (fanOut && planning)
       // The Worker's own plan can't see the project's checks: a stand-in marks the
@@ -817,17 +951,20 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       let plan = yield* planIn(unInstalled);
       // The workflow runs in a CI.image: stop here, so the host starts the run again in that image,
       // before anything runs in this one (host-images.ts).
-      if (imageAsked(plan)) return { image: imageAsked(plan)!, ...noticed };
-      if (!plannedChecks(plan, goals, options.event)) plan = yield* planIn(installed = yield* install(repository));
-      if (imageAsked(plan)) return { image: imageAsked(plan)!, ...noticed };
-      const checks = plannedChecks(plan, goals, options.event);
-      declared = planSecrets(plan);
+      if (imageAsked(plan)) return { image: imageAsked(plan)!, ...skipped };
+      if (!plannedChecks(plan, options.event)) plan = yield* planIn(installed = yield* install(repository));
+      if (imageAsked(plan)) return { image: imageAsked(plan)!, ...skipped };
+      const failure = planFailure(plan);
+      if (failure !== undefined) return yield* planFailed(failure, versions);
+      const checks = plannedChecks(plan, options.event);
+      skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
+      declared = planSecrets(plan, options.event);
       if (checks?.length) {
-        return { checks, checkedOut: true, ...noticed };
+        return { checks, checkedOut: true, ...skipped };
       }
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
-    return noticed;
+    return skipped;
   });
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
@@ -872,7 +1009,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === replacedExitCode && options.replaced !== undefined,
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
-      }), release);
+      }).pipe(Effect.tapError(error => Effect.sync(() => {
+        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.target } });
+      }))), release);
     }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;
     checks.set(check.stepId, action);

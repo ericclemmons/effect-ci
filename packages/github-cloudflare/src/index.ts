@@ -85,13 +85,19 @@ export interface HostFailure extends Omit<HostFinalization<never>, "value" | "pu
 /** The host image a run was started in again, when its workflow asked for one with CI.image. */
 export const runImage = (parameters: WorkflowParameters): string | undefined => {
   const image = (parameters as { readonly image?: unknown }).image
-  return typeof image === "string" && /^image-[0-9a-f]{12}$/.test(image) ? image : undefined
+  return CIInternal.isHostImageName("image", image) ? image : undefined
 }
 
-/** The host image a run builds: the CI.image its workflow asked for and the host lacks, or its project's dependencies. */
+/** The host image a run builds: the CI.image its workflow asked for and the host lacks, or its project's
+ * dependencies (`dependencyBuild`). A run that carries a build it can't recognize fails: taken for the
+ * project's own run, it would run its checks, secrets and deploy. */
 export const runBuild = (parameters: WorkflowParameters): string | undefined => {
-  const image = (parameters as { readonly build?: { readonly image?: unknown } }).build?.image
-  return typeof image === "string" && /^(?:image|dependencies)-[0-9a-f]{12}$/.test(image) ? image : undefined
+  const { build, dependencyBuild } = parameters as { readonly build?: { readonly image?: unknown } | null; readonly dependencyBuild?: unknown }
+  if (build === undefined && dependencyBuild === undefined) return undefined
+  const image = build?.image
+  if (!CIInternal.isHostImageName(dependencyBuild === undefined ? "image" : "dependencies", image))
+    throw new Error(`This run builds an image the host doesn't recognize: ${JSON.stringify(image)}`)
+  return image
 }
 
 /** The run's workspace, and its own Container's name; its checks' Containers are forks of it
@@ -253,7 +259,7 @@ const approvalHandler = (
       const event = await step.waitForEvent<CI.ApprovalResult>(
         `approval:${name}`,
         {
-          type: approvalEventType(request.requestId),
+          type: await approvalEventType(request.requestId),
           timeout: "7 days",
         },
       )
