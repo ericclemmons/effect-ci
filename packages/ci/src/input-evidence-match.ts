@@ -77,15 +77,20 @@ export const lockfiles = {
 /** Whether a traced path is inside an installed `node_modules`. */
 export const isInstalledDependency = (path: string): boolean => path.split("/").includes("node_modules")
 
-/** A tool's own cache inside node_modules, such as Vite's: not an install, an input or an output. */
+/** A tool's own cache inside node_modules, such as Vite's: not an install or an output. A run that reads a file
+ * there without writing it depends on it: an install script may have made it. */
 export const toolCache = (path: string): boolean => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)
 
 /** What a package manager writes there about its own install (when it ran, where its store is). The lockfile
  * stands for it: it differs between two installs of the same files. */
 const installState = /(^|\/)node_modules\/(\.modules\.yaml|\.package-lock\.json|\.pnpm-(workspace|task-run)-state[^/]*|\.yarn-integrity|\.yarn-state\.yml|\.pnpm\/lock\.yaml)(\/|$)/
 
-/** Whether an installed path says nothing about the installed files themselves. */
+/** Whether a listed entry says nothing about the installed files themselves. */
 export const notInstalledFile = (path: string): boolean => toolCache(path) || installState.test(path)
+
+/** Whether an installed path a run read is no input: the package manager's notes, or a cache the run keeps itself. */
+export const notInstalledInput = (path: string, wrote: (path: string) => boolean): boolean =>
+  installState.test(path) || (toolCache(path) && wrote(path))
 
 /** Why the workspace no longer has every input exactly as the passing run read it, or
  * undefined when it does. */

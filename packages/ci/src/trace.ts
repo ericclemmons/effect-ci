@@ -15,7 +15,7 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isInstalledDependency, lockfiles, notInstalledFile, toolCache } from "./input-evidence-match.ts"
+import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -30,10 +30,10 @@ export interface RawTrace {
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 5: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 6: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * and it removed no tracked file. Older records may
    * hide an input, so they never match. */
-  readonly version: 5
+  readonly version: 6
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -481,7 +481,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
       if (!toolCache(relativePath)) installed = true
       // A run that installs is never recorded, so these were there, unless the run made the folder they are in.
       const holder = dirname(packagesFolder(relativePath))
-      return notInstalledFile(relativePath) || made(holder) || parents.has(holder) ? undefined : relativePath
+      return notInstalledInput(relativePath, file => written.has(file)) || made(holder) || parents.has(holder) ? undefined : relativePath
     }
     if (relativePath === undefined || made(relativePath) || parents.has(relativePath)) return undefined
     // Whatever its folder is called: no install brings back a file Git tracks.
@@ -752,7 +752,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 5, command, files, dirs, outputs, folders, replaced }
+  return { version: 6, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -795,7 +795,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 5 ? record : undefined
+    return record.version === 6 ? record : undefined
   } catch {
     return undefined
   }

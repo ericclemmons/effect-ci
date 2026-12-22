@@ -8,7 +8,7 @@ import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
 import {
-  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledFile, setVariables, writesNothing,
+  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledInput, setVariables, writesNothing,
   type EvidenceFileSystem, type InputEvidence, type LockfileEvidence, type PathEvidence, type SignedInputEvidence,
 } from "./input-evidence-match.ts"
 
@@ -176,7 +176,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
     for (const [path, input] of Object.entries(fingerprint?.inputs ?? {})) {
       if (isInstalledDependency(path) && !tracked().has(path)) {
         dependencies = true
-        if (notInstalledFile(path)) continue
+        if (notInstalledInput(path, file => writes?.includes(file) === true)) continue
       }
       const absolute = resolve(plan.workspaceRoot, path)
       if (input.type === "file") {
