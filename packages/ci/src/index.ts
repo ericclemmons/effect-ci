@@ -1225,6 +1225,13 @@ const supersedeByInputs = <A, E, R>(options: {
   readonly stale: (rerun: boolean) => Effect.Effect<void, never, R>
 }): Effect.Effect<A, E, R> => Effect.gen(function* () {
   const { root, label: command } = options
+  const changedInput = (reads: Supersede.TracedPaths | undefined, changes: Supersede.CommitChanges) => {
+    try {
+      return Supersede.changedInput(reads && Trace.throughLinks(root, reads), changes)
+    } catch {
+      return "a link that can't be followed"
+    }
+  }
   // A new commit that lands while this runs supersedes it only when it changed its inputs, and never on
   // the protected default branch.
   // Inside a host's trace the host supersedes, and reading Git here would tie the check to its commit.
@@ -1243,7 +1250,7 @@ const supersedeByInputs = <A, E, R>(options: {
         if (branch.protected) {
           yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, the protected branch: never cancelled, keeps running for ${Supersede.short(startedOn)}`)
         } else {
-          const input = Supersede.changedInput(prediction, Supersede.commitChanges(root, current, head))
+          const input = changedInput(prediction, Supersede.commitChanges(root, current, head))
           if (input !== undefined) return { head, input }
           yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, inputs unchanged: keeps running for ${Supersede.short(head)}`)
         }
@@ -1268,7 +1275,7 @@ const supersedeByInputs = <A, E, R>(options: {
     if (current === startedOn) return raced.done.result
     // Commits landed while it ran: check its real reads against everything they changed.
     const reads = yield* raced.done.reads
-    const input = Supersede.changedInput(reads, Supersede.commitChanges(root, startedOn, current))
+    const input = changedInput(reads, Supersede.commitChanges(root, startedOn, current))
     if (input === undefined) {
       yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}, counts for ${Supersede.short(current)}: inputs unchanged`)
       return raced.done.result

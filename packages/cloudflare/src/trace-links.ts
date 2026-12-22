@@ -4,7 +4,7 @@ import { linkFollower } from "@effect-ci/ci/trace"
 export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}`
 
 /**
- * Runs in a check's Container once its trace is written, and rewrites it: every path as the real file or folder it
+ * Runs in a check's Container once its trace is written, passed or not (a stop for an approval ends in a failure), and rewrites it: every path as the real file or folder it
  * led to, and each link on the way as a read of its own. `followed` says it did. Links are looked at after
  * the run, so one the run changed or removed leaves its reads unknown (`incomplete`).
  */
@@ -39,7 +39,7 @@ const why = () => {
     }
   }
 }
-if (trace.exitCode === 0 && !trace.incomplete) try {
+if (!trace.incomplete) try {
   const reason = why()
   if (reason) trace.incomplete = reason
   else {

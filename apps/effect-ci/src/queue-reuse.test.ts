@@ -59,7 +59,7 @@ const mergeQueue = (names: ReadonlyArray<string> = []) => {
         const folder = stepId.at(-1);
         await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables,
           execute: async () => ({ exitCode: fails === stepId ? 1 : 0, stdout: "", stderr: "" }), interrupt: async () => {},
-          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(folder === "a" ? names : []) : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(folder === "a" ? names : []) : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: fails === stepId ? 1 : 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/${folder}/input.txt`], readDirs: [], writes: [] }) });
       },
     }, `run-${++runs}`);
     assert.equal(failure, undefined, String(failure));
@@ -124,7 +124,7 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
             return { exitCode, stdout: "", stderr: approved ? "" : `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId: "ship", title, summary: "", key })}\n` };
           },
           // Only what follows the approval reads ship.txt.
-          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`, `${root}/pnpm-lock.yaml`, ...(approved ? [`${root}/ship.txt`] : [])], readDirs: [], writes: [] }) })
           .catch(() => ({ error: "Container stopped" }));
       },
     }, `approval-${++runs}`);
@@ -242,7 +242,7 @@ test("a run started by hand ships again, though its commit's own pass still matc
         const exitCode = fails ? 1 : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { ran.push(stepId); return { exitCode, stdout: "", stderr: "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
       },
     }, `hand-${++runs}`);
     if (how === "queue") landed.unshift(revision);
@@ -317,7 +317,7 @@ const branching = () => {
         const asking = asks && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails ? 1 : 0;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` : "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
       },
     }, name === "main" && !hand ? landedRunId("app", "main", revision) : `branch-${++runs}`);
     return ran.sort();

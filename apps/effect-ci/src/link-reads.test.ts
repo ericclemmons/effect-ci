@@ -7,9 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test, { type TestContext } from "node:test"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
-import { BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts"
+import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts"
 import { projectInstall } from "./standalone-program.ts"
 
 const storage = () => {
@@ -45,31 +46,48 @@ const project = (t: TestContext, files: Files, install = "true") => {
   git("init", "-q", "-b", "main")
   const first = commit({ ".gitignore": "node_modules\n.effect-ci\n", "package.json": '{"type":"module"}', "readme.md": "1", ...files })
   const objects = new Map<string, BranchState>(), landed: Array<string> = []
-  const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, new BranchState(storage())).get(name)! } as unknown as DurableObjectNamespace
-  /** The queue's run of `commit`; a pass lands it. */
-  const queue = async (revision: string) => {
-    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", ref: undefined, revision, queue: { base: "main" }, landings: async () => landed,
-      defaultBranch: "main", environment: "image", tracer: "/usr/local/bin/effect-ci-trace", changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
-    const root = "/workspace/repository", check = { stepId: "test", command: "node a.test.mjs", cwd: root, run: `run ${revision}`, commit: revision }
-    if (await reusedResult(options, check)) { landed.unshift(revision); return "reused" }
+  const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(name)! } as unknown as DurableObjectNamespace
+  const changes = async (from: string, to: string) => Supersede.commitChanges(origin, from, to), root = "/workspace/repository"
+  /** A Container with `revision` checked out and installed: what its check runs in. */
+  const container = (revision: string) => {
     const workspace = temporary(t), directory = join(workspace, "repository"), { EFFECT_CI_TRACED: _, ...env } = process.env
-    // The Container's paths and Linux's tools, in this folder. The tracer last: on a host this checkout is in /workspace too.
-    const shell = (command: string) => {
+    // The Container's paths and Linux's tools, in this folder.
+    const execute = async (command: string) => {
       const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")], { cwd: directory, encoding: "utf8", env: { ...env, CI: "true" } })
       return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
     }
     execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory })
-    const installed = shell(projectInstall(install))
-    assert.equal(installed.exitCode, 0, installed.stdout + installed.stderr)
-    const { exitCode } = await runSuperseded(options, { ...check, root, interrupt: async () => {},
-      execute: async command => shell(command),
-      readFile: async path => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined })
-    if (exitCode === 0) landed.unshift(revision)
+    return { root, cwd: root, commit: revision, interrupt: async () => {}, execute, install: async () => {
+      const installed = await execute(projectInstall(install))
+      assert.equal(installed.exitCode, 0, installed.stdout + installed.stderr)
+    }, readFile: async (path: string) => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined }
+  }
+  /** The check on `revision`: in the queue, or pushed to a branch. A queued pass lands it. */
+  const run = async (revision: string, branch?: string) => {
+    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", revision, defaultBranch: "main", environment: "image", changes,
+      ...(branch ? { ref: `refs/heads/${branch}`, mainRun: async (run: string) => run.startsWith("main ") } : { ref: undefined, queue: { base: "main" }, landings: async () => landed }) })!, subscribe: async () => async () => {} }
+    const check = { ...container(revision), stepId: "test", command: "node a.test.mjs", run: `${branch} ${revision}` }
+    if (await reusedResult(options, check)) { if (!branch) landed.unshift(revision); return "reused" }
+    await check.install()
+    const { exitCode } = await runSuperseded(options, check)
+    if (exitCode === 0 && !branch) landed.unshift(revision)
     return exitCode === 0 ? "passed" : "failed"
   }
-  return { first, commit, queue }
+  /** A step that asks for an approval once `revision` landed: whether it was asked, and what it did then. */
+  const deploys = Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
+  const deploy = async (revision: string) => {
+    landed.unshift(revision)
+    await deploys.push(revision)
+    const options: SupersedeRun = { coordinator: deploys, branch: "main", protected: true, environment: "image", landed: async () => landed, changes, subscribe: async () => async () => {} }
+    const check = { ...container(revision), stepId: "ship", run: `ship ${revision}` }
+    await check.install()
+    const asked = "node a.test.mjs", command = `${CIInternal.approvedRequestPrefix}k; APPROVED=1 ${asked}`
+    assert.equal((await runSuperseded(options, { ...check, command: asked })).exitCode, 4)
+    if (await approvedResult(options, { ...check, command, asked })) return "approved before"
+    return `asked, ${(await runSuperseded(options, { ...check, command })).stdout.trim()}`
+  }
+  return { first, commit, queue: (revision: string) => run(revision), push: (branch: string, revision: string) => run(revision, branch), deploy }
 }
-
 
 const skip = { skip: !traceBinary() && "no tracer here" }
 /** A check that passes while the text it reads at `path` has no "bad" in it. */
@@ -137,4 +155,19 @@ test("an install script that reads through a link makes every check depend on wh
   assert.equal(await queue(first), "passed")
   assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
   assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a new branch that breaks what a link leads to never counts as passed on main", skip, async t => {
+  const { first, commit, push } = project(t, { ...base, "app/config": { link: "../config" }, "a.test.mjs": reads("app/config/limits.json") })
+  assert.equal(await push("main", first), "passed")
+  assert.equal(await push("docs", commit({ "readme.md": "2" })), "reused")
+  assert.equal(await push("feature", commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a deploy that reads through a link asks again, and deploys, when what it leads to changed", skip, async t => {
+  const { first, commit, deploy } = project(t, { ...base, "app/config": { link: "../config" },
+    "a.test.mjs": `import fs from "node:fs"; const text = fs.readFileSync("app/config/limits.json", "utf8"); if (!process.env.APPROVED) process.exit(4); console.log("shipped", text)` })
+  assert.equal(await deploy(first), "asked, shipped ok")
+  assert.equal(await deploy(commit({ "readme.md": "2" })), "approved before")
+  assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
 })
