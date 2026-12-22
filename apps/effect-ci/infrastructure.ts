@@ -29,6 +29,7 @@ import { parseEnv } from "node:util"
 import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
+import { hostRecord, refuseMissingStore, refuseOtherAccount, refuseUnrecorded } from "./host-record.ts"
 import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
 import { confirmOperators, keepOperators, keepSettings, liveHost, refuseOlder, type SignIn } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
@@ -79,7 +80,7 @@ const hostVersion = (source: HostSource): string => {
  * older than the live host is refused. */
 export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean } = {}) => {
   const login = await cloudflareLogin()
-  let access: SignIn | undefined
+  let access: SignIn | undefined, worker = false
   if (options.host) {
     const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
     if (options.source) {
@@ -88,6 +89,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     }
     keepSettings(process.env, live.settings)
     access = live.access
+    worker = live.worker
     if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
     process.env.EFFECT_CI_LIVE_IMAGES = JSON.stringify(live.images)
   }
@@ -102,7 +104,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   if (!process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
   process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
   process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
-  return { ...login, access }
+  return { ...login, access, worker }
 }
 
 /** Build the repository browser (repo-browser/) the Worker serves at /repos.
@@ -414,10 +416,12 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }))
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  const { access, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt })
+  const { access, worker: _, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt })
   if (source.kind === "source") buildRepoBrowser(source.app)
+  const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
+  await refuseOtherAccount(login, host, await readRecord(source, host), "setup")
   const program = Effect.gen(function* () {
-    const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci",
+    const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host,
       operation: "deploy", adopt: options.adopt })
     if (options.plan) return { plan: [...plan.resources, ...plan.actions].map(resource => ({ action: resource.action, resource: resource.fqn })) }
     return yield* Alchemist.apply(plan)
@@ -432,11 +436,20 @@ const runAlchemist = <A>(program: Effect.Effect<A, unknown, any>) =>
   Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true),
     Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped) as Effect.Effect<A>)
 
+/** A destroy plan reads the record alone, and asks Cloudflare nothing. */
+const readRecord = (source: HostSource, host: string) =>
+  runAlchemist(Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" }).pipe(Effect.flatMap(hostRecord)))
+
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. */
 export const destroyHost = async (source: HostSource, options: { confirm: boolean }) => {
   const login = await prepareDeployment({ host: true })
-  const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
+  const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
+  // Before anything is looked up by name: whose host the record is about, and whether it has this one.
+  await refuseMissingStore(login, host)
+  const record = await readRecord(source, host), recorded = record.names.length > 0
+  await refuseOtherAccount(login, host, record, "teardown")
+  refuseUnrecorded(login, host, record, login.worker)
   // The registry keeps a host's images after its container applications go: list them too.
   const credential = await registryCredential({ host: "registry.cloudflare.com", accountId: login.accountId, repository: "" }, login.token, ["push", "pull"])
   const imageRepositories = hostImageRepositories(login.accountId, host, await registryCatalog(credential))
@@ -470,7 +483,7 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
       rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
     }
     const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
-    return { host, removed: options.confirm, plan: resources, ...(profile.profile === "standalone" ? { artifactsNamespace: profile.artifactsNamespace } : {}) }
+    return { host, recorded, removed: options.confirm && resources.length > 0, plan: resources, ...(profile.profile === "standalone" ? { artifactsNamespace: profile.artifactsNamespace } : {}) }
   })
   return runAlchemist(program)
 }

@@ -38,15 +38,16 @@ export const hostAccess = (options: { readonly name: string; readonly emails: Re
   })
 }
 
-const live = (id: string) => Effect.gen(function* () {
-  const { accountId } = yield* yield* CloudflareEnvironment
-  const found = yield* Access.getAccessApplicationForAccount({ accountId, appId: id }).pipe(Effect.catchTag("AccessApplicationNotFound", () => Effect.undefined))
+const live = (id: string, account?: string) => Effect.gen(function* () {
+  const accountId = account ?? (yield* yield* CloudflareEnvironment).accountId
+  const found = yield* Access.getAccessApplicationForAccount({ accountId, appId: id }).pipe(
+    Effect.catchIf(error => ["AccessApplicationNotFound", "NotFound"].includes(error._tag), () => Effect.undefined))
   return found as Application | undefined
 })
 const same = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   JSON.stringify(left.map(email => email.toLowerCase()).sort()) === JSON.stringify(right.map(email => email.toLowerCase()).sort())
 
-/** The native provider, for the host's own application only: it is updated whenever Cloudflare has other
+/** The native provider, except that a delete is checked. The host's own application is also updated whenever Cloudflare has other
  * access than this deploy, and a deploy nobody passed `--email` to writes the people it has at that moment. */
 export const HostAccessProvider = Provider.effect(Cloudflare.Access.Application, Effect.gen(function* () {
   const native = yield* Provider.findProviderByType<Cloudflare.Access.Application>("Cloudflare.Access.Application")
@@ -58,6 +59,16 @@ export const HostAccessProvider = Provider.effect(Cloudflare.Access.Application,
       const wanted = signIn(input.news as Application), now = yield* live(input.output.applicationId), access = signIn(now)
       if (now?.name !== input.news.name || !("emails" in wanted) || !("emails" in access) || !same(wanted.emails, access.emails)) return { action: "update" } as const
       return undefined
+    }),
+    // Alchemy's own ignores a failed delete, and teardown would say it's gone.
+    delete: Effect.fn(function* ({ output }) {
+      const { accountId, applicationId: appId } = output
+      const refused = yield* Access.deleteAccessApplicationForAccount({ accountId, appId }).pipe(Effect.as(undefined), Effect.catch(error => Effect.succeed(error)))
+      for (let attempt = 0; yield* live(appId, accountId); attempt++) {
+        if (refused) return yield* Effect.fail(refused)
+        if (attempt === 3) return yield* Effect.die(Error(`Access application ${output.name} (${appId}) is still there after Cloudflare said it was deleted. Run teardown again.`))
+        yield* Effect.sleep("1 second")
+      }
     }),
     reconcile: Effect.fn(function* (input) {
       const id = input.output?.applicationId ?? input.news.applicationId

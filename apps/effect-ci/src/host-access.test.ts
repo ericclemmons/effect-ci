@@ -23,6 +23,7 @@ const cloudflare = (t: { after: (clean: () => void) => void }) => {
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init), path = new URL(request.url).pathname.replace(`/client/v4/accounts/${account}`, "");
     const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result, result_info: { page: 1, per_page: 1000, count: 1, total_count: 1, total_pages: 1 } });
+    if (request.method === "DELETE") { if (!fake.ignoresWrites) fake.app = undefined; return ok({}); }
     if (request.method !== "GET") {
       const body = await request.json() as any;
       fake.writes++;
@@ -62,10 +63,26 @@ const cloudflare = (t: { after: (clean: () => void) => void }) => {
       return { actions, writes: fake.writes, said: [...said] };
     } finally { console.error = log; }
   };
+  /** The Access part of `ci teardown`. */
+  const teardown = () => Effect.runPromise(Effect.gen(function* () {
+    const stack = Alchemy.Stack("HostAccess", { providers: Layer.mergeAll(Providers.providers, HostAccessProvider.pipe(Layer.provide(Providers.providers))) as any, state: inMemoryState(state) as any }, Effect.void as any);
+    const plan = yield* Alchemist.plan({ stack: stack as any, stage: "test", operation: "destroy" });
+    yield* Alchemist.apply(plan);
+    return plan.resources.map(resource => resource.action);
+  }).pipe(Effect.provide(Alchemist.layer()), Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped) as Effect.Effect<string[], unknown>);
   const people = () => fake.app.policies[0].include.map((each: any) => each.email?.email ?? JSON.stringify(each));
   const dashboard = (change: (policy: any, app: any) => void) => { fake.app = structuredClone(fake.app); change(fake.app.policies[0], fake.app); };
-  return { fake, setup, people, dashboard };
+  return { fake, setup, teardown, people, dashboard };
 };
+
+test("an Access application Cloudflare keeps is not reported as removed, and the next teardown deletes it", async t => {
+  const { fake, setup, teardown } = cloudflare(t);
+  await setup([a]);
+  fake.ignoresWrites = true;
+  await assert.rejects(teardown(), /Access application effect-ci \(1+-.*\) is still there after Cloudflare said it was deleted/);
+  fake.ignoresWrites = false;
+  assert.deepEqual([await teardown(), fake.app], [["delete"], undefined]);
+});
 
 test("--email writes the list it names, whatever the dashboard changed since the last deploy", async t => {
   const { setup, people, dashboard } = cloudflare(t);

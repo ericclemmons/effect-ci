@@ -752,6 +752,10 @@ its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
 
+Teardown stops, and deletes nothing, when the host is there but its record isn't
+(another computer set it up), and when you are signed in to another Cloudflare
+account than the one the host was set up in. Setup stops in that second case too.
+
 Kept: the account's Zero Trust organization, the GitHub environment setup wrote,
 Workers your projects deployed (`cf workers scripts delete <name>`), and the
 Artifacts repositories, which hold your pushed code. Teardown prints the commands
