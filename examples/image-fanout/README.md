@@ -24,7 +24,7 @@ only links packages:
 
 [`src/workflow.ts`](./src/workflow.ts#symbol=install "source")
 
-[`src/workflow.ts`](./src/workflow.ts#symbol=imageFanout "source {12-16}")
+[`src/workflow.ts`](./src/workflow.ts#symbol=imageFanout "source {11-15}")
 
 The Cloudflare runner (`makeRunner`, with `cache: false`: the image is the
 environment) never snapshots an unchanged checkout. One check continues in the

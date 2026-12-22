@@ -79,7 +79,7 @@ value from a registry stays one argument. Approving runs it as the approver, in
 their terminal, without the step's `CI.env` secrets. Its own prompts (npm's 2FA)
 appear there, and a nonzero exit rejects.
 
-[Approve a staged npm package](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {11}")
+[Approve a staged npm package](../../examples/npm-publish/.agents/ci.ts#symbol=approve "source {12}")
 
 Only a host that sets `runsCommands` runs it: the local CLI does. Every other
 host, including hosted runs and `effect-ci push`, fails the request with the
