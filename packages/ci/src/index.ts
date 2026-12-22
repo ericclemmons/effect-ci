@@ -946,8 +946,9 @@ export class Workspace {
       if (stepId === "$workflow") {
         let id = command
         for (let n = 2; runtime.definitions.has(id); n++) id = `${command} ${n}`
+        // It runs in a workspace an earlier step may have returned, so it can't run by itself.
         // The node fails only as its command does: a workflow body is never inside a native checkpoint.
-        return yield* (runStep<Workspace>({ id, options: {}, body: workspace.exec(command, options) }) as
+        return yield* (runStep<Workspace>({ id, inline: true, options: {}, body: workspace.exec(command, options) }) as
           Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
       }
       const scope = yield* StepEnvironment

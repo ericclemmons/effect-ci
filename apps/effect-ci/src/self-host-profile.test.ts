@@ -1319,6 +1319,9 @@ export default CI.workflow("ci", function* () { ${tests}; yield* deploy })
       if (refused) assert.match(String(failure), refusal, where); else assert.equal(failure, undefined, `${where}: ${failure}`);
     } finally { process.chdir(cwd); rmSync(module, { force: true }); rmSync(project, { recursive: true, force: true }); }
   }
+  // A command of the workflow's own runs in what an earlier step left, so it isn't a check by itself.
+  const build = CI.step("build", function* () { return yield* (yield* CI.workspace).exec("build"); });
+  assert.equal(plannedChecks(await planProgram({ default: CI.workflow("ci", function* () { yield* (yield* build).exec("npm test"); }) }, [], tmpdir())), undefined);
   const node = (id: string, more: object = {}) => ({ id, target: id, after: [], dependencies: [], secrets: [], ...more });
   const refuse = (nodes: ReadonlyArray<object>, event?: CI.Event) => sharedSecrets({ plan: { plan: { nodes } } }, event)?.message;
   // Checks that wait for each other: it names them, and never says that one isn't exported.
