@@ -13,7 +13,8 @@ its dependency lineage.
 each command read and wrote. A step whose recorded inputs are unchanged since its last
 passing run can replay as a whole: it restores the files, prints each command's
 output and returns the same value, without running a command or resolving its
-`CI.env` secrets. Use `--force` or [`CI.always`](./ALWAYS.md) where a missed input would
+`CI.env` secrets. A value it gets from another step is an input too: another version
+from `version` runs `publish` again. Use `--force` or [`CI.always`](./ALWAYS.md) where a missed input would
 matter. An approval is its own step: it counts as approved again when
 everything before it replayed and the same request was approved before.
 
