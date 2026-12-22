@@ -1,0 +1,100 @@
+{
+ "packages/github-cloudflare/src/access-identity.ts": {
+  "async-function": 2,
+  "global-date": 1,
+  "global-json": 1,
+  "no-throw": 5,
+  "no-try": 2
+ },
+ "packages/github-cloudflare/src/github-comment.ts": {
+  "async-function": 2,
+  "extends-native-error": 1,
+  "global-json": 2,
+  "global-json-in-effect": 1,
+  "no-throw": 11,
+  "no-try": 2,
+  "prefer-schema-over-json": 1
+ },
+ "packages/github-cloudflare/src/health-metrics.ts": {
+  "global-date": 4,
+  "no-throw": 1
+ },
+ "packages/github-cloudflare/src/health-png.ts": {
+  "async-function": 1,
+  "no-throw": 6,
+  "no-try": 2
+ },
+ "packages/github-cloudflare/src/index.ts": {
+  "any-unknown-in-error-context": 3,
+  "async-function": 19,
+  "extends-native-error": 1,
+  "global-console": 4,
+  "no-throw": 17,
+  "no-try": 11
+ },
+ "packages/github-cloudflare/src/notification-delivery.ts": {
+  "async-function": 1,
+  "extends-native-error": 1,
+  "global-console": 1,
+  "no-throw": 1,
+  "no-try": 1
+ },
+ "packages/github-cloudflare/src/notification-service.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 1,
+  "deterministic-keys": 1,
+  "no-throw": 2
+ },
+ "packages/github-cloudflare/src/notifications.ts": {
+  "async-function": 3,
+  "global-json": 2,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 1,
+  "no-try": 3
+ },
+ "packages/github-cloudflare/src/owned-slack-card.ts": {
+  "async-function": 3,
+  "global-json": 5,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-try": 1
+ },
+ "packages/github-cloudflare/src/private-image-receipts.ts": {
+  "async-function": 3,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "packages/github-cloudflare/src/run-card.ts": {
+  "global-json": 1,
+  "no-throw": 4
+ },
+ "packages/github-cloudflare/src/slack-images.ts": {
+  "async-function": 2,
+  "global-json": 1,
+  "no-throw": 3,
+  "no-try": 1,
+  "prefer-effect-number": 1
+ },
+ "packages/github-cloudflare/src/slack-interactions.ts": {
+  "async-function": 2,
+  "global-date": 1,
+  "global-json": 2,
+  "no-try": 2
+ },
+ "packages/github-cloudflare/src/slack-log-snippets.ts": {
+  "async-function": 3,
+  "global-json": 3,
+  "no-throw": 7,
+  "no-try": 3
+ },
+ "packages/github-cloudflare/src/worker.ts": {
+  "async-function": 13,
+  "crypto-random-uuid": 1,
+  "global-console": 2,
+  "global-json": 2,
+  "no-throw": 12,
+  "no-try": 12,
+  "schema-sync": 2
+ }
+}

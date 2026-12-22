@@ -1,0 +1,165 @@
+{
+ "packages/cli/src/approval-links.ts": {
+  "async-function": 3,
+  "global-date": 2,
+  "global-timers": 1,
+  "new-promise": 3,
+  "node-builtin-import": 2
+ },
+ "packages/cli/src/approvals.ts": {
+  "async-function": 4,
+  "global-console": 4,
+  "global-console-in-effect": 1,
+  "global-json": 2,
+  "global-json-in-effect": 1,
+  "new-promise": 2,
+  "no-try": 4,
+  "node-builtin-import": 1,
+  "prefer-schema-over-json": 1,
+  "promise-race-in-effect": 1
+ },
+ "packages/cli/src/budgets.ts": {
+  "global-json": 1,
+  "no-throw": 3,
+  "prefer-effect-number": 9
+ },
+ "packages/cli/src/check-evidence.ts": {
+  "effect-try-without-catch": 2,
+  "global-json": 1,
+  "global-json-in-effect": 1,
+  "no-try": 2,
+  "node-builtin-import": 2,
+  "prefer-schema-over-json": 1
+ },
+ "packages/cli/src/effect-ci.ts": {
+  "async-function": 1,
+  "global-console": 3,
+  "global-fetch": 1,
+  "global-json": 1,
+  "no-try": 1,
+  "process-env": 7
+ },
+ "packages/cli/src/git-credential.ts": {
+  "async-function": 3,
+  "global-date": 2,
+  "global-json": 1,
+  "no-try": 6,
+  "node-builtin-import": 2
+ },
+ "packages/cli/src/index.ts": {
+  "any-unknown-in-error-context": 7,
+  "async-function": 15,
+  "extends-native-error": 1,
+  "global-console": 26,
+  "global-date": 2,
+  "global-fetch": 2,
+  "global-json": 9,
+  "no-throw": 54,
+  "no-try": 19,
+  "node-builtin-import": 3,
+  "process-env": 25,
+  "strict-effect-provide": 1
+ },
+ "packages/cli/src/infrastructure.ts": {
+  "async-function": 6,
+  "global-console": 1,
+  "global-date": 2,
+  "global-json": 5,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 11,
+  "no-try": 2,
+  "node-builtin-import": 2,
+  "process-env": 4
+ },
+ "packages/cli/src/inline-steps.ts": {
+  "no-try": 1,
+  "node-builtin-import": 1
+ },
+ "packages/cli/src/local-cli.ts": {
+  "global-json": 1,
+  "no-throw": 1,
+  "no-try": 2,
+  "node-builtin-import": 3
+ },
+ "packages/cli/src/login.ts": {
+  "async-function": 1,
+  "global-json": 3,
+  "no-throw": 9,
+  "node-builtin-import": 3,
+  "process-env": 6
+ },
+ "packages/cli/src/oidc.ts": {
+  "async-function": 1,
+  "global-console": 4,
+  "global-fetch": 3,
+  "global-json": 4,
+  "new-promise": 1,
+  "no-throw": 12,
+  "no-try": 2,
+  "node-builtin-import": 3,
+  "process-env": 6
+ },
+ "packages/cli/src/plan.ts": {
+  "global-json": 1,
+  "missed-pipeable-opportunity": 5,
+  "no-throw": 3
+ },
+ "packages/cli/src/profile.ts": {
+  "global-json": 2,
+  "no-try": 1,
+  "prefer-effect-number": 6
+ },
+ "packages/cli/src/project-env.ts": {
+  "node-builtin-import": 2
+ },
+ "packages/cli/src/push.ts": {
+  "async-function": 2,
+  "global-date": 1,
+  "global-timers": 1,
+  "new-promise": 2,
+  "no-try": 6,
+  "node-builtin-import": 2
+ },
+ "packages/cli/src/remote-auth.ts": {
+  "global-json": 1,
+  "no-throw": 5,
+  "no-try": 2,
+  "node-builtin-import": 3,
+  "process-env": 3
+ },
+ "packages/cli/src/remote-config.ts": {
+  "global-json": 1,
+  "no-throw": 2,
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ "packages/cli/src/remote-protocol.ts": {
+  "no-throw": 1
+ },
+ "packages/cli/src/sdk-loader.ts": {
+  "no-throw": 1,
+  "no-try": 2,
+  "node-builtin-import": 1
+ },
+ "packages/cli/src/setup-budget.ts": {
+  "global-date": 1,
+  "no-throw": 1
+ },
+ "packages/cli/src/version.ts": {
+  "global-json": 1,
+  "node-builtin-import": 2
+ },
+ "packages/cli/src/vite-plus.ts": {
+  "global-json": 1,
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 3
+ },
+ "packages/cli/src/workload-auth.ts": {
+  "async-function": 2,
+  "global-fetch": 1,
+  "no-throw": 3,
+  "process-env": 9
+ }
+}

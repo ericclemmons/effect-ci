@@ -1,0 +1,18 @@
+{
+ "test/apps/repair-agent/fixtures/local/app.ts": {
+  "typescript(TS2307)": 3,
+  "typescript(TS2882)": 1,
+  "typescript(TS7006)": 6
+ },
+ "test/apps/repair-agent/fixtures/local/budget.ts": {
+  "typescript(TS2345)": 1
+ },
+ "test/apps/repair-agent/fixtures/local/public-app.ts": {
+  "typescript(TS2307)": 1,
+  "typescript(TS2882)": 1,
+  "typescript(TS5115)": 1
+ },
+ "test/apps/repair-events/scripts/prepare-notification-secret.ts": {
+  "typescript(TS2554)": 1
+ }
+}

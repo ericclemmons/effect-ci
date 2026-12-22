@@ -1,0 +1,14 @@
+{
+ "packages/cloudflare-oidc/src/auth.ts": {
+  "async-function": 2,
+  "global-json": 1,
+  "no-throw": 6
+ },
+ "packages/cloudflare-oidc/src/worker.ts": {
+  "async-function": 6,
+  "global-date": 3,
+  "global-json": 2,
+  "no-throw": 3,
+  "no-try": 1
+ }
+}

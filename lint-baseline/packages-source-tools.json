@@ -1,0 +1,13 @@
+{
+ "packages/source-tools/src/format-recovery.ts": {
+  "async-function": 4,
+  "global-json": 2,
+  "no-throw": 9
+ },
+ "packages/source-tools/src/index.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 1,
+  "deterministic-keys": 1,
+  "effect-try-without-catch": 1
+ }
+}
