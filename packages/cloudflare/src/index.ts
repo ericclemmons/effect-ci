@@ -372,6 +372,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     throw new Error("This host has no Workflow to send check results to")
   }
 
+  /** Whether a run surely ended. Default: nobody can tell, so its commands run on. */
+  protected async runOver(_instance: string): Promise<boolean> { return false }
+
   private readonly branchListeners = new Set<(event: BranchEvent) => void>()
 
   /** The branch's coordinator pushes its events here while a check listens (push-driven supersession).
@@ -582,6 +585,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   override async alarm(): Promise<void> {
     await this.resumed
     if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+    // A run stopped from outside sends nothing: asked at each heartbeat, so its command (a deploy) stops too.
+    for (const key of this.launching) {
+      const launch = await this.ctx.storage.get<LaunchRecord>(key)
+      if (!launch || !await this.runOver(launch.instance).catch(() => false)) continue
+      await this.stopCheck("Its run was stopped").catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
+      break
+    }
     await this.sweepDueSnapshots()
     await this.stopDue()
   }
