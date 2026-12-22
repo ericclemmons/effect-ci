@@ -45,14 +45,15 @@ const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, f
 export const [test1, test2] = tests;
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
+// 5 minutes of work: on a GitHub runner, which runs every check at once, they wait 10 more for a CPU (scripts/machine-slots.ts).
 export const oraclesTraced = CI.step("oracles traced", function* () {
   const workspace = yield* install;
   yield* workspace.exec("node scripts/oracles.ts traced");
-}, { timeout: "20 minutes", checkpoint: "command" });
+}, { timeout: "30 minutes", checkpoint: "command" });
 const oracles = shards.map(shard => CI.step(`oracles ${shard} of ${shards.length}`, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${shards.length}`, { trace: false });
-}, { timeout: "20 minutes", checkpoint: "command" }));
+}, { timeout: "30 minutes", checkpoint: "command" }));
 export const [oracles1, oracles2] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */

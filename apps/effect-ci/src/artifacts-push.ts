@@ -1,6 +1,7 @@
 import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
 import { runEventName } from "./deploy-credentials.ts";
+import { MissingObject, readObject } from "./read-object.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -371,18 +372,21 @@ export const updateRef = async (remote: string, token: string, ref: string, befo
   return text.match(/ng \S+ ([^\n]*)/)?.[1] ?? "no report from Artifacts";
 };
 
-/** Whether `ancestor` is `revision` or one of its first `limit` ancestors. */
+/** Whether `ancestor` is `revision` or one of its first `limit` ancestors. Throws MissingObject when it wasn't
+ * found and one of them couldn't be read. */
 export const descends = async (artifacts: ArtifactsRepo, revision: string, ancestor: string, limit = 500): Promise<boolean> => {
   const seen = new Set<string>();
   const queue = [revision];
+  let missing: MissingObject | undefined;
   while (queue.length && seen.size < limit) {
     const hash = queue.shift()!;
     if (hash === ancestor) return true;
     if (seen.has(hash)) continue;
     seen.add(hash);
-    const commit = await artifacts.readCommit(hash).catch(() => null);
-    if (commit) queue.push(...commit.parents);
+    try { queue.push(...(await readObject(`commit ${hash.slice(0, 7)}`, () => artifacts.readCommit(hash).catch(() => null))).parents); }
+    catch (error) { if (!(error instanceof MissingObject)) throw error; missing ??= error; }
   }
+  if (missing) throw missing;
   return false;
 };
 
@@ -576,7 +580,7 @@ export const landPendingMerge = async (environment: ArtifactsEnvironment, index:
   if (moved === "moved") {
     const head = await branchHead(environment, repo, pending.branch);
     using artifacts = await environment.ARTIFACTS.get(repo);
-    if (head !== zero && head !== revision && await descends(artifacts, revision, head))
+    if (head !== zero && head !== revision && await descends(artifacts, revision, head).catch(error => { console.warn("[artifacts-gate] not landed", { repo, revision, error: String(error) }); return false; }))
       moved = await landGated(environment, index, repo, pending.branch, head, revision);
   }
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
