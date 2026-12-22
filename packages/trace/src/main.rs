@@ -10,6 +10,9 @@
 //! exit code is 127. Without it they live on: a step may start a server for its next command. Linux only;
 //! macOS ignores it.
 //!
+//! With `EFFECT_CI_TRACE_GIT` set, what each short `git` command read in a `.git` folder is reported apart, in
+//! `git`, and not in `reads` and `readDirs`. Linux only.
+//!
 //! `effect-ci-trace --untraced <program> [args...]` (Linux) runs the program without a trace, and ends
 //! what it leaves behind.
 
@@ -130,6 +133,11 @@ async fn untraced(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCod
     }
 }
 
+/// A record's own bytes, as text.
+fn bytes(of: &fspy::IpcPath) -> String {
+    of.strip_path_prefix("", |all| all.map(|all| all.to_string_lossy().into_owned())).unwrap_or_default()
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let mut args = args_os().skip(1).peekable();
@@ -151,8 +159,11 @@ async fn main() -> ExitCode {
             return ExitCode::from(127);
         }
     };
+    // Whoever sets it puts what Git read back, or knows Git's answer (packages/cloudflare/src/trace-links.ts).
+    const GIT_APART: &str = "EFFECT_CI_TRACE_GIT";
+    let git_apart = std::env::var_os(GIT_APART).is_some();
     let mut command = fspy::Command::new(PathBuf::from(program));
-    command.envs(std::env::vars_os()).args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.envs(std::env::vars_os().filter(|(name, _)| name != GIT_APART)).args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut child, tracker) = match command.spawn() {
         Ok(spawned) => spawned,
         Err(error) => {
@@ -205,6 +216,8 @@ async fn main() -> ExitCode {
     let mut entries = BTreeSet::new();
     // Each link it made or moved, with where it led, and each folder it moved, from and to.
     let (mut links, mut moves) = (BTreeSet::new(), BTreeSet::new());
+    // What each short `git` command read of a `.git` folder: the command, the path, and whether it listed it.
+    let mut git = BTreeSet::new();
     let incomplete = match &tracker.finish() {
         Ok(accesses) => {
             for access in accesses.iter() {
@@ -217,6 +230,11 @@ async fn main() -> ExitCode {
                         moves.insert((format!("{from:?}"), format!("{to:?}")));
                         continue;
                     }
+                    PathAccess::GitRead { path, asked, listed } if git_apart => {
+                        git.insert((bytes(asked), format!("{path:?}"), listed));
+                        continue;
+                    }
+                    PathAccess::GitRead { path, listed, .. } => (if listed { &mut dirs } else { &mut reads }, path),
                     PathAccess::Read(path) => (&mut reads, path),
                     PathAccess::ReadDir(path) => (&mut dirs, path),
                     PathAccess::ReadWrite(path) => {
@@ -246,7 +264,7 @@ async fn main() -> ExitCode {
     let pairs = |set: BTreeSet<(String, String)>| -> Vec<[String; 2]> {
         set.into_iter().map(|(one, other)| [text(one), text(other)]).collect()
     };
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "exitCode": code,
         "incomplete": incomplete,
         "reads": parse(reads),
@@ -256,6 +274,13 @@ async fn main() -> ExitCode {
         "links": pairs(links),
         "moves": pairs(moves),
     });
+    if git_apart {
+        body["git"] = git.into_iter().map(|(asked, path, listed)| {
+            let (asked, variables) = asked.split_once("\0\0").unwrap_or((&asked, ""));
+            let list = |text: &str| -> Vec<String> { text.split_terminator('\0').map(str::to_owned).collect() };
+            serde_json::json!({ "asked": list(asked), "variables": list(variables), "path": text(path), "listed": listed })
+        }).collect();
+    }
     let path = PathBuf::from(&out);
     let written = std::fs::write(path.with_added_extension("stdout"), stdout)
         .and_then(|()| std::fs::write(path.with_added_extension("stderr"), stderr))

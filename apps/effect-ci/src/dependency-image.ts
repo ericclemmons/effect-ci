@@ -420,7 +420,8 @@ ${install}
 ${options.manager === "pnpm" ? `# The copies of one file share it. Too many links for one layer: every copy its own file.
 case "$added" in *"$store"*) rm -rf "$store";; esac
 if [ "$(find . -type f -links +1 | wc -l)" -gt ${maximumHardLinks} ]; then
-  find . -name node_modules -type d -prune -exec rm -rf {} +
+  # Not one the project committed, in a file: directory.
+  find . -name node_modules -type d -prune ! -exec test -e /mnt/source/{} ';' -exec rm -rf {} +
   ${install} --package-import-method=copy
 fi` : ""}
 echo "${options.lockfile} $(sha256sum ${options.lockfile} | cut -c1-64)" > ${nodeModulesMarker}

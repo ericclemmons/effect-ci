@@ -64,8 +64,79 @@ index fc602ba..a44c22c 100644
      /// Resolves and reports one intercepted file access.
      ///
      /// # Safety
+diff --git a/crates/fspy_preload_linux/src/main.rs b/crates/fspy_preload_linux/src/main.rs
+index 9e87387..7086962 100644
+--- a/crates/fspy_preload_linux/src/main.rs
++++ b/crates/fspy_preload_linux/src/main.rs
+@@ -54,6 +54,49 @@ mod launcher {
+         pub launcher: &'static [u8],
+         /// `None` when the channel is already closed.
+         pub sender: Option<AccessSender>,
++        /// What this process asks, if it is a short `git` command
++        /// ([`PathAccess::GitRead`](fspy_shared::ipc::PathAccess::GitRead)).
++        pub asked: Option<&'static [u8]>,
++    }
++
++    /// A command longer than this is no question worth telling apart.
++    const ASKED_LIMIT: usize = 512;
++
++    /// `program`, its arguments, and the names of its variables that change
++    /// what Git reads or which code runs in it.
++    fn asked(
++        program: &[u8],
++        args: &[CStr<'_, Thin>],
++        envs: &[CStr<'_, Thin>],
++        bump: &'static PageBump,
++    ) -> Option<&'static [u8]> {
++        // Git also takes its command from its own name: `git-show`.
++        let name = args.first()?.count().as_units();
++        if !program.ends_with(b"/git") || !(name == b"git" || name.ends_with(b"/git")) {
++            return None;
++        }
++        let mut asked = Vec::new_in(bump);
++        asked.extend_from_slice(program);
++        asked.push(0);
++        for arg in args.iter().skip(1) {
++            let arg = arg.count().as_units();
++            // An empty one would end the arguments early.
++            if arg.is_empty() || asked.len() + arg.len() > ASKED_LIMIT {
++                return None;
++            }
++            asked.extend_from_slice(arg);
++            asked.push(0);
++        }
++        asked.push(0);
++        for env in envs {
++            let env = env.count().as_units();
++            let name = env.split(|&unit| unit == b'=').next().unwrap_or(env);
++            if name.starts_with(b"GIT_") || name.starts_with(b"LD_") {
++                asked.extend_from_slice(name);
++                asked.push(0);
++            }
++        }
++        Some(asked.leak())
+     }
+ 
+     static STARTUP_BUMP: SyncCell<PageBump> = SyncCell(UnsafeCell::new(page_bump()));
+@@ -220,13 +263,13 @@ mod launcher {
+         let launcher = unsafe { CStr::<Thin>::from_ptr(with_exposed_provenance(execfn)) };
+         let launcher = SliceExt::to_vec_in(launcher.count().as_units(), bump).leak();
+         let sender = channel.sender(bump);
+-        // SAFETY: single-threaded, before the filter traps anything.
+-        unsafe { *RUNTIME.0.get() = Some(Runtime { channel, launcher, sender }) };
+-
+         let file = openat(CWD, program, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+             .expect("cannot open the program");
+         // `/proc/self/exe` names the program by its resolved path.
+         let exe_path = report::fd_path(bump, file.as_raw_fd()).expect("cannot resolve the program");
++        let asked = asked(&exe_path, args, &envs, bump);
++        // SAFETY: single-threaded, before the filter traps anything.
++        unsafe { *RUNTIME.0.get() = Some(Runtime { channel, launcher, sender, asked }) };
+         if let LaunchMode::Nested { target_filter: true, .. } = mode {
+             sigsys::set_target_filter();
+         }
 diff --git a/crates/fspy_preload_linux/src/report.rs b/crates/fspy_preload_linux/src/report.rs
-index 6cd0935..ca5d9eb 100644
+index 6cd0935..ae8c859 100644
 --- a/crates/fspy_preload_linux/src/report.rs
 +++ b/crates/fspy_preload_linux/src/report.rs
 @@ -5,7 +5,7 @@ use core::ptr::with_exposed_provenance;
@@ -77,7 +148,7 @@ index 6cd0935..ca5d9eb 100644
  use linux_raw_sys::general::{AT_FDCWD, O_ACCMODE, O_PATH, O_RDWR, O_WRONLY, open_how};
  use syscalls::Sysno;
  
-@@ -81,7 +81,42 @@ unsafe fn path_at(dirfd: i32, path: usize, mode: AccessMode) {
+@@ -81,15 +81,170 @@ unsafe fn path_at(dirfd: i32, path: usize, mode: AccessMode) {
      path_bytes_at(dirfd, path.as_units(), mode);
  }
  
@@ -120,7 +191,22 @@ index 6cd0935..ca5d9eb 100644
      if path.starts_with(b"/dev/") || path.starts_with(b"/proc/") || path.starts_with(b"/sys/") {
          return;
      }
-@@ -90,6 +125,113 @@ fn send(mode: AccessMode, path: &[u8]) {
+-    if let Some(sender) = &runtime().sender {
++    let runtime = runtime();
++    if let Some(sender) = &runtime.sender {
++        let read = matches!(mode, AccessMode::Read | AccessMode::ReadDir);
++        if let Some(asked) = runtime.asked
++            && read
++            && path.windows(b"/.git/".len()).any(|part| part == b"/.git/")
++        {
++            sender.send(&PathAccess::GitRead {
++                path: IpcPath::from_bytes(path),
++                asked: IpcPath::from_bytes(asked),
++                listed: mode == AccessMode::ReadDir,
++            });
++            return;
++        }
+         sender.send(&mode.with_path(IpcPath::from_bytes(path)));
      }
  }
  
@@ -234,7 +320,7 @@ index 6cd0935..ca5d9eb 100644
  const fn open_mode(flags: u32) -> AccessMode {
      // An `O_PATH` open only looks the file up, like `stat`, and the kernel
      // ignores its access mode.
-@@ -160,4 +302,6 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
+@@ -160,4 +315,6 @@ pub unsafe fn syscall(sysno: Sysno, args: [usize; 6]) {
      // SAFETY: the caller passes the traced program's arguments, so `path` is
      // NULL or a C string.
      unsafe { path_at(dir, path, mode) };
@@ -428,10 +514,10 @@ index bd39c25..e8e4fe0 100644
      unsafe { symlinkat::original()(target, newdirfd, link) }
  }
 diff --git a/crates/fspy_shared/src/ipc/mod.rs b/crates/fspy_shared/src/ipc/mod.rs
-index aafe31a..c005490 100644
+index aafe31a..25b8828 100644
 --- a/crates/fspy_shared/src/ipc/mod.rs
 +++ b/crates/fspy_shared/src/ipc/mod.rs
-@@ -123,6 +123,11 @@ pub enum PathAccess<'a> {
+@@ -123,6 +123,15 @@ pub enum PathAccess<'a> {
      /// A folder made by `mkdir`, recorded whether or not the call succeeded,
      /// so the folder may have been there already.
      Mkdir(&'a IpcPath),
@@ -440,21 +526,26 @@ index aafe31a..c005490 100644
 +    Symlink { path: &'a IpcPath, target: &'a IpcPath },
 +    /// A rename of a folder, next to its `RenameTarget`.
 +    Rename { from: &'a IpcPath, to: &'a IpcPath },
++    /// A read below a `.git` folder by a program called `git`, or a listing.
++    /// `asked` is that program, its arguments and the names of the variables
++    /// that steer it, each ended by a NUL, with an empty one between.
++    GitRead { path: &'a IpcPath, asked: &'a IpcPath, listed: bool },
  }
  
  impl<'a> PathAccess<'a> {
-@@ -134,7 +139,9 @@ impl<'a> PathAccess<'a> {
+@@ -134,7 +143,10 @@ impl<'a> PathAccess<'a> {
              | PathAccess::ReadWrite(path)
              | PathAccess::ReadDir(path)
              | PathAccess::RenameTarget(path)
 -            | PathAccess::Mkdir(path) => iter::once(path),
 +            | PathAccess::Mkdir(path)
 +            | PathAccess::Symlink { path, .. }
-+            | PathAccess::Rename { to: path, .. } => iter::once(path),
++            | PathAccess::Rename { to: path, .. }
++            | PathAccess::GitRead { path, .. } => iter::once(path),
          }
      }
  
-@@ -148,6 +155,12 @@ impl<'a> PathAccess<'a> {
+@@ -148,6 +160,17 @@ impl<'a> PathAccess<'a> {
              PathAccess::ReadDir(path) => PathAccess::ReadDir(path.clone_in(bump)),
              PathAccess::RenameTarget(path) => PathAccess::RenameTarget(path.clone_in(bump)),
              PathAccess::Mkdir(path) => PathAccess::Mkdir(path.clone_in(bump)),
@@ -464,6 +555,11 @@ index aafe31a..c005490 100644
 +            PathAccess::Rename { from, to } => {
 +                PathAccess::Rename { from: from.clone_in(bump), to: to.clone_in(bump) }
 +            }
++            PathAccess::GitRead { path, asked, listed } => PathAccess::GitRead {
++                path: path.clone_in(bump),
++                asked: asked.clone_in(bump),
++                listed: *listed,
++            },
          }
      }
  }
