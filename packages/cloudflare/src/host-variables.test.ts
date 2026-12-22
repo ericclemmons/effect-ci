@@ -8,7 +8,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { BranchState, reusedResult, runSuperseded, sealedVariables, type SupersedeRun } from "./branch-supersede.ts"
+import { BranchState, installTracePath, reusedResult, runSuperseded, sealedVariables, type SupersedeRun } from "./branch-supersede.ts"
 
 const bin = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
@@ -64,7 +64,7 @@ export default CI.workflow("w", function* () { yield* check })\n`)
       execute: async command => {
         executed++
         rmSync(join(root, ".effect-ci"), { recursive: true, force: true })
-        const result = spawnSync("sh", ["-c", command], { cwd: root, encoding: "utf8",
+        const result = spawnSync("sh", ["-c", command.replaceAll(installTracePath, join(base, "no-install"))], { cwd: root, encoding: "utf8",
           env: { PATH: process.env.PATH!, HOME: home, ...plain, ...secrets, EFFECT_CI_ENV: Object.keys(secrets).join(",") } as unknown as NodeJS.ProcessEnv })
         return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr }
       },

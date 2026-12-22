@@ -51,7 +51,7 @@ const project = (t: TestContext, folder: "dist" | "src", also = "") => {
   /** The queue's run of `commit`; a pass lands it. */
   const queue = async (revision: string) => {
     const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", ref: undefined, revision, queue: { base: "main" }, landings: async () => landed,
-      defaultBranch: "main", environment: "image", tracer, changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
+      defaultBranch: "main", environment: "image", changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
     const root = "/workspace/repository", check = { stepId: "test", command: "node a.test.mjs", cwd: root, run: `run ${revision}`, commit: revision }
     if (await reusedResult(options, check)) { landed.unshift(revision); return "reused" }
     const workspace = temporary(t), directory = join(workspace, "repository"), { EFFECT_CI_TRACED: _, ...env } = process.env
