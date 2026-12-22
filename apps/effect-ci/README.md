@@ -76,8 +76,9 @@ The `standalone` profile runs each check of a push in its own Container:
    Checks the project ordered (`after`) wait for each other.
 
 The host Worker never imports repository workflow code: the plan
-comes back from a Container as JSON. A plan the CLI can't make (a check that isn't
-exported, say) runs the whole workflow in the planning Container, as one action.
+comes back from a Container as JSON. A workflow that throws while it is planned fails
+the run, and nothing runs. One with a check that isn't exported runs whole in the
+planning Container, as one action.
 
 [Host program](./src/standalone-program.ts#symbol=standaloneProgram "source")
 
