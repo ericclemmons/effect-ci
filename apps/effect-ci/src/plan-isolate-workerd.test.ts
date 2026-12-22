@@ -151,14 +151,14 @@ const cliPlan = (root: string, goals: ReadonlyArray<string>, image?: string) => 
 const vitePlusProject = async (project: string) => {
   const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-vite-plus-")));
   cpSync(join(repository, project), root, { recursive: true, filter: path => !/\/(node_modules|\.effect-ci|dist)$/.test(path) });
-  if (project === "examples/vite-react-cloudflare") for (const [name, from] of Object.entries({ "vite-plus": "examples/demo", "@cloudflare/vite-plugin": "apps/effect-ci", "@vitejs/plugin-react": "apps/effect-ci" })) {
+  if (project === "examples/vite-react-cloudflare") for (const [name, from] of Object.entries({ "vite-plus": "examples/walkthrough", "@cloudflare/vite-plugin": "apps/effect-ci", "@vitejs/plugin-react": "apps/effect-ci" })) {
     mkdirSync(dirname(join(root, "node_modules", name)), { recursive: true });
     symlinkSync(await realpath(join(repository, from, "node_modules", name)), join(root, "node_modules", name));
   } else symlinkSync(join(repository, project, "node_modules"), join(root, "node_modules"));
   return root;
 };
 
-for (const project of ["examples/demo", "examples/vite-react-cloudflare"]) test(`${project}, a Vite+ project with no ci.ts, plans in the sandbox as the CLI plans it once installed`, async () => {
+for (const project of ["examples/walkthrough", "examples/vite-react-cloudflare"]) test(`${project}, a Vite+ project with no ci.ts, plans in the sandbox as the CLI plans it once installed`, async () => {
   const root = await vitePlusProject(project);
   try {
     // Whatever the config adds to the project's tasks, the scripts a push asks for plan the same.
@@ -192,7 +192,7 @@ test("a workflow in ci.mts, ci.js or ci.mjs is never taken for a project without
 test("a Vite+ task is planned in a Container, and a config that fails says so in the check", async () => {
   const tasksOnly = await plan(join(repository, "examples/vite-plus-cache/app"), { event: push, cwd: join(repository, "examples/vite-plus-cache/app") });
   assert.match(tasksOnly.refused!, /asks for a Vite\+ task/);
-  const root = await vitePlusProject("examples/demo");
+  const root = await vitePlusProject("examples/walkthrough");
   try {
     assert.match((await plan(root, { event: push, cwd: root, goals: ["codegen"] })).refused!, /asks for a Vite\+ task/);
     for (const [text, said] of [["throw new Error(\"no config today\")", /no config today/], ["export default { run: { tasks: { lint: { command: \"true\" } } } }", /Task lint is defined in both package.json and Vite\+ run.tasks/]] as const) {
