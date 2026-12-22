@@ -22,10 +22,31 @@ const buildTag = (() => {
 export const isRepoBrowserRoute = (path: string) =>
   path === "/repos" || path.startsWith("/repos/") || path.startsWith("/api/artifacts/");
 
-export const repoBrowser = (request: Request, binding: Artifacts, namespace: string): Promise<Response> | Response => {
+/** When each repository's default branch last landed a commit (`Host.lastLandings`). */
+type LastLandings = (repos: ReadonlyArray<{ readonly name: string; readonly branch: string }>) => Promise<Readonly<Record<string, number>>>;
+interface ListedRepo { readonly name: string; readonly default_branch?: string | null; readonly last_push_at?: string | null }
+
+/** Artifacts answers `last_push_at: null` for every repository: the host knows when it last landed a commit. */
+export const withLastLandings = async (response: Response, lastLandings: LastLandings): Promise<Response> => {
+  if (!response.ok) return response;
+  const body = await response.clone().json() as { readonly result?: unknown };
+  if (!Array.isArray(body.result)) return response;
+  const repos = body.result as ReadonlyArray<ListedRepo>;
+  const at = await lastLandings(repos.map(repo => ({ name: repo.name, branch: repo.default_branch || "main" }))).catch((): Readonly<Record<string, number>> => ({}));
+  const headers = new Headers(response.headers);
+  for (const name of ["content-length", "etag"]) headers.delete(name);
+  return new Response(JSON.stringify({ ...body, result: repos.map(repo => {
+    const landed = Object.hasOwn(at, repo.name) ? at[repo.name] : undefined;
+    return repo.last_push_at || landed === undefined ? repo : { ...repo, last_push_at: new Date(landed).toISOString() };
+  }) }), { status: response.status, headers });
+};
+
+export const repoBrowser = async (request: Request, binding: Artifacts, namespace: string, lastLandings: LastLandings): Promise<Response> => {
   const path = new URL(request.url).pathname;
-  if (path.startsWith("/api/artifacts/"))
-    return handleArtifacts(request, { bindings: { [namespace]: binding as unknown as ArtifactsWorkerBinding }, basePath: "/api/artifacts" });
+  if (path.startsWith("/api/artifacts/")) {
+    const response = await handleArtifacts(request, { bindings: { [namespace]: binding as unknown as ArtifactsWorkerBinding }, basePath: "/api/artifacts" });
+    return request.method === "GET" && /^\/api\/artifacts\/namespaces\/[^/]+\/repos$/.test(path) ? withLastLandings(response, lastLandings) : response;
+  }
   if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
   page ??= JSON.parse(built) as NonNullable<typeof page>;
   const file = page.files[path];

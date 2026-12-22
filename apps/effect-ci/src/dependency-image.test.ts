@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, imageNeeds, projectInstall, standaloneSetup } from "./standalone-program.ts";
@@ -94,6 +94,29 @@ test("the key changes with everything that shapes an install, and with nothing e
     "a workspace program": { ...edit("packages/app/package.json", manifest => { manifest.bin = "./cli.js"; }), "packages/app/cli.js": "#!/usr/bin/env node\n" },
   };
   for (const [name, files] of Object.entries(different)) assert.notEqual((await built(files)).key, key, name);
+});
+
+test("a workspace package the lockfile doesn't have gets no image: its locked install fails, and so must the check", async () => {
+  const added = { "packages/new/package.json": JSON.stringify({ name: "new", version: "1.0.0" }) };
+  const workspaces = (yaml: string) => ({ ...project(), "pnpm-workspace.yaml": yaml });
+  for (const yaml of ["packages: ['packages/**']\n", "packages:\n  - 'packages/*'\n", "packages:\n- packages/*\n- '!**/test/**'\n", "packages:\n  - \"packages/*\" # ours\nnodeLinker: hoisted\n", "packages: [ 'apps/*', 'packages/{app,new}' ]\n",
+    "packages:\n  - packages/new\n", "packages:\n  - '*/*'\n", "packages:\n  - **\n", "{ packages: ['packages/*'] }\n"])
+    assert.notEqual((await built({ ...workspaces(yaml), ...added })).key, (await built(workspaces(yaml))).key, yaml);
+  // Not where the workspace looks: a fixture changes nothing.
+  assert.equal((await built({ ...workspaces("packages: ['packages/*']\n"), "test/fixture/package.json": "{}" })).key, (await built(workspaces("packages: ['packages/*']\n"))).key);
+  assert.equal((await built({ ...workspaces("allowBuilds:\n  esbuild: true\n"), ...added })).key, (await built(workspaces("allowBuilds:\n  esbuild: true\n"))).key);
+  const npm = (workspaces: unknown, version = "1.0.0", more = {}) => ({ "package.json": JSON.stringify({ name: "root", workspaces }), "packages/a/package.json": JSON.stringify({ name: "a", version }),
+    "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "packages/a": {} } }), ...more });
+  for (const list of [["packages/*"], { packages: ["./packages/*"] }]) assert.notEqual((await built(npm(list, "1.0.0", added))).key, (await built(npm(list))).key);
+  // npm links a package only at the version another one asks for.
+  assert.notEqual((await built(npm(["packages/*"], "2.0.0"))).key, (await built(npm(["packages/*"]))).key);
+});
+
+test("a project whose lockfile may not be the one its checks install from gets no image", async () => {
+  const npmLock = { "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {} } }) };
+  assert.deepEqual(await keyOf({ ...project(), ...npmLock }), { reason: "it has two lockfiles (pnpm-lock.yaml, package-lock.json)" });
+  assert.deepEqual(await keyOf(edit("package.json", manifest => { manifest.packageManager = "npm@11.6.0"; })), { reason: "its package.json names npm, and its lockfile is pnpm-lock.yaml" });
+  assert.deepEqual(await keyOf({ "package.json": JSON.stringify({ devEngines: { packageManager: { name: "pnpm" } } }), ...npmLock }), { reason: "its package.json names pnpm, and its lockfile is package-lock.json" });
 });
 
 test("a project whose install needs a credential, or another package manager, is never baked: it says why", async () => {
@@ -189,6 +212,7 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.equal(branch.build, undefined);
   assert.equal(branch.imageRef, undefined);
   assert.match(branch.reason!, /one is built when they land/);
+  assert.equal(branch.key, key, "known without an image: what passes here counts in one with the same dependencies");
   const landed = await choose(undefined, true);
   assert.equal(landed.build?.name, name);
   assert.match(landed.reason!, /this run started its build/);
@@ -207,16 +231,6 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   assert.notEqual(older, name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, false), { key, imageRef: "ref-a" });
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, true), { key, imageRef: "ref-a", build: { name, dependencies } });
-});
-
-test("a landed commit's run starts from what its queue run did, so the passes that landed it count", () => {
-  const ready = { key: "k", imageRef: "new" }, before = { key: "k", imageRef: "old" };
-  assert.deepEqual(landedDependencies(ready, undefined), ready, "it never queued");
-  assert.deepEqual(landedDependencies(ready, ready), ready);
-  assert.deepEqual(landedDependencies(ready, before), before);
-  assert.equal(landedDependencies(ready, { reason: "none yet" }).imageRef, undefined, "the image became ready in between");
-  const build = { name: "dependencies-new", dependencies: {} as Dependencies };
-  assert.deepEqual(landedDependencies({ reason: "building", build }, before), { ...before, build }, "and still builds the next one's");
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {
@@ -491,11 +505,10 @@ test("another Node.js drops what was installed, never what the project committed
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("a run that gave up on a slow read has no image and starts no build, and its landing agrees with it", async () => {
+test("a run that gave up on a slow read has no image, no key and starts no build", async () => {
   const image = { name: "dependencies-a", ref: "ref-a", key: "a" };
-  const queued = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
-  assert.deepEqual(queued, { reason: "the host took too long to read the commit's dependencies" });
-  assert.equal(landedDependencies({ key: "a", imageRef: "ref-a" }, queued).imageRef, undefined);
+  const slow = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
+  assert.deepEqual(slow, { reason: "the host took too long to read the commit's dependencies" });
 });
 
 test("an image no check can run in fails its setup with one line that says what it lacks", () => {

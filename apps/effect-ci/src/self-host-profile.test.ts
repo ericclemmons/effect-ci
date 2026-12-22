@@ -100,14 +100,14 @@ const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(pr
   stdio: ["ignore", "pipe", "pipe"],
 }).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string; dependencyImages?: string };
 
-test("a host builds dependency images only when its owner turned them on, and not with an image of its own", () => {
+test("a host builds dependency images unless its owner turned them off, or it has an image of its own", () => {
   const why = (env: Record<string, string>) => {
     const { image, dependencyImages, tokenEnv } = compileStack(env);
     return noDependencyImages({ EFFECT_CI_DEPENDENCY_IMAGES: dependencyImages, EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
   };
-  assert.equal(why({}), "dependency images are off on this host");
-  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1" }), undefined);
-  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
+  assert.equal(why({}), undefined);
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "0" }), "dependency images are off on this host");
+  assert.equal(why({ EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
 });
 
 test("a plain setup creates no user API tokens: one account token reaches only the Containers API", () => {
@@ -141,7 +141,8 @@ test("the self-host provisions the managed image as root, then runs project comm
 
 test("a baked image's effect-ci CLI is kept only at the host's version", () => {
   const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
-  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  // Up to where the next item starts, which a Linux machine prints.
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version')).split("\ndate '+effect-ci-setup")[0]!;
   const root = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   try {
     const bin = join(root, "bin"), installed = join(root, "lib/effect-ci"), next = join(root, "next/package");
@@ -182,7 +183,8 @@ test("a baked image's effect-ci CLI is kept only at the host's version", () => {
 
 test("a Container that starts before npm serves the host's version waits for the download, past the CDN's cached 404", () => {
   const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
-  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  // Up to where the next item starts, which a Linux machine prints.
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version')).split("\ndate '+effect-ci-setup")[0]!;
   const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   const stub = (name: string, script: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   const integrity = `sha512-${createHash("sha512").update("the release").digest("base64")}`;

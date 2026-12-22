@@ -13,7 +13,11 @@ const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown
   /** The projects that have pushed to the host. */
   on?: string[];
   /** With `op: "ci"`: the command as a person types it, in the project's repository `in`, made with this `origin` the first time. */
-  args?: string[]; in?: string; origin?: string };
+  args?: string[]; in?: string; origin?: string;
+  /** Live sites in the account: `marked` by this host's runs (deployed-apps.ts), redeployed by hand after, with Durable Objects. */
+  sites?: ReadonlyArray<{ name: string; marked?: boolean; byHand?: boolean; durableObjects?: number }>;
+  /** Teardown's choice for them. */
+  apps?: "delete" | "keep"; shown?: string[] };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, `config${input.computer ?? ""}`), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
@@ -77,6 +81,12 @@ const theirs = {
   other: () => { kept.registry[`${account}/effectci-workspace-${name}-abcdefgh2345`] = ["old"]; add(`${A}/containers/snapshots`, { id: newId(), application_id: "someone" }); add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
 };
 for (const thing of input.theirs ?? []) theirs[thing]();
+for (const { name: site, marked, byHand, durableObjects = 0 } of input.sites ?? []) {
+  const at = `${A}/workers/scripts/${site}`, made = newId(), last = byHand ? newId() : made, tags = marked ? [`effect-ci-host-${name}`, `effect-ci-deployment-${made}`] : [];
+  Object.assign(kept, { [`${at}/settings`]: { bindings: [], tags }, [`${at}/script-settings`]: { tags },
+    [`${at}/deployments`]: { deployments: [{ id: last, created_on: new Date().toISOString(), versions: [] }] } });
+  for (let index = 0; index < durableObjects; index++) listAt(`${A}/workers/durable_objects/namespaces`)!.push({ id: `ns${newId()}`, name: `${site}_Room${index}`, script: site, class: `Room${index}` });
+}
 if (input.on) kept[`${A}/artifacts/namespaces/${name}/repos`] = input.on.map(name => ({ name }));
 
 const changes: string[] = [];
@@ -143,7 +153,8 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   if (url.hostname !== "api.cloudflare.com") throw new Error(`no network: ${url.hostname}`);
   if (path.endsWith("/containers/image-preparations")) return ok({ status: "ready" });
   if (method === "GET") return read(path, url.searchParams.get("status"));
-  if (input.fail && new RegExp(`^(?:${input.fail})$`).test(`${method} ${path.replace(A, "")}`)) return method === "DELETE"
+  if (input.fail && new RegExp(`^(?:${input.fail})$`).test(`${method} ${path.replace(A, "")}`)) return method === "DELETE" && path.includes("/workers/scripts/")
+    ? Response.json({ success: false, errors: [{ code: 10064, message: "another Worker still binds to it" }] }, { status: 400 }) : method === "DELETE"
     ? Response.json({ success: false, errors: [{ code: 10008, message: "The bucket you tried to delete is not empty" }] }, { status: 409 }) : Response.json({ success: false, errors: [{ code: 1000, message: "You need the Workers Paid plan" }] }, { status: 403 });
   const answer = await write(method, path, request);
   // Ctrl-C: Cloudflare did it, and the state never heard. What was made beside it is finished first.
@@ -192,7 +203,7 @@ const ci = async (args: string[]) => {
     return { code: process.exitCode ?? 0, remotes: execFileSync("git", ["remote", "-v"], { encoding: "utf8" }).split("\n").filter(line => line.endsWith("(push)")).map(line => line.replace(/ .*/, "").replace("\t", " ")) };
   } finally { console.log = print; }
 };
-const result = await (input.op === "ci" ? ci(input.args!) : input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", project: input.project }) : deployHost(source, { plan: input.op === "plan", project: input.project }))
+const result = await (input.op === "ci" ? ci(input.args!) : input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", project: input.project, apps: input.apps, shown: input.shown }) : deployHost(source, { plan: input.op === "plan", project: input.project }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.error = log;
 const has = [...listAt(`${A}/containers/applications`)!.map(each => `container app ${each.name}`), ...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),

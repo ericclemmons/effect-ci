@@ -733,6 +733,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** What this Object did in its Container, until a step of the run takes it (`--profile`). */
   private readonly spans = new SpanLog()
+  /** Times `work` among this Object's operations, for `--profile`. */
+  protected timed<A>(name: string, work: () => Promise<A>): Promise<A> { return this.spans.time("exec", name, work) }
   /** Resolves `startFork` once a starting Container answers its first command. */
   private onStarted: (() => void) | undefined
   /** When the Container last started answered. What was sent to it before then waited for that. */

@@ -405,7 +405,7 @@ A commit that changes nothing your checks read lands with no run:
 ```console
 remote: effect-ci: ✓ 7c1f0aa: checks passed, nothing they read changed (<seconds>): https://<host>/runs/artifacts-queue-app-3094609…
 remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
-remote: effect-ci: ✓ 7c1f0aa on main: nothing to run, same as 3094609 (<seconds>): https://<host>/runs/artifacts-landed-app-3094609…
+remote: effect-ci: ✓ 7c1f0aa on main: checks passed, nothing they read changed (<seconds>)
 ```
 
 Once main moves, the push follows main's own run: deploys happen there, and their

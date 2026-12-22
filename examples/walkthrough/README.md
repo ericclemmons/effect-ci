@@ -323,7 +323,7 @@ remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (<commit>)
 remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.1 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: ✓ main → <commit> (0.8 s)
-remote: effect-ci: ✓ <commit> on main: nothing to run, same as <commit> (0.5 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-<commit>
+remote: effect-ci: ✓ <commit> on main: checks passed, nothing they read changed (0.5 s)
 $ echo "Deployed with Effect CI." >> README.md
 $ git commit -am "docs: Say how it deploys"
 $ git push
@@ -521,19 +521,35 @@ squashes a whole branch into one commit and lands it.
 
 ## 11. Clean up
 
-Delete the app, then the host. `ci teardown` alone only lists what it would delete:
+One command. It lists what goes, then asks twice: the host, then the site its runs deployed.
 
 ```console frame="terminal"
-$ cf workers delete walkthrough
 $ ci teardown
 These projects lose their host:
   walkthrough
 Host effect-ci-walkthrough would remove:
-…
-$ ci teardown --yes
+  delete Access
+  …
+  forget ZeroTrustOrganization
+
+Kept: Artifacts repositories (your pushed code) in namespace effect-ci-walkthrough. To delete them too:
+  …
+
+Live sites host effect-ci-walkthrough deployed (asked separately, kept unless you say so):
+  walkthrough
+  Databases, KV namespaces and R2 buckets they use aren't touched either way.
+Delete host effect-ci-walkthrough? [y/N] y
+Delete this live site too (walkthrough)? [y/N] y
+Removed git credential.https://effect-ci-walkthrough.<you>.workers.dev.helper
+Removed Git remote cloudflare
+Removed host effect-ci-walkthrough:
+  …
+
+Deleted the live sites host effect-ci-walkthrough deployed:
+  walkthrough
 ```
 
-That deletes the host, its sign-in page and both API tokens. The code you pushed stays in
+Only a site the host deployed itself, and deployed last, is offered. The code you pushed stays in
 your account ([what stays](../../apps/effect-ci/SELF-HOST.md#remove-the-host)).
 
 Using another Effect CI host too? `ci login <its address>` makes it the default again.
