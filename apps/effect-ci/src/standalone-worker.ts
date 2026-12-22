@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, type Replaced } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type Replaced } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -554,7 +554,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, cwd: check.cwd,
             variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
         } }),
-        replaced: async stepId => (await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId))?.[stepId],
+        replaced: async stepId => replacedCommit(await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId), stepId),
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },

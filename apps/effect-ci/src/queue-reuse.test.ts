@@ -360,3 +360,14 @@ test("a new branch runs a check itself when main's pass may not be of the same t
     assert.deepEqual(await push("feature", tree), both);
   });
 });
+
+test("a check named after something every object has runs, and passes, like any other", async () => {
+  const names = ["constructor", "toString"], ran: string[] = [];
+  const { failure, output } = await run({ repository: "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", revision: "a".repeat(40), ref: "refs/heads/main" }, {
+    plan: () => JSON.stringify({ plan: { plan: { nodes: names.map(id => ({ id, dependencies: [], after: [] })) } }, targets: Object.fromEntries(names.map(id => [id, id])) }),
+    environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme" }, onLaunch: async ({ stepId, command }) => { if (command.includes("# effect-ci run")) ran.push(stepId); },
+  }, "names");
+  assert.equal(failure, undefined, String(failure));
+  assert.deepEqual(ran.sort(), names);
+  assert.equal(commitChecks("run", { status: "complete", output }).status, "passed");
+});
