@@ -19,7 +19,7 @@ const steps = (log: Array<string>): ImageSteps => ({ do: async (name, callback) 
 /** The project's workflow: asks for its image until it runs in it. */
 const project = (log: Array<string>) => async (event: { payload: { image?: string; imageRef?: string } }, rerun: string | undefined) => {
   log.push(`run ${rerun ?? "default"}${event.payload.imageRef ? ` from ${event.payload.imageRef}` : ""}`);
-  if (event.payload.image !== image) throw new ImageAsked({ message: required.message, checked: [] });
+  if (event.payload.image !== image) throw new ImageAsked({ message: required.message, checked: [], replaced: {} });
   return "passed";
 };
 
@@ -57,7 +57,7 @@ test("a run in its CI.image starts from its dependencies on top of that image, a
   const payloads: unknown[] = [], asked: unknown[] = [];
   await inRequiredImage(host, { payload: {} as Record<string, unknown> }, steps([]), ".", async event => {
     payloads.push(event.payload);
-    if (!event.payload.image) throw new ImageAsked({ message: required.message, checked: ["test"] });
+    if (!event.payload.image) throw new ImageAsked({ message: required.message, checked: ["test"], replaced: {} });
   }, async needed => { asked.push(needed); return { key: "k", imageRef: baked }; });
   assert.deepEqual(asked, [{ image, path: ".agents/ci/Dockerfile", name: "own" }]);
   assert.deepEqual(payloads[1], { image, checked: ["test"], imageName: "own", imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });

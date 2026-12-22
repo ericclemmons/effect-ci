@@ -445,8 +445,11 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
 
 /** The run ended because its plan asks for a CI.image. The message only says so: the host acts on `askImage`. */
 export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ readonly message: string }> {}
-/** A plan's request for another image, and the checks that passed before it: they needn't run again there. */
-export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string> }
+/** A plan's request for another image, and the checks that passed before it: they needn't run again there.
+ * `replaced` are those left to a commit that landed later, and that commit: nothing after them runs. */
+export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string>; readonly replaced: Replaced }
+/** Checks a run left to a commit that landed later and passed them first, each with that commit. */
+export type Replaced = Readonly<Record<string, string>>
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
 /** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
@@ -507,6 +510,10 @@ export interface StandaloneOptions {
   readonly checkout?: CI.Workspace;
   /** The checks that passed before the run started again in its CI.image (`ImageAsk.checked`): they don't run again. */
   readonly checked?: ReadonlyArray<string>;
+  /** The checks it left to a commit that landed later before it started again (`ImageAsk.replaced`). */
+  readonly alreadyReplaced?: Replaced;
+  /** Called with every check the run left to a commit that landed later, those that follow one included. */
+  readonly onReplaced?: (replaced: Replaced) => void;
   /** Called when the run's plan asks for a CI.image and every check before it passed, just before the run fails.
    * The one way the host learns of it: a command can print anything into the run's error. */
   readonly askImage?: (ask: ImageAsk) => void;
@@ -769,12 +776,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.step<{ readonly check: string; readonly replaced?: boolean }>(check.stepId, function* () {
+    const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
+      const already = options.alreadyReplaced?.[check.stepId];
+      if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
         const previous = all.get(before);
-        const done = previous && (yield* checkAction(previous, all)) as { readonly replaced?: true } | undefined;
+        const done = previous && (yield* checkAction(previous, all)) as { readonly replaced?: string } | undefined;
         // What it follows is live from a newer commit: this one has nothing of its own to check.
-        if (done?.replaced) return { check: check.target, replaced: true };
+        if (done?.replaced) return { check: check.target, replaced: done.replaced };
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
@@ -794,7 +803,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           Effect.as({ check: check.target }),
           Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === replacedExitCode && options.replaced !== undefined,
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
-              Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: true }) : Effect.fail(error)))));
+              Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }), release);
     }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;
@@ -807,8 +816,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // No checks: the plan's Container ran the whole workflow, and is done too.
       if (options.checkout && (planned.checkedOut || !planned.checks)) yield* Effect.promise(() => options.releasePlan?.().catch(() => undefined) ?? Promise.resolve());
       const { image } = planned;
-      const ask = (checked: ReadonlyArray<string>) => Effect.suspend(() => {
-        options.askImage?.({ message: image!, checked });
+      const ask = (checked: ReadonlyArray<string>, replaced: Replaced = {}) => Effect.suspend(() => {
+        options.askImage?.({ message: image!, checked, replaced });
         return Effect.fail(new PlanImageRequired({ message: image! }));
       });
       if (image && !planned.checks) return yield* ask([]);
@@ -822,8 +831,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // Then the run fails with the first check that failed.
       yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
-      yield* Effect.forEach(checks, check => checkAction(check, all), { discard: true });
-      if (image) yield* ask(checks.map(check => check.stepId));
+      const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, any>;
+      const replaced: Replaced = Object.fromEntries(checks.flatMap((check, index) => results[index]?.replaced ? [[check.stepId, results[index].replaced]] : []));
+      if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !(stepId in replaced)), replaced);
+      options.onReplaced?.(replaced);
     }),
   };
 }
