@@ -20,7 +20,7 @@ import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createPrivateKey, randomUUID } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -67,6 +67,13 @@ const assertCanCreateTokens = async (token: string, source: "token" | "login") =
 const sourceVersion = (source: HostSource): string => source.kind === "prebuilt" ? source.cliVersion
   : (JSON.parse(readFileSync(join(source.app, "../../packages/effect-ci/package.json"), "utf8")) as { version: string }).version
 
+/** What the host records as its version. From source, main keeps a release's number until the next one: the commit says where. */
+const hostVersion = (source: HostSource): string => {
+  if (source.kind === "prebuilt") return source.cliVersion
+  const commit = spawnSync("git", ["-C", source.app, "rev-parse", "--short=12", "HEAD"], { encoding: "utf8" })
+  return `${sourceVersion(source)}+${commit.status === 0 ? commit.stdout.trim() : "source"}`
+}
+
 /** Authenticate with the cf login and default the operator to the logged-in user. For the host itself
  * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
  * older than the live host is refused. */
@@ -76,7 +83,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   if (options.host) {
     const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
     if (options.source) {
-      refuseOlder(process.env, name, live.version, sourceVersion(options.source), options.source.kind)
+      refuseOlder(process.env, name, live.version, hostVersion(options.source), options.source.kind)
       keepOperators(process.env, name, live.access)
     }
     keepSettings(process.env, live.settings)
@@ -325,7 +332,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_PROJECT_ROOT: profile.root, ...(profile.instance ? { EFFECT_CI_INSTANCE_TYPE: profile.instance } : {}),
       EFFECT_CI_CLI_VERSION: cliVersion,
       // What deployed this host, which a source deploy may be before npm has it: an older one is refused.
-      EFFECT_CI_HOST_VERSION: sourceVersion(source),
+      EFFECT_CI_HOST_VERSION: hostVersion(source),
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",

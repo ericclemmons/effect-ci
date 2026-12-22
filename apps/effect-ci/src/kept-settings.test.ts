@@ -68,10 +68,6 @@ test("an older version never replaces a newer host, from setup or from a landing
   assert.match(older.stderr, /Host effect-ci runs version 0\.1\.200, and this CLI is the older 0\.1\.95\. Nothing was changed\.\nRun this instead, with the same flags:\n {2}npm install --global effect-ci && ci setup\nTo roll back on purpose, add --allow-older\./);
   assert.equal(setup({ SETUP_VERSION: "0.1.95", EFFECT_CI_ALLOW_OLDER: "1" }, host.live).settings.EFFECT_CI_HOST_VERSION, "0.1.95");
 
-  const refused = (live: string, own: string) => { try { refuseOlder({}, "effect-ci", live, own, "prebuilt"); return false; } catch { return true; } };
-  assert.deepEqual([["0.1.200", "0.1.200"], ["0.1.200", "0.1.201"], ["0.1.200", "0.2.0"], ["0.9.9", "0.10.0"]].map(([live, own]) => refused(live!, own!)), [false, false, false, false]);
-  assert.deepEqual([["0.1.200", "0.1.199"], ["0.2.0", "0.1.200"], ["0.10.0", "0.9.9"], ["1.0.0", "0.9.9"]].map(([live, own]) => refused(live!, own!)), [true, true, true, true]);
-
   // `deploy host` deploys this checkout, whose version is lower than 99.0.0.
   const landing = { CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare", EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "a@example.invalid" };
   const newer = setup({ SETUP_VERSION: "99.0.0" });
@@ -79,6 +75,43 @@ test("an older version never replaces a newer host, from setup or from a landing
   assert.notEqual(behind.status, 0);
   assert.match(behind.stderr, /runs version 99\.0\.0, and this commit is the older [\d.]+\. Nothing was changed\.\nDeploy a commit that has 99\.0\.0 or later, or run:\n {2}npm install --global effect-ci && ci setup\n/);
   assert.equal(setup({ ...landing, EFFECT_CI_ALLOW_OLDER: "1" }, newer.live).status, 0);
+});
+
+/** Undefined when it deploys, or why not. */
+const refusal = (live: string | undefined, own: string, kind: "prebuilt" | "source" = "prebuilt") => {
+  try { return refuseOlder({}, "effect-ci", live, own, kind); } catch (error) { return (error as Error).message; }
+};
+
+test("versions compare as releases do, prereleases included", () => {
+  const ascending = ["0.1.199", "0.1.200-beta.1", "0.1.200-beta.2", "0.1.200-beta.10", "0.1.200-rc.1", "0.1.200", "0.1.201-beta.1", "0.1.201", "0.2.0", "0.9.9", "0.10.0", "1.0.0"];
+  for (const [index, live] of ascending.entries()) for (const [other, own] of ascending.entries())
+    assert.equal(refusal(live, own) !== undefined, other < index, `${own} over ${live}`);
+  assert.match(refusal("0.1.200-beta.2", "0.1.200-beta.1")!, /npm install --global effect-ci@0\.1\.200-beta\.2 && ci setup/);
+});
+
+test("a host deployed from source is replaced only by a later release, and is never told to run its own number", () => {
+  const said = refusal("0.1.199+470d4fc7", "0.1.199")!;
+  assert.match(said, /runs version 0\.1\.199 with later commits, up to 470d4fc7, and this CLI is the older 0\.1\.199\. Nothing was changed\.\n.*\n {2}npm install --global effect-ci && ci setup    # needs a release after 0\.1\.199\n/);
+  assert.equal(refusal("0.1.199+470d4fc7", "0.1.200"), undefined);
+  // The next commits on main have the same number.
+  assert.equal(refusal("0.1.199+470d4fc7", "0.1.199+6db4f126", "source"), undefined);
+  assert.equal(refusal("0.1.199", "0.1.199+470d4fc7", "source"), undefined);
+  assert.match(refusal("0.1.200+470d4fc7", "0.1.199+6db4f126", "source")!, /this commit is the older 0\.1\.199\. .*\n.*\n {2}npm install --global effect-ci && ci setup    # needs a release after 0\.1\.200/);
+  // A real deploy from this checkout records its commit.
+  const host = setup({ CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare", EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "a@example.invalid" });
+  const [number, commit] = host.settings.EFFECT_CI_HOST_VERSION.split("+");
+  assert.match(commit, /^[0-9a-f]{12}$/, host.stderr);
+  assert.match(setup({ SETUP_VERSION: number }, host.live).stderr, new RegExp(`with later commits, up to ${commit}, `));
+});
+
+test("a host whose version can't be read is left alone, and setup says how to go on", () => {
+  for (const [live, says] of [["", "not recorded"], ["latest", "latest"]] as const)
+    assert.equal(refusal(live, "0.1.95"), `Can't tell whether this CLI (0.1.95) is older than host effect-ci, whose version is ${says}. Nothing was changed.\nTo deploy it anyway, add --allow-older.`);
+  assert.equal(refusal(undefined, "0.1.95"), undefined, "a new host");
+  const host = structuredClone(setup({ SETUP_VERSION: "0.1.200" }).live) as any;
+  host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => !["EFFECT_CI_HOST_VERSION", "EFFECT_CI_CLI_VERSION"].includes(binding.name));
+  assert.match(setup({ SETUP_VERSION: "0.1.201" }, host).stderr, /whose version is not recorded\. Nothing was changed/);
+  assert.equal(setup({ SETUP_VERSION: "0.1.201", EFFECT_CI_ALLOW_OLDER: "1" }, host).settings.EFFECT_CI_HOST_VERSION, "0.1.201");
 });
 
 test("a host that names only its CLI version, as one deployed before this did, is protected too", () => {

@@ -22,6 +22,7 @@ export interface LiveHost {
   /** The variables setup reads. */
   readonly settings: Readonly<Record<string, string>>
   /** The effect-ci version that deployed it. */
+  /** Undefined: no host. "": one that doesn't say. */
   readonly version: string | undefined
   /** Who may sign in now, or why setup can't write the same access again. Undefined: a new host. */
   readonly access: SignIn | undefined
@@ -90,7 +91,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     }
     // Something of the host is left, but not who could sign in: never guess.
     const access: SignIn | undefined = named ? signIn(named) : later.length || damaged ? { unkept: "its Access application wasn't found" } : undefined
-    return { settings: {}, version: undefined, access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
+    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
   const images = await liveImages(parseImageList(text("EFFECT_CI_IMAGES")), name, get)
@@ -109,7 +110,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     ...(deploysItself ? { EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" } : {}),
   }).filter((entry): entry is [string, string] => entry[1] !== undefined))
   // A host deployed before EFFECT_CI_HOST_VERSION names only the CLI its checks run.
-  return { settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION"),
+  return { settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION") ?? "",
     access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)), images }
 }
 
@@ -127,20 +128,43 @@ const liveImages = async (listed: ReadonlyArray<Omit<LiveImage, "ref">>, name: s
   return listed.flatMap(image => refs[image.id] ? [{ ...image, ref: refs[image.id]! }] : [])
 }
 
-const release = (version: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number)
+const parsed = (version: string) => {
+  const [, major, minor, patch, before, build] = /^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?(?:\+([\w.-]+))?$/.exec(version) ?? []
+  return major === undefined ? undefined : { release: [major, minor, patch], before: before?.split(".") ?? [], build }
+}
+/** Below 0 when `a` comes before `b`, in semver's order: a prerelease comes before its release. */
+const order = (a: ReadonlyArray<string | undefined>, b: ReadonlyArray<string | undefined>): number => {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const [left, right] = [a[index], b[index]]
+    if (left === right) continue
+    if (left === undefined || right === undefined) return left === undefined ? -1 : 1
+    const numbers = [left, right].map(part => /^\d+$/.test(part))
+    if (numbers[0] && numbers[1]) return Number(left) - Number(right)
+    return numbers[0] !== numbers[1] ? (numbers[0] ? -1 : 1) : left < right ? -1 : 1
+  }
+  return 0
+}
 
-/** Throws when `own`, the version being deployed, is older than the live host's: an old CLI
- * (pnpm holds back releases less than a day old) or an old commit would replace a newer host. */
+/** Throws unless `own`, the version being deployed, is at least the live host's: an old CLI
+ * (pnpm holds back releases less than a day old) or an old commit would replace a newer host.
+ * A version deployed from source ends in `+<commit>`. It has commits its release may not, so only a later
+ * release replaces it. `live`: undefined for no host, "" for one that doesn't say. */
 export const refuseOlder = (env: Env, name: string, live: string | undefined, own: string, kind: "prebuilt" | "source"): void => {
-  const [current, next] = [live && release(live), release(own)]
-  if (env.EFFECT_CI_ALLOW_OLDER === "1" || !current || !next) return
-  const differs = next.findIndex((part, index) => part !== current[index])
-  if (differs === -1 || next[differs]! > current[differs]!) return
-  const version = current.join(".")
-  const setup = `npm install --global effect-ci && ci setup${name === "effect-ci" ? "" : ` --name ${name}`}`
-  throw Error(`Host ${name} runs version ${version}, and this ${kind === "source" ? "commit" : "CLI"} is the older ${next.join(".")}. Nothing was changed.\n` + (kind === "source"
-    ? `Deploy a commit that has ${version} or later, or run:\n  ${setup}\nTo roll back on purpose:\n  EFFECT_CI_ALLOW_OLDER=1 EFFECT_CI_WORKER_NAME=${name} pnpm exec alchemy deploy --stage ${name} --yes`
-    : `Run this instead, with the same flags:\n  ${setup}\nTo roll back on purpose, add --allow-older.`))
+  if (env.EFFECT_CI_ALLOW_OLDER === "1" || live === undefined) return
+  const [current, next] = [parsed(live), parsed(own)]
+  const thing = kind === "source" ? "commit" : "CLI", flags = name === "effect-ci" ? "" : ` --name ${name}`
+  const anyway = kind === "source" ? `:\n  EFFECT_CI_ALLOW_OLDER=1 EFFECT_CI_WORKER_NAME=${name} pnpm exec alchemy deploy --stage ${name} --yes` : ", add --allow-older."
+  if (!current || !next) throw Error(`Can't tell whether this ${thing} (${own}) is older than host ${name}, whose version is ${live || "not recorded"}. Nothing was changed.\nTo deploy it anyway${anyway}`)
+  const difference = order(next.release, current.release) || (next.before.length && current.before.length ? order(next.before, current.before) : current.before.length - next.before.length)
+  const later = current.build !== undefined && kind === "prebuilt"
+  if (difference > 0 || (difference === 0 && !later)) return
+  const version = live.split("+")[0]!
+  // npm installs the newest release; a prerelease only by name.
+  const setup = `npm install --global effect-ci${current.before.length ? `@${version}` : ""} && ci setup${flags}${current.build === undefined ? "" : `    # needs a release after ${version}`}`
+  const runs = current.build === undefined ? `version ${version}` : `version ${version} with later commits, up to ${current.build}`
+  throw Error(`Host ${name} runs ${runs}, and this ${thing} is the older ${own.split("+")[0]}. Nothing was changed.\n` + (kind === "source"
+    ? `Deploy a commit that has ${version} or later, or run:\n  ${setup}`
+    : `Run this instead, with the same flags:\n  ${setup}`) + `\nTo roll back on purpose${anyway}`)
 }
 
 /** Fills in what this setup doesn't name. `EFFECT_CI_DEPLOY_FROM_MAIN=0` (`--no-deploy-from-main`) and
