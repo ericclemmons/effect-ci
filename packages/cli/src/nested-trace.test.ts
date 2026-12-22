@@ -57,6 +57,34 @@ export default CI.on({ Push: () => build })
     rmSync(root, { force: true, recursive: true })
   }})
 
+// Debian 11's glibc is older than the tracer needs, and Alpine has none: the tracer exits before the command starts.
+test("where the tracer can't start, each command runs once without it, a run says so once, and nothing is reused", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-no-tracer-"))
+  try {
+    mkdirSync(join(root, ".agents"), { recursive: true })
+    writeFileSync(join(root, "package.json"), '{"type":"module"}')
+    writeFileSync(join(root, "tracer"), "#!/no/such/loader\n", { mode: 0o755 })
+    writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+export const build = CI.step("build", function* () {
+  const workspace = yield* (yield* CI.Source).checkout()
+  yield* workspace.exec("echo one >> ran.txt")
+  yield* workspace.exec("echo two >> ran.txt")
+})
+export default CI.on({ Push: () => build })
+`)
+    for (const runs of [1, 2]) {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "build", "--format=text"], {
+        cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "", EFFECT_CI_TRACE: join(root, "tracer") }, timeout: 120_000,
+      })
+      assert.equal(status, 0, stdout + stderr)
+      assert.equal((stdout + stderr).split("not reused: the tracer can't start in this image").length, 2, stdout + stderr)
+      assert.equal(readFileSync(join(root, "ran.txt"), "utf8"), "one\ntwo\n".repeat(runs))
+    }
+  } finally {
+    rmSync(root, { force: true, recursive: true })
+  }
+})
+
 // A command's own script can start a cached `vp run`. The repo's Vite+ (1.10 and later, after
 // voidzero-dev/vite-task#1045) starts the task inside our trace, so the command is traced and cached.
 // Vite+ 1.9 and earlier can't ("os error 22"): untraceable.oracle.ts covers that path by version.

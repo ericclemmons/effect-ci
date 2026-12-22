@@ -1003,10 +1003,15 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // A check that can't run under a tracer (it starts its own) runs as is: no reads, so it counts as changed.
   // In another image than the host chose (`fallbackImage`): its pass counts for no other run.
   const otherImage = "ran in another image"
-  const marked = `[ ! -e ${CIInternal.otherImageFile} ] || { mkdir -p .effect-ci/cache && echo ${quote(JSON.stringify({ incomplete: otherImage }))} > ${quote(tracePath)}; }; `
+  // What a pass there or without a tracer that can start leaves in its trace's place: nothing may reuse it.
+  const leave = (incomplete: string) => `{ mkdir -p .effect-ci/cache && echo ${quote(JSON.stringify({ incomplete }))} > ${quote(tracePath)}; }; `
+  const marked = `[ ! -e ${CIInternal.otherImageFile} ] || ${leave(otherImage)}`
   const beforePath = `${tracePath}.before`
   const traced = marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
-    : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache && EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
+    : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; ` +
+      // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
+      `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi`)
   let current = check.commit
   let finished = false
@@ -1068,7 +1073,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const found = !trace ? "no trace" : trace.incomplete ? trace.incomplete : before ? readsOf(check.root, check.cwd, trace, before) : "its checkout's untracked files aren't known"
   const reads = typeof found === "string" ? undefined : found
   const passed = result.exitCode === 0
-  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(trace?.incomplete === otherImage ? {} : { result }) })
+  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(trace?.incomplete === otherImage || trace?.incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
   if (!reads && (passed || !trace)) await say(`${passed ? "passed" : "failed"} untraced: ${found as string}`)
   if (passed && current !== check.commit) {
     // Commits landed while it ran: check its real reads against everything they changed.

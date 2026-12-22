@@ -168,7 +168,8 @@ export const checkoutKey = (root: string, key: string): string | undefined => {
   // Git is there and the checkout has a commit, so these only fail on a broken checkout: say why.
   const git = (args: ReadonlyArray<string>, index?: string) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8", ...(index ? { env: { ...process.env, GIT_INDEX_FILE: index } } : {}) }).trim()
-  const index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"])
+  // Relative to the root it ran in: only Git 2.31 and later can say it as an absolute path, and Debian 11 has 2.30.
+  const index = resolve(root, git(["rev-parse", "--git-path", "index"]))
   const scratch = mkdtempSync(join(tmpdir(), "effect-ci-tree-"))
   try {
     const copy = join(scratch, "index")
