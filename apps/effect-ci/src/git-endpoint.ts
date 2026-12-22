@@ -215,22 +215,25 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     return new Response("Smart HTTP only (git-upload-pack, git-receive-pack)\n", { status: 400 });
   const binding = host.environment.ARTIFACTS;
   let repository = await existing(binding, repo);
-  let made: Made | undefined;
+  let made: Made | undefined, body: Uint8Array | undefined;
+  /** The project's default branch, as `ci push` knows it: `?master` is a guess. */
+  const named = request.headers.get("effect-ci-default-branch");
   if (!repository) {
     if (service !== "git-receive-pack") return new Response(`Repository ${repo} not found\n`, { status: 404 });
     // Its default branch is set only when it is created, and what the push brings isn't known yet.
+    // `ci push` asks first, then comes back with the project's default branch. Git would print a body.
+    if (named === "?") return new Response(null, { status: 404 });
     if (request.method === "GET") return new Response(emptyRepository, { headers: { "content-type": "application/x-git-receive-pack-advertisement", "cache-control": "no-cache" } });
-    const body = new Uint8Array(await request.arrayBuffer());
+    body = new Uint8Array(await request.arrayBuffer());
     const { updates, capabilities } = parseReceivePack(body);
     // Git probes a large push with an empty request first; `ci setup` may come before the first push.
     if (updates.every(({ ref }) => ref.startsWith(setupRefs))) return noRepository(updates, capabilities);
-    const branch = protectedBranch(updates, request.headers.get("effect-ci-default-branch"));
+    const branch = protectedBranch(updates, named?.replace("?", "") ?? null);
     // One creation wins. A push that comes second is one to an existing repository, whose branch is set.
     const failed = await binding.create(repo, { setDefaultBranch: branch }).then(() => undefined, (error: unknown) => ({ error }));
     repository = await existing(binding, repo);
     if (!repository) throw failed?.error ?? Error(`Repository ${repo} was not created`);
-    if (!failed) made = { branch, guessed: !request.headers.has("effect-ci-default-branch") && !updates.some(({ ref }) => ref === `refs/heads/${branch}`) };
-    request = new Request(request.url, { method: "POST", headers: request.headers, body });
+    if (!failed) made = { branch, guessed: (!named || named.startsWith("?")) && !updates.some(({ ref }) => ref === `refs/heads/${branch}`) };
   }
   using artifacts = repository;
   const { remote, defaultBranch } = await artifacts.info();
@@ -255,7 +258,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
       ?.pipeThrough(new TransformStream({ flush: () => { void revoke(); } }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   }
-  return forwardPush(new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}`, ...(made ? { made } : {}) });
+  return forwardPush(body ?? new Uint8Array(await request.arrayBuffer()), { ...host, repo, remote, defaultBranch, revoke, authorization: `Bearer ${token.plaintext}`, ...(made ? { made } : {}) });
 }
 
 /** What receive-pack answers for the other refs of an atomic push that failed. */

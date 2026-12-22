@@ -73,6 +73,47 @@ const ciPush = ({ dir, work, port, run }: Awaited<ReturnType<typeof setup>>) =>
     PATH: process.env.PATH!, HOME: dir, GIT_CONFIG_GLOBAL: join(dir, "gitconfig"), EFFECT_CI_NO_LOCAL: "1",
     EFFECT_CI_REMOTE_URL: `http://127.0.0.1:${port}`, EFFECT_CI_REMOTE_TOKEN: "push-token" } });
 
+/** An `origin` whose default branch is `name`, on a server of its own. */
+const addOrigin = ({ dir, work }: Awaited<ReturnType<typeof setup>>, name: string, commit: string) => {
+  const origin = join(dir, "origin.git");
+  git(work, "init", "--quiet", "--bare", "-b", name, origin);
+  git(work, "push", "--quiet", origin, `${commit}:refs/heads/${name}`);
+  git(work, "remote", "add", "origin", origin);
+};
+
+// A clone from before the project renamed master to main still says master, and may still have it.
+for (const [stale, reachable] of [["master", true], ["master", false], ["gone", true], ["gone", false], ["old-feature", true]] as const)
+  test(`ci push of main from a clone whose origin/HEAD is ${stale}${reachable ? "" : ", with origin unreachable"}: main is protected`, async t => {
+    const context = await setup(), { work, commit } = context;
+    t.after(context.close);
+    git(work, "remote", "add", "cloudflare", context.remote);
+    const first = commit("first");
+    if (reachable) addOrigin(context, "main", first); else git(work, "remote", "add", "origin", join(context.dir, "nowhere.git"));
+    if (stale !== "gone") git(work, "update-ref", `refs/remotes/origin/${stale}`, first);
+    git(work, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${stale}`);
+    const result = await ciPush(context);
+    assert.equal(result.status, 0, result.output);
+    assert.deepEqual(result.output.match(protects)?.slice(1), ["app", "main"], result.output);
+    assert.doesNotMatch(result.output, /not found|not serving/);
+    commit("broken change");
+    assert.notEqual((await ciPush(context)).status, 0);
+    assert.equal(context.storageHead("refs/heads/main"), first);
+    await isProtected(context, "main");
+  });
+
+test("ci push of a feature first, with origin unreachable: the push says its protected branch is a guess", async t => {
+  const context = await setup(), { work, commit } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "cloudflare", context.remote);
+  const first = commit("first");
+  git(work, "remote", "add", "origin", join(context.dir, "nowhere.git"));
+  git(work, "update-ref", "refs/remotes/origin/master", first); git(work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master");
+  git(work, "checkout", "-q", "-b", "feature");
+  const result = await ciPush(context);
+  assert.deepEqual(result.output.match(protects)?.slice(1), ["app", "master"], result.output);
+  assert.match(result.output, /can't be changed later/);
+});
+
 for (const feature of ["good feature", "broken feature"]) {
   test(`git push of a ${feature} first: main is protected all the same`, async t => {
     const context = await setup();
@@ -92,8 +133,7 @@ for (const feature of ["good feature", "broken feature"]) {
       const first = commit("first");
       if (known === "origin") {
         // As a clone has it; a local branch of another name says nothing.
-        git(work, "remote", "add", "origin", "https://github.invalid/acme/app.git");
-        git(work, "update-ref", `refs/remotes/origin/${name}`, first); git(work, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${name}`);
+        addOrigin(context, name, first);
       } else git(work, "branch", "-M", name);
       git(work, "checkout", "-q", "-b", "feature");
       commit(feature);

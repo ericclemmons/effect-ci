@@ -366,7 +366,7 @@ push; `effect-ci push` asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
 
 A new repository protects your project's default branch, whichever branch you push
-first. `effect-ci push` reads it from `origin`, else takes your `main` or `master`.
+first. `effect-ci push` asks `origin` for it, else takes your `main` or `master`.
 Plain `git push` protects `main`, or `master` when that is what you push. The push
 says which. It can't be changed later: push to a new repository name instead.
 
