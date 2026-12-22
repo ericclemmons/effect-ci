@@ -69,8 +69,8 @@ if (input.record) {
     ...(input.record === "without Worker" ? [] : [row("Host", "Cloudflare.Worker", { name: "effect-ci" }, { workerName: "effect-ci" })])];
   await Effect.runPromise(Effect.gen(function* () {
     const state = yield* Effect.flatten(State);
-    for (const value of rows) yield* state.set({ stack: "EffectCI", stage: "effect-ci", fqn: value.fqn, value: value as never });
-  }).pipe(Effect.provide(localState().pipe(Layer.provide(passphraseEncryption()))), Effect.provide(Alchemist.layer()), Effect.scoped) as Effect.Effect<void>);
+    yield* Effect.forEach(rows, value => state.set({ stack: "EffectCI", stage: "effect-ci", fqn: value.fqn, value: value as never }));
+  }).pipe(Effect.provide(localState().pipe(Layer.provide(passphraseEncryption()), Layer.provideMerge(Alchemist.layer()))), Effect.scoped) as Effect.Effect<void>);
 }
 const { deployHost, destroyHost } = await import("../infrastructure.ts");
 const source = { kind: "prebuilt", template: fileURLToPath(new URL("..", import.meta.url)), cliVersion: "99.0.0" } as const;

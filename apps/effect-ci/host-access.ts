@@ -65,7 +65,7 @@ export const HostAccessProvider = Provider.effect(Cloudflare.Access.Application,
       const { accountId, applicationId: appId } = output
       const refused = yield* Access.deleteAccessApplicationForAccount({ accountId, appId }).pipe(Effect.as(undefined), Effect.catch(error => Effect.succeed(error)))
       for (let attempt = 0; yield* live(appId, accountId); attempt++) {
-        if (refused) return yield* Effect.fail(refused)
+        if (refused) return yield* refused
         if (attempt === 3) return yield* Effect.die(Error(`Access application ${output.name} (${appId}) is still there after Cloudflare said it was deleted. Run teardown again.`))
         yield* Effect.sleep("1 second")
       }
