@@ -101,9 +101,13 @@ for (const path of Object.values(next.bin)) fs.chmodSync(join(to, path), 0o755)'
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
-  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
+  // The second list is what ubuntu-latest has, the slim image lacks, and many projects use (14 MB): pnpm 11
+  // can't start without libatomic. An image without apt keeps what it has.
+  "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
+  "if command -v apt-get >/dev/null; then for t in jq ps ssh unzip xz zip zstd; do command -v $t >/dev/null || m=1; done; ldconfig -p | grep -q 'libatomic\\.so\\.1' || m=1; fi",
+  "if [ -n \"$m\" ]; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 jq libatomic1 openssh-client procps unzip xz-utils zip zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
