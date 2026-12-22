@@ -328,8 +328,7 @@
     "apps/effect-ci/src/slack-image-runtime.test.ts",
     "apps/effect-ci/src/snapshot-site-runtime.test.ts",
     "apps/effect-ci/src/workflow-dev.test.ts",
-    "packages/ci/src/input-evidence.test.ts",
-    "scripts/effect-validation.test.ts"
+    "packages/ci/src/input-evidence.test.ts"
   ],
   "apps": [
     "apps/effect-ci/src/artifact-revision-runtime.test.ts",

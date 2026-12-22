@@ -132,7 +132,7 @@ if (import.meta.main) {
   const chosen = name === "rest" ? files().filter(file => !grouped.has(file)) : name ? [...groups[name]!] : files()
   // The host's own install leaves the plan sandbox's SDK out: it is made from most of packages/, which every
   // check would then depend on. Of the groups, only `apps` has tests that import it.
-  if ((name === undefined || name === "rest" || name === "apps") && !existsSync(generated)) await import("../apps/effect-ci/scripts/plan-sdk.mjs")
+  if ((name === undefined || name === "rest" || name === "apps") && !existsSync(generated)) await import(new URL("../apps/effect-ci/scripts/plan-sdk.mjs", import.meta.url).href)
   const [index, count] = match ? [Number(match[1]), Number(match[2])] : [1, 1]
   if (index < 1 || index > count) throw new Error(`no shard ${index} of ${count}`)
   const selected = shard(units(chosen, readWeights()), count)[index - 1]!
