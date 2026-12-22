@@ -168,11 +168,11 @@ deploys of itself, keep the list the host has. Only `--email` changes it:
 
 ```console
 $ npx -y effect-ci@latest setup --email you@example.com --email new@example.com
-Who may sign in to effect-ci becomes: you@example.com, new@example.com; added new@example.com; removed old@example.com
+Who may sign in to effect-ci is now: you@example.com, new@example.com; added new@example.com; removed old@example.com (a session they already have ends within 24 hours)
 ```
 
-Setup writes only emails. If the Access application has any other rule, such as a domain,
-setup and deploys stop and change nothing until you undo it or pass `--email`.
+Setup writes only emails. If the Access application has any other rule, such as a domain
+or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
 
 #### A host whose Worker was deleted
 

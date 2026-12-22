@@ -17,7 +17,7 @@
  * The decisions are `@effect-ci/ci/supersede`'s (#555): the same `changedInput`, over changes from
  * an Artifacts tree walk instead of `git diff`.
  */
-import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
+import { isInstalledDependency, notInstalledFile } from "@effect-ci/ci/input-evidence-match"
 import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -67,6 +67,8 @@ export interface CheckAttempt {
   readonly inTurn?: true
   /** Another run of its step was still going while it ran: which of them shipped last is unknown. */
   readonly overlapped?: true
+  /** The Object whose Container runs it (`WorkspaceContainer.stopCheck`). */
+  readonly container?: string
   /** Why a waiting run stopped waiting for it: its run ended without its result. */
   readonly abandoned?: string
 }
@@ -78,8 +80,8 @@ export interface BranchCoordinatorApi {
   last(key: string): Promise<CheckReads | undefined>
   latest(key: string, run: string): Promise<CheckAttempt | undefined>
   attempt(id: string): Promise<CheckAttempt | undefined>
-  /** The run of an attempt of the same step that started before attempt `id` and still runs. */
-  ahead(id: string): Promise<string | undefined>
+  /** The attempt of the same step that started before attempt `id` and still runs. */
+  ahead(id: string): Promise<CheckAttempt | undefined>
   /** The first of `commits` that passed `step`, or that a pass of it counts for. */
   passedFor(step: string, commits: ReadonlyArray<string>): Promise<string | undefined>
   /** The commits the branch ran since attempt `id`, and the newest run's number. Undefined when its pass
@@ -93,8 +95,9 @@ export interface BranchCoordinatorApi {
    * `BranchEvent` on each new head and each attempt that finished. */
   watch(watcher: string): Promise<void>
   unwatch(watcher: string): Promise<void>
-  /** A run ended: its attempts still running never finish (its Containers are gone). They fail,
-   * abandoned, so runs waiting for them run the checks themselves. */
+  /** A run ended: its attempts still running never report. Their Containers are stopped, then they fail,
+   * abandoned, so runs waiting for them run the checks themselves. One that takes turns and whose Container
+   * can't be confirmed stopped keeps its turn: its command may still be shipping. */
   ended(run: string): Promise<ReadonlyArray<CheckAttempt>>
 }
 
@@ -128,7 +131,12 @@ const capped = (result: CheckResult): CheckResult => ({
  */
 export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatch">, VariableSeal {
   readonly storage: Pick<DurableObjectStorage, "get" | "put" | "delete" | "list">
-  constructor(storage: Pick<DurableObjectStorage, "get" | "put" | "delete" | "list">) { this.storage = storage }
+  readonly #stop: (container: string, reason: string) => Promise<void>
+  /** `stop` returns once nothing runs in the attempt's Container, and throws when it can't tell. */
+  constructor(storage: Pick<DurableObjectStorage, "get" | "put" | "delete" | "list">, stop: (container: string, reason: string) => Promise<void> = async () => {}) {
+    this.storage = storage
+    this.#stop = stop
+  }
 
   /** Moves the branch head to `commit`, unless the head was already there before (a late start). */
   async push(commit: string): Promise<string | undefined> {
@@ -160,9 +168,9 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
     return await this.storage.get(`step:${step}`) ?? { running: [], passed: [] }
   }
 
-  async ahead(id: string): Promise<string | undefined> {
+  async ahead(id: string): Promise<CheckAttempt | undefined> {
     const attempt = await this.attempt(id), first = attempt && (await this.#step(attempt.step)).running[0]
-    return first === undefined || first === id ? undefined : (await this.attempt(first))?.run
+    return first === undefined || first === id ? undefined : this.attempt(first)
   }
 
   async passedFor(step: string, commits: ReadonlyArray<string>): Promise<string | undefined> {
@@ -236,13 +244,18 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   async ended(run: string): Promise<ReadonlyArray<CheckAttempt>> {
-    const ended: Array<CheckAttempt> = []
-    for (const attempt of (await this.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()) {
-      if (attempt.run !== run || attempt.state !== "running") continue
-      await this.update(attempt.id, { state: "failed", abandoned: `run ${run} ended without its result` })
-      ended.push((await this.attempt(attempt.id))!)
-    }
-    return ended
+    const running = [...(await this.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()].filter(attempt => attempt.run === run && attempt.state === "running")
+    const ended = await Promise.all(running.map(async ({ id, label, container, inTurn }) => {
+      try { if (container) await this.#stop(container, `Run ${run} ended`) }
+      catch (error) {
+        await this.log(`${label}: run ${run} ended, but its Container may still run: ${String(error).slice(0, 200)}`)
+        if (inTurn) return []
+      }
+      // Stopping it can make its own Object report it first.
+      if ((await this.attempt(id))?.state === "running") await this.update(id, { state: "failed", abandoned: `run ${run} ended without its result` })
+      return [(await this.attempt(id))!]
+    }))
+    return ended.flat()
   }
 
   /** Values by this Object's own key, unset ones as null. The key never leaves it. */
@@ -446,7 +459,8 @@ export interface SupersedeOptions {
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<BranchCoordinatorApi>>
-  /** Whether a run still goes. One stopped from outside (a dashboard, `cf`) never says that it ended. */
+  /** Whether a run still goes; it throws when it can't tell. One stopped from outside (a dashboard, `cf`)
+   * never says that it ended. */
   readonly alive?: (run: string) => Promise<boolean>
   /** The default branch: the commits that landed on it, newest first. A check that is granted a secret can
    * ship something, so there they take turns, and an older commit's never runs once a newer one's passed. */
@@ -558,6 +572,8 @@ export interface SupersededCommand {
   readonly execute: (command: string) => Promise<CheckResult>
   /** Reads a file relative to `cwd`, or undefined when it is missing. */
   readonly readFile: (path: string) => Promise<string | undefined>
+  /** The Object whose Container runs it. */
+  readonly container?: string
   /** Stops everything running in the check's Container. */
   readonly interrupt: (reason: string) => Promise<void>
 }
@@ -565,8 +581,44 @@ export interface SupersededCommand {
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 const short = Supersede.short
 
+/** What a host's install did, for the files in the checkout that no commit has. */
+export interface InstallTrace {
+  /** Why an install script's reads aren't known. */
+  readonly untraced?: string
+  /** Each install script that ran, the project's own or a dependency's. */
+  readonly scripts: ReadonlyArray<Pick<RawTrace, "reads" | "readDirs" | "writes"> & { readonly cwd: string }>
+  /** The commit's own files the install copied dependencies from (`file:`). */
+  readonly local: ReadonlyArray<string>
+  /** Workspace packages linked into node_modules: the link, and the folder it leads to. */
+  readonly links: Readonly<Record<string, string>>
+}
+
+/** The checkout just before a check ran: its untracked files (a folder ends in `/` and stands for all in it), and its install. */
+export interface CheckoutBefore {
+  readonly untracked: ReadonlyArray<string>
+  readonly install?: InstallTrace
+}
+
+/** Where a host's install leaves its `InstallTrace`, one line of JSON. */
+export const installTracePath = "/workspace/.effect-ci-install.json"
+
+/** Writes the state of the checkout for `checkoutBefore`; without its last line it isn't whole. */
+const describeCheckout = (root: string, path: string) =>
+  `mkdir -p .effect-ci/cache; { [ -s ${installTracePath} ] && cat ${installTracePath} || echo null; ` +
+  `git -c core.quotePath=false -C ${quote(root)} ls-files --others --directory && echo //; } > ${quote(path)} 2>/dev/null; `
+
+const checkoutBefore = (text: string | undefined): CheckoutBefore | undefined => {
+  const [install, ...paths] = (text ?? "").trimEnd().split("\n")
+  if (paths.pop() !== "//") return undefined
+  const trace = JSON.parse(install!) as InstallTrace | null
+  return { untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}) }
+}
+
 /** The checkout paths a finished, complete trace read, relative to `root`; undefined when it can't be reused. */
-export const checkReadsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => readsOf(root, cwd, trace)
+export const checkReadsOf = (root: string, cwd: string, trace: RawTrace, before: CheckoutBefore = { untracked: [] }): CheckReads | undefined => {
+  const reads = readsOf(root, cwd, trace, before)
+  return typeof reads === "string" ? undefined : reads
+}
 
 /** Written files by path, or, when they are too many to list, `<folder>/**` for each of their folders
  * (then those folders' parents): any commit that changes a file below one counts as a change. */
@@ -580,14 +632,84 @@ const writtenPaths = (paths: ReadonlyArray<string>): { readonly files: ReadonlyA
   return { files: paths.filter(path => !path.includes("/")), below: folders }
 }
 
-const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undefined => {
-  if (trace.exitCode !== 0 || trace.incomplete) return undefined
-  const inputs = tracedInputs(root, cwd, trace)
+/**
+ * What generated the untracked files `trace` read before the check could have made them: the install scripts
+ * that wrote them, and those whose files they read in turn. A commit is compared by its own files, so a file
+ * in no commit counts by what it was made from. A string says why that isn't known.
+ */
+const generatedBy = (root: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">, { untracked, install }: CheckoutBefore): ReadonlyArray<InstallTrace["scripts"][number]> | string => {
+  const files = new Set(untracked.filter(path => !path.endsWith("/"))), folders = new Set(untracked.filter(path => path.endsWith("/")).map(path => path.slice(0, -1)))
+  const relative = (path: string) => path.startsWith(`${root}/`) ? path.slice(root.length + 1).replace(/\/$/, "") : undefined
+  const holds = (set: ReadonlySet<string>, path: string) => {
+    for (let at = path; ; at = at.slice(0, at.lastIndexOf("/"))) {
+      if (set.has(at)) return true
+      if (!at.includes("/")) return false
+    }
+  }
+  const scripts = (install?.scripts ?? []).map(script => ({ script, writes: new Set(script.writes.map(relative).filter(path => path !== undefined)) }))
+  const found = new Set<InstallTrace["scripts"][number]>()
+  // A listed folder shows the untracked entries in it.
+  const entries = new Map<string, Array<string>>()
+  for (const path of [...files, ...folders]) {
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")))
+    entries.set(folder, [...entries.get(folder) ?? [], path])
+  }
+  const listed = (path: string) => (entries.get(path === root ? "" : relative(path) ?? "/") ?? []).filter(entry => !isInstalledDependency(entry)).map(entry => `${root}/${entry}`)
+  const visit = (from: Pick<RawTrace, "reads" | "readDirs" | "writes">): string | undefined => {
+    const own = new Set(from.writes.map(relative).filter(path => path !== undefined))
+    for (const absolute of [...from.reads, ...from.readDirs, ...from.readDirs.flatMap(listed)]) {
+      const path = relative(absolute)
+      if (path === undefined || path === ".effect-ci" || path.startsWith(".effect-ci/cache")) continue
+      if (!files.has(path) && !holds(folders, path)) continue
+      const installed = isInstalledDependency(path)
+      // Its cache, or only the package manager's own notes: the lockfile stands for them.
+      if (installed && notInstalledFile(path)) continue
+      if (install?.untraced) return `it read '${path}', which no commit has: ${install.untraced}`
+      const makers = scripts.filter(({ script, writes }) => script !== from && holds(writes, path))
+      // A package manager put it there, from the lockfile. Anything else came from a script, or is unknown.
+      if (!makers.length && !(installed && install) && !(from !== trace && holds(own, path))) return `it read '${path}', which no commit has and no traced install made`
+      for (const { script } of makers) if (!found.has(script)) {
+        found.add(script)
+        const unknown = visit(script)
+        if (unknown) return unknown
+      }
+    }
+    return undefined
+  }
+  return visit(trace) ?? [...found]
+}
+
+/** Paths under a workspace package's link in node_modules, as the package's own. */
+const followLinks = (root: string, links: InstallTrace["links"]) => {
+  const at = new Map(Object.entries(links).map(([link, folder]) => [`${root}/${link}`, `${root}/${folder}`]))
+  const follow = (path: string): string => {
+    if (path.includes("/node_modules/")) for (let end = path.length; end > root.length; end = path.lastIndexOf("/", end - 1)) {
+      const folder = at.get(path.slice(0, end))
+      if (folder !== undefined) return follow(folder + path.slice(end))
+    }
+    return path
+  }
+  return <T extends Pick<RawTrace, "reads" | "readDirs" | "writes">>(trace: T): T =>
+    at.size ? { ...trace, reads: trace.reads.map(follow), readDirs: trace.readDirs.map(follow), writes: trace.writes.map(follow) } : trace
+}
+
+/** What a check read, or why that isn't known. */
+const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefore): CheckReads | string => {
+  if (raw.exitCode !== 0 || raw.incomplete) return raw.incomplete ?? "it failed"
+  const follow = followLinks(root, before.install?.links ?? {})
+  const install = before.install && { ...before.install, scripts: before.install.scripts.map(follow) }
+  const trace = follow(raw)
+  const scripts = generatedBy(root, trace, { untracked: before.untracked, ...(install ? { install } : {}) })
+  if (typeof scripts === "string") return scripts
+  const all = [tracedInputs(root, cwd, trace), ...scripts.map(script => tracedInputs(root, script.cwd, script))]
+  const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
+    writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
   // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
-  // change below one the check read or wrote in is an input. What was installed there is in no commit;
-  // its lockfile stands for it.
+  // change below one the check read or wrote in is an input. What was installed there is in no commit:
+  // its lockfile stands for it, with the commit's own files it was copied from and the scripts above.
   const packages = new Set(inputs.packages)
-  const written = [...inputs.writes].filter(path => {
+  const copied = packages.size ? [...install?.local ?? [], ".npmrc", "pnpm-workspace.yaml"] : []
+  const written = inputs.writes.filter(path => {
     if (!isInstalledDependency(path)) return true
     packages.add(packagesFolder(path))
     return false
@@ -597,19 +719,36 @@ const readsOf = (root: string, cwd: string, trace: RawTrace): CheckReads | undef
     // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have
     // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
     // the Container's, which the check's key covers (`SupersedeOptions.environment`).
-    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
+    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...copied, ...writes]
       .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
-    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
+    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...copied, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
-  return JSON.stringify(reads).length > readsLimit ? undefined : reads
+  return JSON.stringify(reads).length > readsLimit ? "it read too many files to record" : reads
 }
 
-/** Before something waits for `run`: one stopped from outside sends no event, so it is asked once, and
- * ended for the coordinator, which tells everyone waiting for it. */
-const endIfDead = async (options: SupersedeRun, run: string): Promise<boolean> => {
-  if (!options.alive || await options.alive(run).catch(() => true)) return false
-  await options.coordinator.ended(run)
-  return true
+/** How soon to ask again after no answer; twice as long each time. */
+const askAgainMs = 5_000
+
+/** Before something waits for `run`: one stopped from outside sends no event, so it is asked once whether it
+ * still goes. If not, the coordinator stops what it left running and tells everyone waiting for it. While
+ * nobody can tell, it counts as running and is asked again. Returns what ends the asking. */
+const endIfDead = async (options: SupersedeRun, attempt: CheckAttempt, say: (line: string) => Promise<unknown>): Promise<() => void> => {
+  const { alive, coordinator } = options, { id, run } = attempt
+  let timer: ReturnType<typeof setTimeout> | undefined, over = !alive
+  const ask = async (again: number): Promise<void> => {
+    if (over) return
+    try {
+      if (await alive!(run)) return
+      await coordinator.ended(run)
+      if ((await coordinator.attempt(id))?.state !== "running") return void await say(`run ${run} was stopped, and so is its Container: not waiting for it`)
+      if (again === askAgainMs) await say(`run ${run} was stopped, but its command may still run: waiting until its Container is gone`)
+    } catch (error) {
+      if (again === askAgainMs) await say(`can't tell whether run ${run} still goes, so waiting for it: ${String(error).slice(0, 200)}`)
+    }
+    if (!over) timer = setTimeout(() => void ask(again * 2), again)
+  }
+  await ask(askAgainMs)
+  return () => { over = true; clearTimeout(timer) }
 }
 
 /**
@@ -617,11 +756,12 @@ const endIfDead = async (options: SupersedeRun, run: string): Promise<boolean> =
  * Container reports a lost command as failed, and a run that ended marks its attempts abandoned
  * (`ended`), so a dead run's attempt finishes too.
  */
-const waitFor = async (options: SupersedeRun, attempt: CheckAttempt): Promise<CheckAttempt> => {
+const waitFor = async (options: SupersedeRun, attempt: CheckAttempt, say: (line: string) => Promise<unknown>): Promise<CheckAttempt> => {
   const { coordinator } = options
   const events = await subscription(options.subscribe)
+  let done = () => {}
   try {
-    await endIfDead(options, attempt.run)
+    done = await endIfDead(options, attempt, say)
     const now = await coordinator.attempt(attempt.id)
     if (!now) return { ...attempt, state: "cancelled", abandoned: "its attempt is gone" }
     if (now.state !== "running") return now
@@ -630,7 +770,7 @@ const waitFor = async (options: SupersedeRun, attempt: CheckAttempt): Promise<Ch
       if (!event) return { ...now, state: "cancelled", abandoned: "stopped listening" }
       if ("attempt" in event && event.attempt.id === attempt.id && event.attempt.state !== "running") return event.attempt
     }
-  } finally { await events.close() }
+  } finally { done(); await events.close() }
 }
 
 /** A run asks whether the one before it still runs as it starts to wait, and tells everyone waiting. */
@@ -640,16 +780,18 @@ const howToGoOn = "If someone stopped that run, start this step again: both go o
 const turn = async (options: SupersedeRun, id: string, say: (line: string) => Promise<unknown>): Promise<void> => {
   const first = await options.coordinator.ahead(id)
   if (first === undefined) return
-  await say(`waiting for its turn, after run ${first}. ${howToGoOn}`)
+  await say(`waiting for its turn, after run ${first.run}. ${howToGoOn}`)
   const events = await subscription(options.subscribe)
-  let asked: string | undefined
+  let asked: string | undefined, done = () => {}
   try {
-    for (let run = await options.coordinator.ahead(id); run !== undefined; run = await options.coordinator.ahead(id)) {
-      if (run !== asked && await endIfDead(options, run)) await say(`run ${run} stopped without saying so: not waiting for it`)
-      else if (!await events.next()) throw Error("Stopped listening for the check's turn")
-      asked = run
+    for (let before = await options.coordinator.ahead(id); before; before = await options.coordinator.ahead(id)) {
+      if (before.id !== asked) {
+        done()
+        asked = before.id
+        done = await endIfDead(options, before, say)
+      } else if (!await events.next()) throw Error("Stopped listening for the check's turn")
     }
-  } finally { await events.close() }
+  } finally { done(); await events.close() }
 }
 
 /** The exit code a cancelled check reports: 128 + SIGINT, as a shell reports an interrupted command. */
@@ -660,9 +802,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-2": reads with Git data, every listed folder and the files a check wrote. An older pass never matches.
+  // "reads-3": reads with Git data, every listed folder, the files a check wrote and what generated the untracked files it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-2", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-3", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -769,7 +911,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
 
   // An earlier run's attempt that counts for this commit.
   const latest = await coordinator.latest(key, check.run)
-  if (fresh && latest?.state === "running") await endIfDead(options, latest.run)
+  if (fresh && latest?.state === "running") (await endIfDead(options, latest, say))()
   const earlier = fresh ? undefined : latest
   const queued = options.landings && !earlier && !fresh ? await queuedResult(options, check) : undefined
   if (queued) return queued
@@ -787,7 +929,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       const predicted = Supersede.changedInput(earlier.prediction, changes)
       if (predicted === undefined) {
         await say(`running on ${short(earlier.commit)}, inputs unchanged: waiting for the result of run ${earlier.run}. ${howToGoOn}`)
-        const done = await waitFor(options, earlier)
+        const done = await waitFor(options, earlier, say)
         const since = !done.abandoned && done.state === "passed" && done.result ? await changedSince(options, done, check) : undefined
         const read = done.abandoned ? `stopped waiting: ${done.abandoned}`
           : since ? "input" in since ? since.input : undefined
@@ -808,9 +950,15 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
-  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(inTurn ? { inTurn } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
   if (inTurn) {
     await turn(options, id, say)
+    // Its own run was stopped while it waited: it ships nothing. (No answer: it has its turn, so it runs.)
+    if ((await coordinator.attempt(id))?.state !== "running" || await options.alive?.(check.run).catch(() => true) === false) {
+      await coordinator.update(id, { state: "failed", abandoned: `run ${check.run} was stopped before its turn` })
+      await say("its run was stopped before its turn: not run")
+      return { exitCode: supersededExitCode, stdout: "", stderr: "effect-ci: its run was stopped before its turn: not run\n" }
+    }
     const landed = options.forced ? [] : await options.landed!()
     const newer = await coordinator.passedFor(step, landed.slice(0, Math.max(0, landed.indexOf(check.commit))))
     if (newer) {
@@ -827,7 +975,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // In another image than the host chose (`fallbackImage`): its pass counts for no other run.
   const otherImage = "ran in another image"
   const marked = `[ ! -e ${CIInternal.otherImageFile} ] || { mkdir -p .effect-ci/cache && echo ${quote(JSON.stringify({ incomplete: otherImage }))} > ${quote(tracePath)}; }; `
-  const traced = marked + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  const beforePath = `${tracePath}.before`
+  const traced = marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache && EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
     `else /bin/sh -c ${quote(check.command)}; fi`)
   let current = check.commit
@@ -874,19 +1023,24 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     return { exitCode: supersededExitCode, stdout: "", stderr: `effect-ci: ${reason}\n` }
   }
   if ("error" in outcome) {
+    // No result is no proof that the command ended, and the next deploy starts once this attempt has.
+    // If this fails, the attempt keeps its turn until its run ends (`ended`).
+    if (inTurn) await check.interrupt("Its result was lost")
     await coordinator.update(id, { state: "failed" })
     throw outcome.error
   }
   const { result } = outcome
-  let trace: RawTrace | undefined
+  let trace: RawTrace | undefined, before: CheckoutBefore | undefined
   try {
     const text = await check.readFile(tracePath)
     trace = text ? JSON.parse(text) as RawTrace : undefined
-  } catch { trace = undefined }
-  const reads = trace ? readsOf(check.root, check.cwd, trace) : undefined
+    before = trace && !trace.incomplete ? checkoutBefore(await check.readFile(beforePath)) : undefined
+  } catch { before = undefined }
+  const found = !trace ? "no trace" : trace.incomplete ? trace.incomplete : before ? readsOf(check.root, check.cwd, trace, before) : "its checkout's untracked files aren't known"
+  const reads = typeof found === "string" ? undefined : found
   const passed = result.exitCode === 0
   await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(trace?.incomplete === otherImage ? {} : { result }) })
-  if (!reads) await say(`${passed ? "passed" : "failed"} untraced: ${trace ? trace.incomplete ?? "nothing read in the checkout" : "no trace"}`)
+  if (!reads && (passed || !trace)) await say(`${passed ? "passed" : "failed"} untraced: ${found as string}`)
   if (passed && current !== check.commit) {
     // Commits landed while it ran: check its real reads against everything they changed.
     const input = Supersede.changedInput(reads, await options.changes(check.commit, current))

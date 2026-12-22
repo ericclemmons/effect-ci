@@ -214,13 +214,29 @@ export const prepareImage = async (target: Registry, ref: string, token: string,
   throw Error(`${ref} was not ready to start after 5 minutes`)
 }
 
-/** Delete a pushed image from the registry by digest. A missing one is already gone. */
-export const deleteImage = async (ref: string, credential: RegistryCredential, fetcher: typeof fetch = fetch) => {
-  const [path, digest] = ref.slice(`${managedRegistry}/`.length).split("@") as [string, string]
-  const response = await fetcher(`https://${managedRegistry}/v2/${path}/manifests/${digest}`, {
+const tagsOf = async (repository: string, credential: RegistryCredential, fetcher: typeof fetch): Promise<ReadonlyArray<string>> => {
+  const response = await fetcher(`https://${managedRegistry}/v2/${repository}/tags/list`, { signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) } })
+  if (response.status === 404) return []
+  if (!response.ok) throw Error(`Listing ${repository} failed (${response.status})`)
+  return ((await response.json()) as { tags?: string[] | null }).tags ?? []
+}
+
+/** The registry answers 204 to a delete by digest and keeps the image: only its tag deletes it. */
+const deleteTag = async (repository: string, tag: string, credential: RegistryCredential, fetcher: typeof fetch) => {
+  const response = await fetcher(`https://${managedRegistry}/v2/${repository}/manifests/${tag}`, {
     method: "DELETE", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) },
   })
-  if (!response.ok && response.status !== 404) throw Error(`Deleting ${ref} failed (${response.status})`)
+  if (!response.ok && response.status !== 404) throw Error(`Deleting ${managedRegistry}/${repository}:${tag} failed (${response.status})`)
+}
+
+/** Delete a pushed image from the registry: every tag of its digest. A missing one is already gone. */
+export const deleteImage = async (ref: string, credential: RegistryCredential, fetcher: typeof fetch = fetch) => {
+  const [repository, digest] = ref.slice(`${managedRegistry}/`.length).split("@") as [string, string]
+  for (const tag of await tagsOf(repository, credential, fetcher)) {
+    const head = await fetcher(`https://${managedRegistry}/v2/${repository}/manifests/${tag}`, {
+      method: "HEAD", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential), accept: manifests } })
+    if (head.headers.get("docker-content-digest") === digest) await deleteTag(repository, tag, credential, fetcher)
+  }
 }
 
 /** A digest-pinned image in this account's managed registry: the only kind a
@@ -296,18 +312,9 @@ export const registryCatalog = async (credential: RegistryCredential, fetcher: t
   return repositories
 }
 
-/** Delete every tag of a registry repository (by digest); returns how many were deleted. */
+/** Delete every image of a registry repository; returns how many tags were deleted. */
 export const deleteRepositoryImages = async (repository: string, credential: RegistryCredential, fetcher: typeof fetch = fetch): Promise<number> => {
-  const listed = await fetcher(`https://${managedRegistry}/v2/${repository}/tags/list`, { signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential) } })
-  if (listed.status === 404) return 0
-  if (!listed.ok) throw Error(`Listing ${repository} failed (${listed.status})`)
-  const digests = new Set<string>()
-  for (const tag of ((await listed.json()) as { tags?: string[] | null }).tags ?? []) {
-    const head = await fetcher(`https://${managedRegistry}/v2/${repository}/manifests/${tag}`, {
-      method: "HEAD", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential), accept: manifests } })
-    const digest = head.headers.get("docker-content-digest")
-    if (head.ok && digest && /^sha256:[a-f0-9]{64}$/.test(digest)) digests.add(digest)
-  }
-  for (const digest of digests) await deleteImage(`${managedRegistry}/${repository}@${digest}`, credential, fetcher)
-  return digests.size
+  const tags = await tagsOf(repository, credential, fetcher)
+  for (const tag of tags) await deleteTag(repository, tag, credential, fetcher)
+  return tags.length
 }

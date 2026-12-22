@@ -4,6 +4,9 @@ import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAtt
 /** A watcher answers whether it still listens. */
 interface Watcher { branchEvent(event: BranchEvent): Promise<boolean> }
 
+/** Returns once its Container is gone; throws when it can't tell. */
+interface Stoppable { stopCheck(reason: string): Promise<void> }
+
 /** Each watcher with the generation of its last `watch`, so a "no longer listening" answer from
  * before a watcher subscribed again never drops it. */
 type Watchers = Record<string, number>
@@ -13,7 +16,10 @@ const sleep = (milliseconds: number) => new Promise(resolve => setTimeout(resolv
 /** One per repository and branch (`branchCoordinator`): its `BranchState`, shared by the branch's runs.
  * It pushes each new head and each finished attempt to its watchers (the checks' Containers). */
 export class BranchCoordinator extends DurableObject implements BranchCoordinatorApi, VariableSeal {
-  readonly #state = new BranchState(this.ctx.storage)
+  readonly #state = new BranchState(this.ctx.storage, async (container, reason) => {
+    const namespace = (this.ctx.exports as unknown as { WorkspaceContainer: DurableObjectNamespace }).WorkspaceContainer
+    await (namespace.get(namespace.idFromString(container)) as unknown as Stoppable).stopCheck(reason)
+  })
   async push(commit: string) {
     const previous = await this.#state.push(commit)
     if (previous !== commit && await this.#state.head() === commit) this.#notify({ head: commit })

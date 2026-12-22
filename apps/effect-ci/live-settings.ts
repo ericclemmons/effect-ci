@@ -5,9 +5,12 @@
 type Env = Record<string, string | undefined>
 type Login = { readonly token: string; readonly accountId: string }
 interface Binding { readonly name: string; readonly type: string; readonly text?: string }
-interface Rule { readonly email?: { readonly email?: string } }
-interface Policy { readonly name?: string; readonly decision?: string; readonly include?: ReadonlyArray<Rule>; readonly exclude?: ReadonlyArray<unknown>; readonly require?: ReadonlyArray<unknown> }
-interface Application { readonly name?: string; readonly aud?: string; readonly policies?: ReadonlyArray<Policy> }
+interface Rule { readonly email?: { readonly email?: string }; readonly service_token?: { readonly token_id?: string } }
+/** Cloudflare's API answers in snake case, Alchemy's client in camel case. */
+interface PolicyDemands { readonly approval_required?: boolean | null; readonly approvalRequired?: boolean | null; readonly isolation_required?: boolean | null; readonly isolationRequired?: boolean | null
+  readonly purpose_justification_required?: boolean | null; readonly purposeJustificationRequired?: boolean | null; readonly session_duration?: string | null; readonly sessionDuration?: string | null }
+interface Policy extends PolicyDemands { readonly name?: string; readonly decision?: string; readonly include?: ReadonlyArray<Rule>; readonly exclude?: ReadonlyArray<unknown>; readonly require?: ReadonlyArray<unknown> }
+export interface Application { readonly id?: string; readonly name?: string; readonly aud?: string; readonly policies?: ReadonlyArray<Policy> }
 
 /** Settings the Worker holds as plain text under the name setup reads them by. */
 const plain = ["EFFECT_CI_INSTANCE_TYPE", "EFFECT_CI_RUN_CONTAINERS", "EFFECT_CI_MAX_CONTAINERS", "EFFECT_CI_DEPLOY_REFS",
@@ -20,6 +23,8 @@ export interface LiveHost {
   readonly version: string | undefined
   /** Who may sign in now, or why setup can't write the same access again. Undefined: a new host. */
   readonly access: SignIn | undefined
+  /** Its Access application, where only this found it: renamed, with its Worker gone. */
+  readonly applicationId?: string
 }
 export type SignIn = { readonly emails: ReadonlyArray<string> } | { readonly unkept: string }
 
@@ -29,7 +34,12 @@ export const signIn = (application: Application | undefined): SignIn => {
   if (!application) return { unkept: "its Access application wasn't found" }
   const people = (application.policies ?? []).filter(policy => policy.decision === "allow"), others = (application.policies ?? []).filter(policy => policy.decision !== "allow")
   const emails = people.flatMap(policy => (policy.include ?? []).flatMap(rule => rule.email?.email ? [rule.email.email] : []))
-  const strange = [...people.filter(policy => policy.include?.some(rule => !rule.email?.email)), ...others.filter(policy => policy.decision !== "non_identity" || policy.include?.length !== 1),
+  const demands = (policy: Policy) => [
+    ...(policy.approval_required || policy.approvalRequired ? ["requires approval"] : []), ...(policy.isolation_required || policy.isolationRequired ? ["requires an isolated browser"] : []),
+    ...(policy.purpose_justification_required || policy.purposeJustificationRequired ? ["asks for a reason"] : []), ...(policy.session_duration || policy.sessionDuration ? ["sets how long a session lasts"] : [])]
+  const demanding = (application.policies ?? []).find(policy => demands(policy).length)
+  if (demanding) return { unkept: `its Access policy "${demanding.name}" ${demands(demanding).join(" and ")}` }
+  const strange = [...people.filter(policy => policy.include?.some(rule => !rule.email?.email)), ...others.filter(policy => policy.decision !== "non_identity" || policy.include?.length !== 1 || !["service_token", "serviceToken"].some(rule => rule in policy.include![0]!)),
     ...(application.policies ?? []).filter(policy => policy.exclude?.length || policy.require?.length)]
   if (strange.length) return { unkept: `its Access policy ${[...new Set(strange.map(policy => `"${policy.name}"`))].join(", ")} has rules other than emails` }
   if (!emails.length) return { unkept: "its Access application lets no one sign in" }
@@ -56,8 +66,13 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     // An account that never used Access refuses this: it has no applications.
     get<ReadonlyArray<Application>>("/access/apps?per_page=1000", !isHost),
   ])
-  const named = applications?.find(application => application.name === name)
+  let named = applications?.find(application => application.name === name)
   if (!isHost) {
+    // Renamed on Cloudflare: its policy still names the host's own service token.
+    if (!named && applications?.length) {
+      const token = (await get<ReadonlyArray<{ id: string; name: string }>>("/access/service_tokens?per_page=1000", true))?.find(token => token.name === `${name}-agents`)
+      if (token) named = applications.find(application => application.policies?.some(policy => policy.include?.some(rule => rule.service_token?.token_id === token.id)))
+    }
     // Setup makes these only once the Worker is up, so a first setup that failed before that leaves none.
     const later = [...(versions?.length ? [`workflow ${name}`] : []),
       ...(applications ?? []).filter(application => [`${name}-bypass`, `${name}-git`, `${name}-events`].includes(application.name ?? "")).map(application => `Access application ${application.name}`)]
@@ -65,11 +80,13 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     if ((later.length || damaged) && !adopt) {
       const flags = name === "effect-ci" ? "" : ` --name ${name}`
       throw Error(`${damaged ? `Worker ${name} has lost the settings that say it is an Effect CI host` : `Host ${name}'s Worker is gone, and its settings with it`}. Nothing was changed.\n` +
-        `What remains:\n${[...(worker ? [`Worker ${name}`] : []), ...later, ...(named ? [`Access application ${name}`] : [])].map(part => `  ${part}`).join("\n")}\n` +
+        `What remains:\n${[...(worker ? [`Worker ${name}`] : []), ...later, ...(named ? [`Access application ${named.name}`] : [])].map(part => `  ${part}`).join("\n")}\n` +
         `Remove it, then set the host up again with the settings you want (repositories stay):\n  ci teardown${flags} --yes\n  ci setup${flags}\n` +
         `If it deployed itself from main, put EFFECT_CI_STATE_STORE=cloudflare before both.\nIf teardown finds nothing to remove, set it up over what remains: ci setup${flags} --adopt`)
     }
-    return { settings: {}, version: undefined, access: named && signIn(named) }
+    // Something of the host is left, but not who could sign in: never guess.
+    const access: SignIn | undefined = named ? signIn(named) : later.length || damaged ? { unkept: "its Access application wasn't found" } : undefined
+    return { settings: {}, version: undefined, access, ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
   if (!versions?.length && !env.EFFECT_CI_MAX_RUNS) console.error(`${name}'s limit on concurrent runs couldn't be found: without --max-runs, it goes back to 20.`)
@@ -118,22 +135,49 @@ export const keepSettings = (env: Env, live: Readonly<Record<string, string>>): 
   if (env.EFFECT_CI_INSTANCE_TYPE === "default") delete env.EFFECT_CI_INSTANCE_TYPE
 }
 
+const without = (from: ReadonlyArray<string>, others: ReadonlyArray<string>) =>
+  from.filter(email => !others.some(other => other.toLowerCase() === email.toLowerCase()))
+const emailList = (text: string | undefined) => (text ?? "").split(",").map(email => email.trim()).filter(Boolean)
+
 /** Who may sign in, for this deploy: the live list, unless `ci setup --email` names one. Any other list
  * (the host's own, for its next deploy of itself) is from before, and would let back in whoever was removed since. */
 export const keepOperators = (env: Env, name: string, access: SignIn | undefined): void => {
-  if (!access) return
-  const asked = (env.EFFECT_CI_OPERATOR_EMAILS ?? "").split(",").map(email => email.trim()).filter(Boolean)
-  const without = (from: ReadonlyArray<string>, others: ReadonlyArray<string>) =>
-    from.filter(email => !others.some(other => other.toLowerCase() === email.toLowerCase()))
+  const asked = emailList(env.EFFECT_CI_OPERATOR_EMAILS)
   if (env.EFFECT_CI_OPERATORS_CHOSEN === "1") {
-    if ("unkept" in access) return console.error(`Who may sign in to ${name} becomes: ${asked.join(", ")} (now, ${access.unkept})`)
-    const [added, removed] = [without(asked, access.emails), without(access.emails, asked)]
-    if (added.length || removed.length) console.error(`Who may sign in to ${name} becomes: ${asked.join(", ")}${added.length ? `; added ${added.join(", ")}` : ""}${removed.length ? `; removed ${removed.join(", ")}` : ""}`)
+    if (!asked.length) throw Error("--email needs an address: it names everyone who may sign in. Nothing was changed.")
     return
   }
+  if (!access) return
   if ("unkept" in access) throw Error(`Can't keep who may sign in to ${name} as it is: ${access.unkept}. Nothing was changed.\n` +
     `Undo that in the Cloudflare dashboard, or name everyone who may sign in:\n  ci setup${name === "effect-ci" ? "" : ` --name ${name}`} --email <address> --email <address>`)
   const gone = without(asked, access.emails), extra = asked.length ? without(access.emails, asked) : []
   if (gone.length || extra.length) console.error(`Who may sign in to ${name} was changed on Cloudflare, and stays that way: ${access.emails.join(", ")}${gone.length ? `; not let back in: ${gone.join(", ")}` : ""}`)
   env.EFFECT_CI_OPERATOR_EMAILS = access.emails.join(",")
+}
+
+/** What `--email` changes, or undefined for nothing. `before`: undefined for a new host. */
+const operatorsChange = (before: SignIn | undefined, asked: ReadonlyArray<string>): string | undefined => {
+  if (!before) return undefined
+  if ("unkept" in before) return `${asked.join(", ")} (before, ${before.unkept})`
+  const added = without(asked, before.emails), removed = without(before.emails, asked)
+  return added.length || removed.length ? `${asked.join(", ")}${added.length ? `; added ${added.join(", ")}` : ""}${removed.length ? `; removed ${removed.join(", ")} (a session they already have ends within 24 hours)` : ""}` : undefined
+}
+
+/** After a deploy with `--email`: says who may sign in only once Cloudflare says so too, and throws when it
+ * doesn't. `plan`: nothing was deployed. */
+export const confirmOperators = async (login: Login, name: string, env: Env, before: SignIn | undefined, options: { readonly plan?: boolean; readonly wait?: number } = {}): Promise<void> => {
+  if (env.EFFECT_CI_OPERATORS_CHOSEN !== "1") return
+  const asked = emailList(env.EFFECT_CI_OPERATOR_EMAILS), change = operatorsChange(before, asked)
+  if (options.plan) { if (change) console.error(`Who may sign in to ${name} would become: ${change}`); return }
+  let now: SignIn = { unkept: "it couldn't be read" }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, options.wait ?? 2000))
+    now = (await liveHost(login, name, { EFFECT_CI_MAX_RUNS: "1", EFFECT_CI_WORKSPACE_IMAGE: "1" }).catch(() => undefined))?.access ?? now
+    if ("emails" in now && !without(asked, now.emails).length && !without(now.emails, asked).length) {
+      if (change) console.error(`Who may sign in to ${name} is now: ${change}`)
+      return
+    }
+  }
+  const wrong = "unkept" in now ? [now.unkept] : [...without(now.emails, asked).map(email => `${email} still can`), ...without(asked, now.emails).map(email => `${email} still can't`)]
+  throw Error(`The host was deployed, but who may sign in to ${name} is not what you asked for: ${wrong.join(", ")}. Run the same command again, or change it in the Cloudflare dashboard.`)
 }

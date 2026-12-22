@@ -152,9 +152,8 @@ const owed = (h: UntraceableHistory): Owed => {
   // Untraceability belongs to the command, its program and the tracer, never to keyed variables.
   const known = new Set<string>()
   // Each command is its own step body, so each keeps its own record, keyed also by the keyed
-  // variables. The tool in the checkout is one of its step's inputs, and so is a vp started by path:
-  // it reads its own package.json, in the checkout (the other kinds read node_modules, where the
-  // lockfile stands in, and there is none).
+  // variables. The tool in the checkout is one of its step's inputs, and so is the Vite+ a command
+  // starts, vendored or installed: it reads its own package.json.
   const recorded: Record<string, string> = {}
   // The driver rewrites the tool only when its version changes; each write is a new size or time.
   let written = -1, version = -1, hashedAt = -1
@@ -164,7 +163,7 @@ const owed = (h: UntraceableHistory): Owed => {
     if (r.tool !== version) (version = r.tool, written++)
     const runs0 = runs.length
     const step = `${r.kind} account=${r.account} platform=${r.platform}`
-    const input = r.kind === "local" ? `${r.input} tool=${r.tool}` : r.kind === "path" ? `${r.input} vp=${r.vp}` : `${r.input}`
+    const input = r.kind === "local" ? `${r.input} tool=${r.tool}` : startsTool(r.kind) ? `${r.input}` : `${r.input} vp=${r.vp}`
     // A deep script starts npm, the same program whatever the tool; it breaks with Vite+ 1.8.
     const identity = r.kind === "deep4" ? `deep4 ${r.tracer}` : `${r.kind} ${r.tool} ${r.tracer}`
     const breaksNow = r.kind === "deep4" ? r.vp === 0 : breaks(r.tool)

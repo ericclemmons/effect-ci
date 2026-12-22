@@ -1,0 +1,102 @@
+// What a host's check read that no commit has: files an install script generated, or an install copied from the
+// commit itself. The real install, package managers, Git and tracer run here; only the Container is a folder.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import * as Supersede from "@effect-ci/ci/supersede";
+import { traceBinary } from "@effect-ci/ci/trace";
+import { BranchState, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { projectInstall } from "./standalone-program.ts";
+
+const tracer = traceBinary();
+const storage = () => {
+  const values = new Map<string, unknown>();
+  return {
+    get: async (key: string) => values.get(key),
+    put: async (key: string | Record<string, unknown>, value?: unknown) => {
+      for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry));
+    },
+    delete: async (keys: string | ReadonlyArray<string>) => { for (const name of [keys].flat()) values.delete(name); },
+    list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix)).sort(([a], [b]) => a < b ? -1 : 1)),
+  } as unknown as ConstructorParameters<typeof BranchState>[0];
+};
+
+type Files = Readonly<Record<string, string>>;
+const generate = (from: string, to: string) =>
+  `import fs from "node:fs"; fs.mkdirSync("${dirname(to)}", { recursive: true }); fs.writeFileSync("${to}", fs.readFileSync("${from}", "utf8"))`;
+const expecting = (specifier: string) => `import { value } from "${specifier}"; if (value !== 1) { console.error("broken"); process.exit(1) }`;
+const good = "export const value = 1\n", broken = "export const value = 2\n";
+const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true }> = {
+  "prepare builds an ignored dist": { manager: "npm", input: "src/lib.js", files: {
+    "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "node build.mjs" } }),
+    "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
+  "postinstall generates a client into node_modules": { manager: "npm", input: "schema.js", files: {
+    "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { postinstall: "node build.mjs" } }),
+    "build.mjs": generate("schema.js", "node_modules/.client/index.js"), "schema.js": good, "check.mjs": expecting("./node_modules/.client/index.js") } },
+  "a workspace package's postinstall generates a file from another's, with pnpm": { manager: "pnpm", input: "a/schema.js", files: {
+    "package.json": JSON.stringify({ name: "x", private: true, type: "module", dependencies: { b: "workspace:*" } }), "pnpm-workspace.yaml": "packages: [a, b]\n",
+    "a/package.json": JSON.stringify({ name: "a", version: "1.0.0", type: "module" }), "a/schema.js": good,
+    "b/package.json": JSON.stringify({ name: "b", version: "1.0.0", type: "module", exports: "./generated/index.js", scripts: { postinstall: "node build.mjs" } }),
+    "b/build.mjs": generate("../a/schema.js", "generated/index.js"), "check.mjs": expecting("b") } },
+  "an install copies a file: dependency": { manager: "pnpm", input: "vendor/dep/index.js", files: {
+    "package.json": JSON.stringify({ name: "x", private: true, type: "module", dependencies: { dep: "file:vendor/dep" } }), "pnpm-workspace.yaml": "packages: []\n",
+    "vendor/dep/package.json": JSON.stringify({ name: "dep", version: "1.0.0", type: "module", exports: "./index.js" }), "vendor/dep/index.js": good, "check.mjs": expecting("dep") } },
+  "the project runs its scripts in a shell of its own": { manager: "npm", input: "src/lib.js", unknown: true, files: {
+    ".npmrc": "script-shell=/bin/sh\n", "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "node build.mjs" } }),
+    "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
+};
+
+for (const [name, { files, input, manager, unknown }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+  const temporary = (label: string) => {
+    const path = realpathSync(mkdtempSync(join(tmpdir(), `effect-ci-generated-${label}-`)));
+    t.after(() => rmSync(path, { recursive: true, force: true }));
+    return path;
+  };
+  const origin = temporary("origin");
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim();
+  const environment: NodeJS.ProcessEnv = { ...process.env, CI: "true", PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0" };
+  delete environment.EFFECT_CI_TRACED;
+  const commit = (changed: Files) => {
+    for (const [path, text] of Object.entries(changed)) { mkdirSync(dirname(join(origin, path)), { recursive: true }); writeFileSync(join(origin, path), text); }
+    git("add", "-A"); git("commit", "-qm", "change");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q", "-b", "main");
+  for (const [path, text] of Object.entries(files)) { mkdirSync(dirname(join(origin, path)), { recursive: true }); writeFileSync(join(origin, path), text); }
+  execFileSync(manager, manager === "npm" ? ["install", "--package-lock-only", "--ignore-scripts"] : ["install", "--lockfile-only"], { cwd: origin, stdio: "ignore", env: environment });
+  rmSync(join(origin, "node_modules"), { recursive: true, force: true });
+  const state = new BranchState(storage());
+  const options = { coordinator: Object.assign(state, { watch: async () => {}, unwatch: async () => {} }), branch: "feature", protected: false, environment: "image",
+    changes: async (from: string, to: string) => Supersede.commitChanges(origin, from, to), subscribe: async () => async () => {} } as unknown as SupersedeRun;
+  const run = async (revision: string, id: string) => {
+    await state.push(revision);
+    const workspace = temporary("workspace"), checkout = join(workspace, "repository");
+    execFileSync("git", ["clone", "-q", origin, checkout]); execFileSync("git", ["checkout", "-q", revision], { cwd: checkout });
+    const here = (text: string) => text.replaceAll("/workspace", workspace).replaceAll("/usr/local/bin/effect-ci-trace", tracer!).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum");
+    const shell = (command: string) => {
+      const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", here(command)], { cwd: checkout, encoding: "utf8", env: environment });
+      return { exitCode: status ?? 1, stdout, stderr };
+    };
+    let ran = false;
+    const { exitCode } = await runSuperseded(options, { stepId: "test", command: "node check.mjs", root: "/workspace/repository", cwd: "/workspace/repository", run: id, commit: revision, interrupt: async () => {},
+      execute: async command => {
+        ran = true;
+        // Twice, as when a run installs again in its Container: pnpm then runs no script.
+        for (const _ of [1, 2]) {
+          const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));
+          assert.equal(install.exitCode, 0, install.stdout + install.stderr);
+        }
+        return shell(command);
+      },
+      readFile: async path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined });
+    return [ran, exitCode];
+  };
+  const why = async () => (await state.timeline()).join("\n");
+  assert.deepEqual(await run(commit({ ".gitignore": "dist\ngenerated\nnode_modules\n.effect-ci\n" }), "one"), [true, 0], await why());
+  // Nothing it depends on: the same pass, unless what it read isn't known.
+  assert.deepEqual(await run(commit({ "README.md": "changed" }), "two"), [!!unknown, 0], await why());
+  assert.deepEqual(await run(commit({ [input]: broken }), "three"), [true, 1], await why());
+});

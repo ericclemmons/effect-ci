@@ -1,11 +1,13 @@
 import { strict as assert } from "node:assert"
 import { createServer } from "node:http"
 import { test } from "node:test"
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
-import { declareWorkflowExports } from "./worker-provider.ts"
+import type { Worker } from "@alchemy.run/cloudflare"
+import { declareWorkflowExports, WorkerProvider } from "./worker-provider.ts"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials"
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment"
@@ -39,7 +41,9 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       res.end(JSON.stringify({ success: false, errors: [{ code: refused.code, message: "no" }] }))
       return
     }
-    if (path.endsWith("/schedules")) {
+    if (path.endsWith("/workers/scripts/host/settings")) {
+      result = { bindings: [{ type: "plain_text", name: "SIZE", text: "lite" }] }
+    } else if (path.endsWith("/schedules")) {
       result = { schedules: [] }
     } else if (path.endsWith("/secrets")) {
       if (req.method === "PUT") {
@@ -76,7 +80,8 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
     FetchHttpClient.layer,
     Layer.succeed(CloudflareEnvironment, Effect.succeed({ type: "apiToken" as const, apiToken: Redacted.make("fixture"), accountId: "account", source: { type: "env" as const } })),
   )
-  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider).pipe(Layer.provideMerge(environment))
+  const nativeWorker = Layer.succeed(Provider<Worker>("Cloudflare.Worker") as unknown as Context.Key<unknown, unknown>, { diff: () => Effect.undefined } as never)
+  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider, WorkerProvider.pipe(Layer.provide(nativeWorker))).pipe(Layer.provideMerge(environment))
   // The providers don't use reporting services; the fixture supplies the engine identity.
   const input = <R extends ResourceLike>(news: R["Props"], output?: R["Attributes"]) => ({
     id: "fixture", fqn: "Fixture/fixture", instanceId: "fixture", news, output, olds: undefined, bindings: [],
@@ -113,6 +118,14 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
         newBindings: [{ sid: "host", data: { scriptName: "host", versionId: "v2" } }],
       })
       assert.deepEqual(diff, { action: "update" }, "a new Worker version must re-register the Workflow")
+      const again = (limit: number) => run.diff!({ id: "fixture", fqn: "Fixture/fixture", instanceId: "fixture", olds: { ...props, concurrency: { limit } }, news: { ...props, concurrency: { limit } }, output: updated, oldBindings: [], newBindings: [] })
+      assert.equal(yield* again(7), undefined)
+      assert.deepEqual(yield* again(3), { action: "update" }, "the last deploy wrote 3, and Cloudflare has 7 since")
+
+      const worker = yield* Provider<Worker>("Cloudflare.Worker")
+      const size = (SIZE: string) => worker.diff!({ id: "Host", fqn: "Host", instanceId: "fixture", olds: { env: { SIZE } }, news: { env: { SIZE, OTHER: {} } }, output: { accountId: "account", workerName: "host" }, oldBindings: [], newBindings: [] } as never)
+      assert.equal(yield* size("lite"), undefined)
+      assert.deepEqual(yield* size("standard-4"), { action: "update" }, "changed on Cloudflare since the last deploy")
 
       const events = yield* Provider<WorkerEventTriggers>(WorkerEventTriggers.Type)
       const desired = [{ type: "cf.artifacts.repo.pushed", filter: { namespace: "projects" }, targets: [{ type: "workflow", workflowName: "run", scriptName: "host" }] }]

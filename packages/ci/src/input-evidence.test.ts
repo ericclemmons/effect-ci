@@ -48,16 +48,15 @@ test("records larger than ARG_MAX and the 1 MB read buffer round-trip", t => {
   assert.deepEqual(readInputEvidenceRecords({ cwd }, "typecheck"), [])
 })
 
-test("node_modules is covered by the lockfile and package manager, not by its files", t => {
+test("an installed file counts by content, with the lockfile and package manager", t => {
   const cwd = repository(t)
   writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ packageManager: "pnpm@10.18.0" }))
   const evidence: InputEvidence = {
     root: ".",
-    // Installed files are left out: a macOS and a Linux install of one lockfile differ.
     inputs: {},
     env: {},
-    lockfile: { path: "pnpm-lock.yaml", sha256: createHash("sha256").update("lockfileVersion: '9.0'\n").digest("hex"), packageManager: "pnpm@10.18.0" },
+    lockfile: { path: "pnpm-lock.yaml", sha256: createHash("sha256").update("lockfileVersion: '9.0'\n").digest("hex"), packageManager: "pnpm@10.18.0", filesCompared: true },
   }
   assert.equal(inputEvidenceMismatchAt(cwd, evidence), undefined)
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ packageManager: "pnpm@10.19.0" }))
@@ -65,8 +64,10 @@ test("node_modules is covered by the lockfile and package manager, not by its fi
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ packageManager: "pnpm@10.18.0" }))
   writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n")
   assert.equal(inputEvidenceMismatchAt(cwd, evidence), "lockfile pnpm-lock.yaml changed")
-  // A listed one is one Git tracks: no install brings it back.
   writeFileSync(join(cwd, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
-  const fixture = { ...evidence, inputs: { "test/node_modules/dep/index.js": { type: "file" as const, sha256: "0".repeat(64) } } }
-  assert.equal(inputEvidenceMismatchAt(cwd, fixture), "test/node_modules/dep/index.js is missing")
+  const listed = { ...evidence, inputs: { "test/node_modules/dep/index.js": { type: "file" as const, sha256: "0".repeat(64) } } }
+  assert.equal(inputEvidenceMismatchAt(cwd, listed), "test/node_modules/dep/index.js is missing")
+  // From before installed files were recorded: an install script may have generated one.
+  const { filesCompared: _, ...older } = evidence.lockfile!
+  assert.equal(inputEvidenceMismatchAt(cwd, { ...evidence, lockfile: older }), "recorded before installed files were compared")
 })
