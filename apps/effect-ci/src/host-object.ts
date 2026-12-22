@@ -239,11 +239,11 @@ export class Host extends DurableObject<HostEnvironment> {
   }
 
   /** A slot for this run's check now, or false: the run then waits for `containerSlotEventType(stepId, turn)`. */
-  async acquire(instance: string, stepId: string, turn = 1): Promise<boolean> {
+  async acquire(instance: string, stepId: string, turn = 1, main = false): Promise<boolean> {
     const state = await this.state();
-    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), turn);
+    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), turn, main);
     await this.save(state, []);
-    if (!granted) console.info("[container-budget] waiting", { instance, stepId, held: Object.keys(state.leases).length, cap: this.cap() });
+    if (!granted) console.info("[container-budget] waiting", { instance, stepId, main, held: Object.keys(state.leases).length, cap: this.cap() });
     return granted;
   }
 
