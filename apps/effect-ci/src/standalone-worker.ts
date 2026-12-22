@@ -45,6 +45,7 @@ export { Branch } from "./branch-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
 import { Branch, mergeQueue, nudgeQueue, scheduleAlarm } from "./branch-object.ts";
 import { settleRun } from "./merge-queue.ts";
+import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
 import type { Host } from "./host-object.ts";
 
 // Artifacts-only self-host. No GitHub App, OIDC enrollment, Slack or demo
@@ -249,22 +250,26 @@ async function route(request: Request, environment: Environment, context: Execut
     // The host is the Git remote (git-endpoint.ts). Access skips /git/*, so plain
     // git reaches here; the host verifies the sign-in itself (git-auth.ts).
     if (isGitRoute(path)) {
-      const signIn = access ? undefined : await verifyGitSignIn(request, environment);
+      const received = Date.now(), calls = new Cloudflare.SpanLog();
+      const signIn = access ? undefined : await calls.time("worker", "verifyGitSignIn", () => verifyGitSignIn(request, environment));
       if (signIn && !signIn.ok)
         return new Response(`effect-ci: sign in to ${new URL(request.url).origin} (${signIn.reason}). Run: effect-ci login ${new URL(request.url).origin}\n`,
           { status: 401, headers: { "www-authenticate": 'Basic realm="effect-ci"' } });
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
       const origin = new URL(request.url).origin;
       return gitEndpoint(request, {
-        environment: environment as Environment & { ARTIFACTS: Artifacts },
-        workflow: effectCIWorkflow(context),
+        calls: { time: calls.time.bind(calls), log: (request, more) =>
+          console.info("[phase] push calls", { request, ...more, ms: Date.now() - received, calls: callLines(calls.take(), received) }) },
+        environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
+        later: work => context.waitUntil(work),
+        workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
         waiting: async (repo, branch, id) => {
           const repository = await artifactsRemote(environment.ARTIFACTS!, repo), namespace = (context.exports as unknown as { readonly Branch: DurableObjectNamespace }).Branch;
           return repository ? Cloudflare.branchCoordinator(namespace, repository, branch).waiting(id) : [];
         },
-        answered: answered(environment, context.exports),
+        answered: answered(environment, context.exports, calls),
         setupImage: repo => setupImage(environment, context.exports, repo),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
@@ -553,26 +558,31 @@ const nothingSince = async (exports: unknown, { repo, ref, main }: { readonly re
 };
 const projectRoot = (environment: Environment) => environment.EFFECT_CI_PROJECT_ROOT ?? ".";
 /** The reuse questions of one commit, over one supersession. */
-const reuseQuestion = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, run: string) => {
-  const supersede = await runSupersede(environment, { exports, parameters });
+const reuseQuestion = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, run: string, calls: Calls = new Cloudflare.SpanLog()) => {
+  const plain = await calls.time("worker", "runSupersede", () => runSupersede(environment, { exports, parameters }));
+  const supersede = plain && { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
+    ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
+    ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}) };
   return supersede && { changes: (from: string) => supersede.changes(from, parameters.revision),
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
-      variables: await Cloudflare.sealedVariables(supersede, check.secrets), run, commit: parameters.revision }) };
+      variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }) };
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run. */
-export const answered = (environment: Environment, exports: unknown): Answered => async ({ repository, ref, revision, queue }) => {
+export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog()): Answered => async ({ repository, ref, revision, queue }) => {
   const started = Date.now(), pushed: GitHubCloudflare.WorkflowParameters = { trigger: "remote", repository, ref, revision, ...(queue ? { queue } : {}) };
   try {
-    const at = await keptBranch(environment, pushed), kept = at && await imageStore(exports).keptPlan(at.repo, at.ref);
+    const at = await keptBranch(environment, pushed), kept = at && await calls.time("worker", "host.keptPlan", async () => imageStore(exports).keptPlan(at.repo, at.ref));
     if (!kept || kept.root !== projectRoot(environment)) return undefined;
-    if (at.main && !await nothingSince(exports, { ...at, main: at.main }, kept, revision)) return undefined;
+    if (at.main && !await calls.time("worker", "nothingSince", () => nothingSince(exports, { ...at, main: at.main! }, kept, revision))) return undefined;
     const id = at.run;
-    const dependencies = await startDependencies(environment, exports, pushed, kept.root);
+    const timed = environment.ARTIFACTS ? { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) } : environment;
+    const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
     const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
-    const question = await reuseQuestion(environment, exports, { ...parameters, imageContents: await identifyContents(environment, parameters, id) } as unknown as GitHubCloudflare.WorkflowParameters, id);
-    const by = question && await answers(kept, question.ask, question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
+    const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
+    const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
+    const by = question && await answers(kept, check => calls.time("worker", "reuse question", () => question.ask(check)), question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
-    if (by) await runIndex(exports).setAnswered!(id, by);
+    if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     return by;
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
@@ -927,7 +937,8 @@ export class EffectCIWorkflow extends RunWorkflow {
     }
   }
 
-  override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
+  override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, steps: WorkflowStep) {
+    const step = Cloudflare.spanSteps(steps, { "ci.run": event.instanceId, "ci.commit": event.payload.revision });
     let passed = false, main: string | undefined;
     try {
       // The project's workflow may ask for its own image (CI.image), like `runs-on`:

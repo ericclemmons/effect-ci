@@ -141,7 +141,8 @@ test("the self-host provisions the managed image as root, then runs project comm
 
 test("a baked image's effect-ci CLI is kept only at the host's version", () => {
   const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
-  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  // Up to where the next item starts, which a Linux machine prints.
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version')).split("\ndate '+effect-ci-setup")[0]!;
   const root = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   try {
     const bin = join(root, "bin"), installed = join(root, "lib/effect-ci"), next = join(root, "next/package");
@@ -182,7 +183,8 @@ test("a baked image's effect-ci CLI is kept only at the host's version", () => {
 
 test("a Container that starts before npm serves the host's version waits for the download, past the CDN's cached 404", () => {
   const command = selfHostContainerOptions(undefined, "0.1.2").setupCommand;
-  const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
+  // Up to where the next item starts, which a Linux machine prints.
+  const line = command.slice(command.indexOf('[ "$(effect-ci --version')).split("\ndate '+effect-ci-setup")[0]!;
   const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   const stub = (name: string, script: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   const integrity = `sha512-${createHash("sha512").update("the release").digest("base64")}`;
@@ -822,6 +824,49 @@ test("a zero-config project's scripts run as checks of their own on the host", a
     assert.ok(commands.some(({ stepId, command }) => stepId === "project workflow" && command.includes("GOALS='lint test build'")));
     assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ["build", "lint", "test"]);
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+// Planned in a Container: this host has no plan sandbox, which refuses the last three.
+test("a workflow in ci.ts, ci.mts, ci.js or ci.mjs is asked for its own steps, not for the project's scripts", async () => {
+  for (const extension of ["ts", "mts", "js", "mjs"]) {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-host-other-workflow-"));
+    try {
+      for (const folder of [".git", ".agents"]) mkdirSync(join(project, folder));
+      writeFileSync(join(project, "package.json"), JSON.stringify({ name: "other", type: "module", scripts: { check: "exit 1" } }));
+      writeFileSync(join(project, "package-lock.json"), JSON.stringify({ name: "other", lockfileVersion: 3, packages: {} }));
+      writeFileSync(join(project, `.agents/ci.${extension}`), `import * as CI from "@effect-ci/ci"
+export const unit = CI.step("unit", function* () { yield* (yield* CI.workspace).exec("echo unit") })
+export default CI.on({ Push: unit })
+`);
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }));
+      assert.equal(failure, undefined, `${extension}: ${String(failure)}`);
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId), ["unit"], extension);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a project without dependencies needs no lockfile; one with a dependency and no lockfile is told so", async () => {
+  const run = async (manifest: object, authored = true) => {
+    const project = twoChecks();
+    try {
+      if (!authored) rmSync(join(project, ".agents"), { recursive: true });
+      writeFileSync(join(project, "package.json"), JSON.stringify(manifest));
+      return await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  };
+  const example = JSON.parse(readFileSync(new URL("../../../examples/supersede-by-inputs/package.json", import.meta.url), "utf8")) as object;
+  for (const [manifest, authored, ids] of [[example, true, ["check-a", "check-b"]], [{ ...example, devDependencies: {} }, true, ["check-a", "check-b"]],
+    [{ packageManager: "npm@11.0.0" }, true, ["check-a", "check-b"]], [{ scripts: { test: "node check.mjs a" } }, false, ["test"]]] as const) {
+    const { commands, failure } = await run(manifest, authored);
+    assert.equal(failure, undefined, `${JSON.stringify(manifest)}: ${failure}`);
+    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ids);
+    assert.ok(!commands.some(({ command }) => /installing here|npm ci/.test(command)), "said or ran an install");
+  }
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    const { commands, failure } = await run({ ...example, [field]: { ms: "2.1.3" } });
+    assert.match(String(failure), /Could not detect a JavaScript package manager from packageManager or a lockfile/, field);
+    assert.ok(!commands.some(({ command }) => command.includes("$r run")), field);
+  }
 });
 
 // A landed run with nothing to run starts no Container: it used to spend ~21 s on a `pnpm install`

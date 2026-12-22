@@ -24,6 +24,7 @@ await build({
       export class DurableObject { constructor(ctx,env){this.ctx=ctx;this.env=env;} }
       export class WorkerEntrypoint extends DurableObject {}
       export class WorkflowEntrypoint extends DurableObject {}
+      export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};
       export const env = {}; export const exports = {};
     ` });
   } }],

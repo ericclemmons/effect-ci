@@ -33,7 +33,7 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
 } from "./internal.ts"
@@ -922,8 +922,6 @@ export class Approval extends Context.Service<Approval, ApprovalService>()(
 
 export type WorkspaceKind = "local" | "remote"
 
-/** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
-const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })
 const lookedFor = (found: boolean) => Effect.gen(function* () {
   const { guess, mode } = yield* Runtime, stepId = yield* CurrentStep
   if (mode !== "plan" || (yield* OwnLookup)) return
@@ -1823,6 +1821,8 @@ export interface CommandExecutionRequest {
   /** The host's secrets this command is granted, by name. An executor gives it no other. */
   readonly secrets?: ReadonlyArray<string>
   readonly command: string
+  /** What the run's output shows for it, when `command` is wrapped. */
+  readonly shown?: string
   /** Position in the action, including commands reused by a check-cache layer. */
   readonly commandIndex?: number
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void
@@ -3564,6 +3564,7 @@ const makeRuntime = (
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
               command,
+              ...(execOptions?.[displayedCommand] ? { shown: execOptions[displayedCommand] } : {}),
               commandIndex,
               onOutput: (stream, text) => {
                 if (render) return render.output(stepId, stream, presentCacheHits(text))
@@ -4225,13 +4226,6 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
     return `${manager} install`
   }).pipe(Effect.provideService(OwnLookup, true))
 
-const lockfileNames = {
-  npm: ["package-lock.json", "npm-shrinkwrap.json"],
-  pnpm: ["pnpm-lock.yaml"],
-  yarn: ["yarn.lock"],
-  bun: ["bun.lock", "bun.lockb"],
-} as const
-
 /**
  * This run's checkout with its dependencies installed, as one step named `install`. It runs
  * once per run, however many steps yield it.
@@ -4295,8 +4289,15 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const source = yield* Source
     return yield* source.checkout()
   })
+  /** npm runs the scripts of a project with nothing to install that names no manager. */
+  const managerOf = (workspace: Workspace) => Effect.gen(function* () {
+    const manager = packageManagerOf(workspace)
+    return yield* (yield* installsNothing(workspace)) ? manager.pipe(Effect.orElseSucceed(() => "npm" as const)) : manager
+  })
   const install = step(privateName("install"), function* () {
-    const workspace = yield* checkout, manager = yield* packageManagerOf(workspace)
+    const workspace = yield* checkout
+    if (yield* installsNothing(workspace)) return workspace
+    const manager = yield* packageManagerOf(workspace)
     return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], keptInstall(lockedInstall[manager]))
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
@@ -4310,7 +4311,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
       const workspace = yield* install
       // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
       return yield* tasks.has(name) ? vitePlusRun(workspace, name, true)
-        : workspace.exec(`${yield* packageManagerOf(workspace)} run ${name}`)
+        : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
     }),
   ]))
 

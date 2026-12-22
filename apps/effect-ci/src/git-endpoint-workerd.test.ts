@@ -18,6 +18,13 @@ const worker = `
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { BranchQueue } from "./merge-queue.ts";
+import { timedCalls } from "./timed-calls.ts";
+
+// As the host times them (standalone-worker.ts), over the real bindings.
+const named = new Set();
+const calls = { time: (where, name, work) => { named.add(name); return work(); }, log() {} };
+const timed = env => ({ environment: { ...env, ARTIFACTS: timedCalls(calls, "artifacts", ARTIFACTS, { get: "artifacts" }) },
+  workflow: timedCalls(calls, "workflow", env.RUN, { get: "workflow" }) });
 
 const zero = "0".repeat(40);
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/app.git";
@@ -78,7 +85,7 @@ export class Run extends WorkflowEntrypoint {
 export class Queue extends DurableObject {
   #queue;
   #open(repo, branch) {
-    return this.#queue ??= new BranchQueue({ environment: environment(this.env), workflow: this.env.RUN, repo, branch },
+    return this.#queue ??= new BranchQueue({ ...timed(environment(this.env)), repo, branch },
       { load: () => this.ctx.storage.get("state"), save: state => this.ctx.storage.put("state", state) });
   }
   enqueue(repo, branch, push) { return this.#open(repo, branch).enqueue(push); }
@@ -87,6 +94,7 @@ export class Queue extends DurableObject {
 
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === "/calls") return Response.json([...named]);
     const run = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/status$/);
     if (run) return Response.json(await (await env.RUN.get(run[1])).status().catch(() => ({ status: "missing" })));
     const approval = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/approvals\\/deploy-request$/);
@@ -96,8 +104,7 @@ export default {
       return Response.json({ decision });
     }
     return gitEndpoint(request, {
-      environment: environment(env),
-      workflow: env.RUN,
+      calls, ...timed(environment(env)),
       runUrl: id => "https://host.invalid/runs/" + id,
       queue: (repo, branch) => {
         const stub = env.QUEUE.getByName(repo + "\\n" + branch);
@@ -171,6 +178,9 @@ test("in workerd, a push to protected main streams each check as it ends, like a
     assert.equal(checks.length, ref === "refs/heads/main" ? 8 : 4, shown);
     assert.ok(checks[0]!.at < took - 600, `the first check's output waited for the end of the run:\n${shown}`);
   }
+  const named = await (await host.dispatchFetch("https://host.invalid/calls", {})).json() as string[];
+  for (const name of ["artifacts.info", "artifacts.createToken", "artifacts.revokeToken", "fetch git-receive-pack", "queue.enqueue", "startArtifactsBranchRun", "workflow.create", "workflow.status"])
+    assert.ok(named.includes(name), `${name} has no time: ${named.join(", ")}`);
 });
 
 test("in workerd, a run that waits for approval streams the request; its answer resumes the run and the push sees it end", { timeout: 60_000 }, async t => {
@@ -192,7 +202,7 @@ test("in workerd, a run that waits for approval streams the request; its answer 
     `effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/${id}`,
     "effect-ci: ::effect-ci-push-approval::{",
   ].join("\n")), shown);
-  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed$/, shown);
+  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed\neffect-ci: CI [\d.]+ s · ci profile$/, shown);
 });
 
 test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, then starts main's own Push run", { timeout: 60_000 }, async t => {
@@ -207,7 +217,7 @@ test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, 
   assert.ok(landing > 0, shown);
   assert.doesNotMatch(shown.slice(0, landing), /Push on refs\/heads\/main/, "nothing ran as main before it landed");
   // Then the push follows main's own run, so what only runs on main (a deploy, its approvals) shows here.
-  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed$`), shown);
+  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed\neffect-ci: CI [\\d.]+ s · ci profile$`), shown);
   const landed = landedRunId("app", "main", after);
   let status: { status: string; output?: { seen?: string } } = { status: "missing" };
   for (let tries = 0; tries < 100 && status.status !== "complete"; tries++) {

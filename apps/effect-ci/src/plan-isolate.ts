@@ -194,15 +194,19 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
   let goals = options.goals;
   let project: string | undefined;
   const beside = new Set<string>();
-  if (!(await text(entry)).trim()) {
-    // An empty marker: the project's package.json scripts (the CLI's inferJavaScriptProgram).
+  if ((entry === ".agents/ci.ts" && "absent" in await read(entry)) || !(await text(entry)).trim()) {
+    // No workflow, or an empty marker: the project's package.json scripts (the CLI's inferJavaScriptProgram).
+    for (const other of ["mts", "js", "mjs"]) if (!("absent" in await read(`.agents/ci.${other}`))) throw new Refused(`its workflow is .agents/ci.${other}`);
     const manifest = JSON.parse(await text("package.json")) as { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object };
-    if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies }) throw new Refused("its tasks come from vite.config.ts, which needs its dependencies installed");
     sdkRoots.add("sdk/ci/index.js");
     project = `const { fromPackageJson } = await import("./sdk/ci/index.js");
       const inferred = fromPackageJson(${JSON.stringify({ name: (manifest as { name?: string }).name, scripts: manifest.scripts })});
       const project = { ...inferred.steps, default: inferred.workflow };`;
     if (!goals.length) goals = usualScripts.filter(name => typeof manifest.scripts?.[name] === "string");
+    // A script's step is the same whatever vite.config.ts says; only a Vite+ task needs the config loaded.
+    // Every check still loads it, so a config that crashes fails there.
+    if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies } && !(goals.length && goals.every(name => typeof manifest.scripts?.[name] === "string")))
+      throw new Refused("it asks for a Vite+ task, and vite.config.ts says which exist once its dependencies are installed");
   } else {
     let bytes = 0;
     let pending: Array<readonly [string, string | undefined]> = [[entry, undefined]];

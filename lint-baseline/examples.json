@@ -926,9 +926,6 @@
  "examples/walkthrough/tutorial/ci.push.ts": {
   "typescript(TS2307)": 1
  },
- "examples/walkthrough/tutorial/ci.rollback.ts": {
-  "typescript(TS2307)": 1
- },
  "examples/walkthrough/tutorial/ci.sdk.ts": {
   "typescript(TS2307)": 1
  },

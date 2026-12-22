@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
@@ -124,43 +125,44 @@ export const imageNeeds = [
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
- * published CLI at this host's version: the same `effect-ci run`. */
-export const standaloneSetup = (cliVersion: string) => [
-  "set -eu",
-  imageNeeds,
+ * published CLI at this host's version: the same `effect-ci run`. An item's name is
+ * the command it runs when the machine lacks what it installs. */
+const setupItems = (cliVersion: string): ReadonlyArray<readonly [item: string, ...script: ReadonlyArray<string>]> => [
+  ["check the tools an image needs", "set -eu", imageNeeds],
   // The second list is what ubuntu-latest has, the slim image lacks, and many projects use (14 MB): pnpm 11
   // can't start without libatomic. An image without apt keeps what it has.
-  "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
+  ["apt-get install git curl python3 ...", "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
   "if command -v apt-get >/dev/null; then for t in jq ps ssh unzip xz zip zstd; do command -v $t >/dev/null || m=1; done; ldconfig -p | grep -q 'libatomic\\.so\\.1' || m=1; fi",
   "if [ -n \"$m\" ]; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 jq libatomic1 openssh-client procps unzip xz-utils zip zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 jq libatomic1 openssh-client procps unzip xz-utils zip zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi"],
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
-  `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`,
+  [`npm install --global effect-ci@${cliVersion}`, `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`],
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
-  `[ -d "$(npm root --global)/miniflare" ] || npm install --global --no-fund --no-audit --loglevel=error ${localIsolatePeers.join(" ")}`,
-  "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1",
+  ["npm install --global miniflare", `[ -d "$(npm root --global)/miniflare" ] || npm install --global --no-fund --no-audit --loglevel=error ${localIsolatePeers.join(" ")}`],
+  ["npm install --global pnpm@12.8.1", "command -v pnpm >/dev/null || npm install --global --no-fund --no-audit --loglevel=error pnpm@12.8.1"],
   // The CLI's Linux tracer: the host traces each check's reads to supersede it by inputs.
-  "t=\"$(npm root --global)/effect-ci/trace/linux-x64/effect-ci-trace\"; [ -x /usr/local/bin/effect-ci-trace ] || [ ! -x \"$t\" ] || ln -sf \"$t\" /usr/local/bin/effect-ci-trace",
+  ["ln effect-ci-trace", "t=\"$(npm root --global)/effect-ci/trace/linux-x64/effect-ci-trace\"; [ -x /usr/local/bin/effect-ci-trace ] || [ ! -x \"$t\" ] || ln -sf \"$t\" /usr/local/bin/effect-ci-trace"],
   // CI.Toolchain.node and CI.Toolchain.mise run Mise: the release Dockerfile.standalone
   // and local recipes pin, checked against its published SHA-256. Containers are linux/amd64.
-  "command -v mise >/dev/null || { curl -fsSL -o /tmp/mise https://github.com/jdx/mise/releases/download/v2026.9.11/mise-v2026.9.11-linux-x64 && " +
+  ["curl mise", "command -v mise >/dev/null || { curl -fsSL -o /tmp/mise https://github.com/jdx/mise/releases/download/v2026.9.11/mise-v2026.9.11-linux-x64 && " +
     "echo '6e39ee1ffa926a1f64814efbf1d26c3f617255e2a6ba6152e3c8a5135fa5a35f  /tmp/mise' | sha256sum -c --quiet - && " +
-    "install -m 755 /tmp/mise /usr/local/bin/mise && rm /tmp/mise; }",
-  "mkdir -p /workspace && chown node:node /workspace",
+    "install -m 755 /tmp/mise /usr/local/bin/mise && rm /tmp/mise; }"],
+  ["mkdir /workspace", "mkdir -p /workspace && chown node:node /workspace"],
   // As actions/checkout does on ubuntu-latest: git in a check trusts the checkout,
   // whoever owns it (a test's `git show` failed with "dubious ownership").
-  "git config --system --get-all safe.directory | grep -qx '\\*' || git config --system --add safe.directory '*'",
+  ["git config --system safe.directory", "git config --system --get-all safe.directory | grep -qx '\\*' || git config --system --add safe.directory '*'"],
   // The installed vp hands `vp run` to each project's own vite-plus.
-  "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +
+  ["curl https://vite.plus", "if [ ! -x /home/node/.vite-plus/bin/vp ]; then curl -fsSL -o /tmp/install-vp.sh https://vite.plus && " +
     "su node -s /bin/sh -c 'HOME=/home/node CI=1 VP_VERSION=1.6.0 VP_HOME=/home/node/.vite-plus VP_NODE_MANAGER=no VP_PM_MANAGER=no bash /tmp/install-vp.sh >/dev/null' && " +
     "rm /tmp/install-vp.sh; fi",
-  "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp",
-].join("\n");
+  "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp"],
+];
+export const standaloneSetup = (cliVersion: string) => setupItems(cliVersion).flatMap(([, ...script]) => script).join("\n");
 
 export const standaloneContainerOptions = {
   image: "workspace",
@@ -189,7 +191,8 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   ...standaloneContainerOptions,
   image,
   user: "node",
-  setupCommand: standaloneSetup(cliVersion),
+  // The same, saying when each item starts (`--profile`). An image built with it needs no times.
+  setupCommand: timedSetup(setupItems(cliVersion).map(([item, ...script]) => [item, script.join("\n")])),
   startCommand: `${startOvercommit}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
@@ -442,6 +445,9 @@ const chooseNode = (folder: string) => [
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
 ].join("\n");
 
+/** For a project with nothing to install: `projectInstall` still gives it the Node.js it names. */
+const noInstall = ":";
+
 /** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
  * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
  * image whose build saw just what its key covers can be known to hold the same result. */
@@ -466,11 +472,11 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   `    ${dropInstalled}`,
   "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
   "fi",
-  "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
+  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",
-  "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
+  ...(install === noInstall ? [] : ["echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2"]),
   ")"].join("\n");
 
 /** Whether the repository's lockfile has the project in `folder` (exit 0). If it doesn't, the root's install did nothing for the
@@ -781,7 +787,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
-    const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
+    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(workspace));
+    if (nothing && root === ".") return yield* workspace.exec(projectInstall(noInstall), { [CIInternal.uncached]: true });
+    const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
     if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);
     if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), shown);
     // A subdirectory without its own lockfile installs from the repository root's
@@ -802,8 +810,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // An empty .agents/ci.ts authors nothing, so it means the usual scripts too.
   const goalsOf = (workspace: CI.Workspace) => Effect.gen(function* () {
     if (targets.length || workflow) return targets;
-    const text = yield* workspace.readFile(".agents/ci.ts");
-    if (typeof text === "string" && text.trim() !== "") return targets;
+    for (const extension of ["ts", "mts", "js", "mjs"]) {
+      const text = yield* workspace.readFile(`.agents/ci.${extension}`);
+      if (typeof text === "string" && text.trim() !== "") return targets;
+    }
     const manifest = yield* workspace.readFile("package.json");
     const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
     return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");

@@ -501,6 +501,57 @@ test("the merge queue takes what the commit's own push passed, and main takes it
   assert.deepEqual(await queue(next), [], "a later commit, from what landed");
 });
 
+// `MergeQueue: test`, and main only deploys: `test` is never a check of main's own.
+test("a new branch reuses what the queue passed and landed, when main never ran it as its own", async t => {
+  type Options = Parameters<ReturnType<typeof landing>["push"]>[2];
+  const only = (id: string, secrets: ReadonlyArray<string> = []) => () => JSON.stringify({ plan: plannedSteps([{ id, target: id === "check-a" ? "checkA" : "deploy", dependencies: [], after: [], secrets }]) });
+  const test = { plan: only("check-a") }, readme = { ...tree, "readme.txt": "2" }, app = { ...tree, "app.txt": "2" };
+  const landed = async (options: Options = {}, onMain = only("deploy")) => {
+    const host = landing(), revision = host.commit(tree);
+    assert.deepEqual(await host.queue(revision, { ...test, ...options }), ["check-a"]);
+    await host.land(revision, { plan: onMain });
+    return host;
+  };
+  await t.test("an empty commit, and a file it never read", async () => {
+    for (const files of [tree, readme]) { const { commit, push } = await landed(); assert.deepEqual(await push("feature", commit(files), test), []); }
+  });
+  await t.test("the branch gives main and other branches nothing", async () => {
+    const { commit, push } = await landed();
+    assert.deepEqual(await push("feature", commit(app), test), ["check-a"]);
+    assert.deepEqual(await push("other", commit(app), test), ["check-a"]);
+  });
+  await t.test("not when what it read changed on main since", async () => {
+    const { commit, push, queue, landed: commits } = await landed(), next = commit(app);
+    await queue(next, { plan: only("deploy") });
+    commits.unshift(next);
+    assert.deepEqual(await push("feature", commit(tree), test), ["check-a"]);
+  });
+  await t.test("not from a candidate that never landed", async () => {
+    const { commit, push, queue } = landing();
+    await queue(commit(tree), test);
+    assert.deepEqual(await push("feature", commit(tree), test), ["check-a"]);
+  });
+  for (const [name, inQueue, onBranch] of [
+    ["another image or CLI", {}, { version: "1.2.4" }],
+    ["it read which event it runs for", { names: ["EFFECT_CI_EVENT"] }, {}],
+    ["what it read isn't known", { traced: false }, {}],
+    ["it is granted a secret", { plan: only("check-a", ["TOKEN"]) }, { plan: only("check-a", ["TOKEN"]) }],
+    ["it asks for an approval", { asks: true }, { asks: true }],
+    ["the branch's run is forced", {}, { force: true }],
+  ] as ReadonlyArray<readonly [string, Options, Options]>) await t.test(`not when ${name}`, async () => {
+    const { commit, push } = await landed(inQueue);
+    assert.deepEqual(await push("feature", commit(tree), { ...test, ...onBranch }), ["check-a"]);
+  });
+  await t.test("not when main ran it itself, and it failed", async () => {
+    const { commit, push, queue, land } = landing(), first = commit(tree), second = commit(app);
+    await queue(first, test);
+    await land(first, { plan: only("deploy") });
+    await queue(second, { plan: only("deploy") });
+    await land(second, { ...test, fails: "check-a" });
+    assert.deepEqual(await push("feature", commit(tree), test), ["check-a"]);
+  });
+});
+
 test("the merge queue takes a pass of the push's first run, or of its rerun", async t => {
   await t.test("the rerun's", async () => {
     const { commit, push, queue } = landing(), revision = commit(tree);

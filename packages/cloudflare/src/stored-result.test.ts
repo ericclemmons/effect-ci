@@ -11,7 +11,7 @@ import { BranchState, installTracePath, type CheckVariables } from "./branch-sup
 import type { CheckLaunch, CheckOutcome } from "./check-launch.ts"
 
 registerHooks({ resolve: (name, context, next) => name === "cloudflare:workers"
-  ? { url: "data:text/javascript,export class DurableObject{constructor(c,e){this.ctx=c;this.env=e}};export class WorkerEntrypoint{};export class WorkflowEntrypoint{};export class RpcTarget{};export const env={};export const exports={}", shortCircuit: true }
+  ? { url: "data:text/javascript,export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};export class DurableObject{constructor(c,e){this.ctx=c;this.env=e}};export class WorkerEntrypoint{};export class WorkflowEntrypoint{};export class RpcTarget{};export const env={};export const exports={}", shortCircuit: true }
   : next(name, context) })
 const { WorkspaceContainer } = await import("./index.ts")
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))

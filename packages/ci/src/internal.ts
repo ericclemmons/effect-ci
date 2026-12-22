@@ -571,3 +571,23 @@ export const memoryMib = (memory: `${number} GiB` | undefined): number | undefin
   if (!match) throw new Error(`memory must look like "4 GiB", not ${JSON.stringify(memory)}`)
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))
 }
+
+/** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
+export const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })
+
+export const lockfileNames = {
+  npm: ["package-lock.json", "npm-shrinkwrap.json"],
+  pnpm: ["pnpm-lock.yaml"],
+  yarn: ["yarn.lock"],
+  bun: ["bun.lock", "bun.lockb"],
+} as const
+
+/** A package.json that names no dependency, workspace or install script, without a lockfile: there is nothing to install, so nothing
+ * has to say which package manager would. */
+export const installsNothing = (workspace: Workspace): ReturnType<Workspace["exists"]> => Effect.gen(function* () {
+  const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as Record<string, object | undefined>
+  if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "workspaces"].some(field => Object.keys(manifest[field] ?? {}).length)) return false
+  if (["preinstall", "install", "postinstall", "prepare"].some(name => Object.hasOwn(manifest.scripts ?? {}, name))) return false
+  for (const file of [...Object.values(lockfileNames).flat(), "pnpm-workspace.yaml"]) if (yield* workspace.exists(file)) return false
+  return true
+}).pipe(Effect.provideService(OwnLookup, true))
