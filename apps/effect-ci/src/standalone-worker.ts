@@ -377,9 +377,10 @@ const instance = (environment: Environment): Cloudflare.ContainerInstance =>
 /** The image build a run asked for (`build`, set only by the host, below). */
 const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): IdentifiedImage | undefined => {
   const image = GitHubCloudflare.runBuild(parameters);
-  const { path, name } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown } }).build ?? {};
-  return image && isImageRecordName(name) && typeof path === "string" && /^[A-Za-z0-9_@./-]{1,300}$/.test(path) &&
-    path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path, name } : undefined;
+  const { path, name, inputs } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown; readonly inputs?: unknown } }).build ?? {};
+  const plain = (path: unknown): path is string => typeof path === "string" && /^[A-Za-z0-9_@+./-]{1,300}$/.test(path) && path.split("/").every(part => part !== "" && part !== "." && part !== "..");
+  if (!image || !isImageRecordName(name) || !plain(path) || (inputs !== undefined && !(Array.isArray(inputs) && inputs.every(plain)))) return undefined;
+  return { image, path, name, ...(inputs ? { inputs } : {}) };
 };
 
 /** The value this run's commands get for each of `secrets`, null for none. The deploy token is minted for
@@ -670,9 +671,9 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
       const repo = environment.ARTIFACTS && artifactsRepoName(environment, parameters.repository);
       const content = repo ? await committed(repo, path) : undefined;
       if (!repo || !content) return { name: await unreadImageName(instanceId, path) };
-      const name = await imageRecordName(repo, content);
-      const ref = boundImage(environment.EFFECT_CI_IMAGES, content) ?? await store.useImage(name, Date.now());
-      return { name, ...(ref ? { ref } : {}) };
+      const name = await imageRecordName(repo, content.key);
+      const ref = boundImage(environment.EFFECT_CI_IMAGES, content.key) ?? await store.useImage(name, Date.now());
+      return { name, ...(ref ? { ref } : {}), ...(content.inputs ? { inputs: content.inputs } : {}) };
     },
     // Building needs a Containers token.
     builder: containersApiEnabled(environment) ? {

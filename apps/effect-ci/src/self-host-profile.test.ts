@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 
 test("standalone uid/non-login policy cannot restore the old root runner's transport snapshot", async () => {
@@ -237,33 +237,32 @@ test("only images with Docker Engine start a daemon; node may use it", () => {
   assert.equal(execFileSync("/bin/sh", ["-c", `${docker}; echo ready`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), "ready\n");
 });
 
-test("the host deploy builds every CI.image Dockerfile its workflows name, by content", async () => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-images-"));
-  const named = (path: string) => `yield* CI.image(new URL(${JSON.stringify(path)}, import.meta.url))`;
+test("the host deploy builds the CI.image Dockerfiles its project's own workflow names, by content", async () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-images-")), project = join(root, "a");
+  const named = (path: string) => `yield* CI.image(new URL(${JSON.stringify(path)}, import.meta.url))\n`;
+  const write = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
   try {
     const dockerfile = "FROM node:24\nRUN apt-get install docker.io\n";
-    // a keeps its Dockerfile in a helper directory; b keeps it beside ci.ts.
-    mkdirSync(join(root, "a/.agents/ci"), { recursive: true });
-    writeFileSync(join(root, "a/.agents/ci/Dockerfile"), dockerfile);
-    writeFileSync(join(root, "a/.agents/ci.ts"), named("./ci/Dockerfile"));
-    mkdirSync(join(root, "b/.agents"), { recursive: true });
-    writeFileSync(join(root, "b/.agents/Dockerfile"), dockerfile);
-    writeFileSync(join(root, "b/.agents/ci.ts"), named("./Dockerfile"));
-    mkdirSync(join(root, "node_modules/x/.agents"), { recursive: true });
-    writeFileSync(join(root, "node_modules/x/.agents/ci.ts"), named("./missing"));
-    // Identical Dockerfiles are one image, named as the run names it; paths resolve from the workflow file.
-    const images = workflowImages(root);
+    // ci.ts, and what it imports: paths resolve from the file that names them.
+    write("a/.agents/ci.ts", `import "./ci/build.ts"\nimport * as CI from "effect-ci"\nconst later = await import("../tools/image.ts")\n${named("./ci/Dockerfile")}`);
+    write("a/.agents/ci/build.ts", `import { x } from "../ci.ts"\n${named("./Dockerfile")}`);
+    write("a/.agents/ci/Dockerfile", dockerfile);
+    write("a/tools/image.ts", named("./Dockerfile")); write("a/tools/Dockerfile", "FROM node:26\n");
+    // Another workflow in the repository, an example's or a skill's, is no part of it.
+    write("a/examples/x/.agents/ci.ts", named("./Dockerfile")); write("a/examples/x/.agents/Dockerfile", "FROM bun\n");
+    write("a/.agents/skills/ci/example.ts", named("./missing"));
+    const found = workflowImages(project);
+    assert.deepEqual(found.map(image => image.dockerfile).sort(), [join(project, ".agents/ci/Dockerfile"), join(project, "tools/Dockerfile")]);
+    // Named as the run names it.
+    const images = found.filter(image => image.name === CIInternal.imageName(dockerfile));
     assert.equal(images.length, 1);
-    assert.equal(images[0]!.name, CIInternal.imageName(dockerfile));
-    assert.equal(images[0]!.dockerfile, join(root, "a/.agents/ci/Dockerfile"));
     assert.match(images[0]!.name, /^image-[0-9a-f]{12}$/);
-    writeFileSync(join(root, "a/.agents/ci/build.ts"), named("./Dockerfil"));
-    assert.throws(() => workflowImages(root), /a\/\.agents\/ci\/build\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
-    rmSync(join(root, "a/.agents/ci/build.ts"));
-    writeFileSync(join(root, "b/.agents/ci.ts"), named("./Dockerfil"));
-    assert.throws(() => workflowImages(root), /b\/\.agents\/ci\.ts: CI\.image/);
-    writeFileSync(join(root, "b/.agents/ci.ts"), named("../../a/.agents/ci/Dockerfile"));
-    assert.throws(() => workflowImages(root), /inside the project/);
+    write("a/.agents/ci/build.ts", named("./Dockerfil"));
+    assert.throws(() => workflowImages(project), /^Error: \.agents\/ci\/build\.ts: CI\.image\(new URL\("\.\/Dockerfil", import\.meta\.url\)\) must name a Dockerfile/);
+    write("b/Dockerfile", dockerfile);
+    write("a/.agents/ci/build.ts", named("../../../b/Dockerfile"));
+    assert.throws(() => workflowImages(project), /inside the project/);
+    assert.deepEqual(workflowImages(root), [], "no workflow, no image");
 
     // In the run: a typo fails everywhere; otherwise a no-op locally, passes in its
     // own image, and elsewhere asks for it by its path, for the run to build.
@@ -324,13 +323,9 @@ test("an image is named after its Dockerfile and the context files it copies, li
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("this repository's container recipes name four CI.image images", () => {
-  // traced-cache's Dockerfile matches customize-container's, so they share one image.
-  const images = workflowImages(fileURLToPath(new URL("../../../examples", import.meta.url)));
-  assert.deepEqual(images.map(image => image.dockerfile.split("/examples/")[1]).sort(), [
-    "cloudflare-toolchain/.agents/Dockerfile", "customize-container/.agents/ci/Dockerfile",
-    "docker-in-docker/.agents/ci/Dockerfile", "system-package/.agents/Dockerfile",
-  ]);
+test("this repository's host gets its own workflow's image, and none of its examples'", () => {
+  const repository = fileURLToPath(new URL("../../../", import.meta.url));
+  assert.deepEqual(workflowImages(repository).map(image => relative(repository, image.dockerfile)), [".agents/ci/deploy-host.Dockerfile"]);
 });
 
 test("two checkouts of one repository give the same image resources: setup from either plans no image change", () => {
@@ -342,7 +337,7 @@ test("two checkouts of one repository give the same image resources: setup from 
     const resources = checkouts.map(checkout => {
       cpSync(examples, join(checkout, "examples/system-package"), { recursive: true });
       mkdirSync(join(checkout, ".git"));
-      const project = setupProject(checkout, ".");
+      const project = setupProject(checkout, "examples/system-package");
       return workflowImages(project).map(image => ({ name: image.name, ...buildContext(image, checkout) }));
     });
     assert.deepEqual(resources[0], [{ name: resources[0]![0]!.name, context: "examples/system-package/.agents", dockerfile: "Dockerfile" }]);

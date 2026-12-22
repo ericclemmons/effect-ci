@@ -339,7 +339,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     path.split("/").filter(part => part !== ".").map((_, index, parts) => parts.slice(0, index).join("/"))));
   const attributes = await Promise.all([...directories].sort().map(async path => [path, (await find(path ? `${path}/.gitattributes` : ".gitattributes"))?.hash ?? null] as const));
   // Its context is the whole repository: every commit would need an image of its own.
-  if (base && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
+  if (base && !base.inputs && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
   const keyed = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : installManifest(manifest) }));
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));

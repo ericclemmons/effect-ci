@@ -42,6 +42,8 @@ const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SE
 try {
   await prepareDeployment({ host: true, source,
     budget: process.env.SETUP_BUDGET === "off" ? "off" : Number(process.env.SETUP_BUDGET) || undefined });
+  // `SETUP_RUNS=1`: one is in progress.
+  process.env.EFFECT_CI_RUNS_IN_PROGRESS = process.env.SETUP_RUNS ?? "0";
   const stack = await Effect.runPromise(hostStack(source).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped));
   const resources = stack.resources as Record<string, any>;

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +13,8 @@ import { committedImage } from "./image-source.ts";
 import { run } from "./standalone-run.test-support.ts";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { commitChecks } from "./commit-checks.ts";
-import { deployedContent } from "../workflow-images.ts";
+import { buildCommand } from "./host-images.ts";
+import { buildContext, deployedContent } from "../workflow-images.ts";
 
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
   ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
@@ -35,6 +36,7 @@ const repository = (t: TestContext) => {
       const [meta, name] = line.split("\t") as [string, string];
       return { name, type: types[meta.split(" ")[0]!]!, hash: meta.split(" ")[2]! };
     }),
+    readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)),
   };
   /** A commit whose tree is exactly `files`. */
   const commit = (files: Files, message = "c") => {
@@ -124,7 +126,8 @@ const host = (t: TestContext) => {
       onCommand: (container, command) => {
         const handed = container.endsWith(":step=check-a") && command.match(/trusted-evidence\.json <<'EFFECT_CI_EOF'\n(.*)\n/)?.[1];
         if (handed) receipts = JSON.parse(handed).length;
-        const file = command.match(/^docker build .*--file '([^']+)'/)?.[1];
+        const [, staged] = command.match(/^c=\$\(mktemp -d\) && tar -C '([^']+)' /) ?? [], own = command.match(/--file "\$c\/([^"]+)"/)?.[1];
+        const file = staged ? `${staged}/${own}` : command.match(/^docker build .*--file '([^']+)'/)?.[1];
         if (file) { built = digest(git("show", `${revision}:${file}`)); builds.push(`${name} ${file}`); }
         const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
         if (tag) registry.set(tag, built!);
@@ -166,8 +169,9 @@ test("an unchanged image is reused by later commits; changed content, another re
   const again = await push("app", commit({ ...main, "app.txt": "2" }), label);
   assert.deepEqual([first.built, again.built], [1, 0], "same Dockerfile and context: reused");
   assert.equal(again.image, first.image);
-  // A file its build can read, though no COPY names it.
-  assert.equal((await push("app", commit({ ...main, ".agents/ci/tool.sh": "x" }), label)).built, 1);
+  assert.equal((await push("app", commit({ ...main, ".agents/ci/ci.ts": "x" }), label)).built, 0, "no file it copies: reused");
+  assert.equal((await push("app", commit({ ...main, [path]: `${own}RUN --mount=target=/src cp /src/tool.sh /\n`, ".agents/ci/tool.sh": "x" }), label)).built, 1);
+  assert.equal((await push("app", commit({ ...main, [path]: `${own}RUN --mount=target=/src cp /src/tool.sh /\n`, ".agents/ci/tool.sh": "y" }), label)).built, 1, "a file its build can read, though no COPY names it");
   assert.equal((await push("other", repo("other").commit(main), label)).built, 1, "another repository builds its own");
   source.readTree = async () => null;
   const unread = await push("app", commit(main), label);
@@ -179,7 +183,7 @@ test("an image the host's deploy built is started only for the content it was bu
   const { repo, push } = host(t);
   const { commit, root } = repo("app");
   const landed = commit(main);
-  const bound = "image-aaaaaaaaaaaa", content = await deployedContent({ name: bound, dockerfile: join(root, path) });
+  const bound = "image-aaaaaaaaaaaa", content = (await deployedContent({ name: bound, dockerfile: join(root, path) }))?.key;
   assert.ok(content);
   const deployed = await push("app", landed, bound, path, "refs/heads/main", `${bound}=${content}`);
   assert.deepEqual([deployed.image, deployed.built], [bound, 0]);
@@ -187,30 +191,81 @@ test("an image the host's deploy built is started only for the content it was bu
   assert.equal((await push("app", branch, bound, path, "refs/heads/evil", `${bound}=${content}`)).built, 1, "claiming its name isn't enough");
 });
 
-test("the host and its deploy name a Dockerfile's content alike, and neither names content it can't see", async t => {
+test("the host and its deploy name a Dockerfile's content alike: what its build is given, and never content they can't see", async t => {
   const { root, git, commit, source } = repository(t);
   const both = async (file = path) => {
     const committed = await committedImage(source, git("rev-parse", "HEAD"), file);
-    assert.equal(await deployedContent({ name: "x", dockerfile: join(root, file) }), committed);
+    assert.deepEqual(await deployedContent({ name: "x", dockerfile: join(root, file) }), committed);
     return committed;
   };
-  const keys: Array<string | undefined> = [];
-  commit(main); keys.push(await both());
-  commit({ ...main, "app.txt": "2" }); assert.equal(await both(), keys[0], "a file outside its context doesn't matter");
-  commit({ ...main, ".gitattributes": "* text eol=crlf\n" }); keys.push(await both());
-  commit({ ...main, ".agents/.gitattributes": "* text eol=crlf\n" }); keys.push(await both());
-  commit({ ...main, ".agents/ci/x": "1" }); keys.push(await both());
-  // At the root, the context holds .git: each commit is its own.
-  commit({ Dockerfile: "FROM a\n" }, "one"); keys.push(await both("Dockerfile"));
-  commit({ Dockerfile: "FROM a\n" }, "two"); keys.push(await both("Dockerfile"));
-  assert.ok(keys.every(Boolean)); assert.equal(new Set(keys).size, keys.length);
+  /** Commits, and says whether that is another image than the last one. */
+  let last: string | undefined;
+  const changed = async (files: Files, file?: string) => { commit(files); const { key } = (await both(file))!, before = last; last = key; return key !== before; };
+  await changed(main);
+  assert.equal(await changed({ ...main, "app.txt": "2" }), false, "a file outside its directory");
+  assert.equal(await changed({ ...main, ".agents/ci/ci.ts": "1" }), false, "a file beside it that it doesn't copy");
+  assert.equal(await changed({ ...main, ".gitattributes": "* text eol=crlf\n" }), true);
+  assert.equal(await changed({ ...main, ".agents/.gitattributes": "* text eol=crlf\n" }), true);
+  assert.equal(await changed({ ...main, ".agents/ci/.gitattributes": "* text eol=crlf\n" }), true);
+
+  const copies = { [path]: "# syntax=docker/dockerfile:1\nFROM node:24 AS a\nCOPY --chown=node:node lock.yaml \\\n  # why\n  ./tools /x/\nCOPY [\"conf/*.json\", \"/x/\"]\nADD https://example.invalid/a.tgz /x/\nRUN --mount=type=cache,target=/c true\nCOPY --from=a /bin/x /bin/x\n",
+    ".agents/ci/lock.yaml": "1", ".agents/ci/tools/deep/run.sh": "1", ".agents/ci/conf/a.json": "1", ".agents/ci/ci.ts": "1" };
+  await changed(copies);
+  assert.deepEqual((await both())!.inputs, ["Dockerfile", "conf", "lock.yaml", "tools"]);
+  assert.equal(await changed({ ...copies, ".agents/ci/ci.ts": "2" }), false);
+  for (const [file, text] of Object.entries({ "lock.yaml": "2", "tools/deep/run.sh": "2", "tools/new": "1", "conf/b.json": "1", ".dockerignore": "*.md", "Dockerfile.dockerignore": "*.md", "tools/.gitattributes": "* text eol=crlf" })) {
+    await changed(copies);
+    assert.equal(await changed({ ...copies, [`.agents/ci/${file}`]: text }), true, file);
+  }
+  await changed(copies); git("update-index", "--chmod=+x", ".agents/ci/lock.yaml"); git("commit", "-qm", "x");
+  assert.notEqual((await committedImage(source, git("rev-parse", "HEAD"), path))!.key, last, "a file made executable");
+  git("reset", "-q", "--hard", "HEAD");
+
+  // In doubt, its build is given the whole directory, and any file there counts.
+  const doubt = ["COPY . /x", "COPY *.json /x/", "COPY $FILE /x/", "COPY ../ci/a /x/", "COPY missing /x/", "COPY link /x/", "COPY linked/a /x/", "ADD git@example.invalid:a/b.git /x/", "ADD https://example.invalid/a.git /x/",
+    "RUN --mount=target=/src true", "RUN --mount=type=bind,target=/src true", "RUN --mount=type=cache,target=/c --mount=target=/src true", "RUN <<EOF\ntrue\nEOF", "COPY <<EOF /x/\n1\nEOF",
+    "ONBUILD COPY a /x/", "COPYX a /x/", "COPY \"a b\" /x/", "COPY a"];
+  for (const text of [...doubt.map(line => `FROM node:24\n${line}\n`), "# escape=`\nFROM node:24\n", "# syntax=example.invalid/own\nFROM node:24\n"]) {
+    const files: Files = { [path]: text, ".agents/ci/a": "1", ".agents/ci/link": { link: "a" }, "real/a": "1", ".agents/ci/linked": { link: "../../real" } };
+    await changed(files);
+    assert.equal((await both())!.inputs, undefined, text);
+    assert.equal(await changed({ ...files, ".agents/ci/other": "1" }), true, text);
+  }
+
+  // At the root, a context of everything holds .git: each commit is its own.
+  const everything = { Dockerfile: "FROM a\nCOPY . /x\n" };
+  await changed(everything, "Dockerfile"); assert.equal(await changed(everything, "Dockerfile"), true);
+  const one = { Dockerfile: "FROM a\nCOPY lock /x\n", lock: "1" };
+  await changed(one, "Dockerfile"); assert.equal(await changed({ ...one, other: "1" }, "Dockerfile"), false);
+
   commit({ "real/Dockerfile": "FROM a\n", ".agents/ci": { link: "../real" } });
   assert.equal(await committedImage(source, git("rev-parse", "HEAD"), path), undefined, "a linked directory");
   commit({ "real/Dockerfile": "FROM a\n", [path]: { link: "../../real/Dockerfile" } });
   assert.equal(await both(), undefined, "a linked Dockerfile");
-  commit(main); writeFileSync(join(root, ".agents/ci/untracked"), "x");
-  assert.equal(await deployedContent({ name: "x", dockerfile: join(root, path) }), undefined, "an uncommitted file");
-  });
+  const deployed = () => deployedContent({ name: "x", dockerfile: join(root, path) });
+  commit(copies); writeFileSync(join(root, ".agents/ci/untracked"), "x");
+  assert.ok(await deployed(), "an uncommitted file its build doesn't get");
+  writeFileSync(join(root, ".agents/ci/tools/untracked"), "x");
+  assert.equal(await deployed(), undefined, "an uncommitted file its build gets");
+});
+
+test("a build is given what its image's name covers, and nothing else", async t => {
+  const { root, commit } = repository(t);
+  commit({ [path]: "FROM node:24\nCOPY tools/run.sh lock.yaml /x/\n", ".agents/ci/tools/run.sh": "1", ".agents/ci/tools/other": "1", ".agents/ci/lock.yaml": "1", ".agents/ci/ci.ts": "1", ".agents/ci/.dockerignore": "x" });
+  const expected = [".dockerignore", "Dockerfile", "lock.yaml", "tools", "tools/run.sh"];
+  const image = { name: "image-aaaaaaaaaaaa", dockerfile: join(root, path) }, content = await deployedContent(image);
+  assert.ok(content?.inputs);
+  const { context, dockerfile } = buildContext({ ...image, inputs: content.inputs }, root);
+  assert.deepEqual([context, dockerfile], [".effect-ci-images/image-aaaaaaaaaaaa", "Dockerfile"]);
+  assert.deepEqual(readdirSync(join(root, context), { recursive: true }).sort(), expected, "a deploy's");
+  // A run's, by the command itself, with a docker that lists its context.
+  const bin = join(root, "bin"), command = buildCommand({ image: image.name, path, inputs: content.inputs }).split("\n").slice(0, 2).join("\n");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "docker"), '#!/bin/sh\necho "$4 $5"; for last; do :; done; cd "$last" && find . -mindepth 1 | sed "s,^./,," | sort\n', { mode: 0o755 });
+  const [file, ...listed] = execFileSync("sh", ["-c", command], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).trim().split("\n");
+  assert.match(file!, /\/Dockerfile$/);
+  assert.deepEqual(listed.sort(), expected);
+});
 
 test("only the step that asks for a CI.image runs in it: the checks before it run once, in the host's own image and its dependency image", async t => {
   const { repo, push, bakedRef, ownRef, is } = host(t);
@@ -294,9 +349,9 @@ test("a run in a CI.image starts from its dependencies on that very image, and o
   assert.equal(builds(), count, "nothing is built that no run could use");
 });
 
-test("a Dockerfile beside the app's source, changed by every landing, starts two builds and no more until a landing keeps it", async t => {
+test("a Dockerfile that copies the app's source, changed by every landing, starts two builds and no more until a landing keeps it", async t => {
   const { repo, push, started, ownRef } = host(t), { commit } = repo("app");
-  const file = "apps/web/Dockerfile", project: Files = { [file]: "FROM node:24\n", "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
+  const file = "apps/web/Dockerfile", project: Files = { [file]: "FROM node:24\nCOPY . /app\n", "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const land = (app: string, other = "") => push("app", commit({ ...project, "apps/web/a.ts": app, other }), "image-0123456789ab", file);
   for (let n = 1; n <= 5; n++) await land(`${n}`);
   // One more is for the host's own image, which every run starts in.
@@ -320,7 +375,7 @@ test("a step's pass is reused only in the image it passed in: its CI.image, its 
   const changed = await push("app", node26, label, path, branch);
   assert.notEqual(changed.record, first.record, "FROM node:26: nothing that passed in node:24 counts");
   // Built again from the same Dockerfile, by a host deploy this time.
-  const content = await deployedContent({ name: "x", dockerfile: join(repo("app").root, path) }), deployed = `image-aaaaaaaaaaaa=${content}`;
+  const content = await deployedContent({ name: "x", dockerfile: join(repo("app").root, path) }), deployed = `image-aaaaaaaaaaaa=${content!.key}`;
   const rebuilt = await push("app", node26, label, path, branch, deployed);
   assert.deepEqual([rebuilt.image, rebuilt.record], ["image-aaaaaaaaaaaa", changed.record], "the same Dockerfile, built again");
 
