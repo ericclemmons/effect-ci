@@ -77,7 +77,7 @@ test("--step runs exactly the workflow's own step, exported or not, without its 
   const ran: string[] = []
   const step = (id: string, needs: ReadonlyArray<Effect.Effect<unknown, unknown, any>> = [], fails = false) => CI.step<void>(id, function* () {
     for (const need of needs) yield* need
-    ran.push(id)
+    if ((yield* CI.executionMode) === "execute") ran.push(id)
     if (fails) yield* Effect.fail(new Error("broken"))
   })
   const build = step("build"), tests = step("unit tests", [build]), flaky = step("flaky", [], true)
@@ -107,4 +107,33 @@ test("--step runs exactly the workflow's own step, exported or not, without its 
   step("unit tests", [], true)
   const own = await run("run", "--step=unit tests")
   assert.deepEqual([own.code, own.ran.slice(-2)], [0, ["build", "unit tests"]])
+})
+
+test("--step runs the step as the workflow has it: with its rollback, and never one made with a planned result", async () => {
+  const ran: string[] = []
+  const step = <A>(id: string, value?: A, fails = false) => CI.step<A | undefined>(id, function* () {
+    ran.push(`${id} ${(yield* CI.executionMode)}`)
+    if (fails) yield* Effect.fail(new Error("broken"))
+    return value
+  })
+  const deploy = step("deploy", undefined, true).pipe(CI.rollback(step("undo"))), version = step("version", "1.2.3")
+  // Not the workflow's: it only shares an id.
+  step("ship")
+  const program = {
+    workflow: CI.workflow("project", function* () {
+      const found = yield* version
+      yield* step("ship", found)
+      yield* step("release").pipe(CI.rollback(step("take back", found)))
+      yield* deploy
+      throw new Error("later")
+    }),
+    steps: {},
+  }
+  const run = async (id: string) => {
+    ran.length = 0
+    const { code } = await capture(() => main(program, ["run", `--step=${id}`, "--format=json"]))
+    return [code, ran.filter(line => line.endsWith("execute"))]
+  }
+  assert.deepEqual(await run("deploy"), [1, ["deploy execute", "undo execute"]])
+  for (const id of ["ship", "release"]) assert.deepEqual(await run(id), [2, []])
 })

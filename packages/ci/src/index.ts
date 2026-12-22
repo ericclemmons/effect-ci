@@ -29,7 +29,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, StepsAsked, stepsById, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  exportNames, StepsAsked, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -1931,6 +1931,10 @@ export const Condition = {
 
 const actionDefinitions = new WeakMap<object, StepDefinition>()
 
+/** The workflow made the step, or its rollback, while it ran: it may hold what an earlier step returned. */
+const madeInRun = (definition: StepDefinition | undefined): boolean =>
+  !!definition && (definition.inline === true || (!!definition.rollback && madeInRun(actionDefinitions.get(definition.rollback.effect as object))))
+
 const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): void => {
   const existing = runtime.definitions.get(definition.id)
   if (existing && existing !== definition &&
@@ -2008,7 +2012,7 @@ const runStep = <A>(
     const parent = yield* CurrentStep
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
-      ;(yield* StepsAsked)?.set(id, effect)
+      ;(yield* StepsAsked)?.set(id, { step: effect, inline: madeInRun(definition) })
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
@@ -2271,7 +2275,6 @@ export const step = <A>(
     ...(typeof body === "function" ? { source: body.toString() } : {}), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
-  if (runningWorkflows === 0) stepsById.set(id, [...stepsById.get(id) ?? [], effect])
   return effect
 }
 
@@ -3645,7 +3648,7 @@ const toPlan = (
       ...(isRequired(node.id) ? { required: true as const } : {}),
       ...(loose(node.id).length ? { loose: loose(node.id) } : {}),
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
-      ...(runtime.definitions.get(node.id)?.inline ? { inline: true as const } : {}),
+      ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),

@@ -39,10 +39,10 @@ export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
-/** The steps made outside a run, by id. */
-export const stepsById = new Map<string, ReadonlyArray<Effect.Effect<unknown, unknown, any>>>()
+/** `inline`: the workflow makes it while it runs, so it may hold what an earlier step returned. */
+export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean }
 /** Gathers every step a plan asks for, by id: exactly the one the workflow yields, exported or not. */
-export const StepsAsked = Context.Reference<Map<string, Effect.Effect<unknown, unknown, any>> | undefined>("@effect-ci/StepsAsked", { defaultValue: () => undefined })
+export const StepsAsked = Context.Reference<Map<string, AskedStep> | undefined>("@effect-ci/StepsAsked", { defaultValue: () => undefined })
 /** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
 export const exportNames = new WeakMap<object, string>()
 /** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */

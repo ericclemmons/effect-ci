@@ -1026,22 +1026,19 @@ const selectedWorkflow = (
     .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
-/** The workflow's own step `id`: it needs no export. Planning runs the plain code in every step's body,
- * so the workflow is planned only when several steps, or none, have that id. */
+/** The workflow's own step `id`, for this run's event: found by planning it, so it needs no export, and
+ * another step with that id, or the step before a `CI.rollback` was added, never stands in for it. */
 const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
-  const alone = (step: Effect.Effect<unknown, unknown, any>) => CI.workflow(`${workflow.id}/${id}`, step).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
-  const [only, ...others] = CIInternal.stepsById.get(id) ?? []
-  if (only && !others.length) return alone(only)
-  const found = new Map<string, Effect.Effect<unknown, unknown, any>>()
-  const planned = await CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, found), Effect.provideService(MinimumLogLevel, "None"))), {
+  const asked = new Map<string, CIInternal.AskedStep>()
+  await CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
-  }).catch((error: unknown) => { if (!found.has(id)) throw error; return undefined })
-  const step = found.get(id)
-  if (!step) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...found.keys()].sort() })
+  }).catch((error: unknown) => { if (!asked.has(id)) throw error })
+  const found = asked.get(id)
+  if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
   // Planned, it holds what an earlier step returns in a plan, not what it really returned.
-  if (planned?.plan.nodes.find(node => node.id === id)?.inline)
+  if (found.inline)
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
-  return alone(step)
+  return CI.workflow(`${workflow.id}/${id}`, found.step).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
 }
 
 const list = (program: Program, format: OutputFormat): void => {

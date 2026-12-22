@@ -58,7 +58,7 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
   const targets = runTargets(module);
   CIInternal.nameSteps(module);
-  const steps = new Map<string, Effect.Effect<unknown, unknown, any>>(), whole = selected(workflow as CI.Workflow<unknown>, targets, goals);
+  const steps = new Map<string, CIInternal.AskedStep>(), whole = selected(workflow as CI.Workflow<unknown>, targets, goals);
   const { plan, error } = await planOf(CI.workflow(whole.id, Effect.provideService(whole.effect, CIInternal.StepsAsked, steps)), cwd, event);
   // Another CI.image is an answer: the host runs again in it (host-images.ts). Any other failure isn't a plan.
   const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
@@ -66,7 +66,7 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   // Only some steps ask for another image: those that do, by id, each planned on its own. The host runs the others in this one.
   const asks = error instanceof AggregateError ? error.errors : [error];
   const imaged = message === undefined || !asks.every(ask => ask instanceof CIInternal.ImageRequiredError && ask.step !== undefined) ? undefined
-    : (await Promise.all([...steps].map(async ([id, step]) =>
+    : (await Promise.all([...steps].map(async ([id, { step }]) =>
       await planOf(CI.workflow(id, step), cwd, event).then(planned => planned.error !== undefined, () => true) ? [id] : []))).flat();
   // Which events each exported workflow handles (EVENTS-1 routing): its CI.on keys, or every event.
   const on = Object.fromEntries(Object.entries(module).flatMap(([name, value]) => CIInternal.isWorkflow(value)
