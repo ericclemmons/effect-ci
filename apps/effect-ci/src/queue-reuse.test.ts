@@ -458,11 +458,12 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 /** A commit from its branch's push through the merge queue to main, each run started as the host starts it. check-b is granted a secret. */
 /** `project`: its dependency image, on a host that has them. */
 const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }) => {
-  const { commit, artifacts } = repository(), landed: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
+  const { commit, artifacts } = repository(), landed: string[] = [], slots: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const store = { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
-    runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image } };
+    runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image },
+    acquire: async (_run: string, step: string) => { slots.push(step); return true; } };
   const binding = { get: async () => ({ ...await artifacts.get("app"), info: async () => ({ defaultBranch: "main", remote: url }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}) };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
@@ -489,6 +490,8 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
   return {
     commit, landed, artifacts,
+    /** The checks that asked for one of the host's Containers since the last time. */
+    slots: () => slots.splice(0).sort(),
     /** Why the checks of `revision` ran that say so, in any of the host's runs. */
     because: async (revision: string) => Object.fromEntries((await Promise.all([...branches.values()].map(async one => [...(await one.storage.list<any>({ prefix: "attempt:" })).values()]))).flat()
       .filter(attempt => attempt.commit === revision && attempt.because).map(({ step, because }) => [JSON.parse(step)[1], because])),
@@ -742,12 +745,14 @@ test("a no undoes the deploy before it, unless a newer commit landed while it wa
 test("main's push after a GitHub merge takes what the pull request's last push passed", async t => {
   const none = { secrets: [] }, readme = { ...tree, "readme.txt": "2" }, first = { ...tree, "app.txt": "first" };
   await t.test("no check starts", async () => {
-    const { commit, push, queue, land } = landing();
+    const { commit, push, queue, land, slots } = landing();
     assert.deepEqual(await push("gh/pr-1", commit(first), none), both, "the PR's first version");
     assert.deepEqual(await push("gh/pr-1", commit(tree), none), both, "its update, other files");
+    assert.deepEqual(slots(), [...both, ...both].sort());
     const merged = commit(tree);
     assert.deepEqual(await queue(merged, none), [], "the merge commit or the squash");
     assert.deepEqual(await land(merged, none), []);
+    assert.deepEqual(slots(), [], "so main's place in front of the branches keeps no Container from them");
   });
   await t.test("main moved after the PR's last check: they run", async () => {
     const { commit, push, queue } = landing();
