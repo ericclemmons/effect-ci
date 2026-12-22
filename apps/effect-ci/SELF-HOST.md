@@ -211,11 +211,53 @@ Remove it, then set the host up again with the settings you want (repositories s
 | | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Everyone who may sign in (repeat it). On a host that exists only the flag changes it: see [who may sign in](#who-may-sign-in) |
+| `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
 | | `CLOUDFLARE_ACCOUNT_ID` | | Required when your login has several accounts |
+
+### Budget
+
+A new host may spend $10 a month on Containers. Setup shows how much is used:
+
+```console
+$ ci setup
+Budget: $10 a month. At $8 pushes warn; at $10 new ones are refused.
+Used:   $1.35 since Dec 4, by this host's Containers (its own estimate, not Cloudflare's bill). Resets Jan 4.
+Change: ci setup --budget 25    (or: --budget off)
+```
+
+Only `--budget` changes it. Alone, it deploys nothing:
+
+```console
+$ ci setup --budget 25
+Budget: $25 a month (was $10 a month). At $20 pushes warn; at $25 new ones are refused.
+Used:   $1.35 since Dec 4, by this host's Containers (its own estimate, not Cloudflare's bill). Resets Jan 4.
+Change: ci setup --budget 50    (or: --budget off)
+Nothing else was changed.
+```
+
+Once it is used, new pushes are refused. Checks that started finish, and what
+passes still lands and deploys:
+
+```console
+$ git push effect-ci feature
+remote: effect-ci: ✗ not run: this month's $10 budget is used (the host's own estimate, not Cloudflare's bill). It resets Jan 4.
+remote: effect-ci: Change: ci setup --budget 25    (or: --budget off)
+ ! [remote rejected] feature -> feature (this month's $10 budget is used)
+```
+
+- **An estimate.** The host counts its own Containers' time, CPU, memory and disk at
+  Cloudflare's [list prices](https://developers.cloudflare.com/containers/pricing/), without
+  the plan's included usage. Runs in progress can go past the budget.
+- **Containers only.** Workers, Durable Objects, Artifacts and the plan itself are not counted.
+  Cloudflare's [budget alerts](https://developers.cloudflare.com/billing/manage/budget-alerts/)
+  email you about the whole account's bill, but stop nothing.
+- **Your billing month.** Setup reads its first day with your `cf` login. Where it can't, such as with
+  an API token that may not read billing, the host counts calendar months and setup says so.
+- **A host from before budgets** has none after an update, and refuses nothing until you set one.
 
 ### Instance size
 

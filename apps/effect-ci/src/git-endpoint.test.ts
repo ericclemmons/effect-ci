@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
 import { memoryQueues, settleRun, type BranchQueue } from "./merge-queue.ts";
+import { budgetNotice } from "./spend.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 
 const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/walkthrough.git";
@@ -152,9 +153,10 @@ const host = () => {
 
   /** `git push` through the host: one ref update, side-band on. Returns what Git prints and its report. */
   let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
-  const push = async (ref: string, before: string, after: string, onLine?: (line: string) => void) => {
-    const request = concat(pkt(`${before} ${after} ${ref}\0 report-status side-band-64k quiet object-format=sha1 agent=git/2.50\n`),
-      new TextEncoder().encode("0000PACK-bytes"));
+  const push = (ref: string, before: string, after: string, onLine?: (line: string) => void) => pushAll([[ref, before, after]], "quiet", onLine);
+  const pushAll = async (updates: ReadonlyArray<readonly [ref: string, before: string, after: string]>, capability: "quiet" | "atomic", onLine?: (line: string) => void) => {
+    const request = concat(...updates.map(([ref, before, after], n) =>
+      pkt(`${before} ${after} ${ref}${n ? "" : `\0 report-status side-band-64k ${capability} object-format=sha1 agent=git/2.50`}\n`)), new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
       events: (id, cursor) => events(id, cursor), queue, pollMs: 5, containerWaitMs: 100,
@@ -189,7 +191,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, params, workflow, queue, push, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { refs, states, created, params, workflow, queue, push, pushAll, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -463,6 +465,44 @@ test("a push straight to Artifacts' main is taken back, then lands when its run 
   // Files that passed only on a branch don't vouch for main: main runs its own steps.
   const squashed = await dispatch(squash);
   assert.equal("gated" in squashed && squashed.gated, true);
+});
+
+test("a used budget: no new checks start, whatever started lands, and the same push works once it is raised", async t => {
+  const { refs, created, push, pushAll, index, holdRuns, release, restore } = host();
+  t.after(restore);
+  let used = 41;
+  index.budgetNotice = async () => budgetNotice({ budget: 50, used, since: 0, resets: Date.UTC(2027, 0, 4) });
+  holdRuns();
+  const queued = push("refs/heads/main", base, fresh);
+  while (!created.length) await new Promise(resolve => setTimeout(resolve, 1));
+  // The budget is used while that commit is being checked.
+  used = 50;
+  const started = created.length, feature = "refs/heads/feature";
+  const refused = await push(feature, zero, other);
+  assert.deepEqual(refused.report, ["unpack ok", `ng ${feature} this month's $50 budget is used`]);
+  assert.deepEqual(refused.progress, ["effect-ci: ✗ not run: this month's $50 budget is used (the host's own estimate, not Cloudflare's bill). It resets Jan 4.", "effect-ci: Change: ci setup --budget 100    (or: --budget off)"]);
+  assert.deepEqual((await push("refs/heads/main", base, other)).report, ["unpack ok", "ng refs/heads/main this month's $50 budget is used"]);
+  assert.equal(created.length, started);
+  assert.deepEqual([...refs.keys()].filter(ref => ref === feature || ref === queueRef("main", other)), [], "nothing moved or was parked");
+
+  // What starts no run isn't refused or lectured; --atomic is all or nothing.
+  assert.deepEqual(await push("refs/tags/v1", zero, base), { progress: [], report: ["unpack ok", "ok refs/tags/v1"] });
+  assert.deepEqual(await push("refs/tags/v1", base, zero), { progress: [], report: ["unpack ok", "ok refs/tags/v1"] });
+  const atomic = await pushAll([["refs/tags/v2", zero, base], [feature, zero, other]], "atomic");
+  assert.deepEqual(atomic.report, ["unpack ok", "ng refs/tags/v2 atomic push failure", `ng ${feature} this month's $50 budget is used`]);
+  assert.equal(refs.has("refs/tags/v2"), false);
+
+  release();
+  const landed = await queued;
+  assert.deepEqual(landed.report, ["unpack ok", "ok refs/heads/main"], "the queued commit still lands");
+  assert.equal(landed.progress[0], "effect-ci: $41.00 of this month's $50 budget is used (the host's own estimate, not Cloudflare's bill). At $50 no new checks start until Jan 4.");
+  assert.ok(created.includes(landedRunId("walkthrough", "main", fresh)), "and main's own run starts");
+
+  used = 10;
+  assert.deepEqual((await push(feature, zero, other)).report, ["unpack ok", `ok ${feature}`]);
+  // A host that can't read its budget goes on working.
+  index.budgetNotice = async () => { throw Error("Durable Object reset"); };
+  assert.deepEqual((await push("refs/heads/feature-2", zero, other)).report, ["unpack ok", "ok refs/heads/feature-2"]);
 });
 
 test("updateRef reads Artifacts' report: ok, or the reason it refused", async () => {

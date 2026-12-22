@@ -68,6 +68,7 @@ test("--no-deploy-from-main deletes the tokens, and the next setup doesn't bring
 test("a new host gets the defaults; a host whose settings can't be read is left alone", () => {
   const fresh = setup({});
   assert.deepEqual([fresh.settings.maxRuns, fresh.settings.EFFECT_CI_MAX_CONTAINERS, fresh.settings.operators, fresh.settings.tokens], [20, "20", ["login@example.invalid"], ["ContainersToken"]], fresh.stderr);
+  assert.equal(budget(fresh), 10);
   const unreadable = setup({}, "unreadable");
   assert.notEqual(unreadable.status, 0);
   assert.match(unreadable.stderr, /Could not read effect-ci's current settings, so nothing was changed/);
@@ -122,9 +123,10 @@ test("a host whose version can't be read is left alone, and setup says how to go
     assert.equal(refusal(live, "0.1.95"), `Can't tell whether this CLI (0.1.95) is older than host effect-ci, whose version is ${says}. Nothing was changed.\nTo deploy it anyway, add --allow-older.`);
   assert.equal(refusal(undefined, "0.1.95"), undefined, "a new host");
   const host = structuredClone(setup({ SETUP_VERSION: "0.1.200" }).live) as any;
-  host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => !["EFFECT_CI_HOST_VERSION", "EFFECT_CI_CLI_VERSION"].includes(binding.name));
+  host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => !["EFFECT_CI_HOST_VERSION", "EFFECT_CI_CLI_VERSION", "EFFECT_CI_FIRST_BUDGET"].includes(binding.name));
   assert.match(setup({ SETUP_VERSION: "0.1.201" }, host).stderr, /whose version is not recorded\. Nothing was changed/);
-  assert.equal(setup({ SETUP_VERSION: "0.1.201", EFFECT_CI_ALLOW_OLDER: "1" }, host).settings.EFFECT_CI_HOST_VERSION, "0.1.201");
+  const anyway = setup({ SETUP_VERSION: "0.1.201", EFFECT_CI_ALLOW_OLDER: "1" }, host);
+  assert.deepEqual([anyway.settings.EFFECT_CI_HOST_VERSION, budget(anyway)], ["0.1.201", undefined], "still no new host, which would get a budget");
 });
 
 test("a host that names only its CLI version, as one deployed before this did, is protected too", () => {
@@ -188,4 +190,21 @@ test("a host whose Worker is gone isn't a new one; a first setup that failed hal
   // The Access application comes before the Worker, the rest after it.
   const halfway = setup({}, changed(gone, host => { delete host.versions; host.applications.shift(); }));
   assert.deepEqual([halfway.status, halfway.settings.operators], [0, [a, b]], halfway.stderr);
+  assert.equal(budget(halfway), 10, "a new host's budget, like any other");
+});
+
+const budget = (host: { settings: Record<string, any> }) => host.settings.EFFECT_CI_FIRST_BUDGET && JSON.parse(host.settings.EFFECT_CI_FIRST_BUDGET).dollars;
+
+test("a new host has a budget from its first deploy, so an interrupted setup or a later one never loses it", () => {
+  const first = setup({});
+  // The second setup finds the Worker the first left, whatever stopped it after that.
+  assert.deepEqual([budget(first), budget(setup({}, first.live)), budget(setup({ SETUP_ADOPT: "1" }))], [10, 10, 10], first.stderr);
+  // Someone's own choice is in the first deploy too.
+  for (const [asked, dollars] of [["off", "off"], ["75", 75]] as const) {
+    const chosen = setup({ SETUP_BUDGET: asked });
+    assert.deepEqual([budget(chosen), budget(setup({}, chosen.live))], [dollars, dollars]);
+  }
+  // A host from before budgets gets none, whatever this shell holds.
+  const before = changed(first.live, host => { host.worker.bindings = host.worker.bindings.filter((binding: { name: string }) => binding.name !== "EFFECT_CI_FIRST_BUDGET"); });
+  assert.equal(budget(setup({ SETUP_BUDGET: "75", EFFECT_CI_FIRST_BUDGET: '{"dollars":1,"day":1}' }, before)), undefined);
 });

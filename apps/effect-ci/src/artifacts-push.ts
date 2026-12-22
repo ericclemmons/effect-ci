@@ -37,7 +37,14 @@ export interface RunIndex {
   setLanded?(repo: string, branch: string, revision: string): Promise<void>;
   /** The last of them, newest first. */
   landings?(repo: string, branch: string): Promise<ReadonlyArray<string>>;
+  /** The host's budget (spend.ts): `refused` once it is used, and then nothing new starts. A commit
+   * already in the merge queue still lands, and what landed still deploys: only what asks for a run asks this. */
+  budgetNotice?(): Promise<BudgetNotice>;
 }
+export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
+/** Why no run may start now. A host that can't tell doesn't stop work. */
+export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>
+  await index?.budgetNotice?.().catch(error => { console.warn("[budget] not read", String(error)); return undefined; }) ?? { lines: [] };
 
 export interface PendingMerge { readonly branch: string; readonly base: string }
 
@@ -283,6 +290,8 @@ export async function dispatchArtifactsPush(
   const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch);
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
+  const { refused } = existing.state ? {} : await refusedByBudget(index);
+  if (refused) return { skipped: refused };
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   return { instanceId: result.instanceId, started: result.started };
@@ -546,6 +555,9 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Refused: the branch moved again since. That push's own event takes it back; this commit
   // stays parked and gated all the same, and never runs as the branch.
   if (reverted !== "ok") console.info("[artifacts-gate] not reverted; gated anyway", { repo, after, reverted });
+  // Taken back all the same: an unchecked commit never stays on the branch. Pushed again, it runs.
+  const { refused } = queued.state ? {} : await refusedByBudget(index);
+  if (refused) return { skipped: refused };
   const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, queued, repo, index, { queue: { base: defaultBranch } });
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
   console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, base, after, instanceId: started.instanceId });

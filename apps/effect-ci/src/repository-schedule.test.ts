@@ -91,6 +91,8 @@ test("a tick runs the default branch's head as a Schedule, once per tick", async
   const tick = Date.parse("2026-12-15T03:00:00Z");
   const state = { repo: "walkthrough", cron: "0 3 * * *" };
   const id = hostRunId("schedule", "walkthrough", String(tick));
+  const refused = "this month's $50 budget is used";
+  assert.deepEqual(await startScheduledRun(environment, workflow, state, tick, landedHead, { budgetNotice: async () => ({ refused, lines: [] }) }), { skipped: refused });
   assert.deepEqual(await startScheduledRun(environment, workflow, state, tick, landedHead), { instanceId: id });
   // A retried alarm for the same tick finds the run it already started.
   assert.deepEqual(await startScheduledRun(environment, workflow, state, tick, landedHead), { instanceId: id });

@@ -8,6 +8,7 @@ import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.t
 import { readUserConfig, runLogin } from "./login.ts"
 import { buildProjectImage, pushUrl } from "./push.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
+import { budgetText, parseBudget, type HostBudget } from "./setup-budget.ts"
 
 export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSource | undefined => {
   for (let directory = dirname(from); directory !== dirname(directory); directory = dirname(directory)) {
@@ -20,7 +21,7 @@ export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSourc
 }
 
 export interface SetupDependencies {
-  readonly deploy?: (source: HostSource, options: { plan: boolean; adopt: boolean }) => Promise<unknown>
+  readonly deploy?: (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined }) => Promise<unknown>
   /** A person is at the terminal (and not CI): only then does setup sign in. */
   readonly interactive?: boolean
   /** The existing Access session for the host, never prompting. */
@@ -36,6 +37,8 @@ export interface SetupDependencies {
   readonly pushUrl?: (hostOrigin: string) => string | undefined
   /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
   readonly ready?: (url: string) => Promise<void>
+  /** Reads the host's budget and what is used of it and, given one, sets it first. */
+  readonly budget?: (host: string, budget?: number | "off", options?: { readonly plan?: boolean }) => Promise<HostBudget>
 }
 
 /** A just-deployed Worker's workers.dev route answers 404 for a few seconds; Git reads that as
@@ -58,11 +61,11 @@ export const runInfrastructure = async (args: readonly string[], options: { sour
   const log = deps.log ?? console.log
   const { values } = parseArgs({ args: [...args], options: {
     name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
-    "max-runs": { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
+    "max-runs": { type: "string" }, budget: { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
     adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci setup [--name <worker>] [--email <address>] [--deploy-from-main] [--plan] [--adopt]
+    log(`ci setup [--name <worker>] [--email <address>] [--budget <dollars>] [--deploy-from-main] [--plan] [--adopt]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
 container and Access applications. No API tokens unless --deploy-from-main.
 
@@ -78,6 +81,8 @@ a setting you don't pass stays as it is.
                          now, and on a new host your cf login email
 --instance-type <type>   Container size (default: back to the default size)
 --max-runs <n>           Concurrent runs
+--budget <dollars>       What this host's Containers may cost a month, or off. Pushes warn at 80%; at 100% new ones
+                         are refused (a new host: 10). Alone, it changes only the budget
 --image <reference>      Workspace image
 --deploy-from-main       Deploy credentials for runs on main, in-run image builds and snapshot cleanup (adds two
                          user API tokens)
@@ -96,6 +101,15 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   // An empty one, such as an unset variable, must not become a list of nobody or of someone else.
   if (values.email?.some(email => !email.trim())) throw Error("--email needs an address: it names everyone who may sign in")
+  const budget = values.budget === undefined ? undefined : parseBudget(values.budget)
+  const hostBudget = deps.budget ?? (async (...args) => (await import("@effect-ci/app/budget")).hostBudget(...args))
+  const json = (values.format ?? options.format) === "json"
+  // Only the budget: nothing is deployed.
+  if (budget !== undefined && Object.keys(values).every(flag => ["budget", "name", "plan", "format"].includes(flag))) {
+    const result = await hostBudget(values.name || process.env.EFFECT_CI_WORKER_NAME || "effect-ci", budget, { plan: values.plan ?? false })
+    if (json) return log(JSON.stringify({ ok: true, command: "setup", budget: result }))
+    return log(`${budgetText(result)}\n${!result.changed ? "It already was: nothing" : values.plan ? "Planned: nothing" : "Nothing else"} was changed.`)
+  }
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
     EFFECT_CI_OPERATORS_CHOSEN: values.email ? "1" : undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
@@ -103,17 +117,22 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
-  const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false }) as SetupResult
+  const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false, budget }) as SetupResult
   if (!("plan" in result)) await (deps.ready ?? waitForGit)(result.url)
-  if ((values.format ?? options.format) === "json") {
-    log(JSON.stringify({ ok: true, command: "setup", ...result, ...("plan" in result ? {} : { githubActions: githubActionsSettings(result) }) }))
-    return
-  }
-  if ("plan" in result) return log(setupText(result))
+  if ("plan" in result) return log(json ? JSON.stringify({ ok: true, command: "setup", ...result }) : setupText(result))
+  // Apart from the deploy, which brings only a new host's.
+  const spending = await hostBudget(result.host, budget).catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error)
+    if (budget !== undefined) throw Error(`The host is deployed, but its budget wasn't set: ${reason}`)
+    console.error(`The host's budget couldn't be read: ${reason}`)
+    return undefined
+  })
+  if (json) return log(JSON.stringify({ ok: true, command: "setup", ...result, githubActions: githubActionsSettings(result), ...(spending ? { budget: spending } : {}) }))
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
   const push = (deps.pushUrl ?? (host => pushUrl(process.cwd(), host)))(new URL(result.url).origin)
-  if (!interactive) return log(setupText(result, push))
-  log(deployedText(result).join("\n"))
+  const deployed = [...deployedText(result), ...(spending ? [budgetText(spending)] : [])]
+  if (!interactive) return log([...deployed, "", ...nextText(result, false, push)].join("\n"))
+  log(deployed.join("\n"))
   const origin = new URL(result.url).origin
   const session = freshAccessToken((deps.accessToken ?? cachedAccessToken)(result.url))
   const remembered = (deps.configured ?? (() => readUserConfig().remoteUrl))()
