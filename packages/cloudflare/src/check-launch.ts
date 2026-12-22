@@ -25,8 +25,8 @@ export interface CheckLaunch {
 /** The completion event's payload: the command's result, or why there is none. */
 export type CheckOutcome =
   | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true }
-  /** `reason`: what is known of why, for the person who pushed. */
-  | { readonly error: string; readonly reason?: string; readonly outOfMemory?: true }
+  /** `reason`: what is known of why, for the person who pushed. `neverStarted`: surely nothing of the command ran. */
+  | { readonly error: string; readonly reason?: string; readonly outOfMemory?: true; readonly neverStarted?: true }
 
 /** Event types allow `[a-zA-Z0-9_-]` only. */
 export const checkEventType = (id: string) => `check-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`

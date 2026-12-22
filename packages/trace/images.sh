@@ -24,6 +24,13 @@ if [ "$expected" = none ]; then
   grep "not reused: the tracer can't start in this image" /tmp/output
 else
   ran 1
+  # What a program leaves behind lives on, as without a tracer, unless the host asks.
+  tracer=$(find "$(npm root --global)/effect-ci/trace/linux-x64" -name effect-ci-trace)
+  leave() { "$tracer" "$@" /bin/sh -c 'env -i setsid sleep 987 >/dev/null 2>&1 & exit 0'; }
+  lives() { grep -lsa 'sleep.987' /proc/[0-9]*/cmdline; }
+  leave --end-leftovers /tmp/trace.json; if lives; then echo "a process it left lives on (traced)" >&2; exit 1; fi
+  leave --untraced; if lives; then echo "a process it left lives on (untraced)" >&2; exit 1; fi
+  leave /tmp/trace.json; lives >/dev/null || { echo "a process was ended though nobody asked" >&2; exit 1; }
   # A changed input runs it again.
   echo changed > in.txt
   run

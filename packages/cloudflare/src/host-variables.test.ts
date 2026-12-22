@@ -44,7 +44,7 @@ export default CI.workflow("w", function* () { yield* check })\n`)
   writeFileSync(join(root, ".gitignore"), ".effect-ci\n")
   for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0)
   // Stands in for effect-ci-trace: this test is about variables, so one file read is enough.
-  writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; code=$?\nprintf '{"exitCode":%s,"incomplete":null,"reads":["${root}/package.json"],"readDirs":[],"writes":[]}' $code > "$out"; exit $code\n`, { mode: 0o755 })
+  writeFileSync(tracer, `#!/bin/sh\n[ "$1" != --end-leftovers ] || shift; out=$1; shift; "$@"; code=$?\nprintf '{"exitCode":%s,"incomplete":null,"reads":["${root}/package.json"],"readDirs":[],"writes":[]}' $code > "$out"; exit $code\n`, { mode: 0o755 })
 
   const branch = storage(), sealed = storage()
   const state = new BranchState(branch.api), seal = new BranchState(sealed.api)
@@ -114,7 +114,7 @@ test("a check that read too many files to compare passes with its own exit code,
   assert.equal(spawnSync("git", ["init", "-q", root]).status, 0)
   assert.equal(spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one", "--allow-empty"]).status, 0)
   // $SIZE bytes of paths.
-  writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; code=$?\n${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ exitCode: +process.argv[2], incomplete: null, reads: ["${root}/" + "a".repeat(+process.env.SIZE)], readDirs: [], writes: [] }))' "$out" $code; exit $code\n`, { mode: 0o755 })
+  writeFileSync(tracer, `#!/bin/sh\n[ "$1" != --end-leftovers ] || shift; out=$1; shift; "$@"; code=$?\n${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ exitCode: +process.argv[2], incomplete: null, reads: ["${root}/" + "a".repeat(+process.env.SIZE)], readDirs: [], writes: [] }))' "$out" $code; exit $code\n`, { mode: 0o755 })
   let ran = 0, crash = false, died = false
   const state = new BranchState(storage().api)
   /** Every run is of a commit of its own, and no commit changes a file. */

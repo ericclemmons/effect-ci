@@ -295,15 +295,15 @@ test("a program macOS hides from the tracer is never reused, and says why", { sk
 })
 
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {
-  // Two commands read different text, so no one checkout stands for the step.
-  using read = project(["cat in.txt > a.txt", { js: "writeFileSync('in.txt', 'two')" }, "cat in.txt > b.txt"], { "in.txt": "one" })
+  // Two commands read different text, so no one checkout stands for the step. Someone else's edit: Node's own fs doesn't report it.
+  using read = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('in.txt', 'two')" }, "cat in.txt > b.txt"], { "in.txt": "one" })
   assert.match(read.run().output, /step: not cached: 'in\.txt' changed while it ran/)
   read.write("in.txt", "one")
   assert.equal(read.run().reused, false)
   // An edit to what the first command wrote, seen by the second, or by none.
-  using written = project(["cat in.txt > a.txt", { js: "writeFileSync('a.txt', 'mine')" }, "cat a.txt"], { "in.txt": "one" })
+  using written = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('a.txt', 'mine')" }, "cat a.txt"], { "in.txt": "one" })
   assert.match(written.run().output, /step: not cached: 'a\.txt' changed while it ran/)
-  using last = project(["cat in.txt > a.txt", { js: "writeFileSync('a.txt', 'mine')" }], { "in.txt": "one" })
+  using last = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('a.txt', 'mine')" }], { "in.txt": "one" })
   assert.match(last.run().output, /step: not cached: 'a\.txt' changed while it ran/)
 })
 

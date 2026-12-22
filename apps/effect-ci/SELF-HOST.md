@@ -267,6 +267,7 @@ remote: effect-ci: Change: ci setup --budget 25    (or: --budget off)
 ### Instance size
 
 Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
+Background processes end with the check that started them, and an install's end with the install.
 That is the CPU of a public GitHub `ubuntu-latest` runner. Memory and disk are billed on what a
 container is given, used or not.
 
