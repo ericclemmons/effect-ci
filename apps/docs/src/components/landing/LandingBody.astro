@@ -10,12 +10,14 @@ import Section from "./Section.astro"
 import Terminal from "./Terminal.astro"
 import Window from "./Window.astro"
 import Graph from "./Graph.astro"
+import Approvals from "./Approvals.astro"
 import Ide from "./Ide.astro"
 import MergeQueue from "./MergeQueue.astro"
 import RunView from "./RunView.astro"
 import AgentLoop from "./AgentLoop.astro"
 import CloudflareHub from "./CloudflareHub.astro"
 import Flywheel from "./Flywheel.astro"
+import dashboard from "./approval-dashboard.png"
 import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
 
 // Never throw away work: the page's example app on a branch, recorded with `ci run -v`
@@ -44,26 +46,24 @@ const supersedeEffect = [
 // The one example on this page: install → lint + test (at once) → build → cf deploy, which
 // asks a human first on main. Every Effect CI terminal below is real output of this file
 // (a Vite+ app, run locally; `cf deploy` ran with --dry-run, its own output trimmed).
-const asks = `if (branch === "main") {
-  const approval = yield* CI.Approval
-  yield* approval.request({
-    title: "Ship it?",
-    summary: "Deploys dist/ to production.",
-  })
-  yield* workspace.exec("cf deploy")
-}`
-// `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed (effect-ci
-// with CLI-2's step headers and footers, #719, approval lines from #735; `cf deploy` ran with --dry-run, output cut).
+const asks = `const approval = yield* CI.Approval
+yield* approval.request({
+  title: "Ship it?",
+  summary: "Lint and build passed.",
+})
+yield* workspace.exec("pnpm exec cf deploy --prebuilt")`
+// `ci push` of the walkthrough's app to its host, answered with y: effect-ci 0.1.270,
+// fdb3070, 2026-12-22. Whole lines left out; the links are cut short. The dashboard
+// picture is the same waiting run.
+const asked = "effect-ci 0.1.270, commit fdb3070, 2026-12-22"
 const approvedRun = [
-  { text: "$ ci run", at: 0 },
-  { text: "✓ lint", at: 721 },
-  { text: "✓ build", at: 1051 },
-  { text: "⏸ Approval requested: Ship it?", at: 1059 },
-  { text: "  Deploys dist/ to production.", at: 1059 },
-  { text: "Approve? [y/N] y", at: 1668 },
-  { text: "✓ Ship it?  approved", at: 1669 },
-  { text: "▸ cf deploy", at: 1778 },
-  { text: "✓ cf deploy", at: 2243 },
+  { text: "$ ci push", at: 0 },
+  { text: "remote: effect-ci: ✓ main fdb3070: checks passed", at: 900 },
+  { text: "remote: effect-ci: ⏸ Approval requested: Ship it?", at: 1600 },
+  { text: "remote: effect-ci:   Lint and build passed.", at: 1600 },
+  { text: "remote: effect-ci:   Answer: https://dash.cloudflare.com/…", at: 1600, mark: true },
+  { text: "Approve? [y/n, Enter to answer later] y", at: 2900 },
+  { text: "remote: effect-ci: ✓ fdb3070 on main: checks passed", at: 3900 },
 ]
 const setup = `      - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -89,6 +89,19 @@ const baselineScripts = `{
     "build": "vp build"
   }
 }`
+// The same step, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
+const withLayer = (from: string, layer: string) => `${from}
+
+const onMain = CI.Condition.ref("refs/heads/main")
+
+export default CI.on({
+  Push: deploy.pipe(CI.when(onMain)),
+  MergeQueue: CI.all([lint, build]),
+}).pipe(CI.provide(${layer}))`
+const approvalLayers = {
+  slack: withLayer(`import * as Slack from "effect-ci/slack"`, `Slack.layer({ channel: "#deploys" })`),
+  phone: withLayer(`import * as Ntfy from "effect-ci/ntfy"`, `Ntfy.layer({ topic: "my-app-deploys" })`),
+}
 // A Turborepo with no .agents/ci.ts (examples/turbo-ci's packages, root scripts calling
 // turbo): `ci list` and `ci run build check`, run locally. build and check share
 // checkout and install, then run at once.
@@ -169,12 +182,21 @@ const turboLines = [
     [3033, "  check   │  Tasks:    4 successful, 4 total"], [3049, "✓ check"],
   ] as const).map(([at, text]) => ({ text, at: at + off })),
 ]
+// How to split: one step per shard; each step gets its own Container on the host.
+const shardCode = `import * as CI from "effect-ci"
+
+const shards = [1, 2, 3, 4].map(n => CI.step(\`test \${n}/4\`, function* () {
+  const workspace = yield* CI.workspace
+  yield* workspace.exec(\`pnpm vitest run --shard=\${n}/4\`)
+}))
+
+export default CI.on(["Push", "MergeQueue"], CI.all(shards))`
 // The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
 const matrix = [
   { name: "Reuse", href: "#speed", typical: "Cache keys and concurrency groups, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
-  { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: answer in the terminal or Cloudflare's dashboard" },
+  { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Cloudflare's dashboard or Slack" },
   { name: "Protected main", href: "#green-main", typical: "Branch protection, required checks, a merge queue to set up", effect: "On by default: main moves only when checks pass; branches can fail" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
@@ -235,7 +257,7 @@ const eventRuns = [
 
 <Section id="nothing-changed" wide kicker="git push" title="Nothing your checks read changed? Nothing runs."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
-  <Terminal title="two pushes to main" labels="always" source={{ kind: "illustration", note: "Draft: the host's push messages; commits and times come from a recorded run" }} panes={[
+  <Terminal title="two pushes to main, dependencies unchanged" labels="always" source={{ kind: "illustration", note: "Draft: the host's push messages; commits and times come from a recorded run" }} panes={[
     { label: "README.md changed: no check, no Container", lines: [
       "$ git commit -am \"docs: Say how it deploys\"",
       "$ git push",
@@ -260,6 +282,11 @@ const eventRuns = [
     <li><b>↺</b>Effect CI restarts test and keeps lint's pass: here, lint didn't read <code>test/</code>.</li>
   </ul>
   <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Local ci run -v" }} lines={supersedeEffect} />
+</Section>
+
+<Section id="parallel-tests" wide kicker="Split checks" title="Split tests into shards. Each gets its own Container."
+  docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
+  <Code code={shardCode} lang="ts" meta='title=".agents/ci.ts"' />
 </Section>
 
 <h2 class="chapter" id="events"><span>02</span> Events <em>A loop, not a line.</em></h2>
@@ -324,12 +351,19 @@ const eventRuns = [
   docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
   <div class="split-proof">
     <Code code={asks} lang="ts" meta='title=".agents/ci.ts"' />
-    <Terminal title="ci run on main" source={{ kind: "recorded", note: "Real ci run output, trimmed; cf deploy ran with --dry-run" }} lines={approvedRun} />
+    <Terminal title="in your terminal" source={{ kind: "recorded", note: `Real ci push output, trimmed: ${asked}` }} lines={approvedRun} />
   </div>
-  {/* Draft: a picture of a real waiting run, no account id, email or address in it. */}
-  <Window title="or in Cloudflare's dashboard, from the push's link" light play={false} source={{ kind: "illustration", note: "Draft: a real waiting run's page goes here" }}>
-    <p class="picture">▒▒▒ a waiting run in Cloudflare's dashboard</p>
+  <Window title="or in Cloudflare's dashboard, from that link" light play={false} source={{ kind: "recorded", note: `The same waiting run: ${asked}` }}>
+    <div class="dashboard">
+      <img src={dashboard.src} width={dashboard.width / 2} height={dashboard.height / 2} loading="lazy" alt="Cloudflare's Send Event dialog, its event type already filled in: approve-deploy-742806a5" />
+      <p><b>Send</b> approves. The payload <code>"no"</code> rejects.</p>
+    </div>
   </Window>
+</Section>
+
+<Section id="swappable-layers" wide kicker="Built on Effect" title="The same `CI.Approval`, answered in Slack. One layer changes."
+  docs={{ label: "CI.Notifier layers", href: "/packages/ci/notifier/" }}>
+  <Approvals code={approvalLayers} />
 </Section>
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
@@ -426,9 +460,27 @@ const eventRuns = [
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <ul class="explain" slot="pitch">
     <li><b>⇢</b> Each push is checked on top of the ones ahead, all at once. Always on.</li>
-    <li><b>✓</b> Only what the host checked counts. A pass on your laptop <a href="/apps/effect-ci/self-host/#the-host-reuses-its-own-passes">is never signed</a>.</li>
   </ul>
   <MergeQueue />
+</Section>
+
+<Section id="trusted-checks" kicker="Trusted checks" title="A stored pass counts for `main` only if the host ran it."
+  docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
+  <ul class="explain" slot="pitch">
+    <li><b>▸</b> A laptop's pass is never signed. The host signs its own, in the merge queue.</li>
+    <li><b>⇢</b> Another commit's pass on your branch never counts for <code>main</code>.</li>
+  </ul>
+  <Terminal title="laptop, branch, then main" source={{ kind: "illustration", note: "Receipts are host-only (check-receipts.ts)" }} lines={[
+    "$ ci run lint",
+    "$ vp lint src",
+    "",
+    "$ git push origin my-branch",
+    "remote: effect-ci: ✓ my-branch 4f4e1e6: checks passed",
+    "",
+    "$ git push origin main",
+    "remote: effect-ci: ✓ main 4f4e1e6: checks passed",
+    "remote: effect-ci: ✓ main → 4f4e1e6",
+  ]} />
 </Section>
 
 <Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check. Deploy credentials never enter the container."
@@ -565,7 +617,9 @@ const eventRuns = [
   .row small { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .row small em { font-style: normal; font-size: .74rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); }
   @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .row.head { display: none; } }
-  .picture { margin: 1.2rem; padding: 3rem 1.5rem; border: 1px dashed var(--nb-border-strong, var(--nb-border)); border-radius: 10px; color: var(--nb-muted-foreground); font-size: .82rem; text-align: center; }
+  .dashboard { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .9rem 2rem; padding: 1.1rem; }
+  .dashboard img { flex: 0 1 auto; max-width: min(100%, 21rem); height: auto; border-radius: 10px; border: 1px solid var(--nb-border); }
+  .dashboard p { margin: 0; font-size: .95rem; }
   .explain a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }

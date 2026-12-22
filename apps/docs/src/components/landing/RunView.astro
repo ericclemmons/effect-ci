@@ -8,7 +8,7 @@ const icon = { reused: "⚡", ran: "✓", failed: "✗", waits: "–" }
 const said = { reused: "reused", ran: `ran ${gap}`, failed: `failed ${gap}`, waits: "not run" }
 const failedAt = steps.find(step => step.state === "failed")!.bar!.end
 ---
-<Window title="one push, build failed" light source={recorded
+<Window title="one push, dependencies unchanged" light source={recorded
   ? { kind: "recorded" }
   : { kind: "illustration", note: "Draft: the order only. Steps, reasons and times come from a recorded run" }}>
   <div class="run">

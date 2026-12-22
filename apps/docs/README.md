@@ -27,7 +27,8 @@ them all: lines print at their time, the running line is highlighted on each sid
 the result line once that side is done. Every proof replays
 each time it scrolls into view (`play.client.ts`). Code examples are an IDE
 window, two editor tabs over the terminal (`Ide.astro`; one scroll container per editor,
-the taller one scrolls at the shorter one's height). The agent loop is a chat beside its terminal (`AgentLoop.astro`).
+the taller one scrolls at the shorter one's height). Approvals are tabs, one per channel
+(`Approvals.astro`), the agent loop is a chat beside its terminal (`AgentLoop.astro`).
 Effect CI output is the CLI's real output, trimmed. Each headline ends with a muted
 "Docs →". Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+, ↺ reused from a
 host-signed receipt. Brand accent is Cloudflare orange against gray; no red/green or

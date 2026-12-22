@@ -8,12 +8,18 @@ const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
 
 test("the homepage states no time or cost until a current run backs it (CLAIMS)", () => {
-  // The one exception: the push that changes nothing, once recorded. Its time needs the
-  // release, commit and date it was measured on, in the window's source note.
-  const quick = homepage.match(/<section class="feature[^"]*" id="nothing-changed"[^]*?<\/section>/)?.[0] ?? ""
+  // Two sections may show recorded times: the push that changes nothing, and the waterfall.
+  // Each says "dependencies unchanged", and its source note names release, commit or run, and date.
   const time = /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/
-  if (time.test(quick.replace(/<[^>]+>/g, ""))) assert.match(quick, /title="[^"]*effect-ci \d+\.\d+\.\d+[^"]*\b[0-9a-f]{7}\b[^"]*\b20\d\d-\d\d-\d\d/, "a recorded time names its release, commit and date")
-  const text = homepage.slice(homepage.indexOf('class="landing"')).replace(quick, "").replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
+  let rest = homepage.slice(homepage.indexOf('class="landing"'))
+  for (const id of ["nothing-changed", "waterfall"]) {
+    const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
+    rest = rest.replace(section, "")
+    if (!time.test(section.replace(/<[^>]+>/g, ""))) continue
+    assert.match(section, /dependencies unchanged/, `${id}: a time names its condition`)
+    assert.match(section, /title="[^"]*effect-ci \d+\.\d+\.\d+[^"]*\b[0-9a-f]{7,40}\b[^"]*\b20\d\d-\d\d-\d\d/, `${id}: a time names its release, commit or run, and date`)
+  }
+  const text = rest.replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
   assert.doesNotMatch(text, time)
   assert.doesNotMatch(homepage, /class="ts"/, "no timestamp gutters")
   for (const cut of ["reused-checks", "cost", "real-world", "run-replay", "case-study", "dogfood"]) assert.doesNotMatch(homepage, new RegExp(`id="${cut}"`), `${cut} was cut`)
@@ -71,10 +77,13 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
-  // Approvals happen in two places: the CLI, or the link it prints to Cloudflare's dashboard.
-  const approvals = landing.slice(landing.indexOf('id="typescript"'), landing.indexOf('id="agent-output"'))
-  assert.match(approvals, /Approve\? \[y\/N\] y[^]*?Cloudflare's dashboard/, "the prompt, then the dashboard")
-  assert.doesNotMatch(approvals, /Slack|ntfy/i, "no other place to approve")
+  // The built-in places to answer are the terminal and Cloudflare's dashboard; Slack is a layer.
+  const asks = landing.slice(landing.indexOf('id="typescript"'), landing.indexOf('id="swappable-layers"'))
+  assert.match(asks, /Approve\? \[y\/n, Enter to answer later\] y[^]*?Cloudflare&#39;s dashboard/, "the prompt, then the dashboard")
+  const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agent-output"'))
+  for (const tab of ["Slack", "Phone"]) assert.match(approvals, new RegExp(`data-tab-for="[a-z]+"[^>]*>${tab.replace(/[()]/g, "\\$&")}<`), tab)
+  assert.match(approvals, /Ship it\?[^]*?>Approve<[^]*?>Reject</, "Slack shows the real Approve and Reject buttons")
+  assert.doesNotMatch(approvals, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })
 
