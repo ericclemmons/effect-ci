@@ -7,11 +7,11 @@ can [deploy](#deploy-from-main-with-short-lived-credentials) with a
 short-lived Cloudflare token of their own.
 
 ```sh tab="npm"
-npm install --global cf effect-ci
+npm i -g cf effect-ci
 ```
 
 ```sh tab="pnpm"
-pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
+pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0
 ```
 
 ```sh
@@ -157,7 +157,7 @@ An older version never replaces a newer host by accident:
 $ ci setup
 Host effect-ci runs version 0.1.200, and this CLI is the older 0.1.95. Nothing was changed.
 Run this instead, with the same flags:
-  npm install --global effect-ci && ci setup
+  npm i -g effect-ci && ci setup
 To roll back on purpose, add --allow-older.
 ```
 
@@ -291,7 +291,7 @@ ci push
 ```
 
 If the project's `.agents/ci.ts` imports `effect-ci`, add it as a dev
-dependency (`npm install -D effect-ci`) before you push, so lint and
+dependency (`npm i -D effect-ci`) before you push, so lint and
 type-checking on the host can resolve it.
 Once it is installed, the global `ci` runs that project's copy
 (`ci --version -v` says which; `--no-local` opts out). `ci setup` always runs the

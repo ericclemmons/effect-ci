@@ -293,9 +293,9 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
 
 /** The image's name and registry tag, one per repository, key and set of CLI dependencies: repositories never share an image.
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
- * Never `image-…`: those are CI.image names. */
+ * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
 export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 40)}`;
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
@@ -326,6 +326,7 @@ RUN <<'DEPENDENCIES_SETUP'
 [ -e /root/.npm ] || npm=/root/.npm
 ${standaloneSetup(options.cliVersion)}
 rm -rf ${"${npm:-}"}
+${options.cliVersion === "latest" ? "effect-ci --version >/dev/null" : `[ "$(effect-ci --version)" = '${options.cliVersion}' ]`} || { echo "effect-ci ${options.cliVersion} doesn't start in this image" >&2; exit 1; }
 DEPENDENCIES_SETUP
 RUN --mount=type=bind,source=.,target=/mnt/source <<'DEPENDENCIES_INSTALL'
 set -eu

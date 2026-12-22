@@ -7,7 +7,7 @@ streams them into the job's log, and the job fails when a check fails.
 ## 1. Deploy a host
 
 ```sh
-npm install --global cf effect-ci
+npm i -g cf effect-ci
 cf auth login
 ci setup
 ```

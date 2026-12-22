@@ -79,9 +79,9 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
     if (!evidencePath) return
     const subject = receiptSubject(request, "")
     if (!subject || request.workspace.kind !== "local") return
-    const evidence = traceRun(request.workspace.cwd, subject.task)
-    if (!evidence) {
-      yield* Effect.logWarning(`${request.stepId}: Vite+ did not trace a cached run, so the host cannot vouch for it`)
+    const evidence = yield* Effect.try(() => traceRun(request.workspace.cwd, subject.task)).pipe(Effect.orElseSucceed(() => "failed" as const))
+    if (!evidence || evidence === "failed") {
+      yield* Effect.logWarning(`${request.stepId}: Vite+ ${evidence ? "could not say what the run read" : "did not trace a cached run"}, so the host cannot vouch for it`)
       return
     }
     const { repo: _, ...check } = subject

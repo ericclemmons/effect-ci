@@ -32,7 +32,7 @@ import { agentChat, agentPush } from "./agent-demo"
       <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
     </div>
     <Tabs>
-      {["npm install --global cf effect-ci", "pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
+      {["npm i -g cf effect-ci", "pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
         <TabItem label={install.split(" ")[0]}>
           <pre aria-label="Try it"><span class="dim">$</span> {install}{"\n"}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
         </TabItem>
@@ -51,7 +51,7 @@ import { agentChat, agentPush } from "./agent-demo"
   h1 code { font-size: .86em; padding: 0 .15em; border-radius: 8px; background: color-mix(in oklab, #f38020 12%, transparent); }
   .lead code { font-size: .9em; }
   .demo { margin: 0 0 1.5rem; }
-  .try { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.5rem; align-items: center; margin: 0 0 2.5rem; padding: 1.3rem 1.4rem; border-radius: 14px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: var(--nb-card, var(--nb-background)); }
+  .try { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(0, auto); gap: 1.5rem; align-items: center; margin: 0 0 2.5rem; padding: 1.3rem 1.4rem; border-radius: 14px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: var(--nb-card, var(--nb-background)); }
   .try h2 { margin: 0 0 .35rem; font-size: 1.15rem; letter-spacing: -.01em; font-weight: 700; color: var(--nb-foreground); }
   .try p { margin: 0 0 .9rem; font-size: .9rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   .try pre { margin: 0; padding: .8rem 1rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .84rem/1.7 var(--nb-font-mono, ui-monospace, monospace); overflow-x: auto; }

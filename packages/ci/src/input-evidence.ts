@@ -123,7 +123,8 @@ const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
  * script may generate them from the project's own files.
  */
 export const traceRun = (cwd: string, task: string): InputEvidence | undefined => {
-  const body = execFileSync("sh", ["-c", 'PATH="$PATH:$PWD/node_modules/.bin" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
+  // The project's own vp first, as the run itself did: a global one may not start here (a new HOME makes it fetch its own Node).
+  const body = execFileSync("sh", ["-c", 'PATH="$PWD/node_modules/.bin:$PATH" exec vp run --dry-run --json --cache -vv "$1"', "sh", task], {
     cwd,
     // The CLI's own environment holds secrets its commands never get, and Vite+ sends the remote cache a
     // plain hash of each variable a task declares. The run it just cached is in the local cache.

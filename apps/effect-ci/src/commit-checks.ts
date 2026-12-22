@@ -15,21 +15,19 @@ export interface CommitChecks {
   readonly replacedBy?: ReplacedBy;
 }
 
-interface RunNode { readonly dependencies?: ReadonlyArray<string>; readonly replacedBy?: ReplacedBy; readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
+interface RunNode { readonly replacedBy?: ReplacedBy; readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
 
 const nodeStatus = (status: unknown): CheckStatus =>
   status === "complete" ? "passed" : status === "skipped" ? "skipped" :
   status === "errored" || status === "failed" || status === "terminated" ? "failed" :
   status === "waiting" ? "waiting" : "running";
 
-/** `output` with the checks in `by`, and those that follow one of them, marked as skipped for a newer commit. */
+/** `output` with the checks in `by` marked as skipped for a newer commit. */
 export const markReplaced = <A>(output: A, by: Readonly<Record<string, string>>, runOf: (commit: string) => string): A => {
   const nodes = (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes;
   if (!nodes) return output;
-  const known = new Map(nodes.map(node => [node.id, node] as const));
-  const commitOf = (id: unknown): string | undefined => by[String(id)] ?? known.get(id)?.dependencies?.map(commitOf).find(commit => commit !== undefined);
   return { ...output, nodes: nodes.map(node => {
-    const commit = commitOf(node.id);
+    const commit = by[String(node.id)];
     return commit ? { ...node, status: "skipped", replacedBy: { commit, run: runOf(commit) } } : node;
   }) };
 };
