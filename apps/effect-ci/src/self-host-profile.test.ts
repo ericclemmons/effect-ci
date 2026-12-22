@@ -41,7 +41,7 @@ test("standalone is the default deployment, with its own configurable identity; 
   assert.deepEqual(hostProfile({ EFFECT_CI_PROFILE: "demo" }), { profile: "demo" });
   assert.deepEqual(hostProfile({}), {
     profile: "standalone", name: "effect-ci", root: ".", artifactsNamespace: "effect-ci",
-    maxRuns: 20, runContainers: 20, maxContainers: 20, deployRefs: "refs/heads/main",
+    maxRuns: 20, runContainers: 20, maxContainers: 20,
   });
   assert.deepEqual(
     hostProfile({
@@ -54,7 +54,7 @@ test("standalone is the default deployment, with its own configurable identity; 
       EFFECT_CI_DOCKERFILE: "./ci.Dockerfile",
     }),
     { profile: "standalone", name: "acme-ci", root: "apps/web", artifactsNamespace: "acme-ci",
-      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20, deployRefs: "refs/heads/main" },
+      dockerfile: "./ci.Dockerfile", instance: "standard-3", maxRuns: 5, runContainers: 8, maxContainers: 20 },
   );
   for (const input of [
     { EFFECT_CI_PROFILE: "typo" },

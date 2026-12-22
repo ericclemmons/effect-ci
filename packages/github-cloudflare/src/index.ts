@@ -259,7 +259,7 @@ const approvalHandler = (
       const event = await step.waitForEvent<CI.ApprovalResult>(
         `approval:${name}`,
         {
-          type: approvalEventType(request.requestId),
+          type: await approvalEventType(request.requestId),
           timeout: "7 days",
         },
       )
