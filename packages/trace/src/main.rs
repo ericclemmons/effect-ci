@@ -53,7 +53,9 @@ async fn main() -> ExitCode {
         }
     };
     let code = status.code().unwrap_or(1);
-    let (mut reads, mut dirs, mut writes) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let (mut reads, mut dirs, mut writes, mut folders) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    // Written, linked or moved to: not only a folder it made.
+    let mut entries = BTreeSet::new();
     let incomplete = match &tracker.finish() {
         Ok(accesses) => {
             for access in accesses.iter() {
@@ -62,10 +64,18 @@ async fn main() -> ExitCode {
                     PathAccess::ReadDir(path) => (&mut dirs, path),
                     PathAccess::ReadWrite(path) => {
                         reads.insert(format!("{path:?}"));
+                        entries.insert(format!("{path:?}"));
                         (&mut writes, path)
                     }
                     // A folder the command made is its output, like a file it wrote, never its input.
-                    PathAccess::Write(path) | PathAccess::RenameTarget(path) | PathAccess::Mkdir(path) => (&mut writes, path),
+                    PathAccess::Mkdir(path) => {
+                        folders.insert(format!("{path:?}"));
+                        (&mut writes, path)
+                    }
+                    PathAccess::Write(path) | PathAccess::RenameTarget(path) => {
+                        entries.insert(format!("{path:?}"));
+                        (&mut writes, path)
+                    }
                 };
                 // IpcPath's Debug is a quoted string; parse it back to keep escapes right.
                 set.insert(format!("{path:?}"));
@@ -83,6 +93,7 @@ async fn main() -> ExitCode {
         "reads": parse(reads),
         "readDirs": parse(dirs),
         "writes": parse(writes),
+        "folders": parse(folders.difference(&entries).cloned().collect()),
     });
     let path = PathBuf::from(&out);
     let written = std::fs::write(path.with_added_extension("stdout"), stdout)

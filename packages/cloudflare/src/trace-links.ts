@@ -13,7 +13,8 @@ import fs from "node:fs"; import path from "node:path"; import { createHash } fr
 ${"${follower}"}
 const [file, root, installFile] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
 const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean)
-const lstat = at => fs.lstatSync(at, { throwIfNoEntry: false })
+const lstat = at => { try { return fs.lstatSync(at, { throwIfNoEntry: false }) } catch (error) { if (error.code !== "ENOTDIR") throw error } }
+const follow = linkFollower(fs)
 const why = () => {
   // A replay wouldn't remove it. Moved elsewhere, it may have been read there.
   const [removed] = git("ls-files", "-d", "-z")
@@ -30,11 +31,14 @@ const why = () => {
     if (now !== to) return "it changed the link '" + name + "'"
   }
   const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map()
+  // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
+  const folders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
+  for (const name of trace.writes) if (!folders.has(name)) made.delete(follow(path.resolve(name)).path)
   for (const read of [...trace.reads, ...trace.readDirs]) {
     const name = path.resolve(read)
     if (written.has(name)) continue
     for (let at = path.dirname(name); at.length > root.length && at.startsWith(root + "/"); at = path.dirname(at)) if (written.has(at)) {
-      if (!gone.has(at)) gone.set(at, !lstat(at))
+      if (!gone.has(at)) gone.set(at, !lstat(at) && !made.has(at))
       if (gone.get(at)) return "it read '" + path.relative(root, name) + "' below what it made and removed: a link, or a folder"
     }
   }
@@ -43,7 +47,7 @@ if (!trace.incomplete) try {
   const reason = why()
   if (reason) trace.incomplete = reason
   else {
-    const follow = linkFollower(fs), real = fs.realpathSync(root), links = new Set()
+    const real = fs.realpathSync(root), links = new Set()
     const named = name => name === real ? root : name.startsWith(real + "/") ? root + name.slice(real.length) : name
     const all = list => [...new Set(list.map(name => {
       if (/^\/(proc|sys|dev)(\/|$)/.test(name) || !name.startsWith("/")) return name
