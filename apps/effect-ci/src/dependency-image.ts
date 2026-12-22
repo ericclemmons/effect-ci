@@ -10,6 +10,7 @@
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
 import type { IdentifiedImage } from "./host-images.ts";
+import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { dependencyMarker, dependencyScripts, managedImage, needsInstall, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -27,7 +28,7 @@ export interface Dependencies {
   readonly inputs: ReadonlyArray<string>;
   /** Programs of workspace packages that aren't in the commit: no image links them (see projectScripts). */
   readonly builtPrograms: ReadonlyArray<string>;
-  /** The CLI the image holds. Not in the key: it changes no install. */
+  /** The CLI the image is built with. Not in the key: it changes no install. */
   readonly cliVersion: string;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
   readonly base?: IdentifiedImage;
@@ -67,6 +68,19 @@ export const lockedProjects = (manager: DependencyManager, lockfile: string): Re
   // pnpm 11+ writes two YAML documents: its own version's, then the workspace's.
   const importers = [...lockfile.replace(/\r\n/g, "\n").matchAll(/^importers:\n((?:[ \t].*\n|\n)*)/gm)].map(match => match[1]!).join("");
   return [...new Set([...importers.matchAll(/^ {2}(?! )(.+?):(?: \{\})?$/gm)].map(match => match[1]!.replace(/^(['"])(.*)\1$/, "$2")))];
+};
+
+/** pnpm's `link:` to a folder that is no workspace project: an install links its programs, and the build doesn't get it. */
+export const linkedFolder = (lockfile: string, projects: ReadonlyArray<string>): string | undefined => {
+  let importer: string | undefined;
+  for (const line of lockfile.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\S/.test(line)) importer = line === "importers:" ? "" : undefined;
+    else if (importer === undefined) continue;
+    else if (/^ {2}\S/.test(line)) importer = line.trim().replace(/:(?: \{\})?$/, "").replace(/^(['"])(.*)\1$/, "$2");
+    const target = importer === undefined ? undefined : /^\s+version: (['"]?)link:(.+)\1$/.exec(line)?.[2];
+    if (target !== undefined && !projects.includes(normalize(`${importer}/${target}`) || ".")) return target;
+  }
+  return undefined;
 };
 
 interface Manifest { readonly name?: unknown; readonly scripts?: Record<string, unknown>; readonly dependencies?: object; readonly devDependencies?: object;
@@ -227,6 +241,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     return { reason: "its settings put dependencies outside node_modules" };
   const script = unknownInstallScript(manager, locked, settings, texts.map(({ npmrc }) => npmrc ?? ""), texts.find(({ path }) => path === ".")!.manifest!);
   if (script) return { reason: script };
+  const link = manager === "pnpm" ? linkedFolder(locked, projects) : undefined;
+  if (link !== undefined) return { reason: `it links a folder that is no workspace project (link:${link})` };
   const local = localDependencies(manager, locked);
   if (!local) return { reason: "a `file:` dependency in its lockfile isn't readable" };
   if (local.directories.some(path => projects.includes(path))) return { reason: "a workspace project is installed as a copy (injected)" };
@@ -273,10 +289,11 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
       ...wanted.filter(path => !missing.has(path) && !wanted.some(other => path.startsWith(`${other}/`)))] };
 };
 
-/** The image's name and registry tag, one per repository, key and CLI version: repositories never share an image.
+/** The image's name and registry tag, one per repository, key and set of CLI dependencies: repositories never share an image.
+ * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
  * Never `image-…`: those are CI.image names. */
-export const dependencyImageName = async (repo: string, { key, base, cliVersion }: Pick<Dependencies, "key" | "base" | "cliVersion">) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliVersion, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
+export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
+  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 12)}`;
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
@@ -393,7 +410,7 @@ export const chooseDependencies = async (options: {
   })]).finally(() => clearTimeout(timer));
   if ("reason" in dependencies) return { reason: dependencies.reason };
   const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
-  // The same dependencies with an older CLI: used while a landed run builds the one with this host's.
+  // The same dependencies, with a CLI that has others: used while a landed run builds the one with this host's.
   if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
