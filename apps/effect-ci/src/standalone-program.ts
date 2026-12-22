@@ -267,6 +267,10 @@ interface PlanNodeShape {
   readonly inline?: boolean;
   readonly required?: boolean;
   readonly loose?: ReadonlyArray<string>;
+  readonly skips?: ReadonlyArray<string>;
+  readonly within?: ReadonlyArray<string>;
+  readonly ahead?: ReadonlyArray<string>;
+  readonly late?: ReadonlyArray<string>;
   readonly dependencies: ReadonlyArray<string>;
   readonly after: ReadonlyArray<string>;
   readonly optional?: boolean;
@@ -358,10 +362,10 @@ const [folder, out] = process.argv.slice(2), read = file => { try { return fs.re
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
 // A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
 ${linkFollowerSource}
-const follow = linkFollower(fs), own = file => file === root || file.startsWith(root + "/")
+const own = file => file === root || file.startsWith(root + "/")
 // Every path as the real one it led to, and each link on the way.
-const led = list => { const links = [], real = []
-  for (const file of list) if (/^\\/(proc|sys|dev)(\\/|$)/.test(file)) continue; else { const at = follow(file); real.push(at.path); links.push(...at.through) }
+const led = (list, follow) => { const links = [], real = []
+  for (const file of list) if (/^\\/(proc|sys|dev)(\\/|$)/.test(file)) continue; else { const at = follow(file); real.push(...at.paths); links.push(...at.through) }
   return { real, links } }
 const inside = list => [...new Set(list.filter(own).map(file => file.replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")))]
 let untraced = read(folder + "/untraced")?.trim()
@@ -371,8 +375,9 @@ for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
   let reads, readDirs, writes
-  try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map(led) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside(readDirs.real), writes: inside(writes.real),
+  try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map((list, index) => led(list, index < 2 ? linkFollower(fs, trace) : linkFollower(fs))) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
+  const moved = movedFolders(trace, linkFollower(fs, trace))
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), writes: inside(writes.real),
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"
@@ -481,8 +486,8 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
     const visit = (next: string) => {
       if (seen.has(next)) return;
       seen.add(next);
-      const { dependencies = [], loose = [] } = byId.get(next) ?? {};
-      for (const dependency of dependencies) if (!firm || !loose.includes(dependency)) visit(dependency);
+      const { dependencies = [], loose = [], skips = [] } = byId.get(next) ?? {};
+      for (const dependency of dependencies) if (!skips.includes(dependency) && (!firm || !loose.includes(dependency))) visit(dependency);
     };
     visit(id);
     known.set(id, found = seen);
@@ -493,15 +498,44 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   // deploy on a branch or a merge-queue candidate) is no check here: the workflow skips it.
   const skipped = (id: string) => isSkipped(byId.get(id), event);
   const requested = [...byId.keys()].filter(id => !byId.get(id)!.rollbackFor && !skipped(id));
-  const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
+  const ends = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
     // One the workflow asks for itself isn't proven by a check that may go on without it.
     (byId.get(id)!.required !== true || (byId.get(other)!.optional !== true && closure(other, true).has(id)))));
+  // What proves a step the workflow asks for has to be a check of its own that must pass.
+  const proven = (id: string) => ends.some(end => byId.get(end)!.optional !== true && closure(end, true).has(id));
+  const missing = requested.filter(id => byId.get(id)!.required === true && !ends.includes(id) && !proven(id));
+  const leaves = [...ends, ...missing.filter(id => !missing.some(other => other !== id && closure(other, true).has(id)))];
+  /** What `id` uses itself, but too late in its own run: it waits for them too, and they are checks of their own. */
+  const lateOf = (id: string) => (byId.get(id)?.late ?? []).filter(step => requested.includes(step));
+  /** The steps `id` waits for. The plan gives a step only the nearest ones before it: one this event skips stands for all it yields and waits for itself.
+   * One an earlier step uses first waits for what's ahead of that step. */
+  const waits = (id: string): ReadonlySet<string> => {
+    const firm = closure(id, true), found = new Set(lateOf(id)), seen = new Set<string>();
+    const wait = (nodes: Iterable<string>) => { for (const node of nodes) for (const before of [...byId.get(node)?.after ?? [], ...byId.get(node)?.ahead ?? []]) if (!firm.has(before) && !seen.has(before)) {
+      seen.add(before);
+      const stands = skipped(before) ? closure(before) : [before];
+      for (const step of stands) if (!firm.has(step) && requested.includes(step)) found.add(step);
+      // Nor does an optional check that runs it say what's ahead of it passed.
+      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) wait(closure(before));
+    } };
+    wait([...closure(id), ...byId.get(id)?.within ?? []]);
+    return found;
+  };
+  const runsOf = (id: string, node: string) => leaves.includes(node) ? [node] : leaves.filter(other => other !== id && closure(other).has(node));
+  const afterOf = (id: string) => { const nodes = [...waits(id)].flatMap(node => runsOf(id, node)); return leaves.filter(other => nodes.includes(other)); };
+  /** `id` waits for `other`, maybe through others. */
+  const follows = (id: string, other: string, seen = new Set<string>()): boolean => afterOf(id).some(before => before === other || (!seen.has(before) && (seen.add(before), follows(before, other, seen))));
+  // `yield* test; yield* deploy; yield* smoke`, where `smoke` uses `test`: `deploy` can't wait for `smoke`, so `test` is a check too.
+  for (let count = -1; count !== leaves.length;) {
+    count = leaves.length;
+    const late = leaves.flatMap(id => [...waits(id)].filter(node => !leaves.includes(node) && (lateOf(id).includes(node) || runsOf(id, node).some(other => follows(other, id)))));
+    leaves.push(...new Set(late));
+  }
+  if (leaves.some(id => follows(id, id))) return undefined;
   if (!leaves.length || leaves.some(id => !targetOf(id) && byId.get(id)!.inline === true)) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
   const checks = leaves.map((id): PlannedCheck => {
-    const own = closure(id);
-    const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !closure(id, true).has(node)));
-    const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
+    const own = closure(id), after = afterOf(id);
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));

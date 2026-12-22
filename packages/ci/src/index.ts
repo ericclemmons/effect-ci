@@ -233,6 +233,14 @@ export interface PlanNode {
   readonly required?: true
   /** The dependencies it may skip for this event (`CI.when`), or go on without (`CI.optional`). */
   readonly loose?: ReadonlyArray<string>
+  /** Dependencies this event never runs here: every use this step makes of them is behind a gate that doesn't hold. */
+  readonly skips?: ReadonlyArray<string>
+  /** What came before it that it also uses itself, so `after` leaves it out. What waits for this step may not be able to count on that use. */
+  readonly ahead?: ReadonlyArray<string>
+  /** What came before it that it also uses itself, but only after something that had to wait for it: run by itself, it would get there too late. */
+  readonly late?: ReadonlyArray<string>
+  /** This step asked for it first, itself asked for by the next one: it started no earlier than they did. */
+  readonly within?: ReadonlyArray<string>
   /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
   readonly target?: string
   /** The workflow makes it while it runs, so it may hold what an earlier step returned. */
@@ -404,7 +412,13 @@ export interface RuntimeShape {
   readonly cache: Cache.Cache<string, unknown, unknown, Runtime>
   readonly addDependency: (parent: string, child: string) => Effect.Effect<void>
   /** Records that `parent`'s current sequence yields `child`: a dependency, and an order after what it yielded before. */
-  readonly demand: (parent: string, child: string) => Effect.Effect<void>
+  readonly demand: (parent: string, child: string, ask?: Ask) => Effect.Effect<void>
+  /** What each step asked for, in order. */
+  readonly bodies: ReadonlyMap<string, ReadonlyArray<Demand>>
+  /** What first asked for each step that runs. */
+  readonly firstBy: ReadonlyMap<string, string>
+  /** Gives each step no use reached the order its skipped uses had. */
+  readonly settleOrder: () => void
   /** Runs the workflow body as the root sequence of demands. */
   readonly root: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly markOptional: (stepId: string) => Effect.Effect<void>
@@ -524,6 +538,13 @@ interface Ask {
   /** This run's event meets the conditions. */
   readonly live: boolean
   readonly optional: boolean
+}
+/** One time a step asks for another: what it had finished by then, and how many commands it had run. */
+interface Demand {
+  readonly id: string
+  readonly ask: Ask
+  readonly completed: ReadonlyArray<string>
+  readonly commands: number
 }
 const plainAsk: Ask = { conditions: [], live: true, optional: false }
 const Asking = Context.Reference<Ask>("@effect-ci/Asking", { defaultValue: () => plainAsk })
@@ -755,7 +776,7 @@ onCodeUse(use => {
     workflowCode.seen.add(`${use.kind} ${use.path}`)
   }
   const input = Trace.codeInput(root, use.kind, use.path)
-  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 7, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
+  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 8, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** A file a step's code read is its input, as one its command read is. The workflow's code may give what it read to a step it makes. */
@@ -771,7 +792,7 @@ const readByCode = (workspace: Workspace, path: string, answer: unknown) => Effe
     yield* Effect.logWarning(`${stepId}: not cached: it read '${file}', which may hold a secret: ${secret}`)
   }
   replay.commands.push(ran({ root, silent: true, stdout: "", stderr: "",
-    record: { version: 7, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
+    record: { version: 8, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** Before a step's first own operation: replays the step when its inputs are unchanged. */
@@ -2016,7 +2037,7 @@ const runStep = <A>(
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
-    yield* runtime.demand(parent, id)
+    yield* runtime.demand(parent, id, runtime.mode === "plan" ? yield* Asking : plainAsk)
     for (const dependency of dependencies) {
       yield* runtime.addDependency(id, dependency)
     }
@@ -2649,6 +2670,10 @@ const makeRuntime = (
     }
     const outputs = new Map<string, unknown>()
     const order = makeDemandOrder()
+    /** By what asked: what a use the event skips would have started after. It counts only when no use holds. */
+    const skippedOrder = new Map<string, Map<string, ReadonlyArray<string>>>()
+    const firstBy = new Map<string, string>()
+    const bodies = new Map<string, ReadonlyArray<Demand>>()
     const completedRollbacks: Array<{
       readonly primaryId: string
       readonly rollbackId: string
@@ -2817,7 +2842,7 @@ const makeRuntime = (
               Trace.restoreOutputs(root, stored)
               Trace.restored(secretWrites, root, stored)
               replayed = true
-              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 7, command: "" } })])
+              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 8, command: "" } })])
               return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
                 Effect.logInfo(`${command} ⚡ cached`).pipe(
                   Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
@@ -3106,12 +3131,26 @@ const makeRuntime = (
           timestamp: new Date().toISOString(),
         })
       }),
-      demand: (parent, child) => order.demand(child).pipe(
-        Effect.tap((before) => Effect.sync(() => {
+      demand: (parent, child, ask = plainAsk) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
+        Effect.tap(({ before, holds, first, completed }) => Effect.sync(() => {
+          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, completed, commands: nodes.get(parent)?.commands.length ?? 0 }])
+          if (!holds) {
+            // The first use counts, and in the order they came: a step's own demands before its next sibling's.
+            const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
+            return void skippedOrder.set(parent, all.has(child) ? all : all.set(child, before))
+          }
+          if (first) firstBy.set(child, parent)
           for (const id of before) afterEdges.add(`${child}->${id}`)
+          // Its body ran when a skipped use asked for it: what it demanded counts from here.
+          const reach = (from: string) => { for (const [id, all] of skippedOrder.get(from) ?? [])
+            if (runtime.asks.get(id)?.get(from)?.some((ask) => ask.live) && order.mark(id)) { firstBy.set(id, from); for (const other of all) afterEdges.add(`${id}->${other}`); reach(id) } }
+          reach(child)
         })),
         Effect.andThen(runtime.addDependency(parent, child)),
       ),
+      firstBy,
+      bodies,
+      settleOrder: () => { for (const all of skippedOrder.values()) for (const [id, before] of all) if (order.mark(id)) for (const other of before) afterEdges.add(`${id}->${other}`) },
       root: order.root,
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
@@ -3594,9 +3633,20 @@ const toPlan = (
     return asks.length > 0 && asks.every((ask) => ask.optional || !ask.live)
   }
   const loose = (id: string) => (dependencies.get(id) ?? []).filter((dependency) => mayMiss(id, dependency)).sort()
+  const skips = (id: string) => (dependencies.get(id) ?? []).filter((dependency) => {
+    const asks = runtime.asks.get(dependency)?.get(id) ?? []
+    return asks.length > 0 && asks.every((ask) => !ask.live)
+  }).sort()
   const anyLoose = [...runtime.nodes.keys()].some((id) => isOptional(id) || loose(id).length > 0)
   const isRequired = (id: string) => anyLoose && (runtime.asks.get(id)?.size ?? 0) > 1 &&
     (runtime.asks.get(id)!.get("$workflow") ?? []).some((ask) => ask.live && !ask.optional)
+
+  runtime.settleOrder()
+  const within = (id: string): ReadonlyArray<string> => {
+    const found: Array<string> = []
+    for (let by = runtime.firstBy.get(id); by && !by.startsWith("$") && !found.includes(by); by = runtime.firstBy.get(by)) found.push(by)
+    return found
+  }
 
   const after = new Map<string, Array<string>>()
   for (const edge of runtime.afterEdges) {
@@ -3625,9 +3675,55 @@ const toPlan = (
   const firm = new Map([...dependencies].map(([id, all]) => [id, all.filter((dependency) => !mayMiss(id, dependency))] as const))
   const before = (id: string) => [...(firm.get(id) ?? []), ...(after.get(id) ?? [])]
   const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
-    from === to || (!seen.has(from) && seen.add(from) && before(from).some((next) => reaches(next, to, seen)))
+    from === to || (!seen.has(from) && seen.add(from) &&
+      // One that may fail says nothing about what it ran.
+      (isOptional(from) ? after.get(from) ?? [] : before(from)).some((next) => reaches(next, to, seen)))
   const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) ||
     before(id).some((other) => other !== target && reaches(other, target))
+  const ahead = (id: string) => anyLoose
+    ? [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).some((other) => reaches(other, target))).sort() : []
+
+  /** All that has to pass before `id` starts. */
+  const awaited = new Map<string, ReadonlySet<string>>()
+  const awaits = (id: string): ReadonlySet<string> => {
+    let found = awaited.get(id)
+    if (found) return found
+    const all = new Set<string>()
+    const visit = (from: string) => { for (const step of [from, ...within(from)]) for (const target of after.get(step) ?? []) if (!all.has(target)) { all.add(target); visit(target) } }
+    visit(id)
+    awaited.set(id, found = all)
+    return found
+  }
+  /** Runs `id` by itself, as a check does, and finds what it reaches only after something that waits for it. */
+  const late = (id: string): ReadonlyArray<string> => {
+    const uses = new Set<string>(), found = new Set<string>(), did = new Map<string, ReadonlySet<string>>()
+    const visit = (from: string) => { if (!uses.has(from)) { uses.add(from); for (const { id: used, ask } of runtime.bodies.get(from) ?? []) if (ask.live) visit(used) } }
+    visit(id)
+    /** What passed once `step` has, when `passed` had before it. */
+    const run = (step: string, passed: ReadonlySet<string>): ReadonlySet<string> => {
+      const known = did.get(step)
+      if (known) return known
+      did.set(step, new Set())
+      const works = (now: ReadonlySet<string>) => { for (const target of awaits(step)) if (uses.has(target) && target !== step && !now.has(target) && !within(target).includes(id)) found.add(target) }
+      const gained = new Map<string, ReadonlySet<string>>(), all = new Set(passed)
+      let commands = 0
+      for (const demand of runtime.bodies.get(step) ?? []) if (demand.ask.live) {
+        if (demand.commands > commands) works(all)
+        commands = demand.commands
+        const now = new Set([...passed, ...demand.completed.flatMap((other) => [...gained.get(other) ?? []])])
+        const gain = run(demand.id, now)
+        // What it goes on without may have failed.
+        gained.set(demand.id, new Set([...now, ...gained.get(demand.id) ?? [], ...demand.ask.optional ? [] : gain]))
+        for (const other of gained.get(demand.id)!) all.add(other)
+      }
+      works(all)
+      const result = new Set([...all, step])
+      did.set(step, result)
+      return result
+    }
+    run(id, new Set())
+    return [...found].sort()
+  }
 
   return {
     workflowId,
@@ -3647,6 +3743,10 @@ const toPlan = (
       optional: isOptional(node.id),
       ...(isRequired(node.id) ? { required: true as const } : {}),
       ...(loose(node.id).length ? { loose: loose(node.id) } : {}),
+      ...(skips(node.id).length ? { skips: skips(node.id) } : {}),
+      ...(ahead(node.id).length ? { ahead: ahead(node.id) } : {}),
+      ...(late(node.id).length ? { late: late(node.id) } : {}),
+      ...(within(node.id).length ? { within: within(node.id) } : {}),
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),

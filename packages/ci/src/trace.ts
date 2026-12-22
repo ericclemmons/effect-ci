@@ -32,16 +32,20 @@ export interface RawTrace {
   readonly writes: ReadonlyArray<string>
   /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
   readonly folders?: ReadonlyArray<string>
+  /** Each link it made, or moved, with the text in it: where the link led. */
+  readonly links?: ReadonlyArray<readonly [string, string]>
+  /** Each folder it moved, from and to. */
+  readonly moves?: ReadonlyArray<readonly [string, string]>
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
 }
 
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 7
+  readonly version: 8
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -922,6 +926,22 @@ export const valueHoldsSecret = (secrets: SecretWrites, root: string, value: unk
   return undefined
 }
 
+/** `trace` with everything its reads may have led to through the links the command made: they may be gone by now. */
+const throughOwnLinks = (root: string, trace: RawTrace, before: Before): RawTrace => {
+  if (!trace.links?.length && !trace.moves?.length) return trace
+  const real = realpathSync(root), known: Array<readonly [string, string]> = []
+  if (trace.moves?.length) for (const path of before.files.keys()) if (lstatSync(join(real, path), { throwIfNoEntry: false })?.isSymbolicLink()) known.push([join(real, path), readlinkSync(join(real, path))])
+  const follow = linkFollower({ lstatSync, readlinkSync }, trace, known)
+  const all = (paths: ReadonlyArray<string>) => [...new Set(paths.flatMap(path => {
+    const led = isAbsolute(path) && !machine.test(path) ? follow(path).paths : []
+    return led.length > 1 ? [path, ...led.map(one => one === real || one.startsWith(`${real}/`) ? root + one.slice(real.length) : one)] : [path]
+  }))]
+  // Everything in a folder that was moved may have been read or listed where it went.
+  const moved = (trace.moves ?? []).flatMap(([from]) => follow(from).paths.map(path => `${relative(real, path)}/`))
+  const within = (paths: Iterable<string>) => moved.length === 0 ? [] : [...paths].filter(path => moved.some(folder => `${path}/`.startsWith(folder))).map(path => join(root, path))
+  return { ...trace, reads: [...all(trace.reads), ...within(before.files.keys())], readDirs: [...all(trace.readDirs), ...within(before.folders)] }
+}
+
 /**
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
@@ -933,7 +953,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
     return undefined
   }
-  const inputs = tracedInputs(root, cwd, trace, before)
+  const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
   const writes = inputs.writes
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
@@ -1005,7 +1025,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 7, command, files, dirs, outputs, folders, replaced }
+  return { version: 8, command, files, dirs, outputs, folders, replaced }
 }
 
 /**
@@ -1059,7 +1079,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 7 ? record : undefined
+    return record.version === 8 ? record : undefined
   } catch {
     return undefined
   }
