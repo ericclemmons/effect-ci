@@ -10,8 +10,12 @@ import type { lstatSync, readlinkSync } from "node:fs"
  */
 export function linkFollower(fs: { readonly lstatSync: typeof lstatSync; readonly readlinkSync: typeof readlinkSync }): (path: string) => { readonly path: string; readonly through: ReadonlyArray<string> } {
   const known = new Map<string, string | undefined>()
+  const linked = (path: string) => {
+    // Below a file there is nothing: programs look for a tsconfig.json there.
+    try { return fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() } catch (error) { if ((error as { code?: unknown }).code !== "ENOTDIR") throw error }
+  }
   const target = (path: string): string | undefined => {
-    if (!known.has(path)) known.set(path, fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ? fs.readlinkSync(path, "utf8") : undefined)
+    if (!known.has(path)) known.set(path, linked(path) ? fs.readlinkSync(path, "utf8") : undefined)
     return known.get(path)
   }
   return path => {
