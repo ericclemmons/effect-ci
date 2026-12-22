@@ -35,7 +35,7 @@ and passes or fails with its checks. No GitHub App, no webhook, nothing synced b
    ```
 
 3. Copy [`ci.yml`](./.github/workflows/ci.yml) to `.github/workflows/`.
-4. Require the check on `main`, up to date before merging:
+4. Require the check on `main`, up to date before merging (GitHub Free: public repositories only):
 
    ```sh
    gh api repos/{owner}/{repo}/rulesets --input - <<'EOF'

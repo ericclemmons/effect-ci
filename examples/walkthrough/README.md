@@ -520,37 +520,47 @@ squashes a whole branch into one commit and lands it.
 
 ## Optional: keep GitHub
 
-Your code and pull requests stay on
-GitHub; the host is the check that decides. Put the project on GitHub, with the
-[GitHub Actions example](../github-actions-bridge)'s workflow and its check required:
+Your code, pull requests and merge button stay on GitHub. Effect CI decides whether
+the check passes, on the pull request and again on main after the merge.
+
+Give a GitHub repository your host's address and token first, then push to it:
 
 ```console frame="terminal"
-$ curl -fsSL --create-dirs -o .github/workflows/ci.yml https://raw.githubusercontent.com/ericclemmons/effect-ci/main/examples/github-actions-bridge/.github/workflows/ci.yml
-$ git add .github && git commit -m "ci: Effect CI is the check"
-$ gh repo create walkthrough --private --source . --push
+$ gh repo create walkthrough --private --source .
 $ gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci-walkthrough.<subdomain>.workers.dev
 $ (. ~/.config/effect-ci/effect-ci-walkthrough.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
 $ (. ~/.config/effect-ci/effect-ci-walkthrough.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
+$ curl -fsSL --create-dirs -o .github/workflows/ci.yml https://raw.githubusercontent.com/ericclemmons/effect-ci/main/examples/github-actions-bridge/.github/workflows/ci.yml
+$ git add .github && git commit -m "ci: Effect CI is the check"
+$ git push origin main
 ```
 
-Require the check on `main` ([step 4 there](../github-actions-bridge#set-up)), then open a
-pull request. Its `effect-ci` check is the host's run:
+That push is on main, so its run asks to ship. Answer from the link in the job's log.
+
+Require the check on `main` ([step 4 of the example](../github-actions-bridge#set-up); a private
+repository needs a paid GitHub plan for it). Then change something on a branch and open
+a pull request. Its `effect-ci` check is the host's run:
 
 <!-- GAP: real output from the proof in effect-ci-github-baseline. -->
 
 ```console frame="terminal"
+$ git switch -c readme
+$ echo "Checked by Effect CI, merged on GitHub." >> README.md
+$ git commit -am "docs: Say who checks"
+$ git push -u origin readme
 $ gh pr create --fill
 $ gh pr checks
 …
 ```
 
-Merge it on GitHub. Main's push reuses the pull request's pass, and only main ships:
+Merge it on GitHub. Main's push reuses the pull request's pass, and only main asks to ship:
 
 <!-- GAP: main's job log and its `ci profile` timeline. -->
 
 ```console frame="terminal"
 $ gh pr merge --squash
-$ ci profile
+$ git switch main && git pull origin main
+$ ci profile $(git rev-parse HEAD)
 …
 ```
 
