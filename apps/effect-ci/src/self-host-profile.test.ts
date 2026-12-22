@@ -523,7 +523,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           // As the host does (standalone-worker.ts): a command gets only the secrets it is granted.
           const secrets = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? [];
           const granted = Object.fromEntries(secrets.flatMap(name => hostSecretValues[name] ? [[name, hostSecretValues[name]]] : []));
-          const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
+          const code = command.includes(checkRunMarker) && stepId !== "project workflow" ? exitCode(stepId) : undefined;
           if (code !== undefined) {
             commands.push({ stepId, command, started, ended: started, secrets });
             return resolve({ exitCode: code, stdout: stdout(stepId), stderr: stderr(stepId) });

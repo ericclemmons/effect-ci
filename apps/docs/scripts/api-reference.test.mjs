@@ -128,6 +128,7 @@ const internalEnvironment = {
   EFFECT_CI_SHA: "set by the repository's GitHub workflows for packages/github/run.run.ts",
   EFFECT_CI_INSTALL: "marks what a traced install script started, to find processes it left running",
   EFFECT_CI_TRACED: "marks commands already under the file tracer",
+  EFFECT_CI_PLAN_CHECK: "marks the host command that plans in a Container: traced like a check, and never answered from an earlier run (internal.ts)",
   EFFECT_CI_UNTRACED_CHECK: "marks a host check whose command runs untraced (trace: false)",
   EFFECT_CI_ALWAYS_CHECK: "marks a host check that runs a CI.always step",
   EFFECT_CI_APPROVAL_CHECK: "marks a host check that asks for an approval, or waits for one (internal.ts)",

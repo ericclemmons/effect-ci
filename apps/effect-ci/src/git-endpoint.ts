@@ -12,7 +12,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
-  type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+  type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
@@ -148,6 +148,8 @@ export interface GitHost {
   readonly events: (instanceId: string, cursor?: number) => Promise<Response>;
   /** What a branch's run waits for: an earlier run of the same check. */
   readonly waiting?: (repo: string, branch: string, instanceId: string) => Promise<ReadonlyArray<string>>;
+  /** The green run that answers a branch's commit with no run of its own (kept-plan.ts). */
+  readonly answered?: Answered;
   /** Where a person can follow a run. */
   readonly runUrl: (instanceId: string) => string;
   /** The protected branch's merge queue (merge-queue.ts). */
@@ -360,10 +362,11 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     const runBranch = (update: RefUpdate) => {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
       tasks.push((async () => {
-        const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after);
+        const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after, context.answered);
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
+        if ("answered" in run) return progress(`✓ ${label}: checks passed, nothing they read changed: ${context.runUrl(run.instanceId)}`);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, "checks", async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
