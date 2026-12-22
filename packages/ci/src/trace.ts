@@ -30,6 +30,8 @@ export interface RawTrace {
   readonly readDirs: ReadonlyArray<string>
   /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
+  /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
+  readonly folders?: ReadonlyArray<string>
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
 }

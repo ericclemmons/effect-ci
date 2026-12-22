@@ -110,12 +110,30 @@ const cases: Readonly<Record<string, { readonly files: Files; readonly check: st
   "a link the check makes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); ${reads("made/limits.json").slice(24)}`, breaks: { "config/limits.json": "bad" } },
   "a link the check makes and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a link outside the checkout, back into it": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.symlinkSync(process.cwd() + "/config", made); if (fs.readFileSync(made + "/limits.json", "utf8").includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a link the check makes, writes below and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); fs.writeFileSync("made/tmp", ""); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made/tmp"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a file the check moves": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
 }
 for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${name}: a commit that breaks what it leads to never lands on an earlier pass`, skip, async t => {
   const { first, commit, queue } = project(t, { ...base, ...files, "a.test.mjs": check })
   assert.equal(await queue(first), "passed")
   assert.equal(await queue(commit(breaks)), "failed")
+})
+
+/** The tracer here says which paths were made as folders (`RawTrace.folders`). */
+const listsFolders = () => {
+  const at = mkdtempSync(join(tmpdir(), "effect-ci-folders-")), { EFFECT_CI_TRACED: _, ...env } = process.env
+  try {
+    spawnSync(traceBinary()!, [join(at, "trace.json"), "mkdir", join(at, "made")], { env })
+    return !!JSON.parse(readFileSync(join(at, "trace.json"), "utf8")).folders
+  } finally { rmSync(at, { recursive: true, force: true }) }
+}
+for (const [name, script, only] of [
+  ["looks for a file below another file", `fs.existsSync("readme.txt/tsconfig.json")`, false],
+  ["looks below a folder it made and removed", `const made = fs.mkdtempSync("app/made-"); fs.mkdirSync(made + "/cache"); fs.readdirSync(made); fs.existsSync(made + "/cache/bin/node"); fs.rmSync(made, { recursive: true })`, true],
+] as const) test(`a check that ${name} is reused`, { skip: skip.skip || (only && !listsFolders() && "this tracer doesn't tell a folder from a link") }, async t => {
+  const { first, commit, queue } = project(t, { ...base, "readme.txt": "", "a.test.mjs": `import fs from "node:fs"; ${script}` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "other/more.txt": "2" })), "reused")
 })
 
 test("a check that reads through links is reused while what they lead to is unchanged", skip, async t => {

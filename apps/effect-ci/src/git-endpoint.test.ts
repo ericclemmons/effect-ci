@@ -404,6 +404,15 @@ for (const when of ["before", "while", "after"] as const) for (const behind of [
     assert.deepEqual([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")), []);
   });
 
+test("a push whose changes main already has leaves no candidate ref behind", async t => {
+  const { refs, commit, push, history, restore } = host();
+  t.after(restore);
+  const x = commit(base, { "x.txt": 20 }, "x"), again = commit(base, { "x.txt": 20 }, "x again");
+  for (const after of [other, x, again]) assert.equal((await push("refs/heads/main", base, after)).report[1], "ok refs/heads/main");
+  assert.deepEqual(history(), ["x", "other", "base"]);
+  assert.deepEqual([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")), []);
+});
+
 test("a push that holds only what the queue ahead has lands with it, or gets its own run when that fails", async t => {
   for (const fails of [false, true]) {
     const { refs, created, commit, push, history, holdRuns, release, restore } = host();
