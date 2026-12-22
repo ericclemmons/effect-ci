@@ -31,7 +31,7 @@ import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { buildFailure } from "./check-failure.ts";
-import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, noDependencyImages, rememberedSource, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencyObjects, type DependencySource } from "./dependency-image.ts";
+import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, imageFoundation, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
@@ -596,7 +596,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
     const image = GitHubCloudflare.runBuild(parameters);
     const dependencies = dependencyBuild(parameters);
-    if (image && dependencies) return buildAndPush(image, writtenBuildCommand(image, dependencyDockerfile(dependencies), dependencies.inputs, dependencies.base));
+    if (image && dependencies) return buildAndPush(image, install => writtenBuildCommand(image, dependencyDockerfile(dependencies, install), dependencies.base));
     if (image) {
       const build = buildRequest(parameters);
       if (!build) throw new Error(`The build of ${image} has no Dockerfile the host can read`);
@@ -839,21 +839,16 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
     const store = imageStore(exports);
-    // Only a help: without them every object is read.
-    const known = await store.dependencyObjects(repo).then(text => text ? JSON.parse(text) as DependencyObjects : undefined).catch(() => undefined);
-    const remembered = rememberedSource(artifacts as unknown as DependencySource, known);
     const landed = hostLandedRun(environment, exports, parameters), slot = dependencySlot(repo, base);
     const chosen = await chooseDependencies({ repo,
       landed: () => landed,
       limit: 20_000,
-      key: () => dependencyKey(remembered.source, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
+      key: () => dependencyKey(artifacts as unknown as DependencySource, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
       current: () => store.dependencyImage(slot) });
     const { build: wanted, ...choice } = chosen;
-    if (choice.imageRef) await store.usesDependencyImage(slot);
+    if (choice.imageRef && !choice.older) await store.usesDependencyImage(slot);
     const build = wanted && await store.buildsDependencyImage(slot, wanted.name) ? wanted : undefined;
     if (wanted && !build && !choice.imageRef) Object.assign(choice, { reason: `the last images with its dependencies were never used, as each landing changed them${base ? " or its CI.image" : ""}; the next landing that doesn't builds one` });
-    const objects = remembered.objects();
-    if (objects) await store.setDependencyObjects(repo, objects).catch(error => console.warn("[dependencies] objects not kept", String(error)));
     // One started before midnight UTC may still be building it.
     const building = build && await effectCIWorkflow({ exports }).get(dependencyRunId(build.name, Date.now() - day)).then(run => run.status())
       .then(({ status }) => status === "queued" || status === "running" || status === "waiting", () => false);
@@ -864,7 +859,7 @@ const startDependencies = async (environment: Environment, exports: unknown, par
         revision: parameters.revision, build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters })
         .then(() => console.info("[dependencies] build started", { id, repo }), error => console.info("[dependencies] build not started", { id, error: String(error) }));
     }
-    console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, reads: remembered.reads(), image: choice.imageRef, reason: choice.reason });
+    console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, image: choice.imageRef, reason: choice.reason });
     return choice;
   } catch (error) {
     console.warn("[dependencies] not resolved", { repo, error: String(error) });
@@ -888,7 +883,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
       return prepareImage(target, pushed, token, { attempts: 150 });
     });
-    await step.do("use the dependency image", () => store.setDependencyImage(slot, { name, ref, key: dependencyBuild(parameters)!.key }, Date.now()));
+    await step.do("use the dependency image", () => store.setDependencyImage(slot, { name, ref, key: dependencyBuild(parameters)!.key, foundation: imageFoundation(dependencyBuild(parameters)!.base) }, Date.now()));
     console.info("[dependencies] image ready", { repo, name, ref });
   } catch (error) {
     await step.do("record the failed dependency image", () => store.failDependencyImage(slot, { name, run: instanceId, why: buildFailure(error) }));
