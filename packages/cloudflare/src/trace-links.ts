@@ -31,14 +31,12 @@ const why = () => {
     if (now !== to) return "it changed the link '" + name + "'"
   }
   const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map()
-  // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
-  const folders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
-  for (const name of trace.writes) if (!folders.has(name)) made.delete(follow(path.resolve(name)).path)
   for (const read of [...trace.reads, ...trace.readDirs]) {
     const name = path.resolve(read)
     if (written.has(name)) continue
     for (let at = path.dirname(name); at.length > root.length && at.startsWith(root + "/"); at = path.dirname(at)) if (written.has(at)) {
-      if (!gone.has(at)) gone.set(at, !lstat(at) && !made.has(at))
+      // Also one the trace only calls a folder: a link may have had that name through a parent that was moved in, or a link.
+      if (!gone.has(at)) gone.set(at, !lstat(at))
       if (gone.get(at)) return "it read '" + path.relative(root, name) + "' below what it made and removed: a link, or a folder"
     }
   }
