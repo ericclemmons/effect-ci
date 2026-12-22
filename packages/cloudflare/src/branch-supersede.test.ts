@@ -118,7 +118,7 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
 
   const timeline = (await feature.timeline()).map(line => line.slice(25))
   assert.ok(timeline.includes("c1 [check-b] node check.mjs b: c2 landed on feature, inputs unchanged: keeps running for c2"), timeline.join("\n"))
-  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: running on c1, inputs unchanged: waiting for its result"), timeline.join("\n"))
+  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: running on c1, inputs unchanged: waiting for the result of run run1. If someone stopped that run, start this step again: both go on"), timeline.join("\n"))
   assert.ok(timeline.includes("c2 [check-b] node check.mjs b: passed on c1, counts for c2: inputs unchanged"), timeline.join("\n"))
 
   // A finished, passed check whose inputs are unchanged is reused, not rerun.
@@ -143,11 +143,11 @@ test("a check's pass counts only in the image it ran in", async () => {
 for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last", 0, 0.2, 0.05, 0.02], ["in order", 0, 0.02, 0.08, 0.02], ["the older one starts last", 0.1, 0.02, 0, 0.02]] as const)
   for (const secrets of [[], ["TOKEN"]]) test(`two landed commits run a step at once, ${name}, ${secrets.length ? "with a secret: the newer one stays live" : "with none: the next run reruns it"}`, async () => {
     const main = newState()
-    const options: SupersedeRun = { ...branch(main, "main"), landed: async () => ["c3", "c2", "c1"], variables: { given: async () => ({ TOKEN: "x" }), seal: main } }
+    const options: SupersedeRun = { ...branch(main, "main"), landed: async () => ["c3", "c2", "c1"], }
     let live = "", going = 0, most = 0
     const deploy = async (run: string, commit: string, delay: number, takes: number, forced = false) => {
       await new Promise(resolve => setTimeout(resolve, delay * 1000))
-      return (await runSuperseded({ ...options, forced }, { stepId: "deploy", command: "deploy", root, cwd: root, run, commit, secrets, interrupt: async () => {},
+      return (await runSuperseded({ ...options, forced }, { stepId: "deploy", command: "deploy", root, cwd: root, run, commit, ...(secrets.length ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}), interrupt: async () => {},
         execute: async () => {
           most = Math.max(most, ++going)
           await new Promise(resolve => setTimeout(resolve, takes * 1000))
@@ -173,6 +173,45 @@ for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last"
     assert.equal(await deploy("A by hand", "c1", 0, 0, true), 0)
     assert.equal(live, "two", "a run by hand ships an older commit")
   })
+
+for (const deploys of [true, false]) test(`a run stopped from outside never holds up a later one: ${deploys ? "a deploy waiting its turn" : "a check waiting for its result"}`, async () => {
+  const main = newState(), asked: string[] = []
+  const start = (run: string, commit: string, alive: boolean, execute: () => Promise<CheckResult>, forced = false) => runSuperseded({ ...branch(main, "main"), forced,
+    ...(deploys ? { landed: async () => ["c3", "c2"] } : {}), alive: async name => { asked.push(name); return alive } }, {
+    stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
+    ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
+    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
+  const passes = async () => ({ exitCode: 0, stdout: "", stderr: "" })
+  await main.push("c2")
+  await start("first", "c2", true, passes)
+  void start("stopped", "c2", true, () => new Promise(() => {}), true)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await main.push("c3")
+  assert.equal((await start("next", "c3", false, passes)).exitCode, 0)
+  assert.deepEqual(asked, ["stopped"], "asked once, not polled")
+  assert.ok((await main.timeline()).some(line => line.includes("stopped without saying so") || line.includes("run stopped ended without its result")))
+})
+
+for (const deploys of [true, false]) test(`its run is stopped while a later one waits: starting the step again lets both go on: ${deploys ? "a deploy" : "a check"}`, async () => {
+  const main = newState()
+  let alive = true
+  const start = (run: string, commit: string, execute: () => Promise<CheckResult>, forced = false) => runSuperseded({ ...branch(main, "main"), forced,
+    ...(deploys ? { landed: async () => ["c3", "c2"] } : {}), alive: async name => name !== "stopped" || alive }, {
+    stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
+    ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
+    readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
+  const passes = async () => ({ exitCode: 0, stdout: "", stderr: "" })
+  await main.push("c2")
+  void start("stopped", "c2", () => new Promise(() => {}))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await main.push("c3")
+  const waiting = start("waiting", "c3", passes)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.match((await main.timeline()).join("\n"), /waiting for .*run stopped\. If someone stopped that run, start this step again: both go on/)
+  alive = false
+  assert.equal((await start("again", "c3", passes, true)).exitCode, 0)
+  assert.equal((await waiting).exitCode, 0)
+})
 
 test("a pass in the fallback image, not the one the host chose, counts for no other run", async () => {
   const state = newState()
@@ -332,7 +371,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   assert.deepEqual(await waiting.result, { exitCode: 0, stdout: "checked b/input.txt: two\n", stderr: "" })
   assert.equal(waiting.executed(), 1, "it ran the check itself")
   const timeline = (await feature.timeline()).map(line => line.slice(25))
-  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: running on c1, inputs unchanged: waiting for its result"), timeline.join("\n"))
+  assert.ok(timeline.includes("c2 [check-b] node check.mjs b: running on c1, inputs unchanged: waiting for the result of run dead. If someone stopped that run, start this step again: both go on"), timeline.join("\n"))
   assert.ok(timeline.some(line => line.startsWith(`c2 [check-b] node check.mjs b: on c1 stopped waiting: ${reason}`) && line.endsWith(": running on c2")), timeline.join("\n"))
   // Marked, so no later run waits for it either.
   assert.equal((await feature.attempt(attempt.id))?.abandoned?.startsWith(reason), true)
