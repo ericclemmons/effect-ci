@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process"
 import { realpathSync } from "node:fs"
 import { accessLogin, redactedSpawn, readUserConfig } from "./login.ts"
-import { cachedAccessToken } from "./remote-auth.ts"
+import { cachedAccessToken, forgetSignIn, rememberSignIn, signInFiles, storedAccessToken, type SignInFiles } from "./remote-auth.ts"
 
 /** Git's credential helper for an effect-ci host: `git push` asks it for the
  * host's sign-in and sends it as HTTP Basic (user `effect-ci`, password = token).
  * The token is the host's Access JWT from `ci login` (refreshed with a
  * browser login when it expired), an Access service token exchanged for one, or
- * the host API token. Nothing is stored: `store` and `erase` do nothing. */
+ * the host API token. No token is stored: `store` does nothing, and `erase` (the host
+ * refused it) only forgets where the login tool keeps it. */
 
 export const parseCredential = (input: string): Record<string, string> =>
   Object.fromEntries(input.split(/\r?\n/).filter(line => line.includes("=")).map(line => {
@@ -34,6 +35,7 @@ export interface TokenSources {
   readonly configured?: () => string | undefined
   /** `cf access token <origin>`: the Access session, never prompting. */
   readonly accessToken?: (origin: string) => string | undefined
+  readonly files?: SignInFiles
   /** `cf access login <origin>`, with its output kept off Git's stdout. */
   readonly login?: (origin: string) => void
   readonly fetch?: typeof fetch
@@ -66,13 +68,21 @@ export const hostToken = async (origin: string, sources: TokenSources = {}): Pro
       return exchangeServiceToken(origin, env.CF_ACCESS_CLIENT_ID, env.CF_ACCESS_CLIENT_SECRET, sources.fetch ?? fetch)
   }
   const read = sources.accessToken ?? ((value: string) => cachedAccessToken(value))
+  const files = sources.files ?? signInFiles()
+  const stored = storedAccessToken(origin, files)
+  if (freshAccessToken(stored, now)) return stored
   const session = read(origin)
-  if (freshAccessToken(session, now)) return session
+  if (freshAccessToken(session, now)) {
+    rememberSignIn(origin, session, files)
+    return session
+  }
   if (!origin.startsWith("https:")) return undefined
   if (!(sources.interactive ?? (Boolean(process.stderr.isTTY) && !env.CI))) return undefined
   ;(sources.login ?? loginQuietly)(origin)
   const renewed = read(origin)
-  return freshAccessToken(renewed, now) ? renewed : undefined
+  if (!freshAccessToken(renewed, now)) return undefined
+  rememberSignIn(origin, renewed, files)
+  return renewed
 }
 
 const loginQuietly = (origin: string) => {
@@ -82,11 +92,16 @@ const loginQuietly = (origin: string) => {
 
 /** `ci git-credential <get|store|erase>` (Git's helper protocol on stdin/stdout). */
 export const runGitCredential = async (action: string | undefined, input: string, sources: TokenSources = {}): Promise<string> => {
-  if (action !== "get") return ""
+  if (action !== "get" && action !== "erase") return ""
   const request = parseCredential(input)
   if (!request.host || (request.protocol !== "https" && !(request.protocol === "http" && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(request.host))))
     return ""
-  const token = await hostToken(`${request.protocol}://${request.host}`, sources)
+  const origin = `${request.protocol}://${request.host}`
+  if (action === "erase") {
+    forgetSignIn(origin, sources.files)
+    return ""
+  }
+  const token = await hostToken(origin, sources)
   if (!token) return ""
   const exp = jwtExpiry(token)
   return `username=effect-ci\npassword=${token}\n${exp ? `password_expiry_utc=${exp}\n` : ""}`
@@ -119,11 +134,15 @@ export const installGitCredentialHelper = (origin: string, command = helperComma
 /** Remove the helpers `ci login` / `ci push` installed for a torn-down host's workers.dev origin.
  * Returns the config keys removed. */
 export const removeGitCredentialHelpers = (host: string,
-  git: (args: ReadonlyArray<string>) => string = args => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })): ReadonlyArray<string> => {
+  git: (args: ReadonlyArray<string>) => string = args => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
+  forget: (origin: string) => void = forgetSignIn): ReadonlyArray<string> => {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(host)) return []
   let keys: string[] = []
   try { keys = git(["config", "--global", "--name-only", "--get-regexp", `^credential\\.https://${host}\\.[a-z0-9-]+\\.workers\\.dev\\.helper$`]).split("\n").filter(Boolean) } catch { /* none */ }
   const unique = [...new Set(keys)]
-  for (const key of unique) git(["config", "--global", "--unset-all", key])
+  for (const key of unique) {
+    git(["config", "--global", "--unset-all", key])
+    forget(key.slice("credential.".length, -".helper".length))
+  }
   return unique
 }
