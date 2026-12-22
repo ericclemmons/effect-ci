@@ -119,6 +119,8 @@ many steps ask:
 Run again on your machine, `npm ci` is skipped while all it read (the lockfile, `package.json`,
 `.npmrc`, Node.js, npm) and everything in `node_modules` is as it left it. The other managers always
 run: they see by themselves that nothing changed.
+A variable that only an install script reads doesn't make `npm ci` run again: name it with `CI.env`,
+or use `CI.always`.
 
 The manager comes from `packageManager` in `package.json`, then
 `devEngines.packageManager.name`, then the lockfile, else npm. For another

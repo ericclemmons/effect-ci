@@ -106,6 +106,7 @@ waits in the branch's merge queue on `refs/effect-ci/queue/<branch>/<sha>` and r
 `MergeQueue` event (no deploy credentials; `ref` is the queue ref). The host moves the
 branch only when that run passed, then starts the branch's own `Push` run
 (`artifacts-landed-<repo>-<commit>-<hash>`): checks replay from receipts and deploys run there (see [Push to your host](../../packages/cli/README.md#push-to-your-host)).
+When no check would run, the queue and `main` each take their last green run's result and start none.
 See the [Git endpoint](./src/git-endpoint.ts "source").
 
 The host's `ArtifactsPushWorkflow` is still subscribed to `cf.artifacts.repo.pushed`

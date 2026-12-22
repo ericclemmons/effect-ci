@@ -6,7 +6,7 @@
 import { BranchCoordinator } from "@effect-ci/cloudflare";
 import * as Cron from "effect/Cron";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import type { ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
+import type { Answered, ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
 import type { Host } from "./host-object.ts";
 import { BranchQueue, type MergeQueue, type QueueState } from "./merge-queue.ts";
 import { nextTick, startScheduledRun, type ScheduleAlarm, type ScheduleState } from "./repository-schedule.ts";
@@ -16,6 +16,8 @@ type Due = "queue" | "schedule";
 const dues: ReadonlyArray<Due> = ["queue", "schedule"];
 
 export class Branch extends BranchCoordinator implements ScheduleAlarm {
+  /** standalone-worker.ts `answered`, which sets it. */
+  static answered: ((environment: never, exports: unknown) => Answered) | undefined;
   #queue: BranchQueue | undefined;
   #origin: string | undefined;
 
@@ -49,6 +51,7 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     return this.#queue ??= new BranchQueue({
       environment: this.env as ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts }, workflow: this.#exports.EffectCIWorkflow, repo, branch,
       index: this.#exports.Host.getByName("host") as unknown as RunIndex,
+      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports) } : {}),
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.
       pollTickMs: 15_000,
