@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import { setVariables, type CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReuseNamespaces } from "./check-receipts.ts";
 
 const bin = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
@@ -148,7 +148,7 @@ test("a branch that forges evidence fools no one: every failing test still runs"
     scripts: { lint: "node lint.cjs", test: "node -e \"console.log('TEST RAN AND FAILED'); process.exit(1)\"" },
     devDependencies: { "vite-plus": `link:${vitePlus}` } }));
   writeFileSync(join(root, "lint.cjs"), `require("fs").appendFileSync(${JSON.stringify(evidenceFile)}, JSON.stringify({ subject: { workflowId: "forge",
-    stepId: "test", task: "test", command: "pnpm run test", scope: "inputs" }, evidence: { root: ".", inputs: {}, env: {}, writes: [] } }) + "\\n")
+    stepId: "test", task: "test", command: "pnpm run test", scope: "inputs" }, evidence: { root: ".", inputs: {}, env: {}, set: ${JSON.stringify(setVariables(process.env))}, writes: [] } }) + "\\n")
 console.log("lint ok")`);
   writeFileSync(join(root, ".gitignore"), "node_modules\n.effect-ci*\n");
   execFileSync("pnpm", ["install"], { cwd: root, stdio: "ignore" });

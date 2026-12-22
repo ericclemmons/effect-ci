@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { setVariables } from "@effect-ci/ci/input-evidence-match"
 import { createHash, generateKeyPairSync } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -30,7 +31,7 @@ test("in the host's container, verified evidence makes a matching check verified
   t.after(() => rmSync(root, { recursive: true, force: true }))
   writeFileSync(join(root, "app.ts"), "export {}\n")
   const subject = { workflowId: "walkthrough", stepId: "lint", task: "lint", command: "vp run lint", scope: "inputs" as const }
-  const evidence = { root: ".", inputs: { "app.ts": { type: "file" as const, sha256: createHash("sha256").update("export {}\n").digest("hex") } }, env: {}, writes: [] }
+  const evidence = { root: ".", inputs: { "app.ts": { type: "file" as const, sha256: createHash("sha256").update("export {}\n").digest("hex") } }, env: {}, set: setVariables(process.env), writes: [] }
   const cache = trustedEvidenceCheckCache([{ subject, evidence, agent: "agent", issuedAt: "2026-12-05T00:00:00.000Z" }])
   const request = (stepId: string) => ({
     command: "vp run lint", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId,
@@ -47,7 +48,7 @@ test("a target run (`effect-ci run lint`) and a full run share the check's recei
   const root = mkdtempSync(join(tmpdir(), "effect-ci-trusted-target-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const subject = { workflowId: "walkthrough", stepId: "lint", task: "lint", command: "vp run lint", scope: "inputs" as const }
-  const cache = trustedEvidenceCheckCache([{ subject, evidence: { root: ".", inputs: {}, env: {}, writes: [] }, agent: "agent", issuedAt: "now" }])
+  const cache = trustedEvidenceCheckCache([{ subject, evidence: { root: ".", inputs: {}, env: {}, set: setVariables(process.env), writes: [] }, agent: "agent", issuedAt: "now" }])
   const request = (workflowId: string) => ({
     command: "vp run lint", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId: "lint",
     trace: { tool: "vite-plus" as const, task: "lint" }, workflowId, workspace: CI.Workspace.local(root),
@@ -71,11 +72,11 @@ test("a monorepo package never borrows a sibling package's receipt for the same 
       command: "vp run test", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId: "test",
       trace: { tool: "vite-plus" as const, task: "test" }, workflowId: "ci", workspace: CI.Workspace.local(join(root, directory)),
     }))
-  const fromA = { root: "../..", directory: "packages/a", inputs, env: {}, writes: [] }
+  const fromA = { root: "../..", directory: "packages/a", inputs, env: {}, set: setVariables(process.env), writes: [] }
   assert.equal(await lookup("packages/a", fromA), true)
   assert.equal(await lookup("packages/b", fromA), false)
   // Evidence that does not say where it ran stands for the workspace root only.
-  assert.equal(await lookup("packages/b", { root: "../..", inputs, env: {}, writes: [] }), false)
+  assert.equal(await lookup("packages/b", { root: "../..", inputs, env: {}, set: setVariables(process.env), writes: [] }), false)
 })
 
 test("a receipt for a pass that wrote files never skips the step: Vite+ restores what it wrote", async t => {
@@ -83,7 +84,7 @@ test("a receipt for a pass that wrote files never skips the step: Vite+ restores
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const subject = { workflowId: "ci", stepId: "build", task: "build", command: "vp run build", scope: "inputs" as const }
   const lookup = (writes?: ReadonlyArray<string>) => Effect.runPromise(trustedEvidenceCheckCache([{ subject,
-    evidence: { root: ".", inputs: {}, env: {}, ...(writes ? { writes } : {}) }, agent: "host-run:a", issuedAt: "now" }]).lookup({
+    evidence: { root: ".", inputs: {}, env: {}, set: setVariables(process.env), ...(writes ? { writes } : {}) }, agent: "host-run:a", issuedAt: "now" }]).lookup({
     command: "vp run build", event: { _tag: "Push" as const, raw: { provider: "github" as const } }, stepId: "build",
     trace: { tool: "vite-plus" as const, task: "build" }, workflowId: "ci", workspace: CI.Workspace.local(root),
   }))
