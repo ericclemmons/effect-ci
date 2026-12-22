@@ -6,7 +6,7 @@
 // a conflict, even when the changes would merge line by line. Directories merge
 // recursively, and only directories both sides changed are read at all.
 //
-// Nothing is guessed: a tree or commit that can't be read stops the rebase.
+// Nothing is guessed: a tree or commit that can't be read, or whose listing isn't whole, stops the rebase.
 import { MissingObject, readEntries, readObject } from "./read-object.ts";
 
 const encoder = new TextEncoder();
@@ -57,7 +57,11 @@ const same = (a?: TreeEntry, b?: TreeEntry) => a?.mode === b?.mode && a?.hash ==
 
 /** A tree's entries by name; one an earlier replayed commit made is in `objects`, not in storage yet. */
 const entriesOf = async (reader: ObjectReader, objects: ReadonlyMap<string, GitObject>, hash: string, path: string) =>
-  new Map((objects.get(hash)?.entries ?? await readEntries(path || "the root folder", hash, tree => reader.readTree(tree))).map(entry => [entry.name, entry]));
+  // A tree's ID is the hash of its entries: a listing that isn't whole counts as not there.
+  new Map((objects.get(hash)?.entries ?? await readEntries(path || "the root folder", hash, async tree => {
+    const entries = await reader.readTree(tree);
+    return entries && await objectId({ type: "tree", body: treeBody(entries) }) === tree ? entries : null;
+  })).map(entry => [entry.name, entry]));
 
 /** Three-way merge of trees: what `theirs` changed since `base`, applied to `ours`.
  * New trees go into `objects`. Throws Conflict for a path both sides changed differently. */
@@ -85,20 +89,6 @@ export const mergeTrees = async (reader: ObjectReader, base: string, ours: strin
   const hash = await objectId(tree);
   objects.set(hash, tree);
   return hash;
-};
-
-/** Reads the trees again and throws for a path where `merged` isn't as in `ours`, though `theirs` never changed it
- * since `base`: a replayed commit changes only what it changed where it was written. */
-const onlyItsChanges = async (reader: ObjectReader, objects: ReadonlyMap<string, GitObject>, base: string, ours: string, theirs: string, merged: string, path = ""): Promise<void> => {
-  if (merged === ours || (ours === base && merged === theirs)) return;
-  const [bm, om, tm, mm] = await Promise.all([base, ours, theirs, merged].map(hash => entriesOf(reader, objects, hash, path)));
-  await Promise.all([...new Set([...om!.keys(), ...mm!.keys()])].map(async name => {
-    const [be, oe, te, me] = [bm!.get(name), om!.get(name), tm!.get(name), mm!.get(name)];
-    if (same(me, oe)) return;
-    if (same(te, be)) throw new MissingObject(`${path}${name}`);
-    if ([be, oe, te, me].every(entry => !entry || isTree(entry.mode)))
-      await onlyItsChanges(reader, objects, be?.hash ?? emptyTree, oe?.hash ?? emptyTree, te?.hash ?? emptyTree, me?.hash ?? emptyTree, `${path}${name}/`);
-  }));
 };
 
 const commitOf = (reader: ObjectReader, hash: string) => readObject(`commit ${hash.slice(0, 7)}`, () => reader.readCommit(hash));
@@ -167,7 +157,6 @@ const replay = async (reader: ObjectReader, onto: string, before: string, after:
     let tree: string;
     try { tree = await mergeTrees(reader, baseTree, parentTree, commit.treeHash, objects); }
     catch (error) { if (error instanceof Conflict) return { kind: "conflict", path: error.path }; throw error; }
-    await onlyItsChanges(reader, objects, baseTree, parentTree, commit.treeHash, tree);
     // Its whole change is there already. One that was empty to begin with stays.
     if (tree === parentTree && commit.treeHash !== baseTree) { baseTree = commit.treeHash; continue; }
     const object: GitObject = { type: "commit", body: commitBody(tree, parent, commit) };

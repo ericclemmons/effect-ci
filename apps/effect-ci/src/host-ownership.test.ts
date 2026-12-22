@@ -1,10 +1,7 @@
 // Setup and teardown touch only what the deployment state holds. What else has a name the host uses is someone's own.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { account, type Said } from "./host-account-commands.fixture.ts";
-
-const things = { worker: "Worker shop", bucket: "R2 bucket shop-cache", token: "Access service token shop-agents", app: "Access application shop",
-  bypass: "Access application for shop's /git", workflow: "Workflow shop", push: "Workflow shop-push", images: "Container images shop-ci-images" };
+import { account, things, type Said } from "./host-account-commands.fixture.ts";
 
 for (const [theirs, what] of Object.entries(things)) test(`setup stops at someone's own ${what} and changes nothing; teardown leaves it`, t => {
   const { run } = account(t), before = run("teardown", { theirs: [theirs] });

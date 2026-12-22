@@ -262,3 +262,12 @@ test("setup names the project by the remote it has on that host, or by its own n
   writeFileSync(join(root, "effect-ci/other.env"), "EFFECT_CI_REMOTE_URL=https://other.example.invalid\n")
   assert.deepEqual([hostRepository(project, "shop"), hostRepository(project, "other")], ["storefront", "my-app"])
 })
+
+test("teardown says Removed only when nothing is left; otherwise what is, what it can still do, and whether to run it again", () => {
+  const plan = [{ action: "delete", resource: "Host" }], left = [{ what: "3 Container snapshots", still: "storing them costs money" }]
+  assert.deepEqual(teardownText({ host: "scratch", removed: false, deleted: true, again: true, stopped: "R2 refused", plan, left }).split("\n").slice(0, 5),
+    ["Host scratch is not all gone. Still in the account:", "  3 Container snapshots: storing them costs money", "It stopped: R2 refused", "Go on with it:", "  ci teardown --name scratch --yes"])
+  assert.match(teardownText({ host: "scratch", removed: false, deleted: true, plan, left }), /Delete by hand what you know is the host's\./)
+  assert.match(teardownText({ host: "scratch", removed: false, plan: [], left }), /^Nothing recorded for host scratch [^]*\n {2}3 Container snapshots: /)
+  assert.match(teardownText({ host: "scratch", removed: false, plan, left }), /^Host scratch would remove:\n[^]*and stay:\n {2}3 Container snapshots: /)
+})
