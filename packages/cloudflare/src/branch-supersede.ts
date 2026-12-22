@@ -939,7 +939,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const { result } = outcome
   // Built in the Container: a big check's trace, and its install's, never come here. Without it (another image, an
   // older CLI there), what they say is worked out here.
-  const summarized = await check.readFile(readsFile(tracePath)).catch(() => undefined)
+  // Not read is not missing: the rest was only small enough to read if there is no summary.
+  const summarized = await check.readFile(readsFile(tracePath)).catch(() => "not read")
   let summary = summarized ? summaryOf(summarized) ?? { unknown: "what it read couldn't be read back" } : undefined
   if (!summary) try {
     const text = await check.readFile(tracePath)

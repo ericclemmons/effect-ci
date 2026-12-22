@@ -425,7 +425,11 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
+<<<<<<< HEAD
   const attempt = (await feature.latest(JSON.stringify(["reads-10", "image", "check-b", "node check.mjs b", root]), "run2"))!
+=======
+  const attempt = (await feature.latest(JSON.stringify(["reads-9", "image", "check-b", "node check.mjs b", root]), "run2"))!
+>>>>>>> origin/main
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -555,7 +559,11 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
+<<<<<<< HEAD
   assert.equal((await main.latest(JSON.stringify(["reads-10", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+=======
+  assert.equal((await main.latest(JSON.stringify(["reads-9", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+>>>>>>> origin/main
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")

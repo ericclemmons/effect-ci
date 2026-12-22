@@ -5,6 +5,7 @@ import { nodeUnavailableExit, projectNodeHome } from "@effect-ci/ci/project-node
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
@@ -602,6 +603,8 @@ export interface CheckEnd {
   readonly dependencies?: "ready" | "installed";
   /** Why it was cancelled, or why it installed. */
   readonly why?: string;
+  /** How it failed, and the target that runs it (`ci run <target>`). */
+  readonly failure?: CheckFailure & { readonly target: string };
 }
 
 /** Whether a check installed, and why, from what `projectInstall` printed. */
@@ -966,7 +969,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === replacedExitCode && options.replaced !== undefined,
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
-      }), release);
+      }).pipe(Effect.tapError(error => Effect.sync(() => {
+        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.target } });
+      }))), release);
     }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;
     checks.set(check.stepId, action);

@@ -15,9 +15,36 @@ const tail = (s: string, n: number) => {
   // Do not begin a truncated UTF-16 stream with half a surrogate pair.
   return /^[\uDC00-\uDFFF]/.test(value) ? value.slice(1) : value
 }
+/** Text without colors, links and other terminal codes. */
+export const plainText = (text: string): string =>
+  text.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g, "")
+/** A line of a tool's output, without the `  test web │ ` that `effect-ci run` puts before it. */
+export const unprefixed = (line: string): string => line.replace(/^ {2}\S.{0,100}? │ /, "")
+/** Whether a line of a tool's output names what failed: a test, a type error, an exception. */
+export const namesFailure = (line: string): boolean =>
+  /^\s*(?:FAIL(?:ED)?\b|--- FAIL\b|[✗✖×●] \S|not ok \d|E {3}\S|error\b)|(?:^|[\s:])error(?: TS\d+|\[\w+\])?:|(?:^|\s)[A-Z]\w*(?:Error|Exception)(?: \[\w+\])?:/.test(unprefixed(line))
+/** The exit code of the project's own command: `effect-ci run` itself ends with 1, and says the command's in its error. */
+export const ownExitCode = (exitCode: number, stderr: string): number =>
+  exitCode === 0 ? 0 : Number([...plainText(stderr.slice(-32768)).matchAll(/^Error \[CI_\w+\]: Command failed \((\d+)\)/gm)].at(-1)?.[1]) || exitCode
+const outputLimit = 8192, namesLimit = 1536
+/** A stream's end, after the lines further up that name a failure, each with the few that follow it. */
+const bounded = (stream: string) => {
+  if (stream.length <= outputLimit) return stream
+  const cut = plainText(stream.slice(0, -outputLimit)).split("\n").map(line => line.slice(0, 300))
+  const names = cut.flatMap((line, at) => namesFailure(line) ? [at] : [])
+  if (!names.length) return tail(stream, outputLimit)
+  const keep = new Set<number>()
+  let left = namesLimit
+  const add = (at: number) => { if (at < cut.length && !keep.has(at) && cut[at]!.length < left) { keep.add(at); left -= cut[at]!.length + 1 } }
+  names.forEach(add)
+  left += namesLimit
+  for (const at of names) for (let next = at + 1; next <= at + 5; next++) add(next)
+  const head = `${[...keep].sort((a, b) => a - b).map(at => cut[at]).join("\n")}\n…\n`
+  return head + tail(stream, outputLimit - head.length)
+}
 export const boundedCommandOutput = (stdout: string, stderr: string) => {
-  const out = tail(stdout, 8192), err = tail(stderr, 8192)
-  return { stdout: out, stderr: err, truncated: out.length !== stdout.length || err.length !== stderr.length }
+  const out = bounded(stdout), err = bounded(stderr)
+  return { stdout: out, stderr: err, truncated: out !== stdout || err !== stderr }
 }
 const human = (d: CommandDiagnostics) => `Command failed (${d.exitCode}): ${d.command}${d.output.stderr || d.output.stdout ? `\n${d.output.stderr || d.output.stdout}` : ""}`
 function plain(value: unknown, keys: string[]): value is Record<string, unknown> {
