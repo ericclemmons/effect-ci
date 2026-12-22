@@ -5,7 +5,7 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageRequired, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -265,7 +265,7 @@ test("the host deploy builds every CI.image Dockerfile its workflows name, by co
       const required = await Effect.runPromise(Effect.flip(CI.image(url)));
       assert.match(required.message, new RegExp(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${images[0]!.name}" image \\(\\.agents/ci/Dockerfile\\)`));
       // The host builds it from the checkout: the path is the project's, never the Dockerfile text.
-      assert.deepEqual(requiredImage(required, "a"), { image: images[0]!.name, path: "a/.agents/ci/Dockerfile" });
+      assert.deepEqual(requiredImage(required.message, "a"), { image: images[0]!.name, path: "a/.agents/ci/Dockerfile" });
       assert.doesNotMatch(required.message, /FROM node/);
     } finally {
       process.chdir(previous.cwd);
@@ -762,13 +762,13 @@ test("a landing that deploys runs 0 checks in the deploy's Container: the deploy
     [["build", [], false], ["test", [], true], ["deployHost", ["build", "test"], false]]);
 });
 
-test("a plan that needs a CI.image fails its step with CI_IMAGE_REQUIRED, so the run starts again in that image before running anything", async () => {
+test("a plan says which CI.image it needs, so the run starts again in that image before running anything", () => {
   const message = 'CI_IMAGE_REQUIRED: this workflow runs in the host\'s "image-da9a5838c418" image (.agents/ci/deploy-host.Dockerfile), not "default"';
-  const failed = await Effect.runPromise(Effect.flip(imageRequired({ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message } } })));
-  assert.equal(failed.message, message);
-  assert.deepEqual(requiredImage(failed), { image: "image-da9a5838c418", path: ".agents/ci/deploy-host.Dockerfile" });
-  await Effect.runPromise(imageRequired({ plan: { ok: true, plan: { nodes: [] } } }));
-  await Effect.runPromise(imageRequired({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET", message: "no such target" } } }));
+  const asked = imageAsked({ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message } } });
+  assert.equal(asked, message);
+  assert.deepEqual(requiredImage(asked!), { image: "image-da9a5838c418", path: ".agents/ci/deploy-host.Dockerfile" });
+  assert.equal(imageAsked({ plan: { ok: true, plan: { nodes: [] } } }), undefined);
+  assert.equal(imageAsked({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET", message: "no such target" } } }), undefined);
 });
 
 test("a check whose run has a trace: false command runs untraced on the host", () => {
@@ -893,7 +893,7 @@ test("a plan the sandbox refuses is made in a Container, and the push output say
     ["planned in a Container, not the sandbox: .agents/ci.ts imports zod, which the sandbox doesn't have"]);
 });
 
-test("a sandbox plan that needs a CI.image fails its step before any Container starts, so the host starts the run again in it", async () => {
+test("a sandbox plan that needs a CI.image ends the run before any Container starts, so the host starts the run again in it", async () => {
   const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "image-da9a5838c418" image (.agents/ci/deploy-host.Dockerfile), not "default"`;
   const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [] }, error: { message } }, targets: {} }, reads: [], dirs: [], goals: [] });
   assert.match(String(failure), /CI_IMAGE_REQUIRED/);

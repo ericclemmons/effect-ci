@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type ImageAsk } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -26,7 +26,7 @@ import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts"
 
 import { hostSecrets } from "./host-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
-import { builtImageRef, deleteImage, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
+import { builtImageRef, deleteImage, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, landedDependencies, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
@@ -447,6 +447,9 @@ const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readon
 const releaseContainer = (environment: Environment, name: string, reason: string) => retryInternal(() =>
   (environment as unknown as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(name).release(reason), 500, 5, () => true);
 
+/** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
+const imageAsks = new WeakMap<object, ImageAsk>();
+
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
     const image = GitHubCloudflare.runBuild(parameters);
@@ -495,6 +498,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             { ...check, run: instanceId, commit: parameters.revision });
         },
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
+        askImage: ask => { imageAsks.set(parameters, ask); },
         planInIsolate }).workflow;
   },
   {
@@ -751,7 +755,11 @@ export class EffectCIWorkflow extends RunWorkflow {
     try {
       // Kept for the whole run: a host deploy meanwhile changes nothing it already started.
       const imageContents = await step.do("identify the image", () => identifyContents(this.env as unknown as Environment, event.payload, event.instanceId));
-      const result = await super.run({ ...event, payload: { ...event.payload, imageContents } as unknown as GitHubCloudflare.WorkflowParameters }, step);
+      const payload = { ...event.payload, imageContents } as unknown as GitHubCloudflare.WorkflowParameters;
+      const result = await super.run({ ...event, payload }, step).catch((error: unknown) => {
+        const ask = imageAsks.get(payload);
+        throw ask ? new ImageAsked(ask) : error;
+      });
       done = GitHubCloudflare.runBuild(event.payload) === undefined;
       return result;
     }
@@ -785,7 +793,7 @@ export class EffectCIWorkflow extends RunWorkflow {
         }).catch((): DependencyChoice => ({ reason: tooSlow }));
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;
-      const started = { ...event, payload: { ...event.payload, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
+      const started = { ...event, payload: { ...event.payload, checked: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
         (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
         needed => choose(`${needed.image}: dependencies`, needed));
