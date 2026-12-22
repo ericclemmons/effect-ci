@@ -56,6 +56,6 @@ export const unreadImageName = async (run: string, path: string) => `image-${awa
 
 export const isImageRecordName = (value: unknown): value is string => typeof value === "string" && /^image-[0-9a-f]{64}$/.test(value)
 
-/** The images a host deploy bound, by content (`EFFECT_CI_IMAGES`: `image-<12 hex>=<content>`, comma-separated). */
+/** The images a host deploy bound, by content (`EFFECT_CI_IMAGES`, workflow-images.ts imageList). */
 export const boundImage = (images: string | undefined, content: string): string | undefined =>
   (images ?? "").split(",").map(entry => entry.split("=")).find(([, built]) => built === content)?.[0]

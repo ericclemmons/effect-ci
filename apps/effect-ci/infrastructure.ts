@@ -33,7 +33,7 @@ import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
 import { confirmOperators, keepOperators, keepSettings, liveHost, refuseOlder, type SignIn } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
-import { buildContext, setupProject, deployedContent, workflowImages } from "./workflow-images.ts"
+import { buildContext, setupProject, deployedContent, imageList, placeImages, workflowImages, type LiveImage } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
 import { deleteRepositoryImages, hostImageRepositories, registryCatalog, registryCredential } from "./src/host-images.ts"
 import { deleteSnapshotTree, hostSnapshots } from "./src/snapshot-sweep.ts"
@@ -82,6 +82,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     keepSettings(process.env, live.settings)
     access = live.access
     if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
+    process.env.EFFECT_CI_LIVE_IMAGES = JSON.stringify(live.images)
   }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
@@ -278,8 +279,14 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // A Dockerfile no deploy has built yet (a pull request's) is built by its run.
   // So is one whose build would read uncommitted files: no run's commit can name that content.
   const found = (yield* Effect.promise(() => Promise.all(workflowImages(project).map(async image => ({ ...image, content: await deployedContent(image) })))))
-    .filter(image => image.content !== undefined)
-  const images = found.map(image => Cloudflare.Container(image.name, { schedulingPolicy: "durable_object", ...buildContext(image) }))
+    .flatMap(({ content, ...image }) => content === undefined ? [] : [{ ...image, content }])
+  // The host sets EFFECT_CI_HOST_REPOSITORY on a run's commands: this is that repository's landing.
+  const placed = placeImages(found, JSON.parse(process.env.EFFECT_CI_LIVE_IMAGES || "[]") as ReadonlyArray<LiveImage>, process.env.EFFECT_CI_HOST_REPOSITORY)
+  if (placed.kept.length) console.error(`Kept on ${profile.name}, though this repository doesn't declare them: ${placed.kept.map(image => `${image.id} (${image.owners.join(", ") || "whose isn't recorded"})`).join(", ")}`)
+  const images = [
+    ...placed.declared.map(image => Cloudflare.Container(image.id, { schedulingPolicy: "durable_object", ...buildContext(image) })),
+    ...placed.kept.map(image => Cloudflare.Container(image.id, { schedulingPolicy: "durable_object", image: image.ref })),
+  ]
   const run = yield* Providers.Workflow("Run", { workflowName: profile.name, className: "EffectCIWorkflow", scriptName: profile.name, concurrency: { limit: profile.maxRuns } })
   const push = yield* Providers.Workflow("Push", { workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow", scriptName: profile.name })
   const cliVersion = source.kind === "prebuilt" ? source.cliVersion : yield* Effect.promise(() => publishedCliVersion(sourceVersion(source)))
@@ -325,7 +332,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // The next setup reads these two back (live-settings.ts).
       ...(profile.image ? { EFFECT_CI_CUSTOM_IMAGE: profile.image } : {}),
       ...(process.env.EFFECT_CI_STATE_STORE ? { EFFECT_CI_STATE_STORE: process.env.EFFECT_CI_STATE_STORE } : {}),
-      EFFECT_CI_IMAGES: found.map(image => `${image.name}=${image.content}`).join(","),
+      EFFECT_CI_IMAGES: imageList([...placed.declared, ...placed.kept]),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
       // Testing an unreleased CLI: runs use this npm spec (a tarball URL) instead of the published release.

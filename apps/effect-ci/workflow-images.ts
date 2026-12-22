@@ -80,11 +80,51 @@ export const deployedContent = async (image: WorkflowImage): Promise<string | un
 export const buildContext = (image: WorkflowImage, from = process.cwd()) =>
   ({ context: relative(from, dirname(image.dockerfile)) || ".", dockerfile: basename(image.dockerfile) })
 
+/** One `CI.image` on a live host, as its Worker has it (live-settings.ts). */
+export interface LiveImage {
+  /** The name runs start it by. */
+  readonly id: string
+  /** Its digest in the account's registry. */
+  readonly ref: string
+  /** What it was built from (deployedContent). Undefined on a host from before that was recorded. */
+  readonly content?: string
+  /** The host's repositories whose landing deployed it. None: a setup did too, or a release that didn't record it. */
+  readonly owners: ReadonlyArray<string>
+}
+
+/** `EFFECT_CI_IMAGES` on the host: `<id>=<content>=<owner>+<owner>`, comma-separated. */
+export const imageList = (images: ReadonlyArray<Pick<LiveImage, "id" | "content" | "owners">>): string =>
+  images.map(({ id, content, owners }) => [id, content ?? "", owners.map(encodeURIComponent).join("+")].join("=").replace(/=+$/, "")).join(",")
+export const parseImageList = (text: string | undefined): ReadonlyArray<Omit<LiveImage, "ref">> => (text ?? "").split(",").filter(Boolean).map(entry => {
+  const [id = "", content, owners] = entry.split("=")
+  return { id, ...(content ? { content } : {}), owners: owners ? owners.split("+").map(decodeURIComponent) : [] }
+})
+
+/** A host's images after a deploy that declares `declared`. Several repositories share a host, and each
+ * deploy sees one, so an image goes only when the one repository that has it lands a commit without it.
+ * `repository`: whose landing this is; undefined for a setup, which removes none. */
+export const placeImages = <A extends { readonly name: string; readonly content: string }>(declared: ReadonlyArray<A>, live: ReadonlyArray<LiveImage>, repository?: string) => {
+  const same = new Map(declared.map(image => [image, live.find(other => other.content === image.content)] as const))
+  const others = live.filter(image => ![...same.values()].includes(image))
+  const mine = (image: LiveImage) => image.owners.length > 0 && image.owners.every(owner => owner === repository)
+  const kept = others.filter(image => !mine(image)).map(image => ({ ...image, owners: image.owners.filter(owner => owner !== repository) }))
+  const taken = new Set([...kept, ...same.values()].map(image => image?.id))
+  return { kept, removed: others.filter(mine), declared: declared.map(image => {
+    const existing = same.get(image)
+    // The name leaves out files the content counts, so another repository's image can have the same one.
+    const id = existing?.id ?? (taken.has(image.name) ? `image-${image.content.slice(0, 12)}` : image.name)
+    // A setup can't say which repository it speaks for. Once one has declared an image, it has no
+    // recorded owner, and a landing of the same content doesn't make it that repository's alone.
+    const owners = repository && existing?.owners.length !== 0 ? [...new Set([...existing?.owners ?? [], repository])] : []
+    return { ...image, id, owners }
+  }) }
+}
+
 /** The project a packaged setup deploys: the repository it runs in, at `root`. Run anywhere else, it
- * would find none of the project's `CI.image` Dockerfiles and delete their images, so it refuses. */
+ * would find none of the project's `CI.image` Dockerfiles, so it refuses. */
 export const setupProject = (cwd: string, root: string): string => {
   if (!existsSync(join(cwd, ".git")))
     throw Error(`Run effect-ci setup from your repository's root: ${cwd} is not one (no .git). ` +
-      "The host builds the CI.image Dockerfiles found from there; run elsewhere, it would delete their images.")
+      "The host builds the CI.image Dockerfiles found from there.")
   return join(cwd, root)
 }
