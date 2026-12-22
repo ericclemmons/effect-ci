@@ -53,6 +53,9 @@ export interface CheckAttempt {
   /** Newer commits it keeps running for: their changes left its inputs alone. */
   readonly countsFor: ReadonlyArray<string>
   readonly reads?: PackedReads
+  /** The exact versions of the tools it ran with, by name, as its Container said (`ReadsSummary.tools`). Only shown: its pass
+   * counts whatever they are, as `key` holds those the project declares. */
+  readonly tools?: Readonly<Record<string, string>>
   /** Absent: it was given none, or it ran before the host kept them. */
   readonly variables?: CheckVariables
   /** Its CLI said which plain variables it read: they are in `variables`. Without that its pass counts for no other run. */
@@ -1012,11 +1015,11 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     const before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }
-  const { reads, incomplete, unknown } = summary
+  const { reads, incomplete, unknown, tools } = summary
   const passed = result.exitCode === 0
   const names = passed && plain ? reportedNames(await check.readFile(variablesPath).catch(() => undefined)) : undefined
   const read = names && { variables: { ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
-  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
+  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
   if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
   if (passed && current !== check.commit) {
     // Commits landed while it ran: check its real reads against everything they changed.
