@@ -21,12 +21,9 @@ checks a commit before the Effect CI host lands it on `main`.
 
 ## Run scripts in order
 
-Each `CI.step` reports a separate command. The default workflow and the
-named CLI targets below share the same commands. `--ignore-workspace`
-keeps pnpm on this example's own lockfile inside the effect-ci monorepo; drop it
-in a standalone project:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source")
+`test` yields `lint`, and `build` yields `test`: each starts when the one before it
+has passed, in the workspace it returned. `lint` yields `CI.workspace`, your checkout
+with `pnpm install` run once. To run them at once instead, see [npm](../node-npm/).
 
 ## Run it
 

@@ -1,16 +1,21 @@
 import * as CI from "@effect-ci/ci"
 
-import { commands } from "./ci/actions.ts"
+export const lint = CI.step("lint", function* () {
+  const workspace = yield* CI.workspace
 
-export default CI.on(["Push", "PullRequest", "MergeQueue"], run)
+  return yield* workspace.exec("pnpm lint")
+})
 
-function* run() {
-  const source = yield* CI.Source
-  const checkout = yield* CI.step("checkout", source.checkout())
-  const workspace = yield* CI.step("install", checkout.exec(commands.install))
-  yield* CI.step("lint", workspace.exec(commands.lint))
-  yield* CI.step("test", workspace.exec(commands.test))
-  return yield* CI.step("build", workspace.exec(commands.build))
-}
+export const test = CI.step("test", function* () {
+  const workspace = yield* lint
 
-export { lint, test, build } from "./ci/actions.ts"
+  return yield* workspace.exec("pnpm test")
+})
+
+export const build = CI.step("build", function* () {
+  const workspace = yield* test
+
+  yield* workspace.exec("pnpm build")
+})
+
+export default CI.on(["Push", "PullRequest", "MergeQueue"], build)

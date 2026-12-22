@@ -23,7 +23,7 @@ const testSuite = CI.step(
   "test",
   function* () {
     // Own the prerequisite even for `run test build`; a suite note never skips it.
-    const workspace = yield* inferred.steps.typecheck!;
+    const workspace = yield* inferred.steps.typecheck;
     yield* workspace.exec(testCommand);
   },
 );
@@ -37,15 +37,15 @@ const syntax = CI.step(
 const verifyBuild = CI.step(
   "verify build",
   function* () {
-      const workspace = yield* inferred.steps.build!;
+      const workspace = yield* inferred.steps.build;
       return yield* workspace.exec("node .agents/ci/verify-build.ts");
     },
 );
 /** The package suite a publication is gated on. */
-const demoSuite = () => CI.all(
-  ["syntax", "lint", "check", "typecheck", "test", "build"]
-    .map((name) => name === "syntax" ? syntax : name === "test" ? testSuite : inferred.steps[name]!),
-);
+const demoSuite = () => {
+  const { lint, check, typecheck, build } = inferred.steps;
+  return CI.all([syntax, lint, check, typecheck, testSuite, build]);
+};
 export function makeDemoProgram(
   publisher?: {
     revision: string;
