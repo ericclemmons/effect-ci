@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -301,6 +301,32 @@ test("a program macOS hides from the tracer is never reused, and says why", { sk
   const second = at.run()
   assert.equal(second.reused, false)
   assert.match(second.output, /x2/)
+})
+
+/** A small program of someone else's, to sign: pnpm keeps it for the workspace. */
+const esbuild = fileURLToPath(new URL(`../../../node_modules/.pnpm/node_modules/@esbuild/${process.platform}-${process.arch}/bin/esbuild`, import.meta.url))
+
+test("a program macOS keeps the tracer out of is never reused, and says why: it is known from the run, not from its name", { skip: skip || (process.platform !== "darwin" && "macOS only") || (!existsSync(esbuild) && "no esbuild here") }, () => {
+  const signed = (...options: string[]) => {
+    const at = project(["./tool in.js"], { "in.js": "one()\n" })
+    copyFileSync(esbuild, join(at.root, "tool"))
+    execFileSync("codesign", ["--force", "--sign", "-", ...options, join(at.root, "tool")], { stdio: "ignore" })
+    return at
+  }
+  {
+    using at = signed()
+    at.run()
+    assert.equal(at.run().reused, true)
+    at.write("in.js", "two()\n")
+    assert.match(at.run().output, /two\(\)/)
+  }
+  // As Turborepo's is.
+  using at = signed("--options", "runtime")
+  assert.match(at.run().output, /not cached: it ran \S+\/tool, whose reads macOS hides/)
+  at.write("in.js", "two()\n")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /two\(\)/)
 })
 
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {

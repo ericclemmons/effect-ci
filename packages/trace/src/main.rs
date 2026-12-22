@@ -218,6 +218,8 @@ async fn main() -> ExitCode {
     let (mut links, mut moves) = (BTreeSet::new(), BTreeSet::new());
     // What each short `git` command read of a `.git` folder: the command, the path, and whether it listed it.
     let mut git = BTreeSet::new();
+    // macOS: the programs it started, and those the tracer got into.
+    let (mut started, mut loaded) = (BTreeSet::new(), BTreeSet::new());
     let incomplete = match &tracker.finish() {
         Ok(accesses) => {
             for access in accesses.iter() {
@@ -228,6 +230,14 @@ async fn main() -> ExitCode {
                     }
                     PathAccess::Rename { from, to } => {
                         moves.insert((format!("{from:?}"), format!("{to:?}")));
+                        continue;
+                    }
+                    PathAccess::Started(path) => {
+                        started.insert(format!("{path:?}"));
+                        continue;
+                    }
+                    PathAccess::Loaded(path) => {
+                        loaded.insert(format!("{path:?}"));
                         continue;
                     }
                     PathAccess::GitRead { path, asked, listed } if git_apart => {
@@ -255,7 +265,11 @@ async fn main() -> ExitCode {
                 // IpcPath's Debug is a quoted string; parse it back to keep escapes right.
                 set.insert(format!("{path:?}"));
             }
-            None
+            // Neither what such a program read nor what it started is in the record.
+            started.difference(&loaded).next().map(|unseen| {
+                let program: String = serde_json::from_str(unseen).unwrap_or_else(|_| unseen.clone());
+                format!("it ran {program}, whose reads macOS hides")
+            })
         }
         Err(error) => Some(error.to_string()),
     };
