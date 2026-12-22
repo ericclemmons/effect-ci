@@ -18,9 +18,9 @@ import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
 import type { GitAnswers } from "./git-inputs.ts"
 import { linkFollower } from "./links.ts"
-import type { TracedPaths } from "./supersede.ts"
+import { wholeCheckout, type TracedPaths } from "./supersede.ts"
 
-export { linkFollower }
+export { linkFollower, wholeCheckout }
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -627,17 +627,10 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before, inst
 /** The program that kept a trace from telling everything, when that is all that is missing from it. */
 const hiddenProgram = (trace: RawTrace): string | undefined => trace.incomplete?.match(/^it ran (.+), whose reads macOS hides$/)?.[1]
 
-/**
- * The input of a command that ran a program the tracer can't see into: everything it may have read. That is every
- * file and folder of the checkout, also those Git ignores, the installed packages, Git's commit, branches and index, and
- * the tools on PATH. It is recorded only when the run left all of it as it found it, so what the program wrote needs no
- * record either: the next run is the same run again.
- */
-export const wholeCheckout = "the checkout"
 /** What Turborepo and Effect CI keep for themselves: logs, a summary of each run, and results named by what they were made
  * from. As a tool's cache in `node_modules`, it is no input, unless Git tracks it. */
 const toolState = /(^|\/)(\.turbo|\.effect-ci)(\/|$)/
-/** Its digest now or, given what was there `before` a run, the first thing that changed since. */
+/** The digest of `wholeCheckout` now or, given what was there `before` a run, the first thing that changed since. */
 const checkoutState = (root: string, before?: Before): { readonly digest: string } | { readonly changed: string } => {
   const hash = createHash("sha256"), { found, folders, installed } = projectFiles(root), staged = stagedTree(root)
   const tracked = new Set(staged ? stagedPaths(staged) : found)
@@ -1115,13 +1108,14 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
   // Everything inside a folder the command made is its output: tools such as tar, ditto, rsync and
-  // `cp -c` write files the macOS tracer doesn't see.
+  // `cp -c` write files the macOS tracer doesn't see. In one that was there (`mkdir -p`), only what the run changed.
   const below = (path: string): Array<string> => readdirSync(join(root, path), { withFileTypes: true })
     .flatMap(entry => {
       const child = `${path}/${entry.name}`
       return toolCache(child) ? [] : entry.isDirectory() ? [child, ...below(child)] : [child]
     })
-  for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory()) for (const child of below(path)) if (!own(child)) writes.add(child)
+  for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory())
+    for (const child of below(path)) if (!own(child) && !(before.folders.has(path) && (before.files.has(child) || before.folders.has(child)) && lstatSync(join(root, child)).ctimeMs < before.at)) writes.add(child)
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute)) continue

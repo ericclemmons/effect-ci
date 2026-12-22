@@ -96,6 +96,14 @@ export interface TracedPaths {
 }
 
 /**
+ * The input of a command that ran a program the tracer can't see into: everything it may have read. That is every
+ * file and folder of the checkout, also those Git ignores, the installed packages, Git's commit, branches and index, and
+ * the tools on PATH. It is recorded only when the run left all of it as it found it, so what the program wrote needs no
+ * record either: the next run is the same run again.
+ */
+export const wholeCheckout = "the checkout"
+
+/**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
  * No record (no trace yet, or an untraced check) could have read anything, the commit's message too:
  * changed for any other commit, one with the same files as well.
@@ -103,8 +111,7 @@ export interface TracedPaths {
 export const changedInput = (record: TracedPaths | undefined, changes: CommitChanges): string | undefined => {
   if (changes.unknown) return "an unreadable diff"
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
-  // It ran a program the tracer can't see into (see trace.ts): that may have read anything, the commit too.
-  if ("the checkout" in record.files && changes.from !== changes.to) return "the checkout"
+  if (wholeCheckout in record.files && changes.from !== changes.to) return wholeCheckout
   const tree = changes.files.size > 0
   for (const [question, answer] of Object.entries(record.answers ?? {}))
     if (changes.answers?.[question as keyof GitAnswers] !== answer) return `.git, asked for ${question}`

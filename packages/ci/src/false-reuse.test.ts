@@ -398,6 +398,19 @@ test("a program macOS keeps the tracer out of is reused only for the same checko
   assert.match(second.output, /two\(\)/)
 })
 
+test("a command that makes a folder that was there owns only what it changed in it", { skip }, () => {
+  using at = project(["mkdir -p app/out && cat app/in.txt > app/out/a.txt && cp app/in.txt app/out/b.txt"], { "app/in.txt": "in\n", "app/other.txt": "1\n", "app/out/b.txt": "in\n" })
+  at.run()
+  at.write("app/other.txt", "2\n")
+  const edited = at.run()
+  assert.equal(edited.reused, true, edited.output)
+  assert.equal(at.read("app/other.txt"), "2\n")
+  // What it wrote again, with the same text as before, is still its output.
+  at.remove("app/out")
+  at.run()
+  assert.equal(at.read("app/out/a.txt") + at.read("app/out/b.txt"), "in\nin\n")
+})
+
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {
   // Two commands read different text, so no one checkout stands for the step. Someone else's edit: Node's own fs doesn't report it.
   using read = project(["cat in.txt > a.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('in.txt', 'two')" }, "cat in.txt > b.txt"], { "in.txt": "one" })
