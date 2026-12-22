@@ -22,6 +22,10 @@ export interface ReporterOptions {
   readonly sha: string
   readonly summaryCheckId?: number
   readonly token: string
+  /** One of several jobs that each run some of the workflow's steps. Its own steps keep the names the whole
+   * workflow gives them; a step it only shares (a checkout, an install) carries the group, so another job's
+   * result never stands in for it. */
+  readonly group?: { readonly name: string; readonly workflowId: string; readonly plan: WorkflowPlan; readonly own: ReadonlySet<string> }
 }
 
 export interface ReporterClient {
@@ -472,6 +476,12 @@ export class Reporter {
   }
 
   private stepCheckNames(value: WorkflowPlan): ReadonlyMap<string, string> {
+    const { group } = this.options
+    if (group && value !== group.plan) {
+      const whole = this.stepCheckNames(group.plan)
+      return new Map(value.nodes.map(({ id }) => [id, group.own.has(id) && whole.has(id) ? whole.get(id)!
+        : `${this.executionEnvironment} / ${this.workflowId} (${group.name}) / ${id}`]))
+    }
     const groups = planStages(value)
     const width = String(Math.max(0, ...groups.keys())).length
     const names = new Map<string, string>()
@@ -526,7 +536,7 @@ export class Reporter {
       case "dependency.added":
         return
       case "workflow.started":
-        this.workflowId = event.workflowId
+        this.workflowId = this.options.group?.workflowId ?? event.workflowId
         this.executionEnvironment =
           this.options.executionEnvironment ??
           (event.environment === "cloudflare" ? "Cloudflare" : "Local")
@@ -553,7 +563,7 @@ export class Reporter {
         this.failures.set(event.stepId, `#### Failure details\n\nCommand result unavailable (${event.stage}). Process exit unknown. No stdout or stderr was captured. External effects may already exist. Do not rerun automatically; reconcile this run's action checkpoint.`)
         return
       case "workflow.plan": {
-        this.workflowId = event.workflowId
+        this.workflowId = this.options.group?.workflowId ?? event.workflowId
         this.plan = event.plan
         this.executionEnvironment =
           this.options.executionEnvironment ??
