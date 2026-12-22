@@ -38,6 +38,9 @@ const repositories = (t: { after: (clean: () => void) => void }) => {
 };
 const without = (all: Record<string, string>, ...gone: string[]) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.includes(id)));
 
+/** What is left after the update that keeps nothing for a rollback any more. */
+const settled = (project: string, name: string, { live }: Host) => land(project, name, live);
+
 /** `ci setup` in `project`, which is `name` on the host. */
 const setup = (project: string, name: string, live?: unknown, env: Record<string, string> = {}) => deploy(project, live, { EFFECT_CI_HOST_REPOSITORY: name, ...env });
 
@@ -71,27 +74,40 @@ test("a deploy that doesn't say whose it is, and a landing in either repository,
   const smaller = repository("a", { one: "FROM a1\n" });
   assert.equal(Object.keys(deploy(smaller, landedB.live).images).length, 3);
   assert.equal(Object.keys(land(b, "b", landedB.live).images).length, 3);
-  const removed = land(smaller, "a", landedB.live);
+  const removed = settled(smaller, "a", land(smaller, "a", landedB.live));
   assert.equal(Object.keys(removed.images).length, 2);
   assert.equal(removed.images[tools], landedB.images[tools]);
   // A setup in between forgets no owner.
-  assert.deepEqual(Object.keys(land(none, "a", deploy(none, removed.live).live).images), [tools]);
+  assert.deepEqual(Object.keys(settled(none, "a", land(none, "a", deploy(none, removed.live).live)).images), [tools]);
 });
 
-test("an update removes what its project no longer needs, unless a run in progress may use it", t => {
+test("an update removes what neither it nor the version before it needs, unless a run in progress may use it", t => {
   const repository = repositories(t);
   const a = repository("a", { one: "FROM a1\n", two: "FROM a2\n" }), first = setup(a, "a");
-  const edited = repository("a", { one: "FROM a1\n" }), removed = setup(edited, "a", first.live);
+  // The live version starts both, and a host can be rolled back to it.
+  const edited = repository("a", { one: "FROM a1\n" }), next = setup(edited, "a", first.live);
+  const names = ({ images }: Host) => Object.keys(images).sort();
+  assert.deepEqual(names(next), names(first));
+  assert.match(next.stderr, /kept to roll back to the version before this one: image-[0-9a-f]{12}\. The next update removes them\./);
+  const removed = setup(edited, "a", next.live);
   const [gone] = Object.keys(first.images).filter(id => !(id in removed.images)) as [string];
+  assert.equal(next.images[gone], first.images[gone], "the same one, not built again");
   const left = Object.keys(removed.images);
   assert.deepEqual(left, Object.keys(without(first.images, gone)));
 
-  const busy = setup(edited, "a", first.live, { SETUP_RUNS: "1" });
+  // Rolled back, the host is the older version again, and keeps what that one needs.
+  assert.deepEqual(names(setup(edited, "a", first.live)), names(first));
+  // Asked for again, it is there, and stays like any other.
+  const again = setup(repository("a", { one: "FROM a1\n", two: "FROM a2\n" }), "a", next.live);
+  assert.deepEqual(names(again), names(first));
+  assert.deepEqual(names(setup(repository("a", { one: "FROM a1\n" }), "a", again.live)), names(first));
+
+  const busy = setup(edited, "a", next.live, { SETUP_RUNS: "1" });
   assert.deepEqual([Object.keys(busy.images).sort(), busy.images[gone]], [Object.keys(first.images).sort(), first.images[gone]]);
   assert.match(busy.stderr, new RegExp(`a run in progress may use them: ${gone}\\.`));
   assert.deepEqual(Object.keys(setup(edited, "a", busy.live).images), left, "the next update removes it");
   // A host's own deploy runs in one.
-  assert.equal(land(edited, "a", first.live, { EFFECT_CI_IMAGE: gone }).images[gone], first.images[gone]);
+  assert.equal(land(edited, "a", next.live, { EFFECT_CI_IMAGE: gone }).images[gone], first.images[gone]);
 });
 
 test("an image whose content is recorded in an older form starts for no run, so an update removes it, whoever had it", t => {
@@ -100,8 +116,9 @@ test("an image whose content is recorded in an older form starts for no run, so 
   for (const text of [id, `${id}=${"a".repeat(64)}`, `${id}=${"a".repeat(64)}=b`]) {
     const older = structuredClone(first.live) as any;
     older.worker.bindings.find((binding: { name: string }) => binding.name === "EFFECT_CI_IMAGES").text = text;
-    assert.deepEqual(setup(repository("empty", {}), "c", older).images, {}, text);
-    const again = setup(a, "a", older);
+    const next = setup(repository("empty", {}), "c", older);
+    assert.deepEqual([next.images, setup(repository("empty", {}), "c", next.live).images], [first.images, {}], text);
+    const rebuilt = setup(a, "a", older), again = setup(a, "a", rebuilt.live);
     assert.deepEqual([again.built.length, again.built.includes(id)], [1, false], "built again, under another name");
     assert.deepEqual(Object.keys(again.images), again.built);
   }
@@ -121,7 +138,7 @@ test("a deploy never removes an image whose owner isn't recorded, or that anothe
   assert.equal(Object.keys(shared.images).length, 1);
   const left = land(empty, "a", shared.live);
   assert.equal(Object.keys(left.images).length, 1);
-  assert.deepEqual(land(empty, "b", left.live).images, {});
+  assert.deepEqual(settled(empty, "b", land(empty, "b", left.live)).images, {});
 });
 
 test("two images with one name, from different files, are both kept and each starts for its own content", t => {

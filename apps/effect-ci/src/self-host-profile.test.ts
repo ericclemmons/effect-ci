@@ -5,7 +5,7 @@ import test from "node:test";
 import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
-import { eventLines } from "./git-endpoint.ts";
+import { checkEndLines, eventLines } from "./git-endpoint.ts";
 import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
@@ -474,7 +474,8 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void,
-  stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {}) => {
+  stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {},
+  stdout: (stepId: string) => string = () => "") => {
   let runCheckouts = 0;
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
@@ -513,7 +514,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
           if (code !== undefined) {
             commands.push({ stepId, command, started, ended: started, secrets });
-            return resolve({ exitCode: code, stdout: "", stderr: stderr(stepId) });
+            return resolve({ exitCode: code, stdout: stdout(stepId), stderr: stderr(stepId) });
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
@@ -690,11 +691,51 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
     assert.deepEqual(await ends({}, ["check-b"]), { "check-a": { result: "passed" }, "check-b": { result: "reused" } });
     // Exit 130 with other words is the check's own failure.
     assert.deepEqual(await ends(words), {
-      "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" }, "check-b": { result: "failed" } });
+      "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" },
+      "check-b": { result: "failed", failure: { exitCode: 130, lines: ["Terminated"], target: "checkB" } } });
     // check-b comes after check-a.
     const ci = join(project, ".agents/ci.ts");
     writeFileSync(ci, readFileSync(ci, "utf8").replace("CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
-    assert.deepEqual(await ends({ "check-a": [1, "broken"] }), { "check-a": { result: "failed" }, "check-b": { result: "cancelled", why: "check-a failed" } });
+    assert.deepEqual(await ends({ "check-a": [1, "broken"] }), {
+      "check-a": { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkA" } }, "check-b": { result: "cancelled", why: "check-a failed" } });
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/** What `effect-ci run` prints for a failing Vitest suite of 1,000 tests: the failure is in stderr, the end of stdout is noise. */
+const longVitest = () => {
+  const step = "  check-a │ ", passed = (n: number) => `${step}\u001b[32m✓\u001b[39m src/f${n}.test.ts (17 tests) 9ms\n${step}stdout | src/f${n}.test.ts > case 1\n${step}rendering route ${n} ${"x".repeat(200)}\n`;
+  return {
+    stdout: `${Array.from({ length: 1000 }, (_, n) => passed(n)).join("")}${step} Test Files  1 failed | 1000 passed (1001)\n${step}      Tests  1 failed | 17000 passed (17001)\n× check-a  2.4s  failed\n`,
+    stderr: `${step}\u001b[31m FAIL \u001b[39m src/cart.test.ts > adds the tax\n${step}AssertionError: expected 2 to be 3\n${step} ❯ src/cart.test.ts:6:113\n` +
+      `${Array.from({ length: 400 }, (_, n) => `${step}Warning ${n}: an update was not wrapped in act(…)\n`).join("")}Error [CI_COMMAND_FAILED]: Command failed (1): vitest run\n`,
+  };
+};
+
+test("every check that fails says why: the failing test out of a long output, a silent one, one killed for memory", async () => {
+  const project = twoChecks();
+  try {
+    const long = longVitest();
+    const heard = new Map<string, CheckEnd>();
+    const run = async (b: readonly [number, string]) => {
+      await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+        containers: 20, ended: end => { heard.set(end.check, JSON.parse(JSON.stringify(end))); } }),
+        stepId => stepId === "check-a" ? 1 : b[0], undefined, stepId => stepId === "check-a" ? long.stderr : b[1], {}, stepId => stepId === "check-a" ? long.stdout : "");
+      return checkEndLines(heard.get("check-b")!);
+    };
+    const silent = await run([3, ""]);
+    // Both failed: neither hides the other's reason.
+    const a = checkEndLines(heard.get("check-a")!);
+    assert.equal(a[0], "× check-a: failed (exit 1)");
+    for (const line of ["   FAIL  src/cart.test.ts > adds the tax", "  AssertionError: expected 2 to be 3", "   ❯ src/cart.test.ts:6:113", "        Tests  1 failed | 17000 passed (17001)"])
+      assert.ok(a.includes(line), `${line}\n---\n${a.join("\n")}`);
+    assert.ok(a.length < 70 && a.join("\n").length < 10_000, `${a.length} lines`);
+    assert.ok(!a.some(line => /✓|\u001b|│/.test(line)), a.join("\n"));
+    assert.ok(a.includes("  Everything it prints: ci run checkA"));
+    assert.deepEqual(silent.slice(0, 3), ["× check-b: failed (exit 3)", "  It printed nothing.", "  Everything it prints: ci run checkB"]);
+    // The kernel killed the test runner; `effect-ci run` itself ended with 1.
+    const hint = "The step's Container (4 GiB) ran out of memory.";
+    assert.deepEqual((await run([1, `Error [CI_COMMAND_FAILED]: Command failed (137): vitest run\n\n${hint}\n`])).slice(0, 3),
+      ["× check-b: failed (exit 137)", "  Error [CI_COMMAND_FAILED]: Command failed (137): vitest run", `  ${hint}`]);
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 

@@ -995,7 +995,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       try { await this.container().setInactivityTimeout(containerOutlivesObjectMs) }
       catch (error) { console.warn("[check-launch] its Container may stop with this Object", String(error)) }
     }
-    const killed = async (exitCode: number) => businessCommand && exitCode === 137 ? await ranOutOfMemory(() => this.container()) : {}
+    // Any failure: the kernel may kill a test runner's worker, and the runner, or `effect-ci run`, ends with 1.
+    const killed = async (exitCode: number) => businessCommand && exitCode !== 0 ? await ranOutOfMemory(() => this.container()) : {}
     if (businessCommand && (checkCapture || this.captureExecutionResult(options))) {
       if (this.recording) await this.ctx.storage.put(this.recording.key, {
         digest: this.recording.digest, directory: this.recording.directory, started: true,

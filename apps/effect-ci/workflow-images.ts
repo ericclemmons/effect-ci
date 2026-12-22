@@ -93,30 +93,34 @@ export interface LiveImage {
   readonly content?: string
   /** The host's repositories whose deploys declared it. None: a deploy that didn't say which. */
   readonly owners: ReadonlyArray<string>
+  /** This version doesn't need it: it is there to roll back to the one before. */
+  readonly rollback?: true
   /** The registry repository (`<name>`) of its Container application, where the deploy's state has that one. */
   readonly recorded?: string
 }
 
-/** `EFFECT_CI_IMAGES` on the host: `<id>=<content>=<owner>+<owner>`, comma-separated. */
-export const imageList = (images: ReadonlyArray<Pick<LiveImage, "id" | "content" | "owners">>): string =>
-  images.map(({ id, content, owners }) => [id, content ?? "", owners.map(encodeURIComponent).join("+")].join("=").replace(/=+$/, "")).join(",")
+/** `EFFECT_CI_IMAGES` on the host: `<id>=<content>=<owner>+<owner>=<rollback>`, comma-separated. */
+export const imageList = (images: ReadonlyArray<Pick<LiveImage, "id" | "content" | "owners" | "rollback">>): string =>
+  images.map(({ id, content, owners, rollback }) => [id, content ?? "", owners.map(encodeURIComponent).join("+"), rollback ? "rollback" : ""].join("=").replace(/=+$/, "")).join(",")
 export const parseImageList = (text: string | undefined): ReadonlyArray<Omit<LiveImage, "ref">> => (text ?? "").split(",").filter(Boolean).map(entry => {
-  const [id = "", content, owners] = entry.split("=")
-  return { id, ...(content ? { content } : {}), owners: owners ? owners.split("+").map(decodeURIComponent) : [] }
+  const [id = "", content, owners, rollback] = entry.split("=")
+  return { id, ...(content ? { content } : {}), owners: owners ? owners.split("+").map(decodeURIComponent) : [], ...(rollback ? { rollback: true as const } : {}) }
 })
 
 /** A host's images after a deploy that declares `declared`. Several repositories may share a host, and each
  * deploy sees one, so an image goes only when no other repository has it. `repository`: whose deploy this
- * is. `inUse`: a run in progress may still start this one, so it stays until a later deploy. */
+ * is. `inUse`: a run in progress may still start this one, so it stays until a later deploy.
+ * What the live version needs and this one doesn't stays for one more deploy: a host rolled back to that version starts it. */
 export const placeImages = <A extends { readonly name: string; readonly content: string }>(declared: ReadonlyArray<A>, live: ReadonlyArray<LiveImage>, repository?: string, inUse: (image: LiveImage) => boolean = () => false) => {
   const same = new Map(declared.map(image => [image, live.find(other => other.content === image.content)] as const))
   const others = live.filter(image => ![...same.values()].includes(image))
   // No run can ask for an image recorded in an older form (image-source.ts), whoever has it.
   const unneeded = others.filter(image => !currentKey(image.content) || (image.owners.length > 0 && image.owners.every(owner => owner === repository)))
-  const waiting = unneeded.filter(inUse), removed = unneeded.filter(image => !waiting.includes(image))
-  const kept = others.filter(image => !unneeded.includes(image)).map(image => ({ ...image, owners: image.owners.filter(owner => owner !== repository) }))
+  const rollback = unneeded.filter(image => !image.rollback).map(image => ({ ...image, rollback: true as const }))
+  const waiting = unneeded.filter(image => image.rollback && inUse(image)), removed = unneeded.filter(image => image.rollback && !inUse(image))
+  const kept = others.filter(image => !unneeded.includes(image)).map(({ rollback: _, ...image }) => ({ ...image, owners: image.owners.filter(owner => owner !== repository) }))
   const taken = new Set(live.map(image => image.id))
-  return { kept, waiting, removed, declared: declared.map(image => {
+  return { kept, rollback, waiting, removed, declared: declared.map(image => {
     const existing = same.get(image)
     // The name leaves out what the content counts (where the Dockerfile is), so two images can have the same
     // one. A name that is taken, also by an image that goes now, isn't used again: its registry repository goes with it.
