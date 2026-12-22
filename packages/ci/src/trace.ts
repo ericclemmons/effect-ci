@@ -1108,14 +1108,16 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
   // Everything inside a folder the command made is its output: tools such as tar, ditto, rsync and
-  // `cp -c` write files the macOS tracer doesn't see. In one that was there (`mkdir -p`), only what the run changed.
+  // `cp -c` write files the macOS tracer doesn't see. In one that was there (`mkdir -p`), only what the run changed;
+  // a file in a folder it moved there keeps its older time.
+  const onlyMade = new Set((trace.folders ?? []).map(path => inside(root, path)))
   const below = (path: string): Array<string> => readdirSync(join(root, path), { withFileTypes: true })
     .flatMap(entry => {
       const child = `${path}/${entry.name}`
       return toolCache(child) ? [] : entry.isDirectory() ? [child, ...below(child)] : [child]
     })
   for (const path of [...writes]) if (existsSync(join(root, path)) && lstatSync(join(root, path)).isDirectory())
-    for (const child of below(path)) if (!own(child) && !(before.folders.has(path) && (before.files.has(child) || before.folders.has(child)) && lstatSync(join(root, child)).ctimeMs < before.at)) writes.add(child)
+    for (const child of below(path)) if (!own(child) && !(onlyMade.has(path) && before.folders.has(path) && (before.files.has(child) || before.folders.has(child)) && lstatSync(join(root, child)).ctimeMs < before.at)) writes.add(child)
   for (const path of writes) {
     const absolute = join(root, path)
     if (!existsSync(absolute)) continue

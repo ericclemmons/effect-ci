@@ -383,8 +383,10 @@ test("a program macOS keeps the tracer out of is reused only for the same checko
   {
     using at = signed()
     at.run()
-    at.write("other.js", "two()\n")
-    assert.equal(at.run().reused, true, "it never read other.js")
+    // Not whether it is reused: esbuild lists every folder above the project, where other tests make theirs.
+    const steps = join(at.root, ".effect-ci/cache/node_modules/steps")
+    const read = readdirSync(steps).flatMap(name => { const text = readFileSync(join(steps, name), "utf8"); return text ? Object.keys(JSON.parse(text).files) : [] })
+    assert.ok(read.includes("in.js") && !read.includes("the checkout") && !read.includes("other.js"), read.join())
   }
   // As Turborepo's is.
   using at = signed("--options", "runtime")
@@ -409,6 +411,18 @@ test("a command that makes a folder that was there owns only what it changed in 
   at.remove("app/out")
   at.run()
   assert.equal(at.read("app/out/a.txt") + at.read("app/out/b.txt"), "in\nin\n")
+})
+
+test("what a command moves into a folder it makes again is its output, whatever its time", { skip }, () => {
+  using at = project(["mkdir -p build/assets && cat in.txt > build/assets/a.txt", "rm -rf dist && mkdir dist && mv build/assets dist/assets"], { "in.txt": "in\n" })
+  at.run()
+  at.run()
+  at.remove("dist")
+  at.run()
+  assert.equal(at.read("dist/assets/a.txt"), "in\n")
+  at.write("dist/assets/a.txt", "mine\n")
+  at.run()
+  assert.equal(at.read("dist/assets/a.txt"), "in\n")
 })
 
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {
