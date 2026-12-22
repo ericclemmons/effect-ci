@@ -18,7 +18,7 @@ export const movedFilesSource = String.raw`const movedFiles = (fs, path, git, ro
     // Its folder may have been moved with it, and listed under its new name.
     if (!now) for (let above = path.dirname(file); above.length > root.length && !look(above) && !dirs.has(above); above = path.dirname(above)) dirs.add(above)
   }
-  // A folder moved away and back: what is below it may have been read elsewhere. `made` were only ever made (`mkdir -p`).
+  // A folder moved away and back: what is below it may have been read elsewhere. Those in made were only ever made (mkdir -p).
   for (const folder of written) if (folders.has(folder) && !made.has(folder) && look(folder)?.isDirectory()) dirs.add(folder + "/**")
   return { files: [...files], dirs: [...dirs] }
 }`
