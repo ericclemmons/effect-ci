@@ -128,7 +128,7 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     const scheduledTime = Cron.prev(Cron.parseUnsafe(state.cron, "UTC"), new Date(Date.now() + 1000)).getTime();
     const index = this.#exports.Host.getByName("host");
     const result = await startScheduledRun(this.env as ArtifactsEnvironment, this.#exports.EffectCIWorkflow, state, scheduledTime,
-      (repo, branch, revision) => index.landed(repo, branch, revision));
+      (repo, branch, revision) => index.landed(repo, branch, revision), index);
     console.info("[schedule]", { repo: state.repo, cron: state.cron, scheduledTime, ...result });
     await this.#arm("schedule", nextTick(state.cron, Date.now()));
   }

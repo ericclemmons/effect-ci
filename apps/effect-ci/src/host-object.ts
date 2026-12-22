@@ -1,6 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
+import { addUsage, budgetNotice, budgetStatus, currentSpend, parseBudget, type Spend } from "./spend.ts";
+import type { BudgetStatus } from "../budget.ts";
+import type { ContainerUsage } from "@effect-ci/cloudflare/container-meter";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
 
@@ -8,6 +11,11 @@ import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
 const maximumReceipts = 5;
 
 interface HostEnvironment {
+  /** `ci setup --budget` (spend.ts parseBudget). */
+  readonly EFFECT_CI_BUDGET?: string;
+  /** What a new host was deployed with: its budget until there is another. */
+  readonly EFFECT_CI_FIRST_BUDGET?: string;
+  readonly EFFECT_CI_HOST_NAME?: string;
   readonly EFFECT_CI_MAX_CONTAINERS?: string;
 }
 
@@ -132,6 +140,21 @@ export class Host extends DurableObject<HostEnvironment> {
   async forgetImage(name: string, usedAt: number): Promise<boolean> {
     if ((await this.ctx.storage.get<{ usedAt: number }>(`#image/${name}`))?.usedAt !== usedAt) return false;
     return this.ctx.storage.delete(`#image/${name}`);
+  }
+
+  // What Containers cost this month, and the budget (spend.ts): `#spend`.
+  async meter(usage: ContainerUsage): Promise<void> {
+    const now = Date.now(), spend = currentSpend(await this.ctx.storage.get<Spend>("#spend"), now, this.limit()?.day ?? 1);
+    addUsage(spend, usage, now);
+    await this.ctx.storage.put("#spend", spend);
+  }
+  private limit() { return parseBudget(this.env.EFFECT_CI_BUDGET || this.env.EFFECT_CI_FIRST_BUDGET); }
+  async budget(): Promise<BudgetStatus> {
+    return budgetStatus(await this.ctx.storage.get<Spend>("#spend"), this.limit(), Date.now());
+  }
+  /** What a push says about the budget, and why it starts nothing once that is used. */
+  async budgetNotice(): Promise<ReturnType<typeof budgetNotice>> {
+    return budgetNotice(await this.budget(), this.env.EFFECT_CI_HOST_NAME);
   }
 
   private cap(): number {

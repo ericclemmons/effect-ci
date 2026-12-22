@@ -10,7 +10,7 @@
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
-import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
 import type { CheckEnd } from "./standalone-program.ts";
@@ -241,10 +241,15 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   const protectedRef = `refs/heads/${defaultBranch}`;
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
+  // Once the budget is used, a push that would start a run is refused whole, so the same push works later.
+  const running = updates.filter(({ ref, after }) => after !== zero && (ref.startsWith("refs/heads/") || ref.startsWith(setupRefs)));
+  const budget = running.length ? await refusedByBudget(context.index) : { lines: [] };
+  if (budget.refused) for (const { ref } of running) results.set(ref, budget.refused);
   // The default branch never moves here: its commit is parked until it passed.
   const forwarded: RefUpdate[] = [];
   const gated: RefUpdate[] = [];
   for (const update of updates) {
+    if (results.has(update.ref)) continue;
     if (update.ref !== protectedRef) forwarded.push(update);
     else if (update.after === zero) results.set(update.ref, `${defaultBranch} is protected: it cannot be deleted`);
     else { gated.push(update); forwarded.push({ before: zero, after: update.after, ref: queueRef(defaultBranch, update.after) }); }
@@ -270,6 +275,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   const stored = Date.now();
 
   const finish = async (progress: (line: string) => void) => {
+    budget.lines.forEach(progress);
     // Beside the run's start, not before it: the pusher's checks don't wait on it.
     const tasks: Promise<void>[] = [context.revoke().then(() => undefined, error => console.warn("[git] token not revoked", String(error)))];
     // From the whole upload to a queued run: no Workflow step covers it.

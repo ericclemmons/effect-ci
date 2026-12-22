@@ -1,0 +1,57 @@
+{
+ "packages/cloudflare-dynamic-worker/src/index.ts": {
+  "async-function": 2,
+  "effect-try-without-catch": 1,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "packages/cloudflare-dynamic-worker/src/local-bridge.ts": {
+  "async-function": 1,
+  "no-try": 2
+ },
+ "packages/cloudflare-dynamic-worker/src/local.ts": {
+  "async-function": 3,
+  "extends-native-error": 2,
+  "global-json": 4,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 10,
+  "no-try": 2
+ },
+ "packages/cloudflare-dynamic-worker/src/prepared-tests.ts": {
+  "async-function": 2,
+  "global-json": 5,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 6,
+  "no-try": 1
+ },
+ "packages/cloudflare-dynamic-worker/src/project-checks.ts": {
+  "async-function": 2,
+  "effect-try-without-catch": 1,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "packages/cloudflare-dynamic-worker/src/project-protocol.ts": {
+  "async-function": 1,
+  "no-throw": 6,
+  "no-try": 1
+ },
+ "packages/cloudflare-dynamic-worker/src/project-service.ts": {
+  "deterministic-keys": 1
+ },
+ "packages/cloudflare-dynamic-worker/src/project-tests.ts": {
+  "async-function": 1,
+  "effect-try-without-catch": 1,
+  "global-json-in-effect": 1,
+  "prefer-schema-over-json": 1
+ },
+ "packages/cloudflare-dynamic-worker/src/test-protocol.ts": {
+  "no-throw": 10
+ },
+ "packages/cloudflare-dynamic-worker/src/test-service.ts": {
+  "deterministic-keys": 1
+ }
+}

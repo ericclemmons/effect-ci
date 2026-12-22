@@ -1,0 +1,746 @@
+{
+ "apps/effect-ci/access.config.ts": {
+  "no-throw": 2
+ },
+ "apps/effect-ci/budget.ts": {
+  "async-function": 4,
+  "global-console": 1,
+  "global-date": 2,
+  "global-fetch": 3,
+  "global-json": 3,
+  "no-throw": 3,
+  "node-builtin-import": 2,
+  "process-env": 1
+ },
+ "apps/effect-ci/cloudflare-login.ts": {
+  "async-function": 3,
+  "global-fetch": 1,
+  "no-throw": 5,
+  "no-try": 1
+ },
+ "apps/effect-ci/cloudflare.config.ts": {
+  "global-json": 1,
+  "process-env": 2
+ },
+ "apps/effect-ci/containers-token.ts": {
+  "async-function": 1,
+  "no-throw": 2
+ },
+ "apps/effect-ci/host-access.ts": {
+  "global-json": 2,
+  "no-throw": 1,
+  "process-env-in-effect": 2
+ },
+ "apps/effect-ci/host-ownership.ts": {
+  "async-function": 2,
+  "global-fetch": 1,
+  "no-throw": 3,
+  "process-env": 2
+ },
+ "apps/effect-ci/host-profile.ts": {
+  "no-throw": 10
+ },
+ "apps/effect-ci/host-record.ts": {
+  "async-function": 4,
+  "global-fetch": 1,
+  "missing-concurrency-option": 1,
+  "no-throw": 4,
+  "process-env": 1
+ },
+ "apps/effect-ci/infrastructure.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 8,
+  "effect-try-without-catch": 1,
+  "global-console-in-effect": 3,
+  "global-fetch": 2,
+  "global-fetch-in-effect": 1,
+  "global-json": 3,
+  "global-json-in-effect": 1,
+  "global-timers": 1,
+  "missed-pipeable-opportunity": 1,
+  "nested-effect-gen-yield": 1,
+  "new-promise": 1,
+  "no-throw": 17,
+  "node-builtin-import": 4,
+  "prefer-schema-over-json": 1,
+  "process-env": 19,
+  "process-env-in-effect": 12,
+  "promise-all-in-effect": 1,
+  "strict-effect-provide": 1,
+  "unsafe-effect-type-assertion": 1,
+  "yield-in-call-argument": 1
+ },
+ "apps/effect-ci/live-settings.ts": {
+  "async-function": 6,
+  "global-console": 7,
+  "global-fetch": 2,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 10,
+  "no-try": 1
+ },
+ "apps/effect-ci/models/approval.tla.ts": {
+  "typescript(TS2454)": 2
+ },
+ "apps/effect-ci/models/queue.tla.ts": {
+  "typescript(TS2454)": 9
+ },
+ "apps/effect-ci/models/receipts.tla.ts": {
+  "typescript(TS2339)": 2
+ },
+ "apps/effect-ci/models/supersede.tla.ts": {
+  "typescript(TS2454)": 13
+ },
+ "apps/effect-ci/repo-browser/src/checks.tsx": {
+  "async-function": 2,
+  "global-fetch": 1,
+  "global-timers": 2
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-actions.tsx": {
+  "async-function": 4,
+  "global-date": 3,
+  "global-json": 1,
+  "global-timers": 1,
+  "no-throw": 2,
+  "no-try": 4
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-authors.tsx": {
+  "global-timers": 1,
+  "oxlint": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-commits.tsx": {
+  "global-date": 3
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-context.tsx": {
+  "global-json": 4,
+  "global-timers": 1,
+  "no-throw": 1,
+  "oxlint": 2,
+  "prefer-effect-number": 7
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-data.ts": {
+  "async-function": 6,
+  "global-json": 5,
+  "global-timers": 1,
+  "no-throw": 3,
+  "no-try": 3,
+  "oxlint": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-diff.tsx": {
+  "global-timers": 1,
+  "oxlint": 3,
+  "prefer-effect-number": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-files.tsx": {
+  "global-json": 1,
+  "oxlint": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-previews.tsx": {
+  "async-function": 1,
+  "global-fetch": 1,
+  "global-json": 3,
+  "no-throw": 2,
+  "oxlint": 6
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-repo-browser.tsx": {
+  "oxlint": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-repo-list.tsx": {
+  "async-function": 1,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-shared.tsx": {
+  "async-function": 1,
+  "global-timers": 1,
+  "no-try": 1,
+  "prefer-effect-number": 3
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-tokens.tsx": {
+  "async-function": 1,
+  "global-date": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/artifacts-utils.ts": {
+  "global-date": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/repo-browser/src/components/kumo/artifacts/file-tree.tsx": {
+  "global-date": 1,
+  "prefer-effect-number": 3
+ },
+ "apps/effect-ci/repo-browser/src/run-page.tsx": {
+  "async-function": 1,
+  "global-fetch": 1,
+  "global-timers": 1
+ },
+ "apps/effect-ci/repo-browser/vite.config.ts": {
+  "global-json": 1,
+  "node-builtin-import": 2
+ },
+ "apps/effect-ci/scripts/git-compat-live.ts": {
+  "async-function": 1,
+  "global-console": 6,
+  "global-date": 1,
+  "global-fetch": 1,
+  "global-json": 3,
+  "no-throw": 3,
+  "no-try": 2,
+  "node-builtin-import": 3
+ },
+ "apps/effect-ci/scripts/plan-sdk.mjs": {
+  "global-console": 1,
+  "global-json": 3,
+  "node-builtin-import": 2
+ },
+ "apps/effect-ci/showcase-inspect-check.cjs": {
+  "global-console": 1,
+  "global-json": 6,
+  "no-throw": 18,
+  "no-try": 1,
+  "node-builtin-import": 3
+ },
+ "apps/effect-ci/showcase-modeled-repair.cjs": {
+  "global-console": 3,
+  "global-json": 4,
+  "no-throw": 9,
+  "no-try": 3,
+  "node-builtin-import": 3
+ },
+ "apps/effect-ci/showcase-verify-build.cjs": {
+  "global-json": 2,
+  "no-throw": 4,
+  "node-builtin-import": 2
+ },
+ "apps/effect-ci/showcase-verify-process.cjs": {
+  "no-throw": 1,
+  "node-builtin-import": 1
+ },
+ "apps/effect-ci/src/actions.ts": {
+  "any-unknown-in-error-context": 3
+ },
+ "apps/effect-ci/src/artifacts-push.ts": {
+  "async-function": 35,
+  "global-console": 15,
+  "global-date": 5,
+  "global-json": 2,
+  "global-random": 1,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 5,
+  "no-try": 12
+ },
+ "apps/effect-ci/src/billing-month.ts": {
+  "global-date": 2
+ },
+ "apps/effect-ci/src/branch-object.ts": {
+  "async-function": 10,
+  "global-console": 1,
+  "global-date": 6,
+  "global-json": 2,
+  "prefer-effect-number": 1
+ },
+ "apps/effect-ci/src/check-receipts.ts": {
+  "async-function": 6,
+  "global-date": 1,
+  "global-json": 2,
+  "no-throw": 1,
+  "no-try": 3
+ },
+ "apps/effect-ci/src/commit-checks.ts": {
+  "async-function": 3,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/demo-access.ts": {
+  "async-function": 1
+ },
+ "apps/effect-ci/src/demo-candidate-recovery.ts": {
+  "async-function": 2,
+  "no-throw": 3
+ },
+ "apps/effect-ci/src/demo-check-cache.ts": {
+  "any-unknown-in-error-context": 3,
+  "async-function": 5,
+  "global-fetch": 1,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/demo-evidence-reader.ts": {
+  "async-function": 2,
+  "global-json": 2,
+  "no-throw": 7,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/demo-policy.ts": {
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/demo-program.ts": {
+  "any-unknown-in-error-context": 16,
+  "async-function": 2,
+  "no-throw": 2
+ },
+ "apps/effect-ci/src/demo-release-error.ts": {
+  "extends-native-error": 2
+ },
+ "apps/effect-ci/src/demo-release.ts": {
+  "async-function": 8,
+  "global-date": 1,
+  "global-json": 2,
+  "no-throw": 2,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/demo-routing-diagnostic-workflow.ts": {
+  "async-function": 1
+ },
+ "apps/effect-ci/src/demo-routing-diagnostic.ts": {
+  "async-function": 6,
+  "global-date": 2,
+  "global-json": 2,
+  "no-throw": 8,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/demo-run-finalizer.ts": {
+  "async-function": 1,
+  "no-throw": 3
+ },
+ "apps/effect-ci/src/demo-runner-check-cache.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 4
+ },
+ "apps/effect-ci/src/demo-runner-policy.ts": {
+  "async-function": 2,
+  "global-json": 3,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/demo-workflow.ts": {
+  "async-function": 1,
+  "no-throw": 3
+ },
+ "apps/effect-ci/src/demo-workspace-result-cache.ts": {
+  "any-unknown-in-error-context": 2,
+  "async-function": 8,
+  "extends-native-error": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/dependency-image.ts": {
+  "async-function": 15,
+  "global-date": 1,
+  "global-json": 14,
+  "global-timers": 1,
+  "new-promise": 1,
+  "prefer-effect-number": 1
+ },
+ "apps/effect-ci/src/deploy-credentials.ts": {
+  "async-function": 7,
+  "global-console": 3,
+  "global-date": 2,
+  "global-json": 4,
+  "no-throw": 5,
+  "unnecessary-arrow-block": 1
+ },
+ "apps/effect-ci/src/deployment-proxy.ts": {
+  "async-function": 1,
+  "global-date": 2,
+  "global-fetch": 1,
+  "global-json": 1,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/event-ingest.ts": {
+  "async-function": 6,
+  "global-date": 2,
+  "global-json": 2,
+  "no-throw": 1,
+  "no-try": 5
+ },
+ "apps/effect-ci/src/example-workflow.ts": {
+  "async-function": 3,
+  "global-console": 1,
+  "no-throw": 4,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/git-auth.ts": {
+  "async-function": 1,
+  "no-try": 4
+ },
+ "apps/effect-ci/src/git-endpoint.ts": {
+  "async-function": 17,
+  "global-console": 4,
+  "global-date": 6,
+  "global-fetch": 1,
+  "global-json": 9,
+  "global-timers": 7,
+  "new-promise": 5,
+  "no-throw": 1,
+  "no-try": 10
+ },
+ "apps/effect-ci/src/hmd-approval.ts": {
+  "async-function": 16,
+  "global-date": 9,
+  "global-json": 1,
+  "no-throw": 12,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/hmd-card.ts": {
+  "async-function": 2,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/hmd-slack.ts": {
+  "async-function": 1,
+  "global-console": 2,
+  "global-json": 7,
+  "no-try": 4
+ },
+ "apps/effect-ci/src/hmd-workflow.ts": {
+  "async-function": 7,
+  "global-date": 1,
+  "global-json": 2,
+  "no-throw": 5,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/host-images.ts": {
+  "async-function": 10,
+  "extends-native-error": 1,
+  "global-console": 1,
+  "global-json": 1,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 12,
+  "no-try": 3
+ },
+ "apps/effect-ci/src/host-object.ts": {
+  "async-function": 36,
+  "global-console": 3,
+  "global-date": 7,
+  "no-try": 1,
+  "prefer-effect-number": 1
+ },
+ "apps/effect-ci/src/host-secrets.ts": {
+  "async-function": 13,
+  "crypto-random-uuid": 2,
+  "no-throw": 2
+ },
+ "apps/effect-ci/src/hosted-examples.ts": {
+  "any-unknown-in-error-context": 2,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/image-source.ts": {
+  "async-function": 4,
+  "global-json": 1
+ },
+ "apps/effect-ci/src/incident-repair-writer.ts": {
+  "async-function": 12,
+  "no-throw": 4
+ },
+ "apps/effect-ci/src/merge-queue.ts": {
+  "async-function": 13,
+  "crypto-random-uuid": 1,
+  "global-date": 2,
+  "no-throw": 3,
+  "no-try": 3
+ },
+ "apps/effect-ci/src/monorepo-container.ts": {
+  "async-function": 6,
+  "crypto-random-uuid": 2,
+  "global-console": 1,
+  "no-throw": 3,
+  "no-try": 2,
+  "schema-sync": 1
+ },
+ "apps/effect-ci/src/monorepo-policy.ts": {
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/monorepo-workflow.ts": {
+  "async-function": 4,
+  "global-console": 1,
+  "no-throw": 4,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/oidc-identity.ts": {
+  "async-function": 2,
+  "crypto-random-uuid": 2,
+  "global-date": 1,
+  "no-throw": 2
+ },
+ "apps/effect-ci/src/oidc-repositories.ts": {
+  "async-function": 2,
+  "global-json": 1,
+  "no-throw": 3,
+  "no-try": 3
+ },
+ "apps/effect-ci/src/oidc.ts": {
+  "async-function": 7,
+  "global-json": 1,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/plan-crypto.ts": {
+  "async-function": 1,
+  "crypto-random-uuid": 2,
+  "node-builtin-import": 1
+ },
+ "apps/effect-ci/src/plan-files.ts": {
+  "async-function": 2,
+  "no-throw": 8,
+  "node-builtin-import": 2
+ },
+ "apps/effect-ci/src/plan-isolate.ts": {
+  "async-function": 7,
+  "extends-native-error": 1,
+  "global-date": 3,
+  "global-json": 13,
+  "no-throw": 18,
+  "no-try": 4
+ },
+ "apps/effect-ci/src/plan-machine.ts": {
+  "async-function": 5,
+  "global-date": 2,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/plan-manifest.ts": {
+  "async-function": 4,
+  "global-console": 1,
+  "global-date": 2,
+  "no-throw": 6
+ },
+ "apps/effect-ci/src/plan-path.ts": {
+  "node-builtin-import": 1
+ },
+ "apps/effect-ci/src/plan-runtime.ts": {
+  "any-unknown-in-error-context": 3,
+  "async-function": 4,
+  "missed-pipeable-opportunity": 1,
+  "no-throw": 4,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/private-cards.ts": {
+  "async-function": 4,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/private-images.ts": {
+  "async-function": 2,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/project-runner.ts": {
+  "async-function": 1
+ },
+ "apps/effect-ci/src/public-incident-repair.ts": {
+  "async-function": 20,
+  "global-json": 4,
+  "no-throw": 25,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/published-cli.ts": {
+  "async-function": 1,
+  "global-console": 1,
+  "global-fetch": 1,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/pull-request-policy.ts": {
+  "any-unknown-in-error-context": 3,
+  "async-function": 1,
+  "effect-try-without-catch": 1,
+  "extends-native-error": 1
+ },
+ "apps/effect-ci/src/rebase.ts": {
+  "async-function": 11,
+  "no-throw": 3,
+  "no-try": 1,
+  "unnecessary-arrow-block": 1
+ },
+ "apps/effect-ci/src/remote-identity.ts": {
+  "async-function": 4,
+  "crypto-random-uuid": 3,
+  "global-json": 1,
+  "no-throw": 1,
+  "no-try": 4
+ },
+ "apps/effect-ci/src/repair-verifier.ts": {
+  "async-function": 6,
+  "no-throw": 2
+ },
+ "apps/effect-ci/src/repair-writer.ts": {
+  "async-function": 11,
+  "no-throw": 4
+ },
+ "apps/effect-ci/src/repo-browser.ts": {
+  "global-json": 2
+ },
+ "apps/effect-ci/src/repository-schedule.ts": {
+  "async-function": 3,
+  "global-date": 1,
+  "no-throw": 1,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/repository-worker.ts": {
+  "async-function": 1,
+  "no-throw": 2
+ },
+ "apps/effect-ci/src/runner-webhook.ts": {
+  "async-function": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/secret-proxy.ts": {
+  "global-fetch": 1
+ },
+ "apps/effect-ci/src/showcase-api.ts": {
+  "async-function": 1,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/showcase-attempt.ts": {
+  "global-json": 1,
+  "no-throw": 3,
+  "no-try": 2,
+  "schema-sync": 8
+ },
+ "apps/effect-ci/src/showcase-check-cache.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 4,
+  "extends-native-error": 1
+ },
+ "apps/effect-ci/src/showcase-check-policy.ts": {
+  "async-function": 2,
+  "global-json": 1,
+  "no-throw": 3,
+  "no-try": 1,
+  "schema-sync": 6
+ },
+ "apps/effect-ci/src/showcase-cleanup.ts": {
+  "async-function": 2,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/showcase-execution.ts": {
+  "async-function": 1,
+  "global-json": 1,
+  "no-throw": 2,
+  "no-try": 2,
+  "schema-sync": 7
+ },
+ "apps/effect-ci/src/showcase-modeled-repair.ts": {
+  "any-unknown-in-error-context": 6,
+  "async-function": 4,
+  "extends-native-error": 1,
+  "schema-sync": 1,
+  "yield-in-call-argument": 1
+ },
+ "apps/effect-ci/src/showcase-policy.ts": {
+  "no-throw": 3,
+  "schema-sync": 2
+ },
+ "apps/effect-ci/src/showcase-program.ts": {
+  "any-unknown-in-error-context": 1,
+  "effect-try-without-catch": 1,
+  "no-throw": 1,
+  "no-try": 1,
+  "schema-sync": 1
+ },
+ "apps/effect-ci/src/showcase-protocol.ts": {
+  "extends-native-error": 1,
+  "map-map-error-to-map-both": 1,
+  "schema-sync": 1
+ },
+ "apps/effect-ci/src/showcase-release.ts": {
+  "async-function": 4,
+  "global-date": 2,
+  "global-json": 2,
+  "no-throw": 13,
+  "no-try": 7,
+  "schema-sync": 5
+ },
+ "apps/effect-ci/src/showcase-runner-policy.ts": {
+  "async-function": 1,
+  "global-json": 1,
+  "schema-sync": 2
+ },
+ "apps/effect-ci/src/showcase-workflow.ts": {
+  "any-unknown-in-error-context": 2,
+  "async-function": 5,
+  "global-console": 1,
+  "no-throw": 6,
+  "no-try": 2,
+  "schema-sync": 1
+ },
+ "apps/effect-ci/src/small-change-review.ts": {
+  "async-function": 10,
+  "global-json": 2,
+  "no-throw": 15,
+  "no-try": 3
+ },
+ "apps/effect-ci/src/small-change-webhook.ts": {
+  "async-function": 2,
+  "global-json": 1,
+  "no-try": 2
+ },
+ "apps/effect-ci/src/snapshot-sweep.ts": {
+  "async-function": 5,
+  "no-throw": 3
+ },
+ "apps/effect-ci/src/spend.ts": {
+  "global-console": 1,
+  "global-date": 1,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/standalone-program.ts": {
+  "any-unknown-in-error-context": 40,
+  "async-function": 1,
+  "effect-try-without-catch": 1,
+  "global-json": 1,
+  "global-json-in-effect": 3,
+  "missing-concurrency-option": 1,
+  "no-throw": 3,
+  "no-try": 2,
+  "prefer-schema-over-json": 3,
+  "prefer-schema-tagged-error": 1
+ },
+ "apps/effect-ci/src/standalone-worker.ts": {
+  "async-function": 55,
+  "crypto-random-uuid": 2,
+  "global-console": 19,
+  "global-date": 12,
+  "global-fetch": 1,
+  "global-json": 2,
+  "no-throw": 3,
+  "no-try": 9
+ },
+ "apps/effect-ci/src/task-cache.ts": {
+  "async-function": 4,
+  "crypto-random-uuid": 1,
+  "no-throw": 11,
+  "no-try": 1
+ },
+ "apps/effect-ci/src/trusted-demo-checks.ts": {
+  "async-function": 17,
+  "global-json": 8,
+  "no-throw": 8,
+  "no-try": 1,
+  "schema-sync": 2
+ },
+ "apps/effect-ci/src/worker.ts": {
+  "async-function": 1,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/workflow.ts": {
+  "any-unknown-in-error-context": 5,
+  "no-throw": 1
+ },
+ "apps/effect-ci/src/workflows/pull-request.ts": {
+  "any-unknown-in-error-context": 5,
+  "no-throw": 1
+ },
+ "apps/effect-ci/standalone-runtime.ts": {
+  "no-throw": 5,
+  "no-try": 2,
+  "node-builtin-import": 3
+ },
+ "apps/effect-ci/workflow-images.ts": {
+  "async-function": 1,
+  "no-throw": 3,
+  "no-try": 1,
+  "node-builtin-import": 3
+ }
+}

@@ -1,0 +1,122 @@
+{
+ "packages/github/run.run.ts": {
+  "async-function": 1,
+  "global-console": 1,
+  "global-json": 2,
+  "new-promise": 1,
+  "no-throw": 6,
+  "node-builtin-import": 2,
+  "process-env": 13
+ },
+ "packages/github/src/app.ts": {
+  "async-function": 3,
+  "global-date": 1,
+  "global-fetch": 1,
+  "global-json": 3,
+  "no-throw": 3
+ },
+ "packages/github/src/check-create.ts": {
+  "async-function": 2,
+  "global-fetch": 1,
+  "global-json": 1,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 6
+ },
+ "packages/github/src/check-update.ts": {
+  "async-function": 1,
+  "global-timers": 1,
+  "new-promise": 1
+ },
+ "packages/github/src/checkout-auth.ts": {
+  "async-function": 3,
+  "global-json": 2,
+  "no-throw": 11,
+  "no-try": 3
+ },
+ "packages/github/src/incident-evidence.ts": {
+  "no-throw": 12
+ },
+ "packages/github/src/incident-proposal.ts": {
+  "no-throw": 6
+ },
+ "packages/github/src/incident-repair-operation.ts": {
+  "async-function": 3,
+  "global-json": 1,
+  "no-throw": 8,
+  "no-try": 1
+ },
+ "packages/github/src/index.ts": {
+  "async-function": 3,
+  "global-fetch": 2,
+  "global-json": 2,
+  "no-throw": 2
+ },
+ "packages/github/src/public-incident.ts": {
+  "async-function": 3,
+  "global-json": 2,
+  "no-throw": 13,
+  "no-try": 1
+ },
+ "packages/github/src/public-proposal.ts": {
+  "async-function": 2,
+  "global-json": 2,
+  "no-throw": 17
+ },
+ "packages/github/src/public-repair.ts": {
+  "async-function": 6,
+  "global-json": 1,
+  "no-throw": 12,
+  "no-try": 1
+ },
+ "packages/github/src/public-trigger.ts": {
+  "no-throw": 3
+ },
+ "packages/github/src/pull-request-review.ts": {
+  "async-function": 1,
+  "global-json": 5,
+  "no-throw": 8
+ },
+ "packages/github/src/recorded-proposal.ts": {
+  "no-throw": 14
+ },
+ "packages/github/src/repair-operation.ts": {
+  "async-function": 3,
+  "global-json": 1,
+  "no-throw": 4,
+  "no-try": 1
+ },
+ "packages/github/src/repair-verifier.ts": {
+  "async-function": 7,
+  "global-json": 2,
+  "no-throw": 21,
+  "no-try": 3
+ },
+ "packages/github/src/repair.ts": {
+  "async-function": 12,
+  "global-json": 2,
+  "no-throw": 34,
+  "no-try": 5
+ },
+ "packages/github/src/reporter.ts": {
+  "async-function": 4,
+  "global-json": 1,
+  "no-try": 1
+ },
+ "packages/github/src/small-change-host.ts": {
+  "async-function": 5,
+  "global-json": 5,
+  "no-throw": 16
+ },
+ "packages/github/src/small-change.ts": {
+  "async-function": 1,
+  "global-json": 2,
+  "no-throw": 2
+ },
+ "packages/github/src/webhook-body.ts": {
+  "async-function": 1,
+  "global-timers": 2,
+  "no-throw": 4,
+  "no-try": 1
+ }
+}

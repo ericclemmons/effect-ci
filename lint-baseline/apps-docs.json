@@ -1,0 +1,33 @@
+{
+ "apps/docs/scripts/build-output.mjs": {
+  "global-json": 1,
+  "node-builtin-import": 2,
+  "process-env": 1
+ },
+ "apps/docs/scripts/hosted.mjs": {
+  "async-function": 7,
+  "global-console": 6,
+  "global-date": 4,
+  "global-fetch": 3,
+  "global-json": 6,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 4,
+  "no-try": 3,
+  "node-builtin-import": 4,
+  "process-env": 16
+ },
+ "apps/docs/scripts/snapshot.mjs": {
+  "async-function": 4,
+  "global-console": 3,
+  "global-date": 3,
+  "global-fetch": 2,
+  "global-json": 2,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 8,
+  "no-try": 1,
+  "node-builtin-import": 2,
+  "process-env": 8
+ }
+}

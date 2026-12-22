@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./schedule": "./src/schedule.ts",
+    "./container-meter": "./src/container-meter.ts",
     "./shared-key": "./src/shared-key.ts",
     "./artifacts-source": "./src/artifacts-source.ts",
     "./r2-source": "./src/r2-source.ts",

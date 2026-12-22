@@ -9,7 +9,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, type Replaced } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -227,6 +227,8 @@ HostContainer.deleteSnapshots = async (environment, ids) => {
   }
 };
 
+HostContainer.meter = (exports, usage) => containerBudget(exports).meter(usage);
+
 /** POST /runs (artifacts-push.ts remoteRunAllowed). A body the run route can't read is its to refuse. */
 const mainRunAllowed = async (request: Request, environment: Environment, context: ExecutionContext): Promise<boolean> => {
   let input: { repository?: unknown; ref?: unknown; revision?: unknown };
@@ -275,7 +277,7 @@ async function route(request: Request, environment: Environment, context: Execut
       if (request.method !== "POST") return new Response("POST a signed event\n", { status: 405 });
       const index = runIndex(context.exports);
       const result = await ingestEvent(request, environment, effectCIWorkflow(context), (repo, branch, revision) => index.landed!(repo, branch, revision),
-        eventRoutes(environment));
+        eventRoutes(environment), index);
       console.info("[events]", result);
       const origin = new URL(request.url).origin;
       return Response.json(result.status === "started" ? { ...result, url: `${origin}/runs/${result.instanceId}` } : result,
@@ -286,19 +288,25 @@ async function route(request: Request, environment: Environment, context: Execut
     if (!access && !environment.EFFECT_CI_API_TOKEN)
       return new Response("Cloudflare Access is required. Run the deploy script, which protects this Worker.", { status: 401 });
     const verify = async () => access;
-    const forward = async (verified: Request, auth: OidcEnvironment) =>
-      // A run as an Artifacts repository's default branch only for a commit the host landed there.
-      // Asked only of a signed-in caller (ci.fetch refuses the rest), so it reveals nothing.
-      path === "/runs" && verified.method === "POST" && !!(auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN) &&
-      verified.headers.get("authorization") === `Bearer ${auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN}` &&
-      !await mainRunAllowed(verified, environment, context)
-        ? new Response("A run as the default branch is only for a commit the host landed there: push it to the host instead.\n", { status: 403 })
-        : projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+    const forward = async (verified: Request, auth: OidcEnvironment) => {
+      // Asked only of a signed-in caller (ci.fetch refuses the rest), so neither answer reveals anything.
+      const token = auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN;
+      if (path === "/runs" && verified.method === "POST" && token && verified.headers.get("authorization") === `Bearer ${token}`) {
+        // A run as an Artifacts repository's default branch only for a commit the host landed there.
+        if (!await mainRunAllowed(verified, environment, context))
+          return new Response("A run as the default branch is only for a commit the host landed there: push it to the host instead.\n", { status: 403 });
+        const { refused, lines } = await refusedByBudget(runIndex(context.exports));
+        if (refused) return new Response(`${lines.join("\n")}\n`, { status: 402 });
+      }
+      return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
+    };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
     if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "");
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
+    // What this month's Containers cost, and the budget (spend.ts).
+    if (path === "/budget" && access && request.method === "GET") return Response.json(await containerBudget(context.exports).budget());
     // What a branch's coordinator decided, in order: which checks a new commit cancelled, kept or reused.
     if (path === "/timeline" && access && request.method === "GET") {
       const url = new URL(request.url);

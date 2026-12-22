@@ -40,7 +40,8 @@ if (process.env.SETUP_PROJECT) process.chdir(process.env.SETUP_PROJECT);
 const { SETUP_VERSION } = process.env;
 const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SETUP_VERSION } as const : { kind: "source", app } as const;
 try {
-  await prepareDeployment({ host: true, source, adopt: process.env.SETUP_ADOPT === "1" });
+  await prepareDeployment({ host: true, source, adopt: process.env.SETUP_ADOPT === "1",
+    budget: process.env.SETUP_BUDGET === "off" ? "off" : Number(process.env.SETUP_BUDGET) || undefined });
   const stack = await Effect.runPromise(hostStack(source).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped));
   const resources = stack.resources as Record<string, any>;
@@ -52,7 +53,7 @@ try {
     [id, Props.image ?? `registry.cloudflare.com/${"0".repeat(32)}/effectci-${id}-effect-ci-abcdefgh@sha256:${createHash("sha256").update(`${env.EFFECT_CI_IMAGES} ${id}`).digest("hex")}`]));
   console.log(JSON.stringify({
     images, built: Object.keys(images).filter(id => resources[id].Props.dockerfile).sort(),
-    settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email.email),
+    settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email?.email ?? (rule.cloudflareAccountMember.accountId === "0".repeat(32) ? "members" : "others")),
       image: resources.workspace.Props.image ?? "default", tokens: Object.keys(resources).filter(id => /^(TokenIssuer|DeployToken|ContainersToken)$/.test(id)).sort() },
     live: {
       containers: [{ class_name: "WorkspaceContainer", images }],
