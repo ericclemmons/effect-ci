@@ -25,7 +25,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
-    login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {},
+    login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, pushUrl: () => `${url}/git/my-app.git`,
     ...deps, log: line => lines.push(...line.split("\n")),
   })
   return { lines, logins, deploys }
@@ -53,7 +53,7 @@ test("setup in a terminal signs in to the host it deployed", async () => {
     `Signing in to ${url} (ci login)…`,
     "",
     "Next:",
-    `  git push ${url}/git/<repo>.git main    # or: ci push`,
+    `  git push ${url}/git/my-app.git main    # or: ci push`,
     "",
     ...githubActions,
   ])
@@ -76,7 +76,7 @@ test("setup keeps a valid Access login for that exact host and never opens a bro
 test("setup without a terminal, with --format=json or --plan never signs in", async () => {
   const headless = await setup([], { interactive: false })
   assert.deepEqual(headless.logins, [])
-  assert.equal(headless.lines.join("\n"), setupText(deployed))
+  assert.equal(headless.lines.join("\n"), setupText(deployed, `${url}/git/my-app.git`))
 
   const json = await setup(["--format=json"], { format: "json" })
   assert.deepEqual(json.logins, [])
@@ -126,7 +126,7 @@ test("teardown lists what setup created and deletes it only with --yes", async (
   const previous = process.env.EFFECT_CI_WORKER_NAME
   try {
     assert.deepEqual(await teardown(["--name", "scratch"]), ["Host scratch would remove:", "  delete Host", "  delete Access", "",
-      "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "Delete them: ci teardown --name scratch --yes"])
+      "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "", "Delete them:", "  pnpx effect-ci@0.0.0 teardown --name scratch --yes"])
     const removed = await teardown(["--name", "scratch", "--yes"])
     assert.equal(removed[0], "Removed git credential.https://scratch.me.workers.dev.helper")
     assert.equal(removed[1], "Removed host scratch:")

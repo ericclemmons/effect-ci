@@ -6,7 +6,7 @@ import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
 import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
 import { readUserConfig, runLogin } from "./login.ts"
-import { buildProjectImage } from "./push.ts"
+import { buildProjectImage, pushUrl } from "./push.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 
 export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSource | undefined => {
@@ -32,6 +32,8 @@ export interface SetupDependencies {
   readonly log?: (line: string) => void
   /** Has the host build the project's image, and follows it. */
   readonly projectImage?: (hostOrigin: string, log: (line: string) => void) => Promise<void>
+  /** The host's Git URL for the project setup runs in, if it runs in one. */
+  readonly pushUrl?: (hostOrigin: string) => string | undefined
   /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
   readonly ready?: (url: string) => Promise<void>
 }
@@ -109,7 +111,8 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   }
   if ("plan" in result) return log(setupText(result))
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
-  if (!interactive) return log(setupText(result))
+  const push = (deps.pushUrl ?? (host => pushUrl(process.cwd(), host)))(new URL(result.url).origin)
+  if (!interactive) return log(setupText(result, push))
   log(deployedText(result).join("\n"))
   const origin = new URL(result.url).origin
   const session = freshAccessToken((deps.accessToken ?? cachedAccessToken)(result.url))
@@ -124,7 +127,7 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   // The host is up and signed in: a project's image is only a shortcut, so its failure is reported, not thrown.
   try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
   catch (error) { log(`The project's image was not built: ${error instanceof Error ? error.message : String(error)}`) }
-  log(["", ...nextText(result, true)].join("\n"))
+  log(["", ...nextText(result, true, push)].join("\n"))
 }
 
 type SetupResult =
@@ -154,10 +157,10 @@ export const githubActionsCommands = (url: string, credentialsFile: string): Rea
 const deployedText = (result: Deployed) => [`Effect CI host ${result.host} is deployed at ${result.url}`,
   `Agent token: ${result.credentialsFile}`]
 
-const nextText = (result: Deployed, signedIn: boolean) => [
+const nextText = (result: Deployed, signedIn: boolean, push = `${result.url}/git/<repo>.git`) => [
   "Next:",
   ...(signedIn ? [] : [`  ci login ${result.url}`]),
-  `  git push ${result.url}/git/<repo>.git main    # or: ci push`,
+  `  git push ${push} main    # or: ci push`,
   "",
   "GitHub Actions (examples/github-actions-bridge), in your repository:",
   `  EFFECT_CI_REMOTE_URL     variable  ${result.url}`,
@@ -167,7 +170,7 @@ const nextText = (result: Deployed, signedIn: boolean) => [
 ]
 
 /** What a person sees after `setup`: the plan's changes, or where the host is and what to run next. */
-export const setupText = (result: SetupResult): string => {
+export const setupText = (result: SetupResult, push?: string): string => {
   if ("plan" in result) {
     const changes = result.plan.filter(step => step.action !== "noop")
     const unchanged = result.plan.length - changes.length
@@ -175,7 +178,7 @@ export const setupText = (result: SetupResult): string => {
       ...changes.map(step => `  ${step.action} ${step.resource}`),
       ...(changes.length && unchanged ? [`  (${unchanged} unchanged)`] : [])].join("\n")
   }
-  return [...deployedText(result), "", ...nextText(result, false)].join("\n")
+  return [...deployedText(result), "", ...nextText(result, false, push)].join("\n")
 }
 
 export interface TeardownDependencies {
@@ -220,10 +223,15 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
   if (result.removed) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
   if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
-  log(teardownText(result))
+  log(teardownText(result, options.source))
 }
 
-export const teardownText = (result: TeardownResult): string => {
+/** Works as typed: this very version, whatever `ci` is on the PATH, and the same record of the host. */
+const teardownCommand = (host: string, source?: HostSource) =>
+  `${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "EFFECT_CI_STATE_STORE=cloudflare " : ""}` +
+  `${source?.kind === "prebuilt" ? `pnpx effect-ci@${source.cliVersion}` : "ci"} teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
+
+export const teardownText = (result: TeardownResult, source?: HostSource): string => {
   if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
   return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
     ...result.plan.map(step => `  ${step.action} ${step.resource}`),
@@ -233,5 +241,5 @@ export const teardownText = (result: TeardownResult): string => {
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
     "Kept: Workers your projects deployed.",
-    ...(result.removed ? [] : [`Delete them: ci teardown${result.host === "effect-ci" ? "" : ` --name ${result.host}`} --yes`])].join("\n")
+    ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host, source)}`])].join("\n")
 }

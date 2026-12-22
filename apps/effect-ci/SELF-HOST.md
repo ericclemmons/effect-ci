@@ -28,7 +28,7 @@ https://effect-ci.<subdomain>.workers.dev/cdn-cgi/access/cli?…
 Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
 
 Next:
-  git push https://effect-ci.<subdomain>.workers.dev/git/<repo>.git main    # or: ci push
+  git push https://effect-ci.<subdomain>.workers.dev/git/my-app.git main    # or: ci push
 
 GitHub Actions (examples/github-actions-bridge), in your repository:
   EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev
