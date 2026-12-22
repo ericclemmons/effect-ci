@@ -245,6 +245,8 @@ export interface PlanNode {
   readonly target?: string
   /** The workflow makes it while it runs, so it may hold what an earlier step returned. */
   readonly inline?: true
+  /** The workflow asks for it after a step gave it a value only a run knows, so a run may do without it, or do more. Or it gives that value. */
+  readonly unsure?: true
   /** `CI.always`: it runs every time. */
   readonly always?: true
   readonly options: InternalStepOptions
@@ -426,8 +428,9 @@ export interface RuntimeShape {
   readonly readEvent: (stepId: string, field: string) => void
   /** A step, or the workflow, got `value` from the step or question `from`. */
   readonly receive: (stepId: string, from: string, value: unknown) => void
-  /** A plan's: `absent`, a step looked for a file that isn't there yet; `given`, the workflow's own code holds a value a run may change. */
-  readonly guess: { absent: boolean; given: boolean }
+  /** What a plan can't know: the steps that looked for a file that isn't there yet, those that gave the workflow's own
+   * code a value a run may change, and those it asked for after that, or an approval with such a text. */
+  readonly guess: { readonly absent: Set<string>; readonly given: Set<string>; readonly unsure: Set<string> }
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
     primaryId: string,
@@ -527,7 +530,7 @@ export const whenPlanning: {
   <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime>
 } = dual(2, <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime> =>
   Effect.flatMap(Runtime, (runtime): Effect.Effect<A | A2, E, R> => runtime.mode !== "plan" ? self : Effect.map(Effect.serviceOption(CurrentStep), step => {
-    if (step._tag === "Some" && step.value === "$workflow") runtime.guess.given = true
+    if (step._tag === "Some" && step.value === "$workflow") runtime.guess.given.add("CI.whenPlanning")
     return value()
   })))
 
@@ -892,6 +895,15 @@ export class Approval extends Context.Service<Approval, ApprovalService>()(
 
 export type WorkspaceKind = "local" | "remote"
 
+/** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
+const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })
+const lookedFor = (found: boolean) => Effect.gen(function* () {
+  const { guess, mode } = yield* Runtime, stepId = yield* CurrentStep
+  if (mode !== "plan" || (yield* OwnLookup)) return
+  if (!found) guess.absent.add(stepId)
+  if (stepId === "$workflow") guess.given.add(stepId)
+})
+
 /** A directory a step runs commands in. `yield* CI.workspace` gives this run's installed checkout. */
 export class Workspace {
   readonly cwd: string
@@ -1008,6 +1020,7 @@ export class Workspace {
       const stepId = yield* CurrentStep
 
       const content = yield* runtime.readFile(stepId, workspace, path)
+      yield* lookedFor(content !== undefined)
       yield* readByCode(workspace, path, content)
       return content
     })
@@ -1037,6 +1050,7 @@ export class Workspace {
       const stepId = yield* CurrentStep
 
       const found = yield* runtime.exists(stepId, workspace, path)
+      yield* lookedFor(found)
       yield* readByCode(workspace, path, found)
       return found
     })
@@ -1570,6 +1584,7 @@ const resolveNode = (
 
     return version
   }).pipe(
+    Effect.provideService(OwnLookup, true),
     Effect.mapError((error) => error instanceof ToolchainError
       ? error
       : new ToolchainError(workspace.cwd, String(error))),
@@ -1600,7 +1615,7 @@ const mise = (
     let configured = false
 
     for (const path of configurations) {
-      if (yield* workspace.exists(path)) {
+      if (yield* workspace.exists(path).pipe(Effect.provideService(OwnLookup, true))) {
         configured = true
         break
       }
@@ -2040,10 +2055,11 @@ const runStep = <A>(
     const parent = yield* CurrentStep
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
-      ;(yield* StepsAsked)?.set(id, { step: effect, inline: madeInRun(definition) })
+      if (!(yield* Instead)) (yield* StepsAsked)?.set(id, { step: effect, inline: madeInRun(definition) })
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
+    if (parent === "$workflow" && runtime.guess.given.size) runtime.guess.unsure.add(id)
     yield* runtime.demand(parent, id, runtime.mode === "plan" ? yield* Asking : plainAsk)
     for (const dependency of dependencies) {
       yield* runtime.addDependency(id, dependency)
@@ -2052,18 +2068,30 @@ const runStep = <A>(
     // Before it runs: one that fails, and that the step goes on without, counts too.
     const installs = definition === actionDefinitions.get(workspace as object)
     if (replay?.touched && !installs) replay.later.add(id)
-    const value = (yield* Cache.get(runtime.cache, id).pipe(Effect.provideService(Asking, plainAsk))) as A
+    const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* Cache.get(runtime.cache, id).pipe(Effect.provideService(Asking, plainAsk))) as A
+    const value = instead?.id === id ? instead.value as A : own
     // An install does what these files say; what the step's commands read of it is recorded as ever.
     if (replay?.touched && value instanceof Workspace && installs)
       for (const file of ["package.json", ...Object.values(lockfileNames).flat()]) yield* readByCode(value, file, undefined)
     runtime.receive(parent, id, value)
-    if (parent === "$workflow" && !(value instanceof Workspace) && (value === undefined ? runtime.guess.absent : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given = true
+    if (runtime.mode === "plan" && parent === "$workflow" && !(value instanceof Workspace) &&
+      (value === undefined ? mayReturn(definition) && [...usedBy(runtime, id)].some((each) => runtime.guess.absent.has(each)) : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given.add(id)
     return value
     // One it goes on without gave it the failure.
   }).pipe(Effect.tapError(error => Effect.gen(function* () { (yield* Runtime).receive(yield* CurrentStep, id, failureValue(error)) })))
   actionIds.set(effect as object, id)
   actionDefinitions.set(effect as object, definition)
   return effect
+}
+
+/** Plans again as if step `id` gave the workflow `value`. */
+const Instead = Context.Reference<{ readonly id: string; readonly value: unknown } | undefined>("@effect-ci/Instead", { defaultValue: () => undefined })
+/** A generator without `return` gives nothing, whatever its steps read. */
+const mayReturn = ({ source }: StepDefinition) => !source || !/^\s*function\s*\*/.test(source) || /\breturn\b/.test(source)
+/** A step and every step it uses. */
+const usedBy = (runtime: RuntimeShape, id: string, all = new Set([id])): ReadonlySet<string> => {
+  for (const edge of runtime.edges) if (edge.startsWith(`${id}->`) && !all.has(edge.slice(id.length + 2))) usedBy(runtime, edge.slice(id.length + 2), all.add(edge.slice(id.length + 2)))
+  return all
 }
 
 const failureValue = (error: unknown): unknown => error instanceof Error
@@ -2642,8 +2670,7 @@ const makeRuntime = (
     }
     /** What each step, and the workflow, got from other steps so far. */
     const received = new Map<string, Map<string, unknown>>()
-    const guess = { absent: false, given: false }
-    const guessed = (stepId: string, found: boolean) => { if (!found) guess.absent = true; if (stepId === "$workflow") guess.given = true }
+    const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>() }
     const demanders = new Map<string, Set<string>>()
     /** What a step may hold of that: its own, and for one made while others ran, theirs. */
     const givenValues = (stepId: string): Record<string, unknown> => {
@@ -3425,8 +3452,8 @@ const makeRuntime = (
         return cacheOrElse(() => workspaceChanges.changed({ workflowId, stepId, workspace, patterns })
           .pipe(Effect.timeout("30 seconds")), undefined).pipe(Effect.map(value => value !== false))
       }),
-      readFile: (stepId, workspace, path) => workspaceFileSystem.readFile(workspace, path, stepId).pipe(Effect.tap(content => Effect.sync(() => guessed(stepId, content !== undefined)))),
-      exists: (stepId, workspace, path) => workspaceFileSystem.exists(workspace, path, stepId).pipe(Effect.tap(exists => Effect.sync(() => guessed(stepId, exists)))),
+      readFile: (stepId, workspace, path) => workspaceFileSystem.readFile(workspace, path, stepId),
+      exists: (stepId, workspace, path) => workspaceFileSystem.exists(workspace, path, stepId),
       checkpoint: (stepId, workspace, name) => {
         if (mode === "plan") {
           return Effect.succeed(new WorkspaceCheckpoint(
@@ -3771,6 +3798,7 @@ const toPlan = (
       ...(within(node.id).length ? { within: within(node.id) } : {}),
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
+      ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
@@ -3779,6 +3807,7 @@ const toPlan = (
   }
 }
 
+const planAgain: (workflow: Workflow<any>, options: RunOptions) => Effect.Effect<{ readonly plan: WorkflowPlan }, unknown> = (workflow, options) => interpret(workflow, "plan", options)
 const interpret = <A>(
   workflowDefinition: Workflow<A>,
   mode: WorkflowPlan["mode"],
@@ -3897,11 +3926,11 @@ const interpret = <A>(
         // it comes first, and what it yields after waits for the answer.
         workflowApprovals++
         // A plan runs no command, so this text may not be what a run would ask: then only a whole run may ask it.
-        const inline = currentRuntime.mode === "plan" && (currentRuntime.guess.given || /undefined|\[object Object\]/.test(Object.values(request).flat().join("\n")))
+        const unsure = currentRuntime.mode === "plan" && /undefined|\[object Object\]/.test(Object.values(request).flat().join("\n"))
         const id = workflowApprovals === 1 ? `${workflowDefinition.id} approval` : `${workflowDefinition.id} approval ${workflowApprovals}`
+        if (unsure) currentRuntime.guess.unsure.add(id)
         return yield* runStep<ApprovalResult>({
           id,
-          ...(inline ? { inline } : {}),
           options: {},
           body: Effect.gen(function* () {
             const ownRuntime = yield* Runtime
@@ -3939,6 +3968,13 @@ const interpret = <A>(
       Effect.exit,
       Effect.ensuring(Effect.sync(() => { runningWorkflows-- })),
     )
+
+    // `if (changed) yield* deploy` may end the workflow: with another value, does it ask for something else?
+    if (mode === "plan" && !runtime.guess.unsure.size && !(yield* Instead)) for (const id of runtime.guess.given) for (const value of [undefined, true]) {
+      const again = yield* Effect.exit(planAgain(workflowDefinition, { ...options, output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
+        Effect.provideService(Instead, { id, value })))
+      if (Exit.isFailure(again) ? Exit.isSuccess(result) : again.value.plan.nodes.length !== runtime.nodes.size || again.value.plan.nodes.some((node) => !runtime.nodes.has(node.id))) runtime.guess.unsure.add(id)
+    }
 
     const planned = toPlan(
       workflowDefinition.id,
@@ -4016,7 +4052,7 @@ export const packageManagerOf = (
   for (const [name, file] of [["npm", "package-lock.json"], ["pnpm", "pnpm-lock.yaml"], ["yarn", "yarn.lock"], ["bun", "bun.lock"], ["bun", "bun.lockb"]] as const)
     if (yield* workspace.exists(file)) return name
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
-})
+}).pipe(Effect.provideService(OwnLookup, true))
 
 /**
  * The install a ready workspace runs: the manager's locked install when the project has
@@ -4030,7 +4066,7 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
       if (yield* workspace.exists(file)) return lockedInstall[manager]
     }
     return `${manager} install`
-  })
+  }).pipe(Effect.provideService(OwnLookup, true))
 
 const lockfileNames = {
   npm: ["package-lock.json", "npm-shrinkwrap.json"],

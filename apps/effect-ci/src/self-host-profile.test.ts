@@ -1252,6 +1252,12 @@ const tests = CI.step("tests", function* () { const source = yield* CI.Source; y
     "a stand-in": [flow('const v = yield* version.pipe(CI.whenPlanning(() => "0.0.0")); yield* CI.approval({ title: `Ship ${v}?` })'), real, false],
     "plain text": [flow('yield* tests; yield* CI.approval({ title: "Ship 1.2.3?" })'), real, true],
     "a second one": [flow('yield* tests; yield* CI.approval({ title: "Ship 1.2.3?" }); yield* CI.approval({ title: "Sure?" })'), `${real},Sure?`, true],
+    // The plan has no version, so it would see a deploy nobody has to approve.
+    "whether it's asked": [`const approve = CI.step("approve", function* () { yield* CI.approval({ title: "Ship 1.2.3?" }) })\n` + flow("const v = yield* version; if (v) yield* approve"), real, false],
+    "whether it's asked, exported": [`export const approve = CI.step("approve", function* () { yield* CI.approval({ title: "Ship 1.2.3?" }) })\nexport { deploy, version }\n` + flow("const v = yield* version; if (v) yield* approve"), real, false],
+    "a release step": [`const approve = CI.step("approve", function* () { yield* CI.approval({ title: "Ship 1.2.3?" }) })
+const release = CI.step("release", function* () { const v = yield* version; if (v) yield* approve; yield* deploy })
+export default CI.workflow("ci", function* () { yield* tests; yield* release })\n`, real, true],
     "its own step": ['const approve = CI.step("approve", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })\n' + flow("yield* approve"), real, true],
   };
   for (const [name, [code, title, splits]] of Object.entries(cases)) for (const secret of [true, false]) {
@@ -1261,12 +1267,35 @@ const tests = CI.step("tests", function* () { const source = yield* CI.Source; y
       writeFileSync(join(project, ".agents/ci.ts"), head.replace("SECRET", secret ? 'yield* CI.env("LP_TOKEN")' : "") + code);
       const { commands, failure, asked } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
       const where = `${name}, ${secret ? "with" : "without"} a secret`, refused = secret && !splits, ran = commands.filter(({ command }) => command.includes("$r run"));
-      if (refused) assert.match(String(failure), /no check ran: .*The approval in the workflow itself may show .* CI\.step\("approve"/, where);
+      if (refused) assert.match(String(failure), name.startsWith("whether") ? /no check ran: .*a value only a run knows.*"deploy" runs.* CI\.step\("release"/ : /no check ran: .*The approval in the workflow itself may show .* CI\.step\("approve"/, where);
       else assert.equal(failure, undefined, `${where}: ${failure}`);
       assert.equal(asked.join(), refused ? "" : title, where);
       assert.equal(new Set(ran.map(({ stepId }) => stepId)).size > 1, splits, where);
       if (refused) assert.deepEqual([ran, commands.flatMap(({ secrets }) => secrets)], [[], []], where);
     } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+// The shape most projects have. Before, looking for the other managers' lockfiles counted as a value the plan can't know.
+test("tests, an approval and a deploy each run by themselves, whatever the project's package manager", async () => {
+  const sh = (id: string, value?: string, secret = false) => CI.step(id, function* (): any { if (secret) yield* CI.env("TOKEN"); yield* (yield* CI.workspace).exec(id); return value; });
+  const tests = sh("tests"), lint = sh("lint"), deploy = sh("deploy", undefined, true), site = sh("site", "https://site.example", true), ask = () => CI.approval({ title: "Ship?" });
+  const changed = CI.step("changed", function* () { return yield* (yield* CI.workspace).readFile("changed.txt"); });
+  const plan = async (body: () => Generator<any, void, any>, files: ReadonlyArray<string>, exported: Record<string, unknown> = {}) => {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-shape-"));
+    try {
+      for (const file of files) writeFileSync(join(project, file), file === "package.json" ? "{}" : "");
+      const planned = await planProgram({ default: CI.workflow("ci", body), ...exported }, [], project);
+      return plannedChecks(planned)?.map(({ stepId, after }) => `${stepId}[${after}]`).join(" ") ?? sharedSecrets(planned)?.message ?? "whole";
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  };
+  for (const files of [["package.json", "pnpm-lock.yaml"], ["package.json", "package-lock.json"], ["package.json"], []]) for (const exported of [{}, { tests, lint, deploy, site, changed }]) {
+    const where = files.join();
+    assert.equal(await plan(function* () { yield* tests; yield* ask(); yield* deploy; }, files, exported), "tests[] ci approval[tests] deploy[ci approval]", where);
+    assert.equal(await plan(function* () { yield* CI.all([tests, lint]); yield* ask(); yield* site; }, files, exported), "lint[] tests[] ci approval[lint,tests] site[ci approval]", where);
+    // The value comes last and decides nothing; or it decides whether there's more.
+    assert.equal(await plan(function* () { yield* tests; if (yield* changed) yield* lint; }, files, exported), "whole", where);
+    assert.match(await plan(function* () { yield* deploy; if (yield* changed) yield* lint; }, files, exported), /a value only a run knows/, where);
   }
 });
 

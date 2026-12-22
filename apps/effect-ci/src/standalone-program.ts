@@ -279,6 +279,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
+  readonly unsure?: boolean;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
@@ -473,7 +474,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
 };
 /** A workflow that can't be split: the steps it makes as it runs, the ones that wait for each other, and whether one
  * step runs all the others. */
-interface Whole { readonly made: ReadonlyArray<string>; readonly circle: ReadonlyArray<string>; readonly alone: boolean }
+interface Whole { readonly made: ReadonlyArray<string>; readonly unsure: ReadonlyArray<string>; readonly circle: ReadonlyArray<string>; readonly alone: boolean }
 const splitPlan = (planned: unknown, event?: CI.Event): { readonly checks: ReadonlyArray<PlannedCheck> } | Whole | undefined => {
   const { plan } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } };
   const nodes = plan?.plan?.nodes;
@@ -543,8 +544,10 @@ const splitPlan = (planned: unknown, event?: CI.Event): { readonly checks: Reado
     leaves.push(...new Set(late));
   }
   const circle = leaves.filter(id => follows(id, id)), made = leaves.filter(id => !targetOf(id) && byId.get(id)!.inline === true);
+  // A value only a run knows may decide what comes after it (`if (changed) yield* approve`), so only a run asks for that.
+  const unsure = requested.filter(id => byId.get(id)!.unsure === true);
   // One step that runs all the others holds what it would as a check of its own.
-  if (!leaves.length || circle.length || made.length) return { made, circle, alone: requested.some(id => requested.every(other => closure(id).has(other))) };
+  if (!leaves.length || circle.length || made.length || unsure.length) return { made, circle, unsure, alone: !unsure.length && requested.some(id => requested.every(other => closure(id).has(other))) };
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
   const checks = leaves.map((id): PlannedCheck => {
     const own = closure(id), after = afterOf(id);
@@ -614,14 +617,14 @@ export const sharedSecrets = (planned: unknown, event?: CI.Event): PlanFailed | 
   if (!split) return new PlanFailed({ message: `no check ran: this host can't read the workflow's plan, and its steps declare secrets (${secrets.join(", ")}). Update the host: ci setup` });
   const nodes = (planned as { readonly plan: { readonly plan: { readonly nodes: ReadonlyArray<PlanNodeShape> } } }).plan.plan.nodes;
   const holders = nodes.filter(node => !isSkipped(node, event) && node.secrets?.length).map(({ id }) => id);
-  const asks = split.made.filter(id => nodes.some(node => node.id === id && node.kind === "approval")), made = split.made.filter(id => !asks.includes(id));
-  const why = [
-    ...asks.length ? ["The approval in the workflow itself may show what an earlier step returned, which only a run knows. Ask in a step of its own that yields that step: " +
-      "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"] : [],
-    ...made.length ? [`The workflow makes ${quoted(made)} while it runs, so ${made.length > 1 ? "they" : "it"} can't run in a Container of ${made.length > 1 ? "their" : "its"} own. ` +
-      `Make ${made.length > 1 ? "each" : "it"} at the top of ci.ts and export it: export const ${identifier(made[0]!)} = CI.step(${JSON.stringify(made[0]!)}, …)`] : [],
-    ...split.made.length ? [] : [`${quoted(split.circle)} wait for each other. Ask for the steps they share first, in the same order everywhere`],
-  ].join(" ");
+  const { made, circle, unsure } = split, asks = unsure.some(id => nodes.some(node => node.id === id && node.kind === "approval"));
+  const why = asks ? "The approval in the workflow itself may show what an earlier step returned, which only a run knows. Ask in a step of its own that yields that step: " +
+      "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"
+    : unsure.length ? `An earlier step gives the workflow a value only a run knows, so whether ${quoted(unsure)} ${unsure.length > 1 ? "run" : "runs"}, or a step before, can't be planned. Decide inside a step: ` +
+      'export const release = CI.step("release", function* () { const v = yield* version; if (v) yield* approve; yield* deploy })'
+    : made.length ? `The workflow makes ${quoted(made)} while it runs, so ${made.length > 1 ? "they" : "it"} can't run in a Container of ${made.length > 1 ? "their" : "its"} own. ` +
+      `Make ${made.length > 1 ? "each" : "it"} at the top of ci.ts and export it: export const ${identifier(made[0]!)} = CI.step(${JSON.stringify(made[0]!)}, …)`
+    : `${quoted(circle)} wait for each other. Ask for the steps they share first, in the same order everywhere`;
   return new PlanFailed({ message: `no check ran: they would share one Container, where each could read what ${quoted(holders)} declare${holders.length > 1 ? "" : "s"} (${secrets.join(", ")}). ${why}` });
 };
 const identifier = (id: string) => id.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? "").replace(/^(?![a-zA-Z])/, "step");
