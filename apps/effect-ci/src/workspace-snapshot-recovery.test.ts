@@ -123,8 +123,10 @@ test("a check's machine start, setup items and Git commands each have a time in 
     const timeline = timelineOf([{ id: "run-1", events: [{ type: "step_started", timestamp: began, stepName: 'file:["test",1,"read"]-1' },
       { type: "step_completed", timestamp: launched, stepName: 'command:["test",1]:launch-1', output: { spans } }] }]);
     t.diagnostic(renderTimeline(timeline, { leastMs: 10 }));
-    // How much of it a loaded machine leaves uncovered varies; that most of it isn't, doesn't.
-    assert.ok(timeline.uncoveredMs < timeline.totalMs / 2, renderTimeline(timeline, { leastMs: 0 }));
+    // From the first setup item on, one call follows the other. (Before it, the stand-in for `date` starts.)
+    const from = timeline.rows.find(row => row.name === "apt-get install git")!.startMs;
+    const gaps = timeline.rows.filter(row => row.uncovered && row.startMs >= from).reduce((sum, row) => sum + row.endMs - row.startMs, 0);
+    assert.ok(gaps < (timeline.totalMs - from) / 2, renderTimeline(timeline, { leastMs: 0 }));
   } finally { await Promise.all(background); await rm(root, { recursive: true, force: true }); }
 });
 
