@@ -21,9 +21,11 @@ interface Shape { readonly top: Uses; readonly steps: ReadonlyArray<{ readonly u
 const gates: Readonly<Record<string, CI.Condition>> = { main: CI.Condition.ref("refs/heads/main"), push: CI.Condition.event("Push"), queue: CI.Condition.event("MergeQueue") };
 const events = [["merge_group", "refs/heads/effect-ci-queue/main/abc"], ["push", "refs/heads/feature"], ["push", "refs/heads/main"]] as const;
 
+/** SEED, COUNT and SIZE try others. */
+const seed = Number(process.env.SEED ?? 1), count = Number(process.env.COUNT ?? 3_000), size = Number(process.env.SIZE ?? 4);
 const randomShape = (random: () => number, commands = 0): Shape => {
   const pick = <A>(all: ReadonlyArray<A>) => all[Math.floor(random() * all.length)]!;
-  const count = 2 + Math.floor(random() * 4);
+  const count = 2 + Math.floor(random() * size);
   const uses = (from: number): Uses => {
     const found: Use[] = [];
     for (let to = from + 1; to < count; to++) while (random() < (from < 0 ? 0.55 : 0.4)) {
@@ -88,8 +90,8 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
     if (!check.after.every(id => passed.get(id))) { passed.set(check.stepId, false); ok = false; continue; }
     const end = await run(check);
     if (!code.ok && end.ran.some(id => !code.ran.includes(id))) return `${check.stepId} started before what's ahead of it passed`;
-    passed.set(check.stepId, end.ok);
-    ok &&= end.ok;
+    passed.set(check.stepId, end.ok || check.optional);
+    ok &&= end.ok || check.optional;
   }
   return ok && !code.ok ? "it passes though the workflow fails" : undefined;
 };
@@ -128,7 +130,9 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
       if (!check) return "checks wait for each other";
       left = left.filter(other => other !== check);
       const own = runner(stuck, how);
-      ended.set(check.stepId, check.after.every(id => ended.get(id) === "ok") ? own.step(Number(check.target.slice(1))) : "waits");
+      const end = check.after.every(id => ended.get(id) === "ok") ? own.step(Number(check.target.slice(1))) : "waits";
+      // What comes after an optional check goes on without it.
+      ended.set(check.stepId, end === "fails" && check.optional ? "ok" : end);
       for (const each of own.did) did.add(each);
     }
     const last = order.indexOf([...code.did].at(-1)!);
@@ -146,9 +150,7 @@ const text = ({ steps, top, event }: Shape) => {
   return `${event.join(" ")}: ${uses(top)}\n${steps.map((step, id) => `  s${id}${step.fails ? " (fails)" : ""}: ${uses(step.uses)}`).join("\n")}`;
 };
 
-/** SEED tries others. */
 const randomFrom = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const seed = Number(process.env.SEED ?? 1), count = Number(process.env.COUNT ?? 3_000);
 const allRight = async (shapes: ReadonlyArray<Shape>, judge: typeof wrong) => {
   const cwd = mkdtempSync(join(tmpdir(), "effect-ci-order-"));
   try {
@@ -183,6 +185,10 @@ test("no check does anything while an approval ahead of it waits, or passes when
     { event: on, top: [use(1), use(0)], steps: [step([use(1), use(2)]), step(use(3), use(2)), step(), step()] },
     // a{ship|queue; optional note{ship{deploy|queue; G; deploy}}}; deploy
     { event: on, top: [use(0), use(3)], steps: [step(use(2, "queue"), use(1, "optional")), step(use(2)), step(use(3, "queue"), use(4), use(3)), step(), step()] },
+    // optional a{b{G}}; G; optional b; deploy
+    { event: on, top: [use(0, "optional"), use(2), use(1, "optional"), use(3)], steps: [step(use(1)), step(use(2)), step(), step()] },
+    // optional a{b{G}; deploy}; G; deploy
+    { event: on, top: [use(0, "optional"), use(2), use(3)], steps: [step(use(1), use(3)), step(use(2)), step(), step()] },
     // G; optional a{optional G; all(G, deploy)}
     { event: on, top: [use(1), use(0, "optional")], steps: [step(use(1, "optional"), [use(1), use(2)]), step(), step()] },
     ...Array.from({ length: count }, () => randomShape(random, 0.25)),
