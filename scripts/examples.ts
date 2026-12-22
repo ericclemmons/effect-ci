@@ -163,9 +163,10 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const containers = new Map<string, ReturnType<typeof start>>()
     const start = () => {
       const workspace = temporary(), directory = join(workspace, "repository")
-      execFileSync("git", ["clone", "-q", origin, directory], { env: clean })
-      // A host's checkout is of a commit, on no branch.
-      execFileSync("git", ["-C", directory, "checkout", "-q", "--detach"], { env: clean })
+      // As a host does: this one commit, on no branch, and no other branch or commit to ask Git for.
+      mkdirSync(directory)
+      for (const args of [["init", "-q"], ["remote", "add", "origin", origin], ["fetch", "-q", "--no-tags", "--depth=1", "origin", revision], ["checkout", "-q", "--force", "FETCH_HEAD"]])
+        execFileSync("git", ["-C", directory, ...args], { env: clean })
       const path = (cwd: string, file: string) => (file.startsWith("/") ? file : join(cwd, file)).replace("/workspace", workspace)
       // A Container's paths and Linux's tools, in this folder.
       const execute = (command: string, given: Readonly<Record<string, string>> = {}) => new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
