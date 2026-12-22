@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, lstatSync, readFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { remoteOrigin } from "./remote-protocol.ts"
 
 export const remoteProfilePath = () => process.env.EFFECT_CI_REMOTE_PROFILE || join(homedir(), ".config", "effect-ci", "remotes.json")
@@ -72,4 +72,57 @@ export const cachedAccessToken = (url: string, read: (origin: string) => string 
     const token = read(origin.origin).trim()
     return token.length <= 32_768 && jwt.test(token) ? token : undefined
   } catch { return undefined }
+}
+
+/** `signIns`: which of the login tool's own files holds each host's session, by name. Never a token.
+ * `sessions`: that tool's folder, the same for `cf` and `cloudflared`. */
+export interface SignInFiles { readonly signIns: string; readonly sessions: string }
+export const signInFiles = (): SignInFiles => ({
+  signIns: join(dirname(process.env.EFFECT_CI_CONFIG || join(homedir(), ".config", "effect-ci", "config.json")), "sign-ins.json"),
+  sessions: join(homedir(), ".cloudflared"),
+})
+
+/** A private file of this user's, or undefined. */
+const readPrivate = (path: string): string | undefined => {
+  try {
+    const file = lstatSync(path)
+    if (!file.isFile() || file.size > 65_536 || (process.platform !== "win32" && ((file.mode & 0o077) !== 0 || file.uid !== process.getuid?.()))) return undefined
+    return readFileSync(path, "utf8").trim()
+  } catch { return undefined }
+}
+const readSignIns = (path: string): Record<string, unknown> => {
+  try { return Object.assign(Object.create(null), JSON.parse(readPrivate(path) ?? "{}")) as Record<string, unknown> } catch { return {} }
+}
+/** Losing this file only costs the time of asking the login tool again. */
+const writeSignIns = (path: string, signIns: Record<string, unknown>) => {
+  const partial = `${path}.${process.pid}`
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    writeFileSync(partial, `${JSON.stringify(signIns, null, 2)}\n`, { mode: 0o600 })
+    renameSync(partial, path)
+  } catch { rmSync(partial, { force: true }) }
+}
+
+/** The session `cf access token` would answer with, read from the login tool's own file: starting `cf` takes
+ * half a second. The token has no second copy, so signing out, which deletes that file, ends it here too. */
+export const storedAccessToken = (origin: string, files = signInFiles()): string | undefined => {
+  const name = readSignIns(files.signIns)[origin]
+  if (typeof name !== "string" || basename(name) !== name) return undefined
+  const token = readPrivate(join(files.sessions, name))
+  return token && jwt.test(token) ? token : undefined
+}
+
+/** Remembers which file holds `token`, which the login tool just answered with. */
+export const rememberSignIn = (origin: string, token: string, files = signInFiles()): void => {
+  let names: string[] = []
+  try { names = readdirSync(files.sessions) } catch { /* the tool keeps its sessions elsewhere */ }
+  const name = names.find(name => readPrivate(join(files.sessions, name)) === token)
+  const signIns = readSignIns(files.signIns)
+  if (name && signIns[origin] !== name) writeSignIns(files.signIns, { ...signIns, [origin]: name })
+}
+
+/** The host refused the session, or is gone: ask the login tool next time. */
+export const forgetSignIn = (origin: string, files = signInFiles()): void => {
+  const { [origin]: known, ...rest } = readSignIns(files.signIns)
+  if (known !== undefined) writeSignIns(files.signIns, rest)
 }
