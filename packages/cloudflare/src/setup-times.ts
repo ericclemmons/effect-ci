@@ -1,6 +1,14 @@
+import type { MachineFacts } from "./machine-facts.ts"
+
 /** One operation's time, on the host's clock. Kept in a Workflow step's result, for `--profile`:
  * Cloudflare's spans can't be given a time afterwards, or outlive a restart. */
-export interface TimedSpan { readonly name: string; readonly start: number; readonly end: number }
+export interface TimedSpan {
+  readonly name: string
+  readonly start: number
+  readonly end: number
+  /** Once for each machine, on the span that measured it. */
+  readonly machine?: MachineFacts
+}
 
 /** Between the items of a setup script: says which one starts now. An image without GNU `date` says nothing. */
 export const setupMark = (item: string) => `date '+effect-ci-setup %s%3N ${item}' 2>/dev/null | grep -E '^effect-ci-setup [0-9]+ ' || true`

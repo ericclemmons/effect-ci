@@ -83,6 +83,8 @@ export interface TimelineRow {
   readonly name: string
   readonly startMs: number
   readonly endMs: number
+  /** What the host found out about the machine: CPUs, model, a fixed count's time, where, size, started from what. */
+  readonly machine?: Readonly<Record<string, string | number>>
   /** No span says what happened in this time. */
   readonly uncovered?: true
 }
@@ -102,6 +104,10 @@ const stepOf = (stepName: string): { readonly lane: string; readonly name: strin
   if (file) return { lane: laneOf(file[1]!), name: `file ${file[2]}` }
   const own = /^(slot|start|check|pause):"((?:[^"\\]|\\.)*)"(?:#\d+)?(:granted)?$/.exec(plain)
   if (own) return { lane: laneOf(own[2]!), name: own[3] ? "wait for a free machine" : { slot: "ask for a free machine", start: "machine start", check: "record the result", pause: "stop the machine" }[own[1]!]! }
+  const machine = /^(.+):(checkpoint-.+|restore)$/.exec(plain)
+  if (machine) return { lane: laneOf(machine[1]!), name: machine[2] === "restore" ? "restore the workspace" : "save the workspace" }
+  const approval = /^approval:(request:)?([^:]+):.+$/.exec(plain)
+  if (approval) return { lane: laneOf(approval[2]!), name: approval[1] ? "ask for approval" : "wait for approval" }
   return { lane: "run", name: plain }
 }
 
@@ -139,20 +145,23 @@ export const timelineOf = (runId: string, events: ReadonlyArray<RunEvent>): Time
       const spans = typeof output === "object" && output !== null && "spans" in output && Array.isArray(output.spans) ? output.spans as ReadonlyArray<unknown> : []
       for (const span of spans) if (typeof span === "object" && span !== null && "name" in span && "start" in span && "end" in span
         && typeof span.name === "string" && typeof span.start === "number" && typeof span.end === "number")
-        parts.push({ lane, name: span.name, startMs: Math.max(0, span.start - t0), endMs: Math.min(totalMs, span.end - t0) })
+        parts.push({ lane, name: span.name, startMs: Math.max(0, span.start - t0), endMs: Math.min(totalMs, span.end - t0),
+          ...("machine" in span && typeof span.machine === "object" && span.machine !== null ? { machine: span.machine as Readonly<Record<string, string | number>> } : {}) })
     }
   }
   // A command's own run is never the Container's preparation, however far apart the two clocks are.
   const known = steps.filter(step => /^command \d+ runs/.test(step.name) || !parts.some(part => part.lane === step.lane && part.startMs < step.endMs && part.endMs > step.startMs)).concat(parts)
+  // Measuring a machine runs beside its work, so it covers nothing.
   // A check's own gaps, from its first operation to its last; then the run's, where no check was there.
   const rows = [...known]
   for (const lane of new Set(known.map(row => row.lane).filter(lane => lane !== "run"))) {
-    const own = known.filter(row => row.lane === lane)
+    const own = known.filter(row => row.lane === lane && !row.machine)
+    if (!own.length) continue
     for (const gap of gapsIn(own, Math.min(...own.map(row => row.startMs)), Math.max(...own.map(row => row.endMs)))) rows.push({ lane, name: "not covered", ...gap, uncovered: true })
   }
-  rows.push(...gapsIn([...rows], 0, totalMs).map(gap => ({ lane: "run", name: "not covered", ...gap, uncovered: true as const })))
+  rows.push(...gapsIn(rows.filter(row => !row.machine), 0, totalMs).map(gap => ({ lane: "run", name: "not covered", ...gap, uncovered: true as const })))
   rows.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
-  return { runId, totalMs, uncoveredMs: gapsIn(known, 0, totalMs).reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0), rows }
+  return { runId, totalMs, uncoveredMs: gapsIn(known.filter(row => !row.machine), 0, totalMs).reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0), rows }
 }
 
 /** The run as a waterfall, a bar for each operation. Those under `leastMs` are counted, not drawn. */
@@ -168,6 +177,7 @@ export const renderTimeline = ({ runId, totalMs, uncoveredMs, rows }: Timeline, 
       const start = Math.min(scale(row.startMs), width - 1)
       return `${s(row.startMs)} ${s(row.endMs - row.startMs)}  ${row.lane.padEnd(lanes)}  ${row.name.padEnd(names)}  ${" ".repeat(start)}${(row.uncovered ? "░" : "█").repeat(Math.max(1, scale(row.endMs) - start))}`
     }),
+    ...rows.flatMap(({ lane, machine }) => machine ? [`machine of ${lane}: ${[`${machine.cpus} CPUs`, machine.model, `counted in ${machine.cpuMs} ms`, machine.location, machine.size, `started from ${machine.from}`].filter(Boolean).join(", ")}`] : []),
     ...(covered.length ? [`${covered.length} operations under ${leastMs / 1000} s: ${sum(covered)} s together`] : []),
     `total ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s${gaps ? ` (${gaps} gaps under ${leastMs / 1000} s not drawn)` : ""}`].join("\n")
 }

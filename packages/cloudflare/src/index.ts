@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
+import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
 import { setupSpans, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
 export { spanSteps } from "./spans.ts"
@@ -734,11 +735,20 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** When the Container last started answered. What was sent to it before then waited for that. */
   private upAt: number | undefined
   /** Right after a start: resolves when the Container answers. Cloudflare says nothing of the time in between, so the image's download is in it. */
-  private answers(): Promise<unknown> {
+  private answers(from: MachineSource, instance: ContainerInstance = defaultInstance): Promise<unknown> {
     const started = this.onStarted
     this.upAt = undefined
     return this.spans.time("machine start (includes image pull)", () => this.container().exec(["true"]).then(run => run.output()))
-      .then(() => { this.upAt = Date.now(); started?.() }, () => undefined)
+      .then(() => {
+        this.upAt = Date.now()
+        started?.()
+        // Beside the run's own work, which doesn't wait for it.
+        const size = typeof instance === "string" ? instance : `${instance.vcpu} vCPU, ${instance.memoryMib} MiB`
+        this.ctx.waitUntil(this.spans.measure(async () => {
+          const { stdout } = await (await this.container().exec(["/bin/sh", "-c", machineScript])).output()
+          return machineFacts(decoder.decode(stdout), size, from)
+        }))
+      }, () => undefined)
   }
   private readonly up = () => this.upAt
 
@@ -791,7 +801,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
         enableInternet: true,
       })
-      void this.answers()
+      void this.answers("a saved workspace", options.instance)
       await this.waitUntilReady(options)
       // Bookkeeping (when it was last used), not on the start's path.
       this.ctx.waitUntil(this.restoredSnapshot(activeCheckpoint))
@@ -816,7 +826,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
           entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
           enableInternet: true,
         })
-        void this.answers()
+        void this.answers("the prepared copy", options.instance)
         await this.waitUntilReady(options)
         console.info("[workspace] started from snapshot", { kind: "provisioned image" })
         // Bookkeeping (when it was last used), not on the start's path.
@@ -835,7 +845,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       entrypoint: [...(options.entrypoint ?? ["sleep", "infinity"])],
       enableInternet: true,
     })
-    const answers = this.answers()
+    const answers = this.answers(imageProvisioned ? "an image that has everything" : "its image, nothing prepared", options.instance)
     if (options.setupCommand) {
       const setupStarted = Date.now()
       // Answers once the image is on this machine and running: what is left of the setup's time is the setup's own.

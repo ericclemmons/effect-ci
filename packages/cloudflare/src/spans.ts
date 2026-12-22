@@ -1,5 +1,6 @@
 import { layer } from "@effect/platform-cloudflare/CloudflareTracer"
 import * as Effect from "effect/Effect"
+import type { MachineFacts } from "./machine-facts.ts"
 import type { TimedSpan } from "./setup-times.ts"
 
 /** What a span may say besides its name and whether it passed: ids and names, never a command, its output, an address or a token. */
@@ -9,16 +10,19 @@ export interface SpanAttributes {
   readonly "ci.run"?: string
   readonly "ci.step"?: string
 }
+const machineAttributes = (facts: MachineFacts | undefined) =>
+  Object.fromEntries(Object.entries(facts ?? {}).map(([name, value]) => [`ci.machine.${name}`, value]))
 
 /** Runs `work` in a span of Cloudflare's own trace. The only way the host opens one: `Effect.withSpan`
  * alone writes a failure's message and stack into the trace, and those can hold a command's output.
  * So the tracer never sees the error, only that there was one. */
-export const span = async <A>(name: string, attributes: SpanAttributes, work: () => Promise<A>): Promise<A> => {
+export const span = async <A>(name: string, attributes: SpanAttributes, work: () => Promise<A>, machine: (value: A) => MachineFacts | undefined = () => undefined): Promise<A> => {
   let outcome: { readonly value: A } | { readonly error: unknown } | undefined
   await Effect.runPromise(Effect.promise(async () => {
     try { outcome = { value: await work() } } catch (error) { outcome = { error } }
   }).pipe(
-    Effect.andThen(() => Effect.annotateCurrentSpan("ci.outcome", outcome && "value" in outcome ? "passed" : "failed")),
+    Effect.andThen(() => Effect.annotateCurrentSpan(outcome && "value" in outcome
+      ? { "ci.outcome": "passed", ...machineAttributes(machine(outcome.value)) } : { "ci.outcome": "failed" })),
     Effect.withSpan(name, { attributes: { ...attributes } }),
     Effect.provide(layer),
   ))
@@ -41,6 +45,13 @@ export class SpanLog {
       const end = Date.now()
       this.add({ name, start: Math.min(end, Math.max(asked, from() ?? 0)), end })
     }
+  }
+
+  /** Asks a machine that just started what it is. */
+  async measure(facts: () => Promise<MachineFacts | undefined>): Promise<void> {
+    const start = Date.now()
+    const machine = await span("measure the machine", this.attributes, facts, found => found).catch(() => undefined)
+    this.add({ name: "measure the machine", start, end: Date.now(), ...(machine ? { machine } : {}) })
   }
 
   take(): ReadonlyArray<TimedSpan> { return this.spans.splice(0) }

@@ -79,7 +79,7 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   assert.deepEqual(events, ["start", "setup done", "checkout"]);
   // What it did, for `--profile`; taken once.
   const names = () => (fork as any).spans.take().map((span: { name: string }) => span.name);
-  assert.deepEqual(names(), ["machine start (includes image pull)"]);
+  assert.deepEqual(names(), ["machine start (includes image pull)", "measure the machine"]);
   assert.deepEqual(names(), []);
   await Promise.all(background);
 });
@@ -91,6 +91,7 @@ test("a check's machine start, setup items and Git commands each have a time in 
   await mkdir(source); await mkdir(bin);
   // GNU date, which a Mac hasn't.
   await writeFile(join(bin, "date"), `#!/bin/sh\necho "\${1#+}" | sed "s/%s%3N/$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')/"\n`, { mode: 0o755 });
+  await writeFile(join(bin, "nproc"), "#!/bin/sh\necho 4\n", { mode: 0o755 });
   git("init", "-q"); await writeFile(join(source, "a.txt"), "a"); git("add", "."); git("commit", "-qm", "first");
   const container = { running: false, images: {}, start() { this.running = true; },
     exec: async (argv: string[], options: { cwd?: string; env?: Record<string, string> } = {}) => {
@@ -116,6 +117,8 @@ test("a check's machine start, setup items and Git commands each have a time in 
     assert.equal(await readFile(join(workspace, "a.txt"), "utf8"), "a");
     for (const name of ["machine start (includes image pull)", "setup: git", "setup: pnpm", "git init", "git fetch", "git checkout", "git clean"])
       assert.equal(spans.filter((span: any) => span.name === name).length, 1, `${name} in ${JSON.stringify(spans)}`);
+    const { machine } = spans.find((span: any) => span.machine);
+    assert.deepEqual([machine.cpus, machine.size, machine.from], [4, "standard-4", "its image, nothing prepared"]);
     assert.ok(!JSON.stringify(spans).includes("SECRET") && !JSON.stringify(spans).includes(root));
     const timeline = timelineOf("run-1", [{ type: "step_started", timestamp: began, stepName: 'file:["test",1,"read"]-1' },
       { type: "step_completed", timestamp: launched, stepName: 'command:["test",1]:launch-1', output: { spans } }]);
