@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { outsideCheckout } from "./outside-checkout.ts"
 
 // Match the workspace's package and example checks. Astro's build owns docs;
 // nested overlay/scaffold projects are checked in their destination repositories.
@@ -22,22 +23,21 @@ const concurrency = Math.max(1, Number(process.env.EFFECT_VALIDATION_CONCURRENCY
 const check = async (project: string) => {
   // Copy-out examples have standalone tsconfigs. Apply the same lint policy
   // without making their configs depend on this repository's directory layout.
-  const directory = mkdtempSync(join(dirname(project), ".effect-validation-"))
-  try {
-    writeFileSync(join(directory, "tsconfig.json"), JSON.stringify({
-      extends: resolve(project), compilerOptions: { plugins },
-    }))
-    const child = spawn(process.execPath, ["node_modules/effect-typescript/bin/tsc", "-p", directory, "--noEmit", "--pretty", "false"], {
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    let output = ""
-    child.stdout.on("data", chunk => { output += chunk })
-    child.stderr.on("data", chunk => { output += chunk })
-    const [status] = await once(child, "close") as [number | null]
-    // One project's output at a time, under its name, as when the projects ran in turn.
-    process.stdout.write(`Effect validation: ${project}\n${output}`)
-    return status === 0
-  } finally { rmSync(directory, { recursive: true, force: true }) }
+  using outside = outsideCheckout(dirname(project))
+  const { directory } = outside
+  writeFileSync(join(directory, "tsconfig.json"), JSON.stringify({
+    extends: resolve(project), compilerOptions: { plugins },
+  }))
+  const child = spawn(process.execPath, ["node_modules/effect-typescript/bin/tsc", "-p", directory, "--noEmit", "--pretty", "false"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  let output = ""
+  child.stdout.on("data", chunk => { output += chunk })
+  child.stderr.on("data", chunk => { output += chunk })
+  const [status] = await once(child, "close") as [number | null]
+  // One project's output at a time, under its name, as when the projects ran in turn.
+  process.stdout.write(`Effect validation: ${project}\n${output}`)
+  return status === 0
 }
 const queue = [...projects].sort()
 const results = await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
