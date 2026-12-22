@@ -48,10 +48,11 @@ test("recorded native journey retains a valid exact-input signature, four health
     source: { kind: "git", repository, revision: sourceRevision } } }, read,
     async () => JSON.stringify(record.local.toolchain), trust.sourceDigest)
   assert.ok(liveIdentity)
-  // The repository's URL before its rename was part of both the signed identity and the v1 policy.
+  // The repository's URL before its rename, and the command before it used the PATH, were part of the signed identity and the v1 policy.
   const recordedIdentity = {
     ...liveIdentity,
     repository: record.evidence.envelope.identity.repository,
+    command: record.evidence.envelope.identity.command,
     policyDigest: "9cb93cfc27b4ac6d7a178df73423bec3faa6d4ba34f0f0cfb7f00481ccf067b5",
   }
   const key = await crypto.subtle.importKey("jwk", trust.publicKey, "Ed25519", false, ["verify"])
