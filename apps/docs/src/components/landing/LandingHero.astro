@@ -1,6 +1,7 @@
 ---
 // The landing page's first screen: the prototype banner, the payoff, then the lead demo
 // (an agent pushes, reads the failure, fixes it and lands it), then trying it locally.
+import OnGitHub from "./OnGitHub.astro"
 import AgentLoop from "./AgentLoop.astro"
 import { Tabs, TabItem } from "@/components/ui/tabs"
 import { agentChat, agentPush } from "./agent-demo"
@@ -24,6 +25,8 @@ import { agentChat, agentPush } from "./agent-demo"
     <AgentLoop title="your agent pushes a type error" chat={agentChat as never} lines={agentPush}
       source={{ kind: "illustration", note: "Scripted chat and timing; the push lines are the host's real messages" }} />
   </div>
+
+  <OnGitHub />
 
   <!-- Try it: runs locally, no server, no account; works in a repository with no CI yet. -->
   <div class="try" id="try-it">

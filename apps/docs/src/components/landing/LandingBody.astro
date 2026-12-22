@@ -12,6 +12,7 @@ import Window from "./Window.astro"
 import Graph from "./Graph.astro"
 import Ide from "./Ide.astro"
 import Approvals from "./Approvals.astro"
+import MergeQueue from "./MergeQueue.astro"
 import AgentLoop from "./AgentLoop.astro"
 import CloudflareHub from "./CloudflareHub.astro"
 import Flywheel from "./Flywheel.astro"
@@ -475,12 +476,11 @@ const eventRuns = [
 
 <h2 class="chapter" id="green-main"><span>05</span> Protected <code>main</code> <em>Only verified commits land.</em></h2>
 
-<Section id="protected-main" wide kicker="On by default" title="Branches can fail. `main` is protected and queued by default."
+<Section id="protected-main" wide kicker="On by default" title="Branches can fail. `main` refuses what fails."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <ul class="explain" slot="pitch">
-    <li><b>▸</b> A branch push always lands, red or green. Fail as often as you like.</li>
-    <li><b>⇢</b> Every push to <code>main</code> waits in the queue, stacked on the ones ahead. No setting turns it on.</li>
-    <li><b>✗</b> A red check never lands: the push is rejected with the failure.</li>
+    <li><b>▸</b> A branch push always lands. Fail as often as you like.</li>
+    <li><b>✗</b> A failed check never lands on <code>main</code>: the push is rejected with the failure.</li>
   </ul>
   <Terminal title="the same failing test, two branches" labels="always" source={{ kind: "illustration", note: "The host's real push messages (git-endpoint.ts, merge-queue.ts), not one recorded run" }} panes={[
     { label: "my-branch", tone: "github", lines: [
@@ -492,14 +492,20 @@ const eventRuns = [
     ] },
     { label: "main", tone: "effect", lines: [
       "$ git push origin main",
-      "remote: effect-ci: queued for main: 1 ahead of 4f4e1e6",
-      "remote: effect-ci: rebased 4f4e1e6 onto 4a40242 (the queue ahead) as 7b3e0a1; checking it",
       "remote: effect-ci:  FAIL  src/port.test.ts > port is a number",
       "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality",
-      "remote: effect-ci: ✗ main was not updated: 7b3e0a1 did not pass",
+      "remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass",
       { text: " ! [remote rejected] main -> main (checks failed)", mark: true },
     ] },
   ]} />
+</Section>
+
+<Section id="merge-queue" wide kicker="Merge queue" title="Push together. The bad one drops out, the rest land."
+  docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
+  <ul class="explain" slot="pitch">
+    <li><b>⇢</b> Each push is checked on top of the ones ahead, all at once. No setting turns it on.</li>
+  </ul>
+  <MergeQueue />
 </Section>
 
 <Section id="trusted-checks" kicker="Trusted checks" title="`main` trusts only what the host checked."

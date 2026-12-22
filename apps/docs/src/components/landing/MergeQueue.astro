@@ -1,0 +1,78 @@
+---
+// The merge queue on one clock: each push is a row, each bar one check of `main` with the
+// pushes ahead stacked under it. The bad push drops out; the one behind is stacked again.
+import Window from "./Window.astro"
+import { pushes, recorded, refusal, span } from "./merge-queue"
+const pct = (ms: number) => `${(ms / span) * 100}%`
+const landed = pushes.filter(push => push.lands !== undefined)
+const out = pushes.find(push => push.lands === undefined)!
+const word = { passed: "passed", failed: "failed", restacked: "failed because of the push ahead; checked again without it" }
+---
+<Window title="three pushes to main, at the same time" light source={recorded
+  ? { kind: "recorded" }
+  : { kind: "illustration", note: "Draft: the order only. Times and commits come from a recorded run" }}>
+  <ol class="queue" aria-label="Three pushes in the merge queue">
+    {pushes.map(push => <li class:list={["push", { out: push === out }]}>
+      <span class="name"><code>git push</code> <b class="n">{push.name}</b></span>
+      <span class="track">
+        {push.checks.map(check => <span class:list={["check", check.result]} data-at={check.start} data-start={check.start} data-end={check.end}
+          style={`left:${pct(check.start)};width:${pct(check.end - check.start)}`}
+          aria-label={`Checked on main${check.stack.slice(0, -1).map(n => ` + ${n}`).join("")}: ${word[check.result]}`}>
+          <i class="fill"></i>
+          <span class="stack"><span class="base">main</span>{check.stack.map(n => <b class:list={["n", { bad: n === out.name, own: n === push.name }]}>{n}</b>)}</span>
+          <span class="mark" data-at={check.end}>{check.result === "passed" ? "✓" : check.result === "failed" ? "✗" : "↻"}</span>
+        </span>)}
+      </span>
+      <span class="says" data-at={push.checks.at(-1)!.end}>{push.says}</span>
+      {push === out && <span class="refusal" data-at={push.checks.at(-1)!.end}>{refusal}</span>}
+    </li>)}
+    <li class="push branch">
+      <span class="name"><code>main</code></span>
+      <span class="track">
+        <i class="line" data-start="0" data-end={span}></i>
+        {landed.map(push => <b class="n own dot" data-at={push.lands} style={`left:${pct(push.lands!)}`}>{push.name}</b>)}
+      </span>
+      <span class="says" data-at={landed.at(-1)!.lands}>only what passed</span>
+    </li>
+  </ol>
+</Window>
+
+<style>
+  .queue { list-style: none; margin: 0; padding: 1.1rem 1.2rem 1.2rem; display: grid; gap: .8rem; font: .8rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .push { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 13rem; align-items: center; gap: .3rem 1rem; margin: 0; }
+  .name { display: flex; align-items: center; gap: .45rem; white-space: nowrap; }
+  code { font: inherit; background: none; padding: 0; }
+  .track { position: relative; height: 2.4rem; }
+  .n { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding-inline: .3rem; border-radius: 5px; font-weight: 650; font-size: .76rem; line-height: 1; border: 1px solid var(--nb-border-strong, var(--nb-border)); background: var(--nb-background); color: var(--nb-foreground); }
+  .n.own { background: #f38020; border-color: #f38020; color: #1a1005; }
+  .n.bad { background: var(--nb-background); border: 1px dashed currentColor; color: var(--nb-muted-foreground); text-decoration: line-through; }
+  .out .name .n { border-style: dashed; }
+  .check { position: absolute; inset-block: 0; display: flex; align-items: center; gap: .4rem; padding-inline: .5rem; border-radius: 8px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); overflow: hidden; }
+  .fill { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 1)); background: color-mix(in oklab, #f38020 16%, transparent); }
+  .failed, .restacked { border: 1px dashed var(--nb-border-strong, var(--nb-muted-foreground)); }
+  .failed .fill, .restacked .fill { background: color-mix(in oklab, var(--nb-muted-foreground) 13%, transparent); }
+  .stack { position: relative; display: inline-flex; align-items: center; gap: .25rem; }
+  .base { color: var(--nb-muted-foreground); margin-right: .15rem; }
+  .mark { position: relative; margin-left: auto; font-weight: 700; }
+  .passed .mark { color: #c2620c; }
+  :global([data-mode="dark"]) .passed .mark, :global(.dark) .passed .mark { color: #ffa552; }
+  .says { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .out .says { font-weight: 650; }
+  .refusal { grid-column: 2 / -1; color: var(--nb-muted-foreground); }
+  .branch { border-top: 1px solid var(--nb-border); padding-top: .8rem; }
+  .branch .says { color: var(--nb-muted-foreground); }
+  .line { position: absolute; top: 50%; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--nb-foreground); opacity: .35; transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .dot { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+  [data-at] { transition: opacity .25s ease; }
+  [data-pending] { opacity: 0; }
+  @media (max-width: 760px) {
+    .queue { padding: .9rem; }
+    .push { grid-template-columns: minmax(0, 1fr) max-content; }
+    .track, .refusal { grid-column: 1 / -1; }
+    .track { grid-row: 2; }
+    .says { grid-row: 1; grid-column: 2; }
+    .check { padding-inline: .35rem; gap: .2rem; }
+    .check .base { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { [data-at] { transition: none; } }
+</style>

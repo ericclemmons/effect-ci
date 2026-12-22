@@ -1,0 +1,30 @@
+---
+// Adding, not moving: one line and one picture. The picture is a real pull request on GitHub
+// with this check on it (no email, account id or private notes in it); until there is one,
+// the frame is an open gap.
+import type { ImageMetadata } from "astro"
+interface Props { picture?: { image: ImageMetadata; alt: string; href: string } }
+const { picture } = Astro.props
+---
+<section class="on-github" id="github" aria-labelledby="github-title">
+  <div>
+    <h2 id="github-title">Stay on GitHub.</h2>
+    <p>Your code, pull requests and Actions stay where they are. Effect CI adds a check.</p>
+    <a href="/examples/github/">Add it →</a>
+  </div>
+  {picture
+    ? <a class="shot" href={picture.href}><img src={picture.image.src} width={picture.image.width} height={picture.image.height} alt={picture.alt} loading="lazy" /></a>
+    : <div class="shot gap"><b>▒▒▒</b> <span>Picture to come: a real pull request on GitHub, with our check on it</span></div>}
+</section>
+
+<style>
+  .on-github { display: grid; grid-template-columns: minmax(14rem, 2fr) minmax(0, 3fr); gap: 1.5rem 2rem; align-items: center; margin: 0 0 2.5rem; }
+  h2 { margin: 0 0 .35rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 700; color: var(--nb-foreground); }
+  p { margin: 0 0 .7rem; font-size: 1rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; }
+  a { font-size: .9rem; font-weight: 500; color: var(--nb-foreground); }
+  .shot { display: block; border: 1px solid var(--nb-border); border-radius: 10px; overflow: hidden; }
+  .shot img { display: block; width: 100%; height: auto; }
+  .gap { display: grid; place-content: center; justify-items: center; gap: .4rem; min-height: 11rem; padding: 1rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); color: var(--nb-muted-foreground); font: .82rem/1.5 var(--nb-font-mono, ui-monospace, monospace); text-align: center; }
+  .gap b { color: #f38020; }
+  @media (max-width: 760px) { .on-github { grid-template-columns: minmax(0, 1fr); } }
+</style>
