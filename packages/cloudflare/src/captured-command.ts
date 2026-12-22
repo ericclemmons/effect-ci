@@ -37,6 +37,7 @@ if [ "$1" = "--redact-env" ]; then
   filter() { node -e '${scrub}' "$names"; }
 fi
 mkdir -m 700 -- "$d"
+echo $$ >"$d/pid"
 cat "$boot" >"$d/boot"
 mkfifo "$d/out-pipe" "$d/err-pipe"
 filter <"$d/out-pipe" >"$d/stdout" & out=$!
@@ -88,6 +89,17 @@ export async function capturedCommand(input: Capture): Promise<Output & { readon
     return { ...result, recovered: observed === undefined }
   } catch (error) { throw failure ?? error }
 }
+
+/** Waits for the result of the command `directory` ($1) captures. Without the shell that writes it, there will be none. */
+export const awaitCapturedCommand = `while [ ! -f "$1/result" ]; do
+  [ -d "$1" ] || exit 2
+  shell=$(cat "$1/pid" 2>/dev/null)
+  if [ -n "$shell" ]; then
+    kill -0 "$shell" 2>/dev/null || exit 2
+    ! grep -q "^State:[[:space:]]*Z" "/proc/$shell/status" 2>/dev/null || exit 2
+  fi
+  sleep 1
+done`
 
 /** Reattach only to this record in the surviving VM. Never start or restore it. */
 export async function readCapturedCommand(input: Pick<Capture, "exec" | "running" | "directory" | "bootIdentity">): Promise<Output | undefined> {

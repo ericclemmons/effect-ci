@@ -5,7 +5,6 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "test:oxc-compatibility": "node --test src/oxc-compatibility.test.mjs",
     "test:vitest-compatibility": "node --test src/vitest-compatibility.test.mjs"
   },
   "dependencies": {
