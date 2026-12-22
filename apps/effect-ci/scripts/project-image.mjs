@@ -23,7 +23,7 @@ for (const [manager, install] of [["pnpm", "pnpm install --frozen-lockfile"], ["
       ...(manager === "pnpm" ? { "pnpm-workspace.yaml": "onlyBuiltDependencies: [esbuild]\nallowBuilds:\n  esbuild: true\n" } : {}),
       "config.txt": "one", "readme.md": "1", ".gitignore": "node_modules\nmade\n.effect-ci\nci/cli.tgz\norigin.bundle\n",
       // The host's image with this checkout's CLI instead of a published one.
-      "ci/Dockerfile": `FROM ${dependencyBase}\nCOPY cli.tgz /cli.tgz\nRUN npm install --global --no-fund --no-audit --loglevel=error /cli.tgz && rm /cli.tgz\n` })
+      "ci/Dockerfile": `FROM ${dependencyBase}\nCOPY cli.tgz /cli.tgz\nENV IMAGE_ONLY=1\nRUN npm install --global --no-fund --no-audit --loglevel=error /cli.tgz && rm /cli.tgz\n` })
     copyFileSync(cli, join(root, "ci/cli.tgz"))
     execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: root, stdio: "inherit" })
     git("init", "-q", "-b", "main")
@@ -40,14 +40,18 @@ for (const [manager, install] of [["pnpm", "pnpm install --frozen-lockfile"], ["
     // The record itself: what the project's own script read.
     const record = JSON.parse(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", "/workspace/.effect-ci-image-install.json"], { encoding: "utf8" }))
     console.log(JSON.stringify({ never: record.never, untraced: record.trace.untraced, reads: record.reads, outside: record.outside, variables: record.variables.split("\n").map(line => line.split("=")[0]) }))
+    assert.doesNotMatch(record.variables, /NODE_VERSION|YARN_VERSION|IMAGE_ONLY/, "what only the image declares")
     assert.ok(record.reads.files["config.txt"] && record.reads.files["post.js"])
     const check = revision => {
       const script = ["set -e", "cd /workspace/repository", "git init -q", "git fetch -q /origin.bundle main", "git checkout -q --force --detach FETCH_HEAD",
         `( set -- "$PWD"; ${useImageInstall} )`, "s=$(date +%s%3N)", projectInstall(install), 'echo "took $(( $(date +%s%3N) - s )) ms"', "cat made/a.txt; echo", "node_modules/.bin/tsc --version", "node_modules/.bin/esbuild --version"].join("\n")
       git("bundle", "create", "-q", "origin.bundle", "main")
       chmodSync(root, 0o755)
-      const { status, stdout, stderr } = spawnSync("docker", ["run", "--rm", "--user", "node", "--volume", `${root}/origin.bundle:/origin.bundle:ro`, "--env", "EFFECT_CI_DEPENDENCY_KEY=a", "--env", `EFFECT_CI_REVISION=${revision}`, "--env", "GITHUB_REF=refs/heads/x", "--env", "CLOUDFLARE_LOCATION=here", "--env", "NODE_EXTRA_CA_CERTS=/etc/cloudflare/certs/cloudflare-containers-ca.crt",
-        ...Object.entries(packageCacheEnvironment).flatMap(([name, value]) => ["--env", `${name}=${value}`]), `effect-ci/${image}`, "sh", "-c", script], { encoding: "utf8" })
+      // As Cloudflare's `exec` starts it: of its image's variables it gets PATH only, and otherwise what the host passes.
+      // (`docker run` and `docker exec` give it all of them.)
+      const given = { ...packageCacheEnvironment, EFFECT_CI_DEPENDENCY_KEY: "a", EFFECT_CI_REVISION: revision, GITHUB_REF: "refs/heads/x", CLOUDFLARE_LOCATION: "here", NODE_EXTRA_CA_CERTS: "/etc/cloudflare/certs/cloudflare-containers-ca.crt" }
+      const { status, stdout, stderr } = spawnSync("docker", ["run", "--rm", "--user", "node", "--volume", `${root}/origin.bundle:/origin.bundle:ro`, `effect-ci/${image}`, "sh", "-c", 'exec env -i PATH="$PATH" "$@"', "sh",
+        ...Object.entries(given).map(([name, value]) => `${name}=${value}`), "sh", "-c", script], { encoding: "utf8" })
       console.log(`--- ${manager} ${revision.slice(0, 7)}\n${stdout}${stderr}`)
       assert.equal(status, 0)
       return stdout + stderr
