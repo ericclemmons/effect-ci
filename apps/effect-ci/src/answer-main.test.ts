@@ -37,10 +37,10 @@ const host = ({ always = false, names = [], asks = false, shared = false }: Opti
     readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: [] }; },
     readTree: async (hash: string) => trees.get(hash) ?? null,
     createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts;
-  const branches = new Map<string, object>();
+  const branches = new Map<string, object>(), asked: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, (() => {
-    const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state);
-    return Object.assign(state, { nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") for (const tell of listeners) tell({ attempt }); } });
+    const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state);
+    return Object.assign(state, { latest: async (key: never, run: never) => { asked.push(String(run)); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") for (const tell of listeners) tell({ attempt }); } });
   })()).get(id)!;
   const status = new Map<string, string>(), created: Started[] = [];
   const workflow = {
@@ -90,7 +90,7 @@ const host = ({ always = false, names = [], asks = false, shared = false }: Opti
   const queue = async (revision: string) => { const made = await started(startQueueRun(environment, workflow, index, "app", "main", revision, answered)); return made ? execute(made) : "answered"; };
   const land = async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision, answered)); };
   const commit = (files: Partial<Record<"app.txt" | "smoke.txt" | "README.md", string>> = {}) => { const id = sha(`${name} ${count++}`); commits.set(id, { "app.txt": "v1", "smoke.txt": "1", "README.md": "1", ...files }); return id; };
-  return { commit, platform, queue, land, execute, live, index, workflow, created, environment,
+  return { commit, platform, queue, land, execute, live, asked, answered, index, workflow, created, environment,
     /** Queued, landed, and main's run done. */
     push: async (revision: string) => { const checked = await queue(revision), made = await land(revision); return [checked, made ? await execute(made) : "answered"]; },
     branch: async (revision: string, name = "feature") => { const made = await started(startArtifactsBranchRun(environment, workflow, index, "app", `refs/heads/${name}`, revision, answered)); return made ? execute(made) : "answered"; },
@@ -296,4 +296,21 @@ test("two landed at once: neither is answered by a commit that isn't right befor
   assert.ok(made, "c isn't answered by the run before b");
   await execute(made);
   assert.equal(live.at(-1), "v1");
+});
+
+test("a run asks no check again that its push just asked, and runs what the push said must run", async () => {
+  const { commit, branch, created, asked, execute, environment, workflow, index, answered } = host();
+  await branch(commit());
+  /** How often the run of a commit with another smoke.txt asks for an earlier pass, when its push said what must run that long ago. */
+  const asks = async (smoke: string, change: (at: number) => number | undefined) => {
+    assert.ok(await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", commit({ "smoke.txt": smoke }), answered));
+    const { id, params } = created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string> } } }, before = asked.length;
+    assert.equal(params.mustRun?.checks.length, 1, "smoke, not the two that passed");
+    const at = change(params.mustRun!.at);
+    assert.deepEqual(await execute({ id, params: { ...params, mustRun: at === undefined ? undefined : { ...params.mustRun!, at } } as never }), ["smoke"]);
+    return asked.length - before;
+  };
+  const again = await asks("2", () => undefined);
+  assert.equal(await asks("3", at => at), again - 1);
+  assert.equal(await asks("4", at => at - 60_000), again, "a check that waited a minute asks again");
 });

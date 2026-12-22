@@ -60,8 +60,9 @@ const hostOf = (artifacts: Artifacts, more: object, platform: (revision: string)
       object: (name, id) => name === "Branch" ? branch(id) : undefined, tracesPlan: true, ...platform(revision),
     };
     const pushed = { repository: url, ref: "refs/heads/feature", revision };
-    if (await answer(pushed, host)) return "answered";
-    const { started, failure } = await run(pushed, host, `run-${++runs}`);
+    const earlier = await answer(pushed, host);
+    if (earlier && "run" in earlier) return "answered";
+    const { started, failure } = await run({ ...pushed, ...earlier }, host, `run-${++runs}`);
     assert.equal(!!failure, red, String(failure));
     return started.map(name => name.match(/:step=(.*)$/)?.[1] ?? "plan").sort();
   };

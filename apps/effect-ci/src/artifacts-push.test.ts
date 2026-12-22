@@ -47,6 +47,19 @@ test("a push event starts its commit's run once; the Git endpoint's start and re
   assert.equal(created.size, 1);
 });
 
+test("a push event that an earlier run doesn't answer starts one, and says which checks must run", async () => {
+  const { created, workflow, environment } = fixture(), mustRun = { at: 1, checks: ["test"] };
+  const answers = [{ mustRun }, { mustRun: { at: 1, checks: [] } }, { run: "earlier", commit: "b".repeat(40) }];
+  assert.deepEqual(await dispatchArtifactsPush(event(), environment, workflow, undefined, async () => answers[0]), { instanceId: artifactsRunId("walkthrough", sha), started: true });
+  assert.deepEqual((created.get(artifactsRunId("walkthrough", sha)) as { mustRun?: unknown }).mustRun, mustRun);
+  created.clear();
+  await dispatchArtifactsPush(event(), environment, workflow, undefined, async () => answers[1]);
+  assert.deepEqual([...created.values()], [{ trigger: "remote", repository: remote, ref: "refs/heads/main", revision: sha }]);
+  created.clear();
+  assert.deepEqual(await dispatchArtifactsPush(event(), environment, workflow, undefined, async () => answers[2]), { skipped: "no check would run: earlier answers it" });
+  assert.equal(created.size, 0);
+});
+
 test("pushes from other namespaces, internal refs and deletions start nothing", async () => {
   const { created, workflow, environment } = fixture();
   assert.ok("skipped" in await dispatchArtifactsPush(event({ source: { namespace: "other", repoName: "walkthrough" } }), environment, workflow));
