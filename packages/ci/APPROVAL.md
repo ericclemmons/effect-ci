@@ -41,6 +41,8 @@ variable that a step sets can skip the approval.
 
 Waiting for the answer is no failure: `Effect.catch` or `Effect.retry` around an approval never sees it. On a host a no
 ends the run; in a local run it is an `ApprovalError` that you can catch.
+A check beside the approval, as in `CI.all([test, release])`, doesn't hold it back when it fails: put `test` before
+`release` if it must pass first.
 
 On a host, the steps that passed before the question don't run again after the yes: a deploy goes out once.
 Cleanup such as `Effect.ensuring` runs when the run stops to wait, so don't tear down there a preview you need after
