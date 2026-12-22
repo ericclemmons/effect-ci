@@ -3,6 +3,8 @@
 Run `pnpm check` for type checks, lint and the package, docs, example and workflow
 checks. `pnpm lint` runs only the lint.
 
+- `examples.ts` (`pnpm examples [name...]`) runs examples as a host does, without Docker or Cloudflare: queue, land,
+  main, then an empty commit, which must reuse every check. `--out <folder>` keeps the seconds as JSON.
 - `lint.ts` checks the types of every file and lints it in one Oxlint pass, with [every
   Effect rule as an error](../oxlint.config.ts), and compares the counts with
   `lint-baseline/`. The docs application uses its Astro build; the independent
