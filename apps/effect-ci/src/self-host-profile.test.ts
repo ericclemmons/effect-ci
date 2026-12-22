@@ -967,8 +967,8 @@ test("a check started late still waits for what's ahead of the step that used it
     const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", function* (): any { for (const each of top) yield* use(each); }), ...made }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
     return Object.fromEntries(plannedChecks(planned, hostEvent("push", "refs/heads/main"))!.map(check => [check.stepId, check.after]));
   };
-  // Uses the event skips count in the order they came: `ship`'s own `build` comes after the one in `approve`.
-  assert.deepEqual((await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] })).deploy, ["ship"]);
+  // `ship` runs the deploy, and fails with it: the workflow asks for it too, so it ships once.
+  assert.deepEqual(await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] }), { ship: [], after: ["ship"] });
   // Only an optional check would run `tests`, through `pack`: they are a check of their own, or their failure would pass.
   assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["report"], report: ["tests"], tests: [] });
   // The workflow never asks for the deploy itself, so it is no check.
