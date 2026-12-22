@@ -247,7 +247,7 @@ The first `ci run` left an empty `.agents/ci.ts`. Fill it in. `CI.workspace` is
 this run's checkout with dependencies installed, once per run. `CI.all` runs
 lint and build side by side on it:
 
-[`.agents/ci.ts`](./tutorial/ci.push.ts "source {16}")
+[`.agents/ci.ts`](./tutorial/ci.push.ts "source {15}")
 
 Yield them one after another instead, and build waits for lint:
 

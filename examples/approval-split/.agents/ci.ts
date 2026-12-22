@@ -30,5 +30,5 @@ export default CI.on({
       yield* announce
     }
   },
-  MergeQueue: () => build,
+  MergeQueue: build,
 })

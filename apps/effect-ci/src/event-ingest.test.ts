@@ -9,11 +9,12 @@ const head = "1".repeat(40);
 const secret = "test-events-secret";
 
 const ciTs = `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
 import { checks, announce } from "./ci/actions.ts"
 
 export default CI.on({
   Push: () => checks,
-  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
 })
 `;
 

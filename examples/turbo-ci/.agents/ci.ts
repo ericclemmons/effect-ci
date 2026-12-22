@@ -15,7 +15,4 @@ export const check = CI.step("Turbo CI", function* () {
   return yield* workspace.exec("npm run check")
 })
 
-export default CI.on({
-  Push: () => check,
-  MergeQueue: () => check,
-})
+export default CI.on(["Push", "MergeQueue"], check)

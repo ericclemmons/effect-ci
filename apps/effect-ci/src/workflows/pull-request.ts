@@ -14,4 +14,4 @@ const unavailable = (name: string) => CI.step<void>(name, function* () {
   if ((yield* CI.executionMode) !== "plan") throw Error("Org PR policy requires its trusted host capabilities");
 });
 export const approve = unavailable("approve PR");
-export default CI.on({ PullRequest: () => pullRequestWorkflow(approve) });
+export default CI.on({ PullRequest: pullRequestWorkflow(approve) });

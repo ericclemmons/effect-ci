@@ -7,7 +7,7 @@ import { planProgram } from "./plan-runtime.ts";
 
 const checks = CI.step("checks", function* () {});
 const deploy = CI.step("deploy", function* () {});
-const module = { checks, deploy, default: CI.on({ Push: () => CI.all([checks, deploy]), MergeQueue: () => checks }) };
+const module = { checks, deploy, default: CI.on({ Push: CI.all([checks, deploy]), MergeQueue: checks }) };
 const ids = (planned: Awaited<ReturnType<typeof planProgram>>) => planned.plan.plan.nodes.map(node => node.id).sort();
 
 test("a CI.on workflow is planned for the run's event: its handler's steps, no other's", async () => {

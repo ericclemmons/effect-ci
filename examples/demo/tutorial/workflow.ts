@@ -19,6 +19,6 @@ export const { lint, test, build, deploy } = program;
 export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
 
 export default CI.on({
-  Push: () => program.workflow,
-  MergeQueue: () => build,
+  Push: program.workflow,
+  MergeQueue: build,
 });

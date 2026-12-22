@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as Schema from "effect/Schema"
 
 export const build = CI.step("build", function* () {
   const source = yield* CI.Source
@@ -26,23 +27,27 @@ export const stage = CI.step("stage", function* () {
   return yield* workspace.exec("npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json")
 })
 
+// npm prints the staged packages by name.
+const Staged = Schema.Record(Schema.String, Schema.Struct({ id: Schema.String, stageId: Schema.String }))
+
 export const approve = CI.step("approve", function* () {
   const workspace = yield* stage
-  const json = yield* workspace.readFile("stage.json")
-  const staged: Record<string, { id?: string, stageId?: string }> = JSON.parse(json ?? "{}")
-  const [{ id, stageId } = {}] = Object.values(staged)
+  const staged = yield* workspace.readJson("stage.json", Staged).pipe(
+    CI.whenPlanning(() => ({ package: { id: "<package>", stageId: "<stage ID>" } })),
+  )
+  const [{ id, stageId }] = Object.values(staged)
 
   yield* CI.approval({
     title: "Publish to npm?",
     summary: `npm staged ${id}. Approve it with npm 2FA here, or later on npmjs.com under Staged Packages.`,
-    command: ["npm", "stage", "approve", `${stageId}`],
+    command: ["npm", "stage", "approve", stageId],
   })
 })
 
 export default CI.on({
   Push: function* () {
     yield* pack
-    yield* CI.when(CI.Condition.ref("refs/heads/main"), approve)
+    yield* approve.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
-  MergeQueue: () => pack,
+  MergeQueue: pack,
 })

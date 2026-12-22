@@ -5,7 +5,7 @@ import * as actions from "./ci/actions.ts"
 export default CI.on({
   Push: function* () {
     yield* actions.build
-    yield* CI.when(CI.Condition.ref("refs/heads/main"), actions.release)
+    yield* actions.release.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
-  MergeQueue: () => actions.build,
+  MergeQueue: actions.build,
 })

@@ -6,8 +6,4 @@ function* checks() {
   yield* verifyReports
 }
 
-export default CI.on({
-  Push: checks,
-  PullRequest: checks,
-  MergeQueue: checks,
-})
+export default CI.on(["Push", "PullRequest", "MergeQueue"], checks)

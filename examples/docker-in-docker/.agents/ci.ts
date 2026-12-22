@@ -8,9 +8,6 @@ function* runImage() {
   return yield* actions.runImage
 }
 
-const workflow = CI.on({
-  Push: runImage,
-  MergeQueue: runImage,
-})
+const workflow = CI.on(["Push", "MergeQueue"], runImage)
 
 export default workflow

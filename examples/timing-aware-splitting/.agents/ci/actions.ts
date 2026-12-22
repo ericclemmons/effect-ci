@@ -1,9 +1,5 @@
 import * as CI from "@effect-ci/ci"
-import * as Effect from "effect/Effect"
-
-class ActionsError extends Error {
-  readonly _tag = "ActionsError"
-}
+import * as Schema from "effect/Schema"
 
 export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
@@ -11,12 +7,13 @@ export const checkout = CI.step("checkout", function* () {
   return workspace.directory("app")
 })
 
-interface ShardReport {
-  readonly index: number
-  readonly total: number
-  readonly history: Record<string, number>
-  readonly results: ReadonlyArray<{ readonly file: string; readonly durationMs: number; readonly passed: boolean }>
-}
+const ShardReport = Schema.Struct({
+  index: Schema.Int,
+  total: Schema.Int,
+  history: Schema.Record(Schema.String, Schema.Finite),
+  results: Schema.Array(Schema.Struct({ file: Schema.String, durationMs: Schema.Finite, passed: Schema.Boolean })),
+})
+type ShardReport = typeof ShardReport.Type
 
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
 
@@ -26,10 +23,9 @@ export const shards = [0, 1].map((index) => CI.step<ShardReport>(
   function* () {
     const workspace = yield* checkout
     const tested = yield* workspace.exec(`node scripts/run-shard.mjs ${index} 2`)
-    if ((yield* CI.executionMode) === "plan") return { index, total: 2, results: [], history: {} }
-    const report = yield* tested.readFile(`reports/shard-${index}.json`)
-    if (report === undefined) return yield* Effect.fail(new ActionsError(`Missing shard ${index} report`))
-    return JSON.parse(report) as ShardReport
+    return yield* tested.readJson(`reports/shard-${index}.json`, ShardReport).pipe(
+      CI.whenPlanning(() => ({ index, total: 2, results: [], history: {} })),
+    )
   },
 ))
 

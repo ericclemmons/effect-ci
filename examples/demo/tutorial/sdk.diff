@@ -8,4 +8,4 @@
 +  return yield* workspace.exec("pnpm build");
  });
  
- export default CI.on({
+ export default CI.on(["Push", "MergeQueue"], build);

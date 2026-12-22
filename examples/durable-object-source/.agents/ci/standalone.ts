@@ -11,7 +11,4 @@ const verify = CI.step("verify restored DO bytes", function* () {
   const script = `const fs=require('node:fs'),crypto=require('node:crypto');const b=fs.readFileSync('source.txt');if(b.toString('utf8')!=='source from durable object\\n')throw Error('Restored bytes mismatch');if(['SOURCE_REVISIONS','CLOUDFLARE_API_TOKEN'].some(k=>process.env[k]))throw Error('Storage capability in container');console.log(JSON.stringify({verified:true,bytes:b.length,sha256:crypto.createHash('sha256').update(b).digest('hex'),storageCredentialsPresent:false}));`;
   return yield* workspace.exec(`node -e ${JSON.stringify(script)}`);
 });
-export default CI.on({
-  Push: () => verify,
-  MergeQueue: () => verify,
-});
+export default CI.on(["Push", "MergeQueue"], verify);

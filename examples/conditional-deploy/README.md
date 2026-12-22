@@ -98,4 +98,4 @@ command waits for the answer:
 To print the condition in every plan, whatever the event, use `CI.when`. It
 also marks the step skipped in the run summary:
 
-[`.agents/ci.ts`](./.agents/ci.ts#L5-L13 "source")
+[`.agents/ci.ts`](./.agents/ci.ts#L5-L12 "source")

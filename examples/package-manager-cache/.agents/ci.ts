@@ -14,9 +14,4 @@ const verify = ({ raw }: CI.Event) => {
   )
 }
 
-export default CI.on({
-  Push: verify,
-  PullRequest: verify,
-  MergeQueue: verify,
-  Dispatch: verify,
-})
+export default CI.on(["Push", "PullRequest", "MergeQueue", "Dispatch"], verify)
