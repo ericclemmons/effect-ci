@@ -861,7 +861,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       console.info("[workspace] setup", { ms: setupMs, startMs: await up, image: imageProvisioned ? "provisioned" : "fresh" })
       // The image already had everything (a baked image): starting it beats restoring a snapshot.
       // A snapshot of an image with baked node_modules restores slower than the image starts.
-      const baked = provisioned && (await container.exec(["sh", "-c", `[ -f ${bakedNodeModulesMarker} ] || [ -f /workspace/${imageInstallName} ]`]).then(run => run.output())).exitCode === 0
+      const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker, "-o", "-f", `/workspace/${imageInstallName}`]).then(run => run.output())).exitCode === 0
       if (provisioned && (baked || setupMs < provisionedByImageMs)) {
         if (!imageProvisioned) await provisioned.decline(provisionedByImage).catch(() => undefined)
       } else if (provisioned && !this.provisioning) {
