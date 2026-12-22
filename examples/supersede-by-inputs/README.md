@@ -146,6 +146,9 @@ command runs traced, so the branch's `BranchCoordinator` supersedes it by
 inputs, as above. The default branch never cancels. A passed check whose reads
 a new commit left alone is reused.
 
+An empty commit reuses the build, so an id the build wrote into its output stays
+the older commit's.
+
 [Host program](../../apps/effect-ci/src/standalone-program.ts#symbol=standaloneProgram "source")
 
 The host's own program and supersession, on this machine. Each host step runs in

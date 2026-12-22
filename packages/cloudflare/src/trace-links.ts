@@ -83,13 +83,16 @@ const answersOf = () => {
   const usual = [HOME + "/.gitconfig", (XDG_CONFIG_HOME || HOME + "/.config") + "/git/config"]
   if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
   try { if (/^include/im.test(execFileSync(git, ["config", "--list", "--name-only"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))) return putBack(byGit) } catch { return putBack(byGit) }
-  const answers = {}
-  putBack(byGit.filter(({ asked: [program, ...args], variables, path: name }) => {
-    const question = Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))
-    if (!question || program !== git || variables.some(name => !harmlessVariables.includes(name))) return true
+  const answers = {}, asks = ({ asked: [program, ...args], variables }) => program !== git || variables.some(name => !harmlessVariables.includes(name)) ? undefined
+    : Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))
+  // With the commit's name, anything else that reads Git's history finds its message, its author and what came before it.
+  const history = byGit.some(read => !asks(read)) || [...trace.reads, ...trace.readDirs].some(name => follow(path.resolve(name)).paths.some(at => /^\.git\/objects(\/|$)/.test(data(at) ?? "")))
+  putBack(byGit.filter(read => {
+    const question = asks(read), { path: name } = read
+    if (!question || question === "its commit" && history) return true
     try { answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
-    const read = data(path.resolve(name))
-    return !read || !(read === ".git/HEAD" || namesCommit(read))
+    const at = data(path.resolve(name))
+    return !at || !(at === ".git/HEAD" || namesCommit(at))
   }))
   if (Object.keys(answers).length) trace.answers = answers
 }

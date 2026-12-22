@@ -4,12 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, branchSupersede, reusedResult, runSuperseded } from "./branch-supersede.ts"
 
 // A check that asks Git for its origin or its branch gets the same answer on every commit, so it doesn't depend
-// on the commit. Anything else it asks does. The checks, their traces and Git are real; the queue is a stand-in.
+// on the commit; for its commit, the same one on every commit with the same files. Anything else it asks does. The checks, their traces and Git are real; the queue is a stand-in.
 const storage = () => {
   const map = new Map<string, any>()
   return { get: async (key: string) => structuredClone(map.get(key)),
@@ -30,6 +31,10 @@ interface Host {
   readonly settings?: (checkout: string) => string
   /** How a run's checkout is fetched: the commit alone, from the first commit, or whole. */
   readonly fetch?: "alone" | "baseline" | "whole"
+  /** A commit between the two, which lands too. */
+  readonly between?: (git: Git, at: string) => void
+  /** The check is given a secret, or is one a person approves or that waits for one. */
+  readonly ships?: "secret" | "approval"
 }
 /** Whether a commit after the one that passed `check` reuses its pass. */
 const reuses = async (t: test.TestContext, check: string, host: Host = {}): Promise<boolean> => {
@@ -48,6 +53,8 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
   for (const text of ["zero", "one"]) { writeFileSync(join(source, "README.md"), text); git("add", "-A"); git("commit", "-qm", text) }
   letter()
   const first = git("rev-parse", "HEAD")
+  const between: Array<string> = []
+  if (host.between) { host.between(git, source); between.push(git("rev-parse", "HEAD")) }
   ;(host.next ?? ((git, at) => { writeFileSync(join(at, "README.md"), "two"); git("commit", "-qam", "two") }))(git, source)
   letter()
   const commits = [first, git("rev-parse", "HEAD")]
@@ -63,7 +70,7 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
       defaultBranch: "main", environment: "image", tracer: traceBinary()!, changes: made.changes })!
     const options = { ...shared, changes: made.changes, subscribe: async () => async () => {} }
     const root = "/workspace/repository", work = temp(), at = join(work, "repository")
-    const asked = { stepId: "check", command: "sh check.sh", cwd: root, root, run: sha, commit: sha, interrupt: async () => {} }
+    const asked = { stepId: "check", command: `${host.ships === "approval" ? `${CIInternal.approvalCheckMarker} ` : ""}sh check.sh`, ...(host.ships === "secret" ? { variables: { TOKEN: { secret: true, seen: "sealed" } } } : {}), cwd: root, root, run: sha, commit: sha, interrupt: async () => {} }
     if (await reusedResult(options, asked)) return true
     // As WorkspaceContainer.checkout does.
     const here = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: at, stdio: "ignore" })
@@ -88,11 +95,14 @@ const reuses = async (t: test.TestContext, check: string, host: Host = {}): Prom
   }
   assert.equal(await queue(commits[0]!, project), false)
   landed.unshift(commits[0]!)
+  for (const commit of between) { await queue(commit, project); landed.unshift(commit) }
   return queue(commits[1]!, host.origin ?? project)
 }
 
 const origin = "git config --get remote.origin.url", branch = "git rev-parse --abbrev-ref HEAD"
 const empty = (git: Git) => { git("commit", "-q", "--allow-empty", "-m", "empty") }
+const changedReadme = (git: Git, at: string) => { writeFileSync(join(at, "README.md"), "between"); git("commit", "-qam", "between") }
+const revert = (git: Git) => { git("revert", "--no-edit", "HEAD") }
 const rebased = (git: Git, at: string) => { git("checkout", "-q", "--detach", "HEAD~1"); writeFileSync(join(at, "README.md"), "rebased"); git("commit", "-qam", "rebased") }
 const newRoot = (git: Git) => { git("checkout", "-q", "--orphan", "fresh"); git("commit", "-qm", "a new first commit") }
 
@@ -109,6 +119,10 @@ const same: Record<string, readonly [string, Host?]> = {
   "its branch, without optional locks": [`GIT_OPTIONAL_LOCKS=0 ${branch}`, { next: empty }],
   "its top folder": ["cd folder; git rev-parse --show-cdup"],
   "its files, on an empty commit": ["git rev-parse HEAD^{tree}", { next: empty }],
+  "its commit, on an empty commit": ["git rev-parse HEAD", { next: empty }],
+  "its commit, two empty commits later": ["git rev-parse HEAD", { between: empty, next: empty }],
+  "its commit, on an empty commit in a whole checkout": ["git rev-parse HEAD", { next: empty, fetch: "whole" }],
+  "all that Turborepo asks, which reads the index": ["cd folder; git rev-parse --show-cdup; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD^{tree}; cat ../.git/index >/dev/null", { next: empty }],
   "both, in a whole checkout": [`${origin}; ${branch}`, { fetch: "whole" }],
 }
 for (const [name, [check, host]] of Object.entries(same))
@@ -118,8 +132,16 @@ const own = `${origin} >/dev/null; ${branch} >/dev/null; `
 const changed: Record<string, readonly [string, Host?]> = {
   "for its origin, which changed": [origin, { origin: "https://host.example/moved" }],
   "for its origin, which changed, on an empty commit": [origin, { origin: "https://host.example/moved", next: empty }],
-  "for its commit": ["git rev-parse HEAD", { next: empty }],
-  "for its commit, beside the two": [`${own} git rev-parse HEAD`, { next: empty }],
+  "for its commit, on one with other files": ["git rev-parse HEAD"],
+  "for its commit, after a change and its revert": ["git rev-parse HEAD", { between: changedReadme, next: revert }],
+  "for its commit, with a secret": ["git rev-parse HEAD", { next: empty, ships: "secret" }],
+  "for its commit, with an approval": ["git rev-parse HEAD", { next: empty, ships: "approval" }],
+  "for its commit, and its message": ["id=$(git rev-parse HEAD); git log -1 --format=%B $id", { next: empty }],
+  "for its commit, and what it is": ["id=$(git rev-parse HEAD); git cat-file -p $id", { next: empty }],
+  "for its commit, and reads Git's objects itself": ["git rev-parse HEAD; find .git/objects -type f -exec cat {} + >/dev/null", { next: empty }],
+  "for its commit, and reads HEAD itself": ["git rev-parse HEAD; cat .git/HEAD", { next: empty }],
+  "for its commit, and reads where the history was cut": ["git rev-parse HEAD; cat .git/shallow", { next: empty }],
+  "for the commit before": ["git rev-parse HEAD~1", { next: empty, fetch: "whole" }],
   "for its first commit": ["git rev-list --max-parents=0 HEAD", { next: empty }],
   "for its first commit, on a rebased one": ["git rev-list --max-parents=0 HEAD", { next: rebased }],
   "for its first commit, on a new one": ["git rev-list --max-parents=0 HEAD", { next: newRoot, fetch: "whole" }],

@@ -583,7 +583,7 @@ export const branchSupersede = (options: {
     // Every checkout on a host is detached, with the run's own repository as its origin.
     changes: async (from, to) => {
       const changes = await options.changes(from, to), sameFiles = from === to || !changes.unknown && !changes.files.size && !changes.dirs.size
-      return { ...changes, answers: { "its origin": options.repository, "its branch": "HEAD", "its top folder": "", ...(sameFiles ? { "its files": "" } : {}) } }
+      return { ...changes, answers: { "its origin": options.repository, "its branch": "HEAD", "its top folder": "", ...(sameFiles ? { "its files": "", "its commit": "" } : {}) } }
     }, environment: options.environment,
     ...(options.installed ? { installed: options.installed } : {}),
     ...(options.version ? { version: options.version } : {}),
@@ -765,6 +765,16 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
   return [...new Set([...Object.keys(now), ...Object.keys(saw)])].find(name => now[name]?.seen !== saw[name]?.seen)
 }
 
+/** What changed between two commits, for `check`. Another commit with the same files gives a check that asked for the
+ * commit's name the same result, but for that name. One that is given a secret, or that a person approves (it, or
+ * what it waits for), may ship under that name: for it, another commit is another answer. */
+const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: string, to: string): Promise<Supersede.CommitChanges> => {
+  const changes = await options.changes(from, to)
+  if (from === to || !(Object.keys(check.variables ?? {}).length || check.command.includes(CIInternal.approvalCheckMarker) || justApproved(check))) return changes
+  const { "its commit": _, ...answers } = changes.answers ?? {}
+  return { ...changes, answers }
+}
+
 /**
  * What `check`'s commit, or any commit the branch ran since `attempt`, changed of what it read, or a
  * variable its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
@@ -773,7 +783,7 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
 const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck, asking?: string): Promise<{ readonly input: string; readonly by: string; readonly variable?: true } | { readonly through: number }> => {
   const since = await options.coordinator.since(attempt.id, asking)
   for (const by of new Set([check.commit, ...since?.commits ?? []])) {
-    const input = changedRead(attempt.reads, await options.changes(attempt.commit, by))
+    const input = changedRead(attempt.reads, await changesFor(options, check, attempt.commit, by))
     if (input !== undefined) return { input, by }
   }
   if (!since) return { input: "what ran since", by: check.commit }
@@ -817,7 +827,7 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
   if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return { reason: "setting-changed", name: "command" }
   if (before.state === "running") return undefined
   if (before.state !== "passed") return { reason: "failed-before" }
-  const input = changedRead(before.reads, await options.changes(before.commit, check.commit))
+  const input = changedRead(before.reads, await changesFor(options, check, before.commit, check.commit))
   if (input !== undefined) return becauseOf({ input })
   const variable = await changedVariable(options, before, check)
   return variable === undefined ? undefined : becauseOf({ input: variable, variable: true })
@@ -853,7 +863,7 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   const pushed = await options.pushed()
   const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run)
   if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
-  const changes = await options.changes(proven.commit, check.commit)
+  const changes = await changesFor(options, check, proven.commit, check.commit)
   if (changes.unknown || changes.files.size || changes.dirs.size) return undefined
   // The host's own run of that commit, on this branch: whoever starts one by hand chooses its ref.
   const from = proven.commit === check.commit ? pushed : await options.pushed(proven.commit)
@@ -878,7 +888,7 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
     }
     if (proven.state !== "passed" || !proven.result) return undefined
     if (await changedVariable(options, proven, check) !== undefined) return undefined
-    for (const by of since) if (changedRead(proven.reads, await options.changes(proven.commit, by)) !== undefined) return undefined
+    for (const by of since) if (changedRead(proven.reads, await changesFor(options, check, proven.commit, by)) !== undefined) return undefined
     return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`, true)
   }
   return undefined
@@ -894,7 +904,7 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
   if (!proven && options.mainLandings && !await options.fallback.ran(checkStep(check))) return queuedResult({ ...options, landings: options.mainLandings }, check)
   if (proven?.state !== "passed" || !proven.result || Object.values(proven.variables ?? {}).some(({ secret }) => secret)) return undefined
   if (!await options.mainRun(ownRun(proven.run), proven.commit) || await changedVariable(options, proven, check) !== undefined) return undefined
-  if (changedRead(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined) return undefined
+  if (changedRead(proven.reads, await changesFor(options, check, proven.commit, check.commit)) !== undefined) return undefined
   return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`, true)
 }
 
@@ -976,7 +986,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     : fresh || earlier ? undefined : await whyAnew(options, check).catch(() => undefined)
   if (because && !fresh && because.reason !== "first-run") await say(`${becauseText(because)}: running on ${short(check.commit)}`)
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
-    const changes = await options.changes(earlier.commit, check.commit)
+    const changes = await changesFor(options, check, earlier.commit, check.commit)
     if (earlier.state === "passed") {
       const since = earlier.result ? await changedSince(options, earlier, check) : { input: "its result", by: check.commit }
       if ("through" in since) {
@@ -1068,7 +1078,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     if (options.protected) {
       await say(`${short(head)} landed on ${options.branch}, the protected branch: never cancelled, keeps running for ${short(check.commit)}`)
     } else {
-      const input = changedRead(prediction, await options.changes(current, head))
+      const input = changedRead(prediction, await changesFor(options, check, current, head))
       if (input !== undefined) return { head, input }
       await coordinator.update(id, { countFor: head })
       await say(`${short(head)} landed on ${options.branch}, inputs unchanged: keeps running for ${short(head)}`)
@@ -1130,7 +1140,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
   if (passed && current !== check.commit) {
     // Commits landed while it ran: check its real reads against everything they changed.
-    const input = changedRead(reads, await options.changes(check.commit, current))
+    const input = changedRead(reads, await changesFor(options, check, check.commit, current))
     await say(input === undefined
       ? `passed on ${short(check.commit)}, counts for ${short(current)}: inputs unchanged`
       : `passed on ${short(check.commit)}; read '${input}', which ${short(current)} changed: the run for ${short(current)} reruns it`)
