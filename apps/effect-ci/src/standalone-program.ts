@@ -1,6 +1,7 @@
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
+import { nodeUnavailableExit, projectNodeHome } from "@effect-ci/ci/project-node";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -318,7 +319,7 @@ const traceInstall = [
   "  if [ -x /usr/local/bin/effect-ci-trace ]; then",
   "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh -c \"$1\"; c=$?",
   // `dependencyScripts` ran to its end and asks for an install after it.
-  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ]; then`,
+  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
   // What it left running may still write, and its trace is over.
   "      if [ -d /proc/self ]; then ! grep -qs \"EFFECT_CI_INSTALL=$o\" /proc/[0-9]*/environ",
   "      else ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F'; fi || touch $o/running",
@@ -370,12 +371,31 @@ for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--
 fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), scripts, links }) + "\\n")`,
   "DESCRIBE_END",
   // Without a description, no check counts for another commit.
-  `node $t/describe.mjs $t $t.json >&2 || echo '{"untraced":"what the install did isn'\\''t known","scripts":[],"links":{}}' > $t.json`].join("\n");
+  `"$own" $t/describe.mjs $t $t.json >&2 || echo '{"untraced":"what the install did isn'\\''t known","scripts":[],"links":{}}' > $t.json`].join("\n");
+
+/** Which Node.js the dependencies in this Container were installed on. */
+export const installedNode = "/workspace/.effect-ci-installed-node";
+/** The CLI's own file that puts the project's Node.js in `projectNodeHome` (@effect-ci/ci's project-node-main.ts). */
+export const findProjectNode = `p="$(dirname "$(readlink -f "$(command -v effect-ci)")")/project-node-main.js"`;
+export const useProjectNode = `if [ -d ${projectNodeHome}/current ]; then PATH="${projectNodeHome}/current/bin:$PATH"; export PATH; fi`;
+
+/** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
+ * already here that another Node.js installed go: their native addons may not load in this one. */
+const chooseNode = (folder: string) => [
+  "own=$(command -v node)", findProjectNode, "r=; if [ -f \"$p\" ]; then",
+  `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
+  `  v=$("$own" --version); ${useProjectNode}`,
+  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
+  "    find . -name node_modules -type d -prune -exec rm -rf {} +; r=\"its image has another Node.js\"",
+  "  fi",
+  `  node --version > ${installedNode}`,
+  "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
+].join("\n");
 
 /** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
  * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
  * image whose build saw just what its key covers can be known to hold the same result. */
-export const projectInstall = (install: string) => ["# effect-ci install", "(",
+export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
   "export CI=true",
@@ -383,6 +403,7 @@ export const projectInstall = (install: string) => ["# effect-ci install", "(",
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
+  chooseNode(folder),
   // The host computed this commit's key and started its image: nothing to install. The project's own
   // scripts read its source, so they run on this checkout, never from the image.
   `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
@@ -391,7 +412,7 @@ export const projectInstall = (install: string) => ["# effect-ci install", "(",
   "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; describe; exit 0; }",
   `    [ $r -eq ${needsInstall} ] || exit $r`,
   "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
-  "  else EFFECT_CI_DEPENDENCY_REASON=\"the project's image didn't start\"; fi",
+  "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
   "s=$(date +%s%3N)",
@@ -639,7 +660,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
     yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), shown);
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, root), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
