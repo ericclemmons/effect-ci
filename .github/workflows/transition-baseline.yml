@@ -37,8 +37,9 @@ jobs:
         {"include":[
         {"mode":"plan"},
         {"mode":"execute","group":"check","actions":"[\"check\",\"build\",\"tutorial\"]"},
-        {"mode":"execute","group":"test 1 of 2","actions":"[\"test1\"]"},
-        {"mode":"execute","group":"test 2 of 2","actions":"[\"test2\"]"},
+        {"mode":"execute","group":"test 1 of 3","actions":"[\"test1\"]"},
+        {"mode":"execute","group":"test 2 of 3","actions":"[\"test2\"]"},
+        {"mode":"execute","group":"test 3 of 3","actions":"[\"test3\"]"},
         {"mode":"execute","group":"test small","actions":"[\"testSmall\"]"},
         {"mode":"execute","group":"test sdk","actions":"[\"testSdk\"]"},
         {"mode":"execute","group":"test host","actions":"[\"testHost\"]"},
