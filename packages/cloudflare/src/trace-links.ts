@@ -60,4 +60,4 @@ fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => link
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 /** Follows the links in `trace`, whatever the check's own result was. */
 export const followTrace = (trace: string, root: string, install: string): string =>
-  `node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} >&2 <<'EFFECT_CI_LINKS'\n${program}\nEFFECT_CI_LINKS\n`
+  `[ ! -f ${quote(trace)} ] || node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} >&2 <<'FOLLOW_LINKS_END'\n${program}\nFOLLOW_LINKS_END\n`
