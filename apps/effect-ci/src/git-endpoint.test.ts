@@ -586,7 +586,33 @@ test("a commit its queue run checked, with nothing left for main, says so and na
   answerWith(async ({ queue }) => queue ? undefined : { run: "main-run", commit: base });
   const { progress } = await push("refs/heads/main", base, fresh);
   assert.equal(created.length, 1);
-  assert.deepEqual(progress.filter(line => line.includes("on main: ")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), ["effect-ci: ✓ 3333333 on main: already checked in the queue (N s)"]);
+  assert.deepEqual(progress.filter(line => line.includes("on main: ")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), ["effect-ci: ✓ 3333333 on main: already passed in the queue (N s)"]);
+});
+
+test("a commit that passed on its branch lands saying that, not that nothing changed", async t => {
+  const { push, answerWith, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => queue ? { run: "branch-run", commit: base, why: "already passed on retitle" } : { run: "main-run", commit: base, why: "already passed in the queue" });
+  const { progress } = await push("refs/heads/main", base, fresh);
+  assert.deepEqual(progress.filter(line => line.includes("already")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")),
+    ["effect-ci: ✓ 3333333: already passed on retitle (N s): https://host.invalid/runs/branch-run", "effect-ci: ✓ 3333333 on main: already passed in the queue (N s)"]);
+});
+
+test("a push whose check a newer commit took over ends as superseded; with a failed check too, as failed", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  const said = "effect-ci: superseded by afdd4f6: 'a/input.txt' changed, cancelled; the run for afdd4f6 reruns it\n";
+  const error = (stepId: string, exitCode: number, stderr: string) => ({ message: `Command failed (${exitCode}): run\n${stderr}\n[effect-ci-command-error-v1]${JSON.stringify({ stepId, exitCode, output: { stdout: "", stderr } })}` });
+  const end = (check: string, output: object) => ({ type: "step_completed", stepName: `${checkEndStep(check)}-1`, output: { check, ...output } });
+  const lines = async (branch: string, ...events: object[]) => {
+    setEvents(async (_id, cursor) => new Response(cursor === undefined ? events.map((event, n) => `${JSON.stringify({ eventId: n + 1, ...event })}\n`).join("") : ""));
+    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).slice(1, -1);
+  };
+  const a = end("check-a", { result: "cancelled", why: "superseded by afdd4f6: 'a/input.txt' changed" }), label = broken.slice(0, 7);
+  assert.deepEqual(await lines("quick", a, end("check-b", { result: "passed" }), { type: "workflow_errored", error: error("check-a", 130, said) }),
+    ["↷ check-a: cancelled, superseded by afdd4f6: 'a/input.txt' changed", "✓ check-b: passed", `↷ quick ${label}: superseded by afdd4f6`]);
+  const both = await lines("other", a, end("check-b", { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkB" } }), { type: "workflow_errored", error: error("check-b", 1, "broken") });
+  assert.equal(both.at(-1), `✗ other ${label}: checks failed: check-b`);
 });
 
 test("a push straight to Artifacts' main is taken back, then lands when its run passes", async t => {

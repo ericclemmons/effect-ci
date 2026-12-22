@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { nothingChanged, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
+import { nothingChanged, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { contains, rebase, writePack } from "./rebase.ts";
 
@@ -211,9 +211,9 @@ export class BranchQueue implements MergeQueue {
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
       const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered, known);
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
-      const none = landedRun && "answered" in landedRun;
+      const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
-      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? landedRun.answered?.why ?? nothingChanged : "already checked in the queue"} (${since(asked)})`);
+      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? none.why ?? nothingChanged : passedInQueue} (${since(asked)})`);
       finish(entry, { landed: head, ...(none ? { answered: true as const, ...(entry.answered ? { by: entry.answered } : {}) } : {}) });
     }
 

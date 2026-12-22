@@ -6,7 +6,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { BranchState, runSuperseded, type BranchEvent } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type RunIndex } from "./artifacts-push.ts";
 import { commitsChecks } from "./commit-checks.ts";
 import { plannedSteps } from "./plan.test-support.ts";
 import { answer, run, type Platform } from "./standalone-run.test-support.ts";
@@ -90,7 +90,7 @@ const host = ({ always = false, names = [], asks = false, shared = false }: Opti
   const queue = async (revision: string) => { const made = await started(startQueueRun(environment, workflow, index, "app", "main", revision, answered)); return made ? execute(made) : "answered"; };
   const land = async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision, answered)); };
   const commit = (files: Partial<Record<"app.txt" | "smoke.txt" | "README.md", string>> = {}) => { const id = sha(`${name} ${count++}`); commits.set(id, { "app.txt": "v1", "smoke.txt": "1", "README.md": "1", ...files }); return id; };
-  return { commit, queue, land, execute, live, index, workflow, created, environment,
+  return { commit, platform, queue, land, execute, live, index, workflow, created, environment,
     /** Queued, landed, and main's run done. */
     push: async (revision: string) => { const checked = await queue(revision), made = await land(revision); return [checked, made ? await execute(made) : "answered"]; },
     branch: async (revision: string, name = "feature") => { const made = await started(startArtifactsBranchRun(environment, workflow, index, "app", `refs/heads/${name}`, revision, answered)); return made ? execute(made) : "answered"; },
@@ -228,6 +228,24 @@ test("a queued commit is answered only from one that landed", async () => {
   assert.deepEqual(await queue(commit(two)), ["test"], "green in the queue, but it never landed");
   await index.setLanded("app", "main", green);
   assert.equal(await queue(commit(two)), "answered");
+});
+
+test("an answer says why: the commit passed on its branch or in the queue, or nothing its checks read changed", async () => {
+  const { commit, push, branch, index, workflow, environment, platform } = host({ shared: true });
+  const why = async (start: Promise<object | undefined>) => (await start as { answered?: { why?: string; run: string } } | undefined)?.answered;
+  const answered: Answered = pushed => answer(pushed, platform());
+  const ask = (revision: string) => why(startQueueRun(environment, workflow, index, "app", "main", revision, answered));
+  await push(commit());
+  const readme = await ask(commit({ "app.txt": "v1", "README.md": "2" }));
+  assert.ok(readme && readme.why === undefined, "nothing they read changed");
+  const change = commit({ "app.txt": "v2" });
+  assert.deepEqual(await branch(change), ["test"]);
+  const said = await ask(change);
+  assert.deepEqual([said?.why, said?.run], ["already passed on feature", artifactsRunId("app", change)]);
+  const squash = await ask(commit({ "app.txt": "v2" }));
+  assert.deepEqual([squash?.why, squash?.run], [said?.why, said?.run], "a squash of that branch");
+  await index.setLanded("app", "main", change);
+  assert.equal((await why(startLandedRun(environment, workflow, index, "app", "main", change, answered)))?.why, "already passed in the queue");
 });
 
 test("the queue takes what an earlier commit of the same branch passed, when no file differs", async t => {

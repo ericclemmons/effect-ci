@@ -48,8 +48,9 @@ export interface RunIndex {
   budgetNotice?(): Promise<BudgetNotice>;
 }
 /** A green run, and its commit. */
-export interface AnsweredBy { readonly run: string; readonly commit: string; /** Set when it isn't `nothingChanged`. */ readonly why?: string }
-export const nothingChanged = "checks passed, nothing they read changed";
+export interface AnsweredBy { readonly run: string; readonly commit: string; /** Why the push started no run, unless it is `nothingChanged`. */ readonly why?: string;
+  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true }
+export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
 export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>

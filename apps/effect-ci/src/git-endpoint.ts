@@ -11,6 +11,7 @@
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
+import { supersededBy } from "./superseded.ts";
 import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
@@ -471,7 +472,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     const made = context.calls?.log("POST git-receive-pack", { stored: stored - received });
     // First: a `ci push` that has it shows its own end.
     if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200), ended,
-      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.why ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
+      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
     if (checked) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
@@ -673,14 +674,16 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       // before the push got to follow it (a busy host).
       if (!ended) await read(async () => true);
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
+      let superseded: string | undefined;
       if (outcome === "failed") {
         const status = ended?.error ? ended : await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
+        superseded = supersededBy(message);
         const said = failures.size > 0 && [...failures].every(check => explained.has(check));
         if (typeof message === "string" && !said) for (const line of errorLines({ error: { message } })) progress(line);
       }
       const newer = outcome === "passed" ? replacedBy(ended?.output ?? await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
-      progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
+      progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : superseded ? `↷ ${label}: superseded by ${superseded}` : outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
       return outcome;
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
@@ -797,6 +800,8 @@ export const approvalLines = (approval: PushApproval): string[] => [
 export const eventLines = (event: RunEvent): string[] => {
   // A failed step or run: its error is what the pusher needs to read.
   if (typeof event.error?.message === "string" && event.error.message.trim()) {
+    // Not a failure, and its check's own line says so.
+    if (supersededBy(event.error.message)) return [];
     // A step that stopped to report an approval request: the host asks it next, so it is no failure.
     // The run's own error (no event type) still shows, should the host fail to ask.
     if (event.type && event.error.message.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker))) return [];

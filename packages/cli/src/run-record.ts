@@ -58,7 +58,11 @@ export interface EndedRun {
     /** Nothing ran: this earlier run, or what the queue already checked, answered. */
     readonly earlier?: true
     /** That run's commit, when only the commit id changed since. */
-    readonly commit?: string }
+    readonly commit?: string
+    /** In the host's words, where it isn't that nothing they read changed. */
+    readonly why?: string
+    /** Its checks were left to a newer commit: not a pass, and nothing failed. */
+    readonly superseded?: boolean }
   readonly steps: ReadonlyArray<StepTime>
   /** Each call's step; none for what `ci` did for the whole run. */
   readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number
@@ -223,7 +227,7 @@ export const runJson = (run: EndedRun, detail = false) => {
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
   const { host } = run
-  return { run: { ...(run.id === undefined ? {} : { id: run.id }), where: host ? "host" as const : "local" as const, ...(host?.url ? { url: host.url } : {}), ...(host?.earlier ? { earlier: true as const } : {}), ...(host?.commit ? { commit: host.commit, why: { reason: "commit-id-only" as const } } : {}) },
+  return { run: { ...(run.id === undefined ? {} : { id: run.id }), where: host ? "host" as const : "local" as const, ...(host?.url ? { url: host.url } : {}), ...(host?.earlier ? { earlier: true as const } : {}), ...(host?.commit ? { commit: host.commit } : {}), ...(host?.why ? { why: host.why } : {}), ...(host?.superseded ? { superseded: true as const } : {}) },
     ...(host?.pushMs === undefined ? {} : { pushMs: host.pushMs }), ciMs: run.totalMs, ...(host?.containers ? { containers: host.containers } : {}), ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), steps,
     ...(detail ? { calls: run.calls.filter(call => call.step === undefined) } : {}) }
 }
