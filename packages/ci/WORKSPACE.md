@@ -51,9 +51,9 @@ built dist/app.js
 ✓ Ship it? ⚡ previously approved
 [deploy] node deploy.mjs ⚡ cached
 deployed v1
-✓ build ⚡ cached
+✓ build ⚡ reused
 ✓ Ship it? ⚡ previously approved depends on build
-✓ deploy ⚡ cached if approved
+✓ deploy ⚡ reused if approved
 $ echo v2 > src/app.js
 $ ci run -v
 [build] cache miss, 'src/app.js' changed
