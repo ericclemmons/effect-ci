@@ -91,7 +91,7 @@ set -eu
 export HOME=/home/node
 # The settings of a check's own commands. Off: pnpm would keep what an install script made here, and give it to a later
 # install of another commit.
-export ${Object.entries({ ...packageCacheEnvironment, npm_config_side_effects_cache: "false", pnpm_config_side_effects_cache: "false" }).map(([name, value]) => `${name}=${value}`).join(" ")}
+export ${Object.entries({ ...packageCacheEnvironment, ...(install.startsWith("pnpm ") ? { npm_config_side_effects_cache: "false", pnpm_config_side_effects_cache: "false" } : {}) }).map(([name, value]) => `${name}=${value}`).join(" ")}
 cd /workspace/repository
 cp -R /mnt/source/. .
 # A commit of its own, as in a check's checkout: an install that asks for the commit counts for no other.

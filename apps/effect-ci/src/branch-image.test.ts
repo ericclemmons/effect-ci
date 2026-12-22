@@ -392,8 +392,8 @@ test("a build that failed isn't one nobody used: the next landing with other dep
   const land = (n: number) => push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {}, [`node_modules/a${n}`]: {} } }) }), undefined);
   for (let n = 1; n <= 4; n++) {
     await land(n);
-    if (n === 1) assert.equal(reason, "no image has these dependencies yet; this run started its build");
-    else assert.equal(reason, `no image has these dependencies yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
+    if (n === 1) assert.equal(reason, "the project has no image yet; this run started its build");
+    else assert.equal(reason, `the project has no image yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
     assert.equal(created.length, n, `landing ${n} starts a build`);
     baked.clear();
     assert.ok((await runCreated(created[n - 1]!, true)).failure, "its run fails");
@@ -438,9 +438,9 @@ test("a run in a CI.image starts from its dependencies on that very image, and o
   assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
   assert.equal(builds(), before);
   // A changed Dockerfile that landed: its own image first, then one with the dependencies on top of it.
-  const changed = baked.get(slot)!.key;
+  const changed = baked.get(slot)!.name;
   assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label)).image, evil));
-  assert.notEqual(baked.get(slot)!.key, changed);
+  assert.notEqual(baked.get(slot)!.name, changed);
   assert.equal((await push("app", commit({ ...project, [path]: evil, "app.txt": "3" }), label)).image, ownRef);
   // A build that failed is no image: checks install in the project's own, as before.
   baked.delete(slot);

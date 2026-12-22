@@ -4,7 +4,7 @@
  * image also holds. Never on top of what an earlier commit installed.
  */
 import { execFileSync } from "node:child_process"
-import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { changedInput, changesOf, type ChangedPath } from "@effect-ci/ci/supersede"
 import { checkReadsOf, type InstallTrace } from "./check-reads.ts"
@@ -24,6 +24,8 @@ interface ImageInstall {
   readonly reads: { readonly files: Readonly<Record<string, true>>; readonly dirs: Readonly<Record<string, true>> }
   readonly made: ReadonlyArray<string>
   readonly trace: InstallTrace
+  /** When it started, in ms. */
+  readonly at: number
   /** Why no other commit can use it. */
   readonly never?: string
 }
@@ -60,7 +62,7 @@ export const recordInstall = (root: string, workspace: string, command: string, 
     // Such as Husky's: a checkout doesn't have them.
     : settings(gitBefore) !== settings(join(root, ".git")) ? "it changes Git's settings" : undefined
   const made = listed(git(root, "ls-files", "--others", "--directory", "-z")).filter(path => path !== `${downloads}/`)
-  const record: ImageInstall = { command, files, reads: { files: known?.files ?? {}, dirs: known?.dirs ?? {} }, made, trace, ...(never ? { never } : {}) }
+  const record: ImageInstall = { command, files, reads: { files: known?.files ?? {}, dirs: known?.dirs ?? {} }, made, trace, at: Math.floor(statSync(gitBefore).mtimeMs), ...(never ? { never } : {}) }
   writeFileSync(join(workspace, imageInstallName), JSON.stringify(record))
   for (const path of Object.keys(files)) rmSync(join(root, path), { force: true })
   rmSync(join(root, ".git"), { recursive: true })
@@ -99,7 +101,11 @@ export const useInstall = (root: string, workspace: string, caches: ReadonlyArra
   git(root, "clean", "-ffdxq", ...stays)
   writeFileSync(`${kept}.why`, why ?? "")
   if (why) return why
-  writeFileSync(`${kept}.json`, JSON.stringify(image.trace))
+  // The files the install read are as old as they were for it: a package manager that finds a newer one runs the project's
+  // scripts again in the check's own install.
+  for (const path of Object.keys(image.reads.files)) if (path in image.files) utimesSync(join(root, path), image.at / 1000, image.at / 1000)
+  git(root, "update-index", "-q", "--refresh")
+  writeFileSync(`${kept}.json`, `${JSON.stringify(image.trace)}\n`)
   writeFileSync(kept, image.command)
   return "nothing this commit's install reads has changed"
 }

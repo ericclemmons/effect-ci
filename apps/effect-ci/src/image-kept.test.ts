@@ -29,7 +29,9 @@ const storage = () => {
 }
 const types: Readonly<Record<string, string>> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink" }
 
-for (const program of [false, true]) for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"], ["npm", "11.0.0"]] as const) test(`${manager} ${version}: ${program
+for (const program of [false, true]) for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"],
+  // A first `npm ci` links no program that a script of the workspace builds after it.
+  ...(program ? [] : [["npm", "11.0.0"] as const])] as const) test(`${manager} ${version}: ${program
   ? "a check has the program a workspace package's own install script builds" : "a check keeps the image's node_modules"}, and another commit reuses its pass`, { skip: !traceBinary() && "no tracer here" }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-kept-"))), origin = join(base, "origin")
   t.after(() => rmSync(base, { recursive: true, force: true }))
@@ -39,10 +41,10 @@ for (const program of [false, true]) for (const [manager, version] of [["pnpm", 
     git("add", "-A"); git("commit", "-qm", "c", "--allow-empty")
     return git("rev-parse", "HEAD")
   }
-  // The host's CLI in its Container (image-install-main.ts).
+  // The host's CLI in its Container (check-reads-main.ts, image-install-main.ts).
   const cli = join(base, "cli"); mkdirSync(cli)
   writeFileSync(join(cli, "effect-ci"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
-  writeFileSync(join(cli, "image-install-main.js"), `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/image-install-main.ts", import.meta.url).href)})`)
+  for (const file of ["check-reads-main", "image-install-main"]) writeFileSync(join(cli, `${file}.js`), `import(${JSON.stringify(new URL(`../../../packages/cloudflare/src/${file}.ts`, import.meta.url).href)})`)
   mkdirSync(origin); git("init", "-q", "-b", "main")
   // `prepare` as Husky and Vite+ write it: it asks Git for a setting, and Git reads HEAD to find the repository.
   commit({ "package.json": JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", packageManager: `${manager}@${version}`,
