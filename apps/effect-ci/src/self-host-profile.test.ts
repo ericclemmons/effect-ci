@@ -7,12 +7,13 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkEndLines, eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, skippedSteps, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, symlinkSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -1080,6 +1081,36 @@ export const lint = CI.step("lint", sh("true"))
       assert.ok(commands.some(({ command }) => command.includes(`$r ${ran}`)) && !commands.some(({ command }) => /\$r run (nightly|quick|pack)/.test(command)),
         `${where}: ${commands.map(({ command }) => /\$r run[^-]*/.exec(command)?.[0]).join("|")}`);
     } finally { process.chdir(cwd); rmSync(module, { force: true }); rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+// A step runs when one use of it holds: all the gates around that use, and what uses it runs.
+test("a plan's gates decide as `effect-ci run` does, and a step nothing runs gets no secret", async () => {
+  const main = CI.Condition.ref("refs/heads/main"), push = CI.Condition.event("Push"), queue = CI.Condition.event("MergeQueue");
+  const deploy = CI.step("deploy", function* () { yield* CI.secret("TOKEN"); });
+  const needing = (id: string, use: Effect.Effect<unknown, unknown, any>) => CI.step(id, function* () { yield* use; });
+  const smoke = needing("smoke", deploy), gatedInside = needing("smoke", deploy.pipe(CI.when(main)));
+  const deploys: ReadonlyArray<readonly [name: string, body: () => Generator<any, any, any>, onMain: boolean, onFeature: boolean, inQueue: boolean]> = [
+    ["two gates", function* () { yield* deploy.pipe(CI.when(main), CI.when(push)); }, true, false, false],
+    ["the other order", function* () { yield* deploy.pipe(CI.when(push), CI.when(main)); }, true, false, false],
+    ["used with and without a gate", function* () { yield* deploy; yield* deploy.pipe(CI.when(main)); }, true, true, true],
+    ["used with two gates", function* () { yield* deploy.pipe(CI.when(main)); yield* deploy.pipe(CI.when(queue)); }, true, false, true],
+    ["what needs it is gated", function* () { yield* smoke.pipe(CI.when(main)); }, true, false, false],
+    ["both are gated", function* () { yield* deploy.pipe(CI.when(main)); yield* smoke.pipe(CI.when(main)); }, true, false, false],
+    ["what needs it isn't gated", function* () { yield* deploy.pipe(CI.when(main)); yield* smoke; }, true, true, true],
+    ["gated inside what uses it", function* () { yield* gatedInside; }, true, false, false],
+  ];
+  for (const [name, body, ...expected] of deploys) for (const [index, [event, ref]] of ([["push", "refs/heads/main"], ["push", "refs/heads/feature"], ["merge_group", "refs/effect-ci/queue/main/abc"]] as const).entries()) {
+    const at = CIInternal.eventFromName(event, { provider: "cloudflare", ref }), where = `${name}, ${event} ${ref}`;
+    let ran = false;
+    const { plan } = await Effect.runPromise(CI.run(CI.workflow("ci", body), { mode: "plan", output: "silent", event: at }));
+    await Effect.runPromise(CI.run(CI.workflow("ci", body), { output: "silent", event: at,
+      secrets: { resolve: () => Effect.sync(() => { ran = true; return Redacted.make("canary"); }) } }));
+    assert.equal(ran, expected[index], `in one process: ${where}`);
+    const checks = plannedChecks({ plan: { plan: { ...plan, nodes: plan.nodes.map(node => ({ ...node, target: node.id })) } } }, at) ?? [];
+    assert.equal(checks.some(check => check.secrets.includes("TOKEN")), expected[index], `on a host: ${where}`);
+    assert.equal(planSecrets({ plan: { plan } }, at).includes("TOKEN"), expected[index], `its secrets: ${where}`);
+    assert.ok(!expected[index] || !skippedSteps({ plan: { plan } }, at).some(line => line.startsWith("deploy")), `it says skipped: ${where}`);
   }
 });
 

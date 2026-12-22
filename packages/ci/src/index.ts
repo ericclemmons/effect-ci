@@ -211,6 +211,8 @@ export interface PlanNode {
   readonly dependencies: ReadonlyArray<string>
   readonly commands: ReadonlyArray<PlannedCommand>
   readonly condition?: Condition
+  /** Only steps this event skips use it: the condition is theirs. */
+  readonly unused?: true
   /** This node runs only after the referenced node exhausts its retry policy. */
   readonly rollbackFor?: string
   /** Each approval splits the step: work before it, the approval, then the rest. */
@@ -3479,23 +3481,43 @@ const toPlan = (
     dependencies.set(parent, children)
   }
 
-  // A step this event asks for in one way and not in another runs; it may fail only if every way that asks for it lets it.
-  const asksOf = (id: string, parent?: string): ReadonlyArray<Ask> => {
-    const asks = [...runtime.asks.get(id) ?? []].flatMap(([by, list]) => parent === undefined || by === parent ? list : [])
-    return asks.some((ask) => ask.live) ? asks.filter((ask) => ask.live) : asks
+  // Each use of a step holds when all its gates do and what uses it runs. A step runs when one use holds,
+  // and may fail only if every use that holds lets it.
+  const usesOf = (id: string) => [...runtime.asks.get(id) ?? []].flatMap(([by, asks]) => asks.map((ask) => ({ by, ask })))
+  const runs = new Set<string>()
+  const reach = (by: string) => {
+    for (const [id, asks] of runtime.asks) if (!runs.has(id) && asks.get(by)?.some((ask) => ask.live)) { runs.add(id); reach(id) }
+    // A prerequisite the step's definition names, not its body.
+    for (const id of dependencies.get(by) ?? []) if (!runs.has(id) && !runtime.asks.get(id)?.has(by)) { runs.add(id); reach(id) }
   }
-  const conditionOf = (node: RuntimeNode): Condition | undefined => {
-    const asks = asksOf(node.id)
-    if (!asks.length || runtime.mode !== "plan") return node.condition
-    if (asks.some((ask) => !ask.conditions.length)) return undefined
-    const conditions = [...new Map(asks.map(({ conditions }) => conditions.length === 1 ? conditions[0]! : Condition.all(...conditions))
+  for (const by of ["$workflow", "$rollback"]) reach(by)
+  const holds = ({ by, ask }: { readonly by: string; readonly ask: Ask }) => ask.live && (by.startsWith("$") || runs.has(by))
+  const asksOf = (id: string): ReadonlyArray<Ask> => {
+    const uses = usesOf(id), held = uses.filter(holds)
+    return (held.length ? held : uses).map(({ ask }) => ask)
+  }
+  const conditionOf = (node: RuntimeNode, seen: ReadonlySet<string> = new Set()): Condition | undefined => {
+    const uses = usesOf(node.id)
+    if (!uses.length || runtime.mode !== "plan") return node.condition
+    const held = uses.filter(holds)
+    const gates = held.length ? held.map(({ ask }) => ask.conditions) : uses.filter(({ by }) => !seen.has(by)).map(({ by, ask }) => {
+      // What uses it is skipped too: its gates are this step's.
+      const outer = by.startsWith("$") || runs.has(by) ? undefined : conditionOf(runtime.nodes.get(by) ?? node, new Set([...seen, node.id]))
+      return outer ? [outer, ...ask.conditions] : ask.conditions
+    }).filter((conditions) => conditions.length > 0)
+    if (held.length && gates.some((conditions) => !conditions.length)) return undefined
+    // Nothing that runs uses it.
+    if (!gates.length) return Condition.any()
+    const conditions = [...new Map(gates.map((all) => all.length === 1 ? all[0]! : Condition.all(...all))
       .map((condition) => [JSON.stringify(condition), condition] as const)).values()]
     return conditions.length === 1 ? conditions[0] : Condition.any(...conditions)
   }
+  /** Only steps this event skips use it. */
+  const isUnused = (id: string) => usesOf(id).length > 0 && usesOf(id).every(({ by, ask }) => ask.live && !by.startsWith("$") && !runs.has(by))
   const isOptional = (id: string) => runtime.optionalSteps.has(id) && asksOf(id).every((ask) => ask.optional)
   /** `parent` may skip `id` here, or go on when it fails: its pass says nothing about `id`. */
   const mayMiss = (parent: string, id: string) => {
-    const asks = asksOf(id, parent)
+    const asks = runtime.asks.get(id)?.get(parent) ?? []
     return asks.length > 0 && asks.every((ask) => ask.optional || !ask.live)
   }
   const loose = (id: string) => (dependencies.get(id) ?? []).filter((dependency) => mayMiss(id, dependency)).sort()
@@ -3545,6 +3567,7 @@ const toPlan = (
       commands: [...node.commands],
       artifacts: [...node.artifacts],
       ...(condition ? { condition } : {}),
+      ...(condition && isUnused(node.id) ? { unused: true as const } : {}),
       ...(node.rollbackFor ? { rollbackFor: node.rollbackFor } : {}),
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),

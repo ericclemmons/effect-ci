@@ -268,6 +268,7 @@ interface PlanNodeShape {
   readonly always?: boolean;
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
+  readonly unused?: boolean;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
@@ -290,12 +291,14 @@ const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const declaredSecrets = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): ReadonlyArray<string> =>
   [...new Set([...ids].flatMap(id => (nodes.get(id)?.secrets ?? []).filter(name => typeof name === "string" && secretName.test(name))))].sort();
 
-/** Every secret a planned workflow declares: what the host grants a run of the whole workflow. */
-export const planSecrets = (planned: unknown): ReadonlyArray<string> => {
+/** This run's event skips the step (`CI.when`), or everything that uses it: it needs no secret. */
+const isSkipped = (node: PlanNodeShape | undefined, event?: CI.Event) => !!event && !!node?.condition && !CIInternal.matchesCondition(node.condition, event);
+/** Every secret the steps of a planned workflow declare: what the host grants a run of the whole workflow. */
+export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<string> => {
   const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } } | undefined)?.plan?.plan?.nodes;
   if (!Array.isArray(nodes)) return [];
   const byId = new Map((nodes as ReadonlyArray<PlanNodeShape>).filter(node => typeof node?.id === "string").map(node => [node.id, node] as const));
-  return declaredSecrets(byId, byId.keys());
+  return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
 /** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
@@ -474,7 +477,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   // The plan lists every step with its `CI.when` condition; `effect-ci run <target>` runs
   // a target whatever its condition. A step whose condition this run's event fails (a
   // deploy on a branch or a merge-queue candidate) is no check here: the workflow skips it.
-  const skipped = (id: string) => !!event && !!byId.get(id)?.condition && !CIInternal.matchesCondition(byId.get(id)!.condition!, event);
+  const skipped = (id: string) => isSkipped(byId.get(id), event);
   const requested = [...byId.keys()].filter(id => !byId.get(id)!.rollbackFor && !skipped(id));
   const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
     // One the workflow asks for itself isn't proven by a check that may go on without it.
@@ -490,7 +493,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
     return { target: targetOf(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
       ...(untraced ? { untraced: true as const } : {}),
-      ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, own),
+      ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, [...own].filter(node => !skipped(node))),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
   });
 };
@@ -504,14 +507,14 @@ const gateText = (condition: CI.Condition, event?: CI.Event): string => {
     case "all": return condition.conditions.filter(inner => !event || !CIInternal.matchesCondition(inner, event))
       .map(inner => inner._tag === "any" ? `(${gateText(inner, event)})` : gateText(inner, event)).join(" and ");
     case "any": return condition.conditions.map(inner => inner._tag === "all" ? `(${gateText(inner)})` : gateText(inner)).join(" or ");
-    case "not": return `when not ${gateText(condition.condition)}`;
+    case "not": return `when not ${condition.condition._tag === "any" || condition.condition._tag === "all" ? `(${gateText(condition.condition)})` : gateText(condition.condition)}`;
   }
 };
 /** A line for each step this run's event skips (`CI.when`), so a deploy that didn't run never looks like one that did. */
 export const skippedSteps = (planned: unknown, event?: CI.Event): ReadonlyArray<string> => {
   const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes;
   if (!event || planFailure(planned) !== undefined) return [];
-  return nodes!.flatMap(({ id, condition }) => condition && !CIInternal.matchesCondition(condition, event) ? [`${id}: skipped, only ${gateText(condition, event)}`] : []);
+  return nodes!.flatMap(({ id, condition, unused }) => condition && !unused && !CIInternal.matchesCondition(condition, event) ? [`${id}: skipped, only ${gateText(condition, event)}`] : []);
 };
 
 /** The run ended because its plan asks for a CI.image. The message only says so: the host acts on `askImage`. */
@@ -861,7 +864,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // It exports no step to run on its own: it runs whole, with nothing left to plan.
         yield* Effect.logInfo("planned with no Container: no check is an exported step, so the whole workflow runs here");
         const repository = yield* checkout;
-        yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned));
+        yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned, options.event));
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${checks.length} checks with no Container`);
@@ -908,7 +911,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (failure !== undefined) return yield* planFailed(failure, versions);
       const checks = plannedChecks(plan, options.event);
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
-      declared = planSecrets(plan);
+      declared = planSecrets(plan, options.event);
       if (checks?.length) {
         return { checks, checkedOut: true, ...skipped };
       }
