@@ -11,7 +11,7 @@
 // It exits 1 when something is wrong that wasn't there; without it, when anything is wrong.
 // A run saved with `--out` can be compared with too: give its file.
 import { execFile, execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -52,7 +52,9 @@ interface Example {
 
 const examples: Readonly<Record<string, Example>> = {
   "zero-config": { names: ["lint", "test", "build"] },
-  "vite-react-cloudflare": { names: ["lint", "build"] },
+  "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "export const changed = true\n"], checks: ["build", "lint"] }] },
+  "turborepo-cache": {},
+  "turbo-ci": { then: [{ what: "one source change reruns the check", edit: ["app/packages/core/src/index.ts", "", "export const changed = true\n"], checks: ["Turbo CI"] }] },
   "node-npm": {},
   "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"] }] },
@@ -80,7 +82,8 @@ mkdirSync(bin)
 symlinkSync(process.execPath, join(bin, "node"))
 for (const tool of ["npm", "npx", "pnpm"]) {
   const found = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter)].map((folder) => join(folder, tool)).find((path) => existsSync(path))
-  if (found) symlinkSync(realpathSync(found), join(bin, tool))
+  // A script that runs it where it lies: a shim (pnpm on a GitHub runner) finds its files next to itself.
+  if (found) { writeFileSync(join(bin, tool), `#!/bin/sh\nexec '${found}' "$@"\n`); chmodSync(join(bin, tool), 0o755) }
 }
 const clean = { HOME: home, PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter), TMPDIR: tmpdir(), CI: "true",
   // A host runs its own CLI, not the one the project installs.
