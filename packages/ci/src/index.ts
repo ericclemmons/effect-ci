@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
+import { captured, giveObject, giveWorkspace, sameWorkspace } from "./workspace-holders.ts"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Fiber from "effect/Fiber"
@@ -187,6 +188,8 @@ interface StepDefinition<A = unknown> {
   readonly command?: true
   /** The body's source text and arguments: part of its replay key. Absent: never replayed. */
   readonly source?: string
+  /** Its body is an Effect, which has no source text. */
+  readonly opaque?: true
   readonly body: Effect.Effect<A, unknown, Runtime | CurrentStep>
   readonly options: InternalStepOptions
   readonly rollback?: {
@@ -925,6 +928,17 @@ const lookedFor = (found: boolean) => Effect.gen(function* () {
   if (stepId === "$workflow") guess.given.add(stepId)
 })
 
+/** Refuses a workspace the step captured from outside: the plan wouldn't know the step needs what made it. */
+const ownWorkspace = (runtime: RuntimeShape, stepId: string, workspace: Workspace, use: string): Effect.Effect<void> =>
+  stepId === "$workflow" || !captured(runtime, stepId, workspace) ? Effect.void : Effect.die(new WorkflowPlanError(
+    `${stepId} uses a workspace it never asked for. Yield it inside the step:
+
+  CI.step(${JSON.stringify(stepId)}, function* () {
+    const workspace = yield* CI.workspace
+    yield* workspace.${use.length > 100 ? `${use.slice(0, 100)}…` : use}
+  })
+`))
+
 /** A directory a step runs commands in. `yield* CI.workspace` gives this run's installed checkout. */
 export class Workspace {
   readonly cwd: string
@@ -957,7 +971,7 @@ export class Workspace {
   }
 
   withRevision(revision: WorkspaceCheckpointHandle): Workspace {
-    return new Workspace(this.cwd, this.kind, this.id, revision)
+    return sameWorkspace(new Workspace(this.cwd, this.kind, this.id, revision), this)
   }
 
   directory(path: string): Workspace {
@@ -965,7 +979,7 @@ export class Workspace {
       throw new Error(`Workspace directory must be relative: ${path}`)
     }
 
-    return new Workspace(join(this.cwd, path), this.kind, this.id, this.revision)
+    return sameWorkspace(new Workspace(join(this.cwd, path), this.kind, this.id, this.revision), this)
   }
 
   /**
@@ -987,11 +1001,13 @@ export class Workspace {
         let id = command
         for (let n = 2; taken(id); n++) id = `${command} ${n}`
         if (gate) gate.named.add(id)
+        giveWorkspace(id, workspace)
         // It runs in a workspace an earlier step may have returned, so it can't run by itself.
         // The node fails only as its command does: a workflow body is never inside a native checkpoint.
         return yield* (runStep<Workspace>({ id, inline: true, command: true, options: {}, body: workspace.exec(command, options) }) as
           Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
       }
+      yield* ownWorkspace(runtime, stepId, workspace, `exec(${JSON.stringify(command)})`)
       const scope = yield* StepEnvironment
       const own = scope?.stepId === stepId ? scope : undefined
       if (own?.replay) yield* own.replay.gate
@@ -1043,6 +1059,7 @@ export class Workspace {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
 
+      yield* ownWorkspace(runtime, stepId, workspace, `readFile(${JSON.stringify(path)})`)
       const content = yield* runtime.readFile(stepId, workspace, path)
       yield* lookedFor(content !== undefined)
       yield* readByCode(workspace, path, content)
@@ -1073,6 +1090,7 @@ export class Workspace {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
 
+      yield* ownWorkspace(runtime, stepId, workspace, `exists(${JSON.stringify(path)})`)
       const found = yield* runtime.exists(stepId, workspace, path)
       yield* lookedFor(found)
       yield* readByCode(workspace, path, found)
@@ -1130,7 +1148,9 @@ export class WorkspaceCheckpoint {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
 
-      return yield* runtime.restore(stepId, checkpoint)
+      const restored = yield* runtime.restore(stepId, checkpoint)
+      giveWorkspace(stepId, restored)
+      return restored
     })
   }
 }
@@ -1685,6 +1705,8 @@ const turbo = (workspace: Workspace) => Effect.gen(function* () {
     .map(edge => edge.slice(owner.length + 2))
   return makeTurboToolchain(workspace, owner, Effect.gen(function* () {
     const current = yield* CurrentStep
+    // The steps it makes work in the workspace its caller handed it.
+    giveWorkspace(current, workspace)
     for (const dependency of dependencies) yield* runtime.addDependency(current, dependency)
   }))
 })
@@ -1726,14 +1748,17 @@ export class Source extends Context.Service<Source, WorkflowSource>()(
 
 /** The source as a step sees it. What changed depends on the commits compared, which the event names;
  * `unnamed` hears a comparison with whatever the remote's default branch is now. */
-const comparedSource = (source: WorkflowSource, read: (field: string) => void, unnamed: () => void): WorkflowSource => {
+const comparedSource = (stepId: string, source: WorkflowSource, read: (field: string) => void, unnamed: () => void): WorkflowSource => {
   const compare = <A, E>(answer: (comparison?: SourceComparison) => Effect.Effect<A, E>) => (comparison?: SourceComparison) => Effect.suspend(() => {
     for (const field of ["sha", "dirty", "comparison"]) read(field)
     if (!comparison && source.reference?.kind === "local") unnamed()
     return answer(comparison)
   })
-  return { ...source, changes: compare(source.changes), changed: (patterns, comparison) => compare(selected => source.changed(patterns, selected))(comparison) }
+  return { ...source, checkout: givenCheckout(stepId, source), changes: compare(source.changes), changed: (patterns, comparison) => compare(selected => source.changed(patterns, selected))(comparison) }
 }
+
+const givenCheckout = (stepId: string, source: WorkflowSource): WorkflowSource["checkout"] => options =>
+  Effect.tap(source.checkout(options), workspace => Effect.sync(() => giveWorkspace(stepId, workspace)))
 
 const compared = (comparison?: SourceComparison) => comparison ? `, ${JSON.stringify(comparison)}` : ""
 
@@ -1741,6 +1766,7 @@ const compared = (comparison?: SourceComparison) => comparison ? `, ${JSON.strin
  * compared are an answer only where the workflow looks at them, so a new commit alone changes nothing. */
 const askedSource = (source: WorkflowSource, heard: (question: string, answer: unknown) => void): WorkflowSource => ({
   ...source,
+  checkout: givenCheckout("$workflow", source),
   changed: (patterns, comparison) => source.changed(patterns, comparison).pipe(
     Effect.tap(answer => Effect.sync(() => heard(`source.changed(${JSON.stringify(patterns)}${compared(comparison)})`, answer)))),
   changes: comparison => source.changes(comparison).pipe(Effect.map(answer => {
@@ -2113,6 +2139,8 @@ const runStep = <A>(
     if (replay?.touched && value instanceof Workspace && installs)
       for (const file of ["package.json", ...Object.values(lockfileNames).flat()]) yield* readByCode(value, file, undefined)
     runtime.receive(parent, id, value)
+    if (value instanceof Workspace) giveWorkspace(parent, value)
+    else if (typeof value === "object" && value !== null || typeof value === "function") giveObject(runtime, parent)
     if (runtime.mode === "plan" && parent === "$workflow" && !(value instanceof Workspace) &&
       (value === undefined ? mayReturn(definition) && [...usedBy(runtime, id)].some((each) => runtime.guess.absent.has(each)) : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given.add(id)
     return value
@@ -2398,7 +2426,7 @@ export const step = <A>(
   const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
-    ...(typeof body === "function" ? { source: body.toString() } : {}), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
+    ...(typeof body === "function" ? { source: body.toString() } : { opaque: true as const }), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
   return effect
@@ -2903,7 +2931,11 @@ const makeRuntime = (
         const attemptReplay = Effect.gen(function* () {
           const directory = (yield* StepCacheRoot)(), secretWrites = yield* SecretWrites
           const workflowFile = (yield* WorkflowModule)()
-          if (mode !== "execute" || definition.source === undefined || definition.always || !directory || !workflowFile) return undefined
+          if (mode !== "execute" || definition.always || !directory || !workflowFile) return undefined
+          if (definition.source === undefined) {
+            if (definition.opaque) yield* Effect.logInfo(`${id}: not cached: its body is an Effect, which can't be told from another; write it as function* () { … }`)
+            return undefined
+          }
           const root = Trace.cacheRoot(directory)
           // A host traces the whole process, so there it is an input like any other.
           const variable = Trace.tracedEnvironment() ? undefined : (yield* ChangedVariable)(definition.source)
@@ -3011,7 +3043,7 @@ const makeRuntime = (
             work.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
             const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, effect), WorkflowEvent, EventInputs.watchEvent(event, read)),
-              Source, comparedSource(yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
+              Source, comparedSource(id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
               ...(attempt ? { replay: attempt.replay } : {}),

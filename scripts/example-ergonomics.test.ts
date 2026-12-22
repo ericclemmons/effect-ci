@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
-import { build } from "../examples/node-pnpm/.agents/ci/actions.ts"
+import { build } from "../examples/node-pnpm/.agents/ci.ts"
 
 const cli = (args: string[]) => {
   const result = spawnSync(process.execPath, ["packages/cli/src/effect-ci.ts", "--workflow",
@@ -101,7 +101,7 @@ test("pnpm runs one install and stops at the first failed script", async () => {
     })
     await assert.rejects(run())
     assert.deepEqual(commands, [
-      "pnpm install --ignore-workspace --frozen-lockfile", "pnpm lint",
+      "pnpm install --frozen-lockfile", "pnpm lint",
       ...(failed === "test" ? ["pnpm test"] : []),
     ])
   }
@@ -111,7 +111,7 @@ test("selected recipe goals own validation; callers never need the default workf
   for (const targets of [["test"], ["build"], ["test", "build"]]) {
     const result = cli(["plan", ...targets])
     const nodes = result.plan.nodes as { id: string; dependencies: string[]; optional: boolean }[]
-    for (const id of ["checkout", "install", "lint", "test"])
+    for (const id of ["install", "lint", "test"])
       assert.equal(nodes.filter(node => node.id === id).length, 1, `${targets}: ${id}`)
     assert.ok(nodes.every(node => !node.optional))
     assert.ok(nodes.find(node => node.id === "test")!.dependencies.includes("lint"))
