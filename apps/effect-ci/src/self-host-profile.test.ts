@@ -729,6 +729,7 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
     writeFileSync(ci, readFileSync(ci, "utf8").replace("CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
     assert.deepEqual(await ends({ "check-a": [1, "broken"] }), {
       "check-a": { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkA" } }, "check-b": { result: "cancelled", why: "check-a failed" } });
+    assert.deepEqual(await ends({}), { "check-a": { result: "passed" }, "check-b": { result: "passed", after: ["check-a"] } });
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 

@@ -524,11 +524,12 @@ A Container start over 2 s is cold: listed apart, not counted.`)
   const connection = hostConnection(cwd)
   if (runs.length < 2 || step) {
     const { runs: found, revision, ciSeconds, times } = await profiledRuns(connection, cwd, step?.asked ?? (step ? undefined : runs[0]), step !== undefined)
-    const whole = timelineOf(found, times, (ciSeconds ?? 0) * 1000), timeline = step ? onlyOf(whole, new Set([step.id])) : whole
+    const whole = timelineOf(found, times, (ciSeconds ?? 0) * 1000)
     if (!whole.runs.length && ciSeconds === undefined) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `The host has no run of ${revision?.slice(0, 7) ?? runs[0]}`)
     const run = await hostRun(found, whole, times, new URL(connection.remoteUrl).origin), asked = step && run.steps.find(({ id }) => id === step.id)
+    const lanes = step && neededBy(run, step.id), timeline = lanes ? onlyOf(whole, lanes) : whole
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: run.ok, command: "profile", ...(step ? { step: step.id } : {}), ...(revision ? { revision } : {}),
-      ...runJson(step ? { ...run, steps: run.steps.filter(({ id }) => id === step.id), calls: run.calls.filter(call => call.step === step.id) } : run, true) }))
+      ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))
     if (step && !asked) return console.log(`${step.id} hasn't run in ${runs[0]}: ci run ${step.id}`)
     if (revision) console.log(`commit ${revision.slice(0, 7)}${ciSeconds === undefined ? "" : `: CI ${ciSeconds.toFixed(1)} s after the code was stored`}`)
     if (asked?.status === "reused") return console.log(`${asked.id} reused in ${run.id}: nothing it reads changed`)

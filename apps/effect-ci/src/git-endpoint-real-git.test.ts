@@ -362,7 +362,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
     step("step_completed", 'check:"test"-1', 9000, failing ? { check: "test", result: "failed", failure: { exitCode: 1, lines: ["src/a.test.ts:3 is wrong"], target: "test" } } : { check: "test", result: "passed", because: { reason: "inputs-changed", files: ["src/a.ts"] } }),
     // In a project's own image, after waiting for a free Container.
     step("wait_started", 'image-1:slot:"e2e":granted-1', 1000), step("wait_completed", 'image-1:slot:"e2e":granted-1', 3000), step("wait_started", 'image-1:command:["e2e",1]:result-1', 3500),
-    step("step_completed", 'image-1:check:"e2e"-1', 5000, { check: "e2e", result: "passed", because: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } }),
+    step("step_completed", 'image-1:check:"e2e"-1', 5000, { check: "e2e", result: "passed", after: ["lint"], because: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } }),
     ...(failing ? [step("step_completed", 'check:"deploy"-1', 9000, { check: "deploy", result: "cancelled", why: "test failed" })] : []),
   ];
   let failing = false;
@@ -403,7 +403,10 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.deepEqual(whole.steps.map((step: { id: string; status: string }) => [step.id, step.status]), [["test", "ran"], ["e2e", "ran"], ["lint", "reused"]]);
   const one = JSON.parse(await profile("test", "--format=json"));
   assert.deepEqual([one.step, one.steps.length, one.steps[0].calls.map((call: { name: string }) => call.name)], ["test", 1, ["start", "command 1", "command 2", "check"]], JSON.stringify(one));
-  assert.match(await profile("e2e"), /^In seconds\. 0 = the first of these calls\.[^]* 2\.00 {2}e2e {2}workflow {2}waitForEvent: slot [^]*^Total: 4\.00 s, not covered: /m);
+  assert.match(await profile("e2e"), /^In seconds\. 0 = the first of these calls\.[^]* 2\.00 {2}e2e {2}workflow {2}waitForEvent: slot [^]*^Total: 4\.10 s, not covered: /m, "from the answer it waited for");
+  // With the checks it waited for, as the host's own event says.
+  const needed = JSON.parse(await profile("e2e", "--format=json"));
+  assert.deepEqual([needed.step, needed.steps.map((step: { id: string }) => step.id), needed.steps[0].needs], ["e2e", ["e2e", "lint"], ["lint"]]);
   assert.match(await profile("lint"), new RegExp(`lint reused in ${said.run.id}: nothing it reads changed`));
   assert.match(await profile(id, "test"), /^Total: 8\.00 s/m);
   assert.equal(await profile("deploy"), "deploy hasn't run here yet: ci run deploy\n");
