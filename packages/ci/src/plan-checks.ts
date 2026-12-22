@@ -112,14 +112,15 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   // One the code goes on without does: what comes next may not wait for it.
   // That one runs it too when it doesn't get to it, so nothing else may still have to come before.
   const kept = new Set(ids)
-  const needs = (id: string, all = [...bodies.runs(id)].filter((other) => after.has(other) && !kept.has(other))) => {
+  const needs = (id: string, also?: string) => {
+    const all = [...bodies.runs(id)].filter((other) => after.has(other) && (!kept.has(other) || other === also))
     const found = new Set<string>()
     for (const other of ids) if (all.includes(other) && (!before || before.get(id)?.has(other)) && [...after.get(other)!].every((first) => first === id || after.get(id)!.has(first) || found.has(first))) found.add(other)
     return [...found]
   }
   for (const id of ids) {
     const followers = ids.filter((other) => after.get(other)!.has(id))
-    const others = [...kept].filter((other) => other !== id && bodies.runs(other).has(id) && needs(other, [id]).length)
+    const others = [...kept].filter((other) => other !== id && bodies.runs(other).has(id) && needs(other, id).includes(id))
     if (!recovers.has(id) && others.length && followers.every((other) => bodies.opens(other).has(id) || others.some((first) => after.get(other)!.has(first)))) kept.delete(id)
   }
   const nearest = (id: string) => [...after.get(id)!].filter((other) => kept.has(other)).filter((other, _, all) => !all.some((between) => after.get(between)!.has(other)))
