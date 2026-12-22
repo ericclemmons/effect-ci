@@ -32,7 +32,7 @@ import { agentChat, agentPush } from "./agent-demo"
       <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
     </div>
     <Tabs>
-      {["npm install --global effect-ci@latest", "pnpm add --global effect-ci@latest --config.minimum-release-age=0"].map(install => (
+      {["npm install --global cf effect-ci", "pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
         <TabItem label={install.split(" ")[0]}>
           <pre aria-label="Try it"><span class="dim">$</span> {install}{"\n"}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
         </TabItem>

@@ -70,7 +70,7 @@ Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
 session for it is still valid. Run it in a project that has landed a commit:
-the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun npx -y effect-ci@latest setup to update the host:
+the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun ci setup to update the host:
 a setting you don't pass stays as it is.
 
 --name <worker>          Host name (default effect-ci)
@@ -223,15 +223,14 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
   if (result.removed) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
   if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
-  log(teardownText(result, options.source))
+  log(teardownText(result))
 }
 
-/** Works as typed: this very version, whatever `ci` is on the PATH, and the same record of the host. */
-const teardownCommand = (host: string, source?: HostSource) =>
+const teardownCommand = (host: string) =>
   `${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "EFFECT_CI_STATE_STORE=cloudflare " : ""}` +
-  `${source?.kind === "prebuilt" ? `npx -y effect-ci@${source.cliVersion}` : "ci"} teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
+  `ci teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
 
-export const teardownText = (result: TeardownResult, source?: HostSource): string => {
+export const teardownText = (result: TeardownResult): string => {
   if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
   return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
     ...result.plan.map(step => `  ${step.action} ${step.resource}`),
@@ -241,5 +240,5 @@ export const teardownText = (result: TeardownResult, source?: HostSource): strin
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
     "Kept: Workers your projects deployed.",
-    ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host, source)}`])].join("\n")
+    ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])].join("\n")
 }

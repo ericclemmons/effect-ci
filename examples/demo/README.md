@@ -10,12 +10,17 @@ Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
 
 As on the [Install](../../README.md#install) page:
 
-```sh
-npm install --global effect-ci@latest
+```sh tab="npm"
+npm install --global cf effect-ci
+```
+
+```sh tab="pnpm"
+pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
 ```
 
 `ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs
-the project's copy.
+the project's copy. `cf` is the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/),
+for signing in and deploying.
 
 ## 2. Get the app
 
@@ -206,12 +211,11 @@ Self-host your CI securely, on your own Cloudflare account behind Cloudflare
 Access. It needs the Workers Paid plan:
 
 ```sh
-npm install --global cf   # the Cloudflare CLI
 cf auth login
-npx -y effect-ci@latest setup
+ci setup
 ```
 
-Setup deploys the newest `effect-ci` release. It also creates the host's API credentials, including
+Setup deploys the `effect-ci` release you installed. It also creates the host's API credentials, including
 a long-lived issuer that gives each run on `main` its own 30-minute deploy token,
 which never enters the container
 ([self-hosting](../../apps/effect-ci/SELF-HOST.md)).

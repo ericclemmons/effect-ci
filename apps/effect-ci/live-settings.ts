@@ -137,7 +137,7 @@ export const refuseOlder = (env: Env, name: string, live: string | undefined, ow
   const differs = next.findIndex((part, index) => part !== current[index])
   if (differs === -1 || next[differs]! > current[differs]!) return
   const version = current.join(".")
-  const setup = `npx -y effect-ci@${version} setup${name === "effect-ci" ? "" : ` --name ${name}`}`
+  const setup = `npm install --global effect-ci && ci setup${name === "effect-ci" ? "" : ` --name ${name}`}`
   throw Error(`Host ${name} runs version ${version}, and this ${kind === "source" ? "commit" : "CLI"} is the older ${next.join(".")}. Nothing was changed.\n` + (kind === "source"
     ? `Deploy a commit that has ${version} or later, or run:\n  ${setup}\nTo roll back on purpose:\n  EFFECT_CI_ALLOW_OLDER=1 EFFECT_CI_WORKER_NAME=${name} pnpm exec alchemy deploy --stage ${name} --yes`
     : `Run this instead, with the same flags:\n  ${setup}\nTo roll back on purpose, add --allow-older.`))

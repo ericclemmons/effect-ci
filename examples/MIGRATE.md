@@ -6,15 +6,10 @@ streams them into the job's log, and the job fails when a check fails.
 
 ## 1. Deploy a host
 
-First install the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) and sign in:
-
 ```sh
-npm install --global cf
+npm install --global cf effect-ci
 cf auth login
-```
-
-```sh
-npx -y effect-ci@latest setup
+ci setup
 ```
 
 Setup deploys the host to your Cloudflare account and writes its Access service
