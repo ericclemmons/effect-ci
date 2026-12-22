@@ -36,7 +36,7 @@ import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import { pathPatterns } from "./paths.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { grantedSecrets, uncached } from "./uncached.ts"
+import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 import { aliasTasks, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -104,6 +104,7 @@ export interface ExecOptions {
   readonly [uncached]?: true
   /** The host's secrets this command is granted, by name (a host program sets it). */
   readonly [grantedSecrets]?: ReadonlyArray<string>
+  readonly [commandPrinted]?: (output: { readonly stdout: string; readonly stderr: string }) => void
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
 }
@@ -2932,6 +2933,7 @@ const makeRuntime = (
                 ? cacheOrElse(() => checkCache.record(checkCacheRequest, result), undefined)
                 : Effect.void),
               Effect.flatMap((result) => Effect.gen(function* () {
+                execOptions?.[commandPrinted]?.(result)
                 if (result.stdout) {
                   yield* emitEvent({
                     type: "step.output",

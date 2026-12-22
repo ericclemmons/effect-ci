@@ -3,7 +3,7 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { approvalLines, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
+import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
 import { memoryQueues, settleRun, type BranchQueue } from "./merge-queue.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 
@@ -515,6 +515,23 @@ test("git push of a run that already ended before the push followed it still pri
   const passed = progress.findIndex(line => line.includes("checks passed"));
   assert.ok(passed > 0, progress.join("\n"));
   assert.ok(progress.slice(0, passed).some(line => line.endsWith("MergeQueue into main")), progress.join("\n"));
+});
+
+test("a push says how each check ended, once, and a failed run names every check that failed it", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  let n = 0;
+  const end = (check: string, output: object, image = "") => `${JSON.stringify({ eventId: ++n, type: "step_completed", stepName: `${image}${checkEndStep(check)}-1`, output: { check, ...output } })}\n`;
+  const body = end("lint", { result: "reused" }) + end("build", { result: "passed", dependencies: "ready" }) +
+    end("test 1 of 2", { result: "failed", dependencies: "installed", why: "no image has these dependencies yet" }) + end("spelling", { result: "failed", optional: true }) +
+    end("test 2 of 2", { result: "failed", dependencies: "ready" }, "image-0a1b:") + end("deploy", { result: "cancelled", why: "build failed" });
+  setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
+  const { progress } = await push("refs/heads/feature", zero, broken);
+  const said = progress.map(line => line.replace(/^effect-ci: /, ""));
+  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused", "✓ build: passed, dependencies ready",
+    "× test 1 of 2: failed, dependencies installed: no image has these dependencies yet", "× spelling: failed (optional)",
+    "× test 2 of 2: failed, dependencies ready", "↷ deploy: cancelled, build failed"]);
+  assert.equal(said.filter(line => line.startsWith("✗")).join(), `✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`);
 });
 
 test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {

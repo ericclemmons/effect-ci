@@ -6,7 +6,7 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -477,7 +477,8 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
-  prepareStep?: (stepId: string, options: CI.StepOptions) => void) => {
+  prepareStep?: (stepId: string, options: CI.StepOptions) => void,
+  stderr: (stepId: string) => string = () => "effect-ci: superseded\n") => {
   let runCheckouts = 0;
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
@@ -516,7 +517,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           const code = command.includes(checkRunMarker) ? exitCode(stepId) : undefined;
           if (code !== undefined) {
             commands.push({ stepId, command, started, ended: started, secrets });
-            return resolve({ exitCode: code, stdout: "", stderr: "effect-ci: superseded\n" });
+            return resolve({ exitCode: code, stdout: "", stderr: stderr(stepId) });
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
@@ -592,6 +593,36 @@ test("a check that fails or is cancelled leaves the run's other checks running t
     const b = commands.find(({ stepId, command }) => stepId === "check-b" && command.includes("$r run checkB "));
     assert.ok(b, "check-b finished before the run failed");
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("the host hears how every check ended: passed, reused, failed, cancelled, and which one a check waited for", async () => {
+  const project = twoChecks();
+  const words: Record<string, readonly [number, string]> = {
+    "check-a": [130, "effect-ci: superseded by 0a1b2c3: 'a/input.txt' changed, cancelled; the run for 0a1b2c3 reruns it\n"], "check-b": [130, "Terminated\n"] };
+  try {
+    const ends = async (exits: Readonly<Record<string, readonly [number, string]>>, reused: ReadonlyArray<string> = []) => {
+      const heard: CheckEnd[] = [];
+      await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+        containers: 20, ended: end => { heard.push(JSON.parse(JSON.stringify(end))); }, reuse: async ({ stepId }) => reused.includes(stepId) }),
+        stepId => exits[stepId]?.[0], undefined, stepId => exits[stepId]?.[1] ?? "");
+      return Object.fromEntries(heard.map(({ check, ...end }) => [check, end]));
+    };
+    assert.deepEqual(await ends({}, ["check-b"]), { "check-a": { result: "passed" }, "check-b": { result: "reused" } });
+    // Exit 130 with other words is the check's own failure.
+    assert.deepEqual(await ends(words), {
+      "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" }, "check-b": { result: "failed" } });
+    // check-b comes after check-a.
+    const ci = join(project, ".agents/ci.ts");
+    writeFileSync(ci, readFileSync(ci, "utf8").replaceAll("() => CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
+    assert.deepEqual(await ends({ "check-a": [1, "broken"] }), { "check-a": { result: "failed" }, "check-b": { result: "cancelled", why: "check-a failed" } });
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("whether a check installed, and why, comes from the host's install command", () => {
+  assert.deepEqual(installedBy("dependencies: from the project's image, no install (2 ms for its own scripts)\n"), { dependencies: "ready" });
+  assert.deepEqual(installedBy("dependencies: installing here: no image has these dependencies yet; one is built when they land on the default branch\ninstalled in 900 ms\n"),
+    { dependencies: "installed", why: "no image has these dependencies yet" });
+  assert.deepEqual(installedBy("installed in 900 ms\n"), { dependencies: "installed" });
 });
 
 // A check's Container is billed until it stops; left alone it idles ~26 s after its last
