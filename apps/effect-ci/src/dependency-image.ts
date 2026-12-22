@@ -29,6 +29,8 @@ export interface Dependencies {
   readonly scripts: ReadonlyArray<{ readonly directory: string; readonly script: string }>;
   /** All the image's install can read: files and directories of the commit, each hashed in the key. */
   readonly inputs: ReadonlyArray<string>;
+  /** Each file `key` is made from, with a hash of what counts of it, to name the one that changed. */
+  readonly made: Readonly<Record<string, string>>;
   /** Programs of workspace packages that aren't in the commit: no image links them (see projectScripts). */
   readonly builtPrograms: ReadonlyArray<string>;
   /** Has a `file:` directory: every pnpm install copies those again (see projectScripts). */
@@ -400,9 +402,14 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
   const unlisted = await unlistedManifests(workspacePatterns(manager, settings, texts.find(({ path }) => path === ".")!.manifest!), tree, rootTree, new Set(projects));
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
+  const short = async (value: unknown) => (await hex(JSON.stringify(value))).slice(0, 12);
+  const made = Object.fromEntries([[lockfile, await short(locked)],
+    ...(await Promise.all(keyed.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [[`${path}/package.json`, manifest] as const]), ...(npmrc === null ? [] : [[`${path}/.npmrc`, npmrc] as const])])
+      .map(async ([path, value]) => [normalize(path), await short(value)] as const))),
+    ...files.flatMap(([path, hash]) => hash === null ? [] : [[path, hash.slice(0, 12)] as const])]);
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
   return { key: await hex(JSON.stringify(["v7", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, unlisted, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
-    manager, lockfile, scripts, builtPrograms, copies: local.directories.length > 0, cliVersion, ...(base ? { base } : {}),
+    manager, lockfile, scripts, builtPrograms, made, copies: local.directories.length > 0, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
       ...wanted.filter(path => !missing.has(path) && !wanted.some(other => path.startsWith(`${other}/`)))] };
@@ -517,6 +524,8 @@ export interface DependencyImage {
 export interface DependencyChoice {
   /** What an install of this commit's dependencies depends on, with an image or without one. */
   readonly key?: string;
+  /** `Dependencies.made`. */
+  readonly made?: Readonly<Record<string, string>>;
   readonly imageRef?: string;
   readonly reason?: string;
   /** The CI.image the run needs: what a check starts from when its dependency image doesn't start. */
@@ -541,15 +550,16 @@ export const chooseDependencies = async (options: {
     timer = setTimeout(() => resolve({ reason: tooSlow }), options.limit);
   })]).finally(() => clearTimeout(timer));
   if ("reason" in dependencies) return { reason: dependencies.reason };
+  const { key, made } = dependencies;
   const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
   // The same dependencies, with a CLI that has others: used while a landed run builds the one with this host's.
-  if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
+  if (current?.image?.key === dependencies.key) return { key, made, imageRef: current.image.ref,
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
   const failed = current?.failed && `build failed: ${current.failed.why} (run ${current.failed.run})`;
   // The key even without an image: a pass from an install counts in the image that holds the same install.
-  if (current?.failed?.name === name) return { key: dependencies.key, reason: `the image ${failed}`, ...build };
-  return { key: dependencies.key, reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
+  if (current?.failed?.name === name) return { key, made, reason: `the image ${failed}`, ...build };
+  return { key, made, reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
 
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */

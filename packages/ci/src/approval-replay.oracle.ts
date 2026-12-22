@@ -144,8 +144,9 @@ const owed = (h: ApprovalHistory): Owed => {
   // it (step-replay.oracle.ts).
   let stageFile: string | undefined
   let staged = 0
-  // Approved requests: the request, the source of the step that asks, and its upstream stage ID.
-  const approved = new Set<string>()
+  // Approved requests: the request, the source of the step that asks, and its upstream stage ID. True once a run
+  // it let go on passed: until then nothing says what it ships (Git has no commit here to compare the files with).
+  const approved = new Map<string, boolean>()
   const runs: Array<RunOwed> = []
   const facts: Array<Owed["facts"][number]> = []
   for (const r of h.runs) {
@@ -172,10 +173,11 @@ const owed = (h: ApprovalHistory): Owed => {
       ...(r.second ? [{ id: "audit", title: "Audit?", summary: `audit staged ${id}` }] : []),
     ]
     const asked: Array<string> = []
+    const requested: Array<string> = []
     let upstreamReplayed = stageReplayed, passes = true, replays = 0, approvalReplayed = false
     for (const [index, request] of requests.entries()) {
       const key = `${request.id} ${request.title} ${request.summary} body=${r.variant} ${context}`
-      const replayed = !r.force && known && upstreamReplayed && approved.has(key)
+      const replayed = !r.force && known && upstreamReplayed && approved.get(key) === true
       if (index === 0) approvalReplayed = replayed
       if (replayed) {
         replays++
@@ -187,20 +189,21 @@ const owed = (h: ApprovalHistory): Owed => {
         passes = false
         break
       }
-      if (known) approved.add(key)
+      if (known) approved.set(key, false), requested.push(key)
     }
+    if (passes) for (const key of requested) approved.set(key, true)
     // The gate asks "Start?" once or twice: each ask its own approval, the second after the first.
     let gateAsked = 0, gateReplayed = 0, before = true
     for (const ordinal of r.twice ? [1, 2] : [1]) {
       const key = `gate ${ordinal} ${context}`
-      if (!r.force && known && before && approved.has(key)) {
+      if (!r.force && known && before && approved.get(key) === true) {
         gateReplayed++
         continue
       }
       before = false
       gateAsked++
       if (!r.approve) break
-      if (known) approved.add(key)
+      if (known) approved.set(key, true)
     }
     if (passes) executed.push(`after${r.variant ? "2" : ""} ${id}`)
     runs.push({
@@ -400,9 +403,9 @@ const H = (...runs: ReadonlyArray<Partial<Run>>): ApprovalHistory => ({ runs: ru
 oracleProperty({
   id: "step-replay/implicit-approval",
   law: {
-    statement: "For every sequence of local runs (edits to the file the upstream step reads or a file nothing reads, fresh checkouts, a changed approval request, a changed source of the step that asks, one or two approvals in that step, the same request asked twice, an edited file the workflow imports, a changed CLOUDFLARE_ACCOUNT_ID, a credential without one, another platform, --force, approvals granted or refused), each approval is its own implicit step and resolves as previously approved, without asking the host, exactly when the run is not forced, every step before it (the steps yielded before the request and any earlier approval in the same step) replayed in this run, and an earlier run made the same full request (id, title, summary, and command where supported) with the same workflow module source (the workflow file and every local file it imports, and the asking step's source), the same keyed variables (a credential by its name and CLOUDFLARE_ACCOUNT_ID), the same platform and the same upstream steps, and it was approved; otherwise the host is asked. With a credential set and no CLOUDFLARE_ACCOUNT_ID, no approval replays or is remembered. A step that executed counts as upstream execution even when its commands hit a tool's cache (Vite+). Repeated approvals have distinct identities: one replaying never replays another. Only an approved decision is remembered: a refusal fails the run and never replays, so an unchanged retry replays the upstream step with the same result (the same stage ID) and asks again. The work after an approval is a continuation that stays eligible to run on its own: a replayed approval never replays it, and untracked continuation work runs whenever the approvals pass. The plan prints `⚡ previously approved` on each replayed approval's own node, once per replayed approval, and never on the line of the step that asks.",
-    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16, via the effect-ci Assistant: \"make the approval implicitly a step, because it'll show up in the graph plan too.\" Every `yield* CI.approval(...)` is its own implicit step and a plan node; its replay key is the approval request, the workflow module source and its upstream steps; if every upstream replayed and the request is unchanged it replays as \"⚡ previously approved\"; if anything upstream ran for real, the request changed, or --force is set, it asks again. Calibrations required: an upstream rerun must re-ask and an unchanged chain must not. Decision, same day: a rejected approval re-asks and its upstream stage replays; a rejection is not a successful result and never replays. Decision, same day: a Vite+ command cache hit does not make an executed step replayed. Evidence: the staged npm example (effect-ci#623) with real npm 11.21.3, where re-asking an approved stage gets a 404 and re-staging after a refusal gets a 409.",
-    limits: "The approval node's shape (id, label, edges) belongs to the Shape A split and is compared only through the `⚡ previously approved` marker and its absence from step lines. Whether traced continuation work replays is the whole-step law's, not this one's. `command` is not generated (not supported on this branch). A stage rejected or expired outside the checkout is not seen. Only local runs; one platform's tracer.",
+    statement: "For every sequence of local runs (edits to the file the upstream step reads or a file nothing reads, fresh checkouts, a changed approval request, a changed source of the step that asks, one or two approvals in that step, the same request asked twice, an edited file the workflow imports, a changed CLOUDFLARE_ACCOUNT_ID, a credential without one, another platform, --force, approvals granted or refused), each approval is its own implicit step and resolves as previously approved, without asking the host, exactly when the run is not forced, every step before it (the steps yielded before the request and any earlier approval in the same step) replayed in this run, and an earlier run made the same full request (id, title, summary, and command where supported) with the same workflow module source (the workflow file and every local file it imports, and the asking step's source), the same keyed variables (a credential by its name and CLOUDFLARE_ACCOUNT_ID), the same platform and the same upstream steps, it was approved, a run it let go on passed, and nothing the steps after it read then has changed since; otherwise the host is asked. With a credential set and no CLOUDFLARE_ACCOUNT_ID, no approval replays or is remembered. A step that executed counts as upstream execution even when its commands hit a tool's cache (Vite+). Repeated approvals have distinct identities: one replaying never replays another. Only an approved decision is remembered: a refusal fails the run and never replays, so an unchanged retry replays the upstream step with the same result (the same stage ID) and asks again. The work after an approval is a continuation that stays eligible to run on its own: a replayed approval never replays it, and untracked continuation work runs whenever the approvals pass. The plan prints `⚡ previously approved` on each replayed approval's own node, once per replayed approval, and never on the line of the step that asks.",
+    authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-16, via the effect-ci Assistant: \"make the approval implicitly a step, because it'll show up in the graph plan too.\" Every `yield* CI.approval(...)` is its own implicit step and a plan node; its replay key is the approval request, the workflow module source and its upstream steps; if every upstream replayed and the request is unchanged it replays as \"⚡ previously approved\"; if anything upstream ran for real, the request changed, or --force is set, it asks again. Calibrations required: an upstream rerun must re-ask and an unchanged chain must not. Decision, same day: a rejected approval re-asks and its upstream stage replays; a rejection is not a successful result and never replays. Decision, same day: a Vite+ command cache hit does not make an executed step replayed. Decision by Eric, 2026-12-22, via the Manager: a yes counts again only if nothing new would ship; if it isn't certain, ask. Evidence: the staged npm example (effect-ci#623) with real npm 11.21.3, where re-asking an approved stage gets a 404 and re-staging after a refusal gets a 409.",
+    limits: "The approval node's shape (id, label, edges) belongs to the Shape A split and is compared only through the `⚡ previously approved` marker and its absence from step lines. Whether traced continuation work replays is the whole-step law's, not this one's. No step after an approval reads a file that a history edits, and the checkout has no commit, so a run that failed is always asked again: packages/cli/src/approval-again.test.ts covers both. `command` is not generated (not supported on this branch). A stage rejected or expired outside the checkout is not seen. Only local runs; one platform's tracer.",
   },
   owns: ["src/step-replay.ts", "src/index.ts#approval"],
   timeout: 600_000,
@@ -440,6 +443,7 @@ oracleProperty({
         build: (): ApprovalHistory => H({ account: "unknown" }, { account: "unknown" }) },
       { name: "the same request twice has two identities", enters: ["gate replayed", "same request twice: first replays, second asks", "same request twice: both replay"],
         build: (): ApprovalHistory => H({}, { twice: true }, { twice: true }) },
+      { name: "a refused second request asks both again", enters: ["approval refused"], build: (): ApprovalHistory => H({ title: 1 }, { second: true, approve: false }, { title: 1, second: true }) },
       { name: "force asks again", enters: ["forced after a pass asks"], build: (): ApprovalHistory => H({}, { force: true }) },
     ],
   },
