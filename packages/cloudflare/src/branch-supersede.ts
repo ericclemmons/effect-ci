@@ -864,6 +864,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   }
   await say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(unpackReads(prediction)?.files ?? {}).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`)
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
+  // What a check leaves running could change its record. Only Linux, where a host's checks run, can find it all.
+  const endLeftovers = " $([ ! -d /proc/self ] || echo --end-leftovers)"
   const tracePath = `.effect-ci/cache/supersede-${crypto.randomUUID()}.json`
   // A check that can't run under a tracer (it starts its own) runs as is: no reads, so it counts as changed.
   // In another image than the host chose (`fallbackImage`): its pass counts for no other run.
@@ -879,7 +881,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const traced = report + marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath)}${summarizeReads(tracePath, check.root)}(exit $c); ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath)}${summarizeReads(tracePath, check.root)}(exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.

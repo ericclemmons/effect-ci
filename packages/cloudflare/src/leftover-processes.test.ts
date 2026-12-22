@@ -11,6 +11,7 @@ import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, branchSupersede, reusedResult, runSuperseded } from "./branch-supersede.ts"
 
 const tracer = traceBinary()
+const skip = process.platform !== "linux" ? "Linux only" : tracer ? false : "no effect-ci-trace on this machine"
 const storage = () => {
   const values = new Map<string, unknown>()
   return {
@@ -32,7 +33,7 @@ setInterval(() => { for (const name of fs.readdirSync(folder)) if (/^supersede-[
 } catch {} }, 2); setTimeout(() => process.exit(), 20000)`
 
 test("a process a check leaves behind, in a session of its own with an empty environment, can't hide what the check read", {
-  skip: process.platform !== "linux" ? "Linux only" : tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+  skip }, async t => {
   const temporary = () => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-leftover-")))
     t.after(() => rmSync(path, { recursive: true, force: true }))
@@ -73,4 +74,23 @@ test("a process a check leaves behind, in a session of its own with an empty env
     "check.mjs": `import fs from "node:fs"; await import("./helper.mjs"); if (fs.readFileSync("conf", "utf8").includes("bad")) process.exit(1)` }), "ran, exit 0")
   assert.equal(await queued({ "other.md": "nothing it read" }), "reused")
   assert.equal(await queued({ conf: "bad\n" }), "ran, exit 1")
+})
+
+const traced = (script: string, ...flags: ReadonlyArray<string>) => {
+  const folder = mkdtempSync(join(tmpdir(), "effect-ci-leftover-")), { EFFECT_CI_TRACED: _, ...env } = process.env
+  try { return spawnSync(tracer!, [...flags, join(folder, "trace.json"), "/bin/sh", "-c", script], { cwd: folder, encoding: "utf8", env, timeout: 30_000 }) }
+  finally { rmSync(folder, { recursive: true, force: true }) }
+}
+
+test("a server one command starts is there for the next, unless the host asks to end what is left", { skip }, () => {
+  const starts = "sleep 60 >/dev/null 2>&1 & echo $!"
+  const left = Number(traced(starts).stdout)
+  assert.ok(existsSync(`/proc/${left}`)); process.kill(left)
+  assert.equal(existsSync(`/proc/${Number(traced(starts, "--end-leftovers").stdout)}`), false)
+})
+
+test("a check that stops its own daemon sees it gone", { skip }, () => {
+  const { status, stdout } = traced(`sh -c 'setsid sleep 60 >/dev/null 2>&1 & echo $! > pid'; p=$(cat pid); kill $p; i=0
+while kill -0 $p 2>/dev/null; do i=$((i+1)); [ $i -lt 50 ] || { echo still there; exit 1; }; sleep 0.1; done; echo gone`, "--end-leftovers")
+  assert.deepEqual([status, stdout], [0, "gone\n"])
 })
