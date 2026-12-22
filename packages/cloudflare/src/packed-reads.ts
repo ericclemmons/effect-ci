@@ -16,8 +16,8 @@ export const readsLimit = 8 * 1024 * 1024
 export const packedLimit = 768 * 1024
 
 /** Undefined when it is too big to keep. */
-export const packReads = ({ files, dirs }: CheckReads): PackedReads | undefined => {
-  const text = new TextEncoder().encode(JSON.stringify([Object.keys(files), Object.keys(dirs)]))
+export const packReads = ({ files, dirs, answers }: CheckReads): PackedReads | undefined => {
+  const text = new TextEncoder().encode(JSON.stringify([Object.keys(files), Object.keys(dirs), answers ?? {}]))
   if (text.length > readsLimit) return undefined
   const packed = new Uint8Array(gzipSync(text))
   return packed.length > packedLimit ? undefined : packed
@@ -29,9 +29,11 @@ export const unpackReads = (packed: unknown): CheckReads | undefined => {
   try {
     const value: unknown = JSON.parse(new TextDecoder().decode(gunzipSync(packed, { maxOutputLength: readsLimit })))
     const paths = (list: unknown): list is ReadonlyArray<string> => Array.isArray(list) && list.every(path => typeof path === "string")
-    if (!Array.isArray(value) || value.length !== 2 || !paths(value[0]) || !paths(value[1])) return undefined
-    const [files, dirs] = value.map(list => Object.fromEntries((list as ReadonlyArray<string>).map(path => [path, true] as const)))
-    return { files: files!, dirs: dirs! }
+    if (!Array.isArray(value) || value.length < 2 || value.length > 3 || !paths(value[0]) || !paths(value[1])) return undefined
+    const answers: unknown = value[2] ?? {}
+    if (typeof answers !== "object" || !Object.values(answers!).every(answer => typeof answer === "string")) return undefined
+    const [files, dirs] = value.slice(0, 2).map(list => Object.fromEntries((list as ReadonlyArray<string>).map(path => [path, true] as const)))
+    return { files: files!, dirs: dirs!, ...(Object.keys(answers!).length ? { answers: answers! } : {}) }
   } catch { return undefined }
 }
 

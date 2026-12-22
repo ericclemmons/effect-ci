@@ -91,6 +91,7 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
     const kept = file(), scripts = ran()
     if (kind === "image" || kind === "folder") assert.equal(kept, before, `the host's step replaced the image's node_modules: ${install.stdout}${install.stderr}`)
     if (!program) assert.equal(scripts, "preinstall\nprepare\n")
+    assert.ok(!existsSync(join(directory, "lib/.effect-ci")), "the package manager's logs in a workspace package's folder")
     const { exitCode, stdout, stderr } = await runSuperseded(options, { ...check, interrupt: async () => {}, execute: async command => shell(command, host),
       readFile: async path => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined })
     assert.equal(exitCode, 0, stdout + stderr)
