@@ -322,8 +322,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   const placed = placeImages(found, JSON.parse(process.env.EFFECT_CI_LIVE_IMAGES || "[]") as ReadonlyArray<LiveImage>, process.env.EFFECT_CI_HOST_REPOSITORY,
     image => process.env.EFFECT_CI_RUNS_IN_PROGRESS !== "0" || image.id === process.env.EFFECT_CI_IMAGE)
   if (placed.kept.length) console.error(`Kept on ${profile.name}, though this repository doesn't declare them: ${placed.kept.map(image => `${image.id} (${image.owners.join(", ") || "whose isn't recorded"})`).join(", ")}`)
+  if (placed.rollback.length) console.error(`Not needed any more, but kept to roll back to the version before this one: ${placed.rollback.map(image => image.id).join(", ")}. The next update removes them.`)
   if (placed.waiting.length) console.error(`Not needed any more, but a run in progress may use them: ${placed.waiting.map(image => image.id).join(", ")}. A later update removes them.`)
-  const held = [...placed.kept, ...placed.waiting]
+  const held = [...placed.kept, ...placed.rollback, ...placed.waiting]
   const images = [
     ...placed.declared.map(image => Cloudflare.Container(image.id, { schedulingPolicy: "durable_object", ...buildContext({ ...image, name: image.id }) })),
     ...held.map(image => Cloudflare.Container(image.id, { schedulingPolicy: "durable_object", image: image.ref })),

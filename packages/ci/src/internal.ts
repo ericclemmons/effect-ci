@@ -22,7 +22,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
 const named = new WeakSet<object>()
 export { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 
-export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
+export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics, namesFailure, ownExitCode, plainText, unprefixed } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
 export { fromRuntimeEvent, makeNotifiers, NotifierSecrets, runSummary } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"

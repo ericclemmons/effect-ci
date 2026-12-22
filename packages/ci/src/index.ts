@@ -2385,7 +2385,9 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     child.stderr?.setEncoding("utf8").on("data", (chunk: string) => forward("stderr", chunk))
 
     child.once("error", () => resume(Effect.fail(new CommandError(stepId, command, workspace.cwd, 1))))
-    child.once("close", (code) => {
+    child.once("close", (status, signal) => {
+      // As a shell says it: 137 is what a command killed for want of memory ends with.
+      const code = status ?? (signal === "SIGKILL" ? 137 : signal === "SIGTERM" ? 143 : null)
       // Buffer bound streams until exit: a write boundary may split a credential.
       const redact = redactBound(bindings)
       const stdoutText = redact(stdout.join(""))
