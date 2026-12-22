@@ -128,12 +128,12 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   const folders = new Set<string>()
   const replaced = new Set<string>()
   let installed: Trace.Installed | undefined
-  const env: Record<string, string | null> = {}
+  let env: Record<string, string | null> | undefined
   // Every file inside a folder a command made is one of its outputs (see Trace.recordRun).
   const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
     if (!record || commandRoot !== root) return undefined
-    Object.assign(env, record.env)
+    if (record.env) env = { ...env, ...record.env }
     if (record.installed) installed = { ...record.installed, folders: { ...installed?.folders, ...record.installed.folders } }
     for (const [path, digest] of Object.entries(record.files)) {
       const last = path in outputs ? outputs[path]! : path in files ? files[path]! : undefined
@@ -157,7 +157,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   }
   const changed = installed && Trace.changedInstall(root, installed)
   if (changed !== undefined) return changed
-  return { ...(installed ? { installed } : {}), env, files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
+  return { ...(installed ? { installed } : {}), ...(env ? { env } : {}), files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 
 /** The first value that isn't what the recorded step was given, or that only one of them has. */

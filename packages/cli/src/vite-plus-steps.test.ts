@@ -15,7 +15,8 @@ const ci = new URL("../../ci/src/index.ts", import.meta.url).href
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
 const skip = !traceBinary() && "no effect-ci-trace for this platform"
 // Vite+'s remote cache (the Effect CI host sets one) would outlive a test's folder.
-const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, ...env } = localRunEnv()
+// Without CI, as on a person's machine: this repository's tests run on GitHub too.
+const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, CI: _ci, ...env } = localRunEnv()
 
 const print = `import { readFileSync } from "node:fs"
 for (const file of process.argv.slice(2)) console.log(readFileSync(file, "utf8").trim())
@@ -69,9 +70,10 @@ test("an unchanged Vite+ step starts nothing; each thing it read runs it again",
 console.log("listed " + readdirSync("src").join())\n` } })
   const first = at.run()
   assert.equal(first.started, true)
-  assert.doesNotMatch(first.output, /not cached/)
+  assert.doesNotMatch(first.output, /not cached|--force/)
   const same = at.run()
   assert.equal(same.started, false, same.output)
+  assert.equal(same.output.match(/--force/g)?.length, 1, same.output)
   assert.match(same.output, /a1/, "it prints what the run printed")
   assert.match(same.output, /listed a\.txt,b\.txt/)
   const reruns = (what: string) => {
@@ -122,11 +124,11 @@ test("a variable a task declares is an input; a pattern of names is never record
   assert.match(at.run({ MY_A: "1", MY_B: "2" }).output, /got 1 2/)
 })
 
-// Vite+ lists only the variables that were set. These pass once an undeclared variable doesn't reach a local step
-// and a declared one is compared by value (files, not variables). Then `envPattern` goes too.
-const untilFixedEnvironment = "a local step still gets every variable of the shell"
+// Vite+ lists only the variables that were set. An accepted limit of a local run, where `--force` runs the step
+// again: a host never uses this record (the next test).
+const acceptedLocally = "accepted on this machine: a variable set for the first time isn't noticed, --force is the answer"
 
-test("a variable a task declares, set for the first time: what the step prints is what a real run prints", { skip, todo: untilFixedEnvironment }, () => {
+test("a variable a task declares, set for the first time: what the step prints is what a real run prints", { skip, todo: acceptedLocally }, () => {
   using at = project("vp run env", { tasks: `env: { command: "node env.mjs", cache: { env: ["MY_A"] } }`,
     files: { "env.mjs": `import "node:process"\nconsole.log("got", process.env.MY_A)\n` } })
   const got = (output: string) => /got (\w+)/.exec(output)?.[1]
@@ -135,7 +137,7 @@ test("a variable a task declares, set for the first time: what the step prints i
   assert.equal(set, got(at.run({ MY_A: "1" }, "--force").output))
 })
 
-test("a variable with the project's envPrefix, set for the first time: the bundle is what a real build makes", { skip, todo: untilFixedEnvironment }, () => {
+test("a variable with the project's envPrefix, set for the first time: the bundle is what a real build makes", { skip, todo: acceptedLocally }, () => {
   using at = project("vp build", { config: `export default { envPrefix: "APP_", build: { minify: false } }\n`, files: {
     "index.html": `<script type="module" src="/main.js"></script>\n`,
     "main.js": `console.log("url", import.meta.env.APP_URL)\n`,
@@ -148,6 +150,27 @@ test("a variable with the project's envPrefix, set for the first time: the bundl
   const kept = bundle()
   at.run({ APP_URL: "https://set-later" }, "--force")
   assert.equal(kept, bundle())
+})
+
+test("inside a host's trace a Vite+ step uses no record of its own: a variable set for the first time counts", { skip }, () => {
+  using at = project("vp run env", { tasks: `env: { command: "node env.mjs", cache: { env: ["MY_A"] } }`,
+    files: { "env.mjs": `import "node:process"\nconsole.log("got", process.env.MY_A)\n` } })
+  assert.match(at.run().output, /got undefined/)
+  assert.equal(at.run().started, false)
+  // As a check's Container starts it.
+  const host = (variables: Readonly<Record<string, string>>) => {
+    const { status, stdout, stderr } = spawnSync(traceBinary()!, [join(at.root, ".effect-ci/host-trace.json"), process.execPath, bin, "run", "step", "--format=text", "-v"], {
+      cwd: at.root, encoding: "utf8", timeout: 120_000,
+      env: { ...env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", ...variables, EFFECT_CI_TRACED: "1" },
+    })
+    assert.equal(status, 0, stdout + stderr)
+    return stdout + stderr
+  }
+  for (const [variables, printed] of [[{}, /got undefined/], [{ MY_A: "1" }, /got 1/], [{ MY_A: "2" }, /got 2/]] as const) {
+    const output = host(variables)
+    assert.match(output, /▸ step/, output)
+    assert.match(output, printed)
+  }
 })
 
 // `prisma generate` by its older default, in a flat node_modules and in pnpm's.
@@ -180,6 +203,17 @@ mkdirSync("node_modules/one", { recursive: true })
 writeFileSync("node_modules/one/index.js", readFileSync("src/a.txt", "utf8"))\n` } })
   assert.match(at.run().output, /not cached: a task installs/)
   assert.equal(at.run().started, true)
+})
+
+test("in a CI outside a host a Vite+ step runs every time, also after a pass on this machine", { skip }, () => {
+  using at = project("vp run env", { tasks: `env: { command: "node env.mjs", cache: { env: ["MY_A"] } }`,
+    files: { "env.mjs": `import "node:process"\nconsole.log("got", process.env.MY_A)\n` } })
+  assert.match(at.run().output, /got undefined/)
+  for (const [variables, printed] of [[{}, /got undefined/], [{ MY_A: "1" }, /got 1/]] as const) {
+    const run = at.run({ CI: "true", ...variables })
+    assert.equal(run.started, true, run.output)
+    assert.match(run.output, printed)
+  }
 })
 
 test("a step with a task Vite+ doesn't cache runs every time", { skip }, () => {

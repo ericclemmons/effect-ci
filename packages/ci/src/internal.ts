@@ -493,6 +493,10 @@ const reusedWork = ({ status, tasks }: PlanNode): string =>
   status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
 
+/** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */
+export const forceHint = (plan: WorkflowPlan): string =>
+  plan.mode === "execute" && !process.env.CI && plan.nodes.some(node => reusedWork(node)) ? "\n\nLooks stale? --force runs everything again" : ""
+
 export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
     `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,

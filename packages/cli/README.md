@@ -81,7 +81,8 @@ Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
 A script that starts several Vite+ tasks says how many of them were reused:
 `✓ ready ⚡ 1 of 2 Vite+ tasks reused`.
 
-`--force` runs everything again.
+This is only on your machine: a host and other CIs never use these records. A
+changed shell variable isn't noticed; `--force` runs everything again.
 
 <details>
 <summary>Caching edge cases</summary>

@@ -33,7 +33,7 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
+  formatCondition, forceHint, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
 } from "./internal.ts"
@@ -1366,7 +1366,8 @@ const vitePlusRun = (
   const replay = yield* ownReplay, mark = replay?.commands.length ?? 0, uncachedBefore = replay?.uncached ?? true
   /** Runs it once. A cached pass gives the step its record, so an unchanged step starts no `vp` next time. */
   const recorded = (flags: string, trace: boolean) => Effect.gen(function* () {
-    if (!executing || !replay || !adHoc?.tracer || flags !== " --cache") return yield* once(flags, trace)
+    // Only on a person's machine: Vite+ doesn't say which variables were unset, and a CI's pass must be right without `--force`.
+    if (!executing || !replay || !adHoc?.tracer || flags !== " --cache" || process.env.CI) return yield* once(flags, trace)
     const secretWrites = yield* SecretWrites, before = Trace.beforeRun(root), held = Trace.heldBefore(secretWrites, root, before)
     const result = yield* once(flags, trace)
     const record = yield* vitePlusRecord({ root, workspace, name, shown, tracer: adHoc.tracer, before, held, secretWrites })
@@ -4205,7 +4206,7 @@ export const run = <A>(workflowDefinition: Workflow<A>, options: RunOptions = {}
   interpret(workflowDefinition, options.mode ?? "execute", options).pipe(
     Effect.tap(({ plan }) => options.output === "silent"
       ? Effect.void
-      : Effect.sync(() => console.log(`\n${formatPlan(plan)}`))),
+      : Effect.sync(() => console.log(`\n${formatPlan(plan)}${forceHint(plan)}`))),
   )
 
 export const runPromise = <A>(workflowDefinition: Workflow<A>, options?: RunOptions) =>

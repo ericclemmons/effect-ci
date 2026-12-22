@@ -69,7 +69,7 @@ export interface TraceRecord {
   readonly folders?: ReadonlyArray<string>
   /** What `npm ci` left in `node_modules`: never copied, so it counts only while it is still there, untouched. */
   readonly installed?: Installed
-  /** The variables a Vite+ task declares, by keyed hash; null when unset. */
+  /** The variables a Vite+ task declares, by keyed hash; null when unset. Only Vite+'s own record of a run has it, and no CI uses one. */
   readonly env?: Readonly<Record<string, string | null>>
 }
 
@@ -1107,6 +1107,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
  * is someone's change, which a replay would overwrite.
  */
 export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed" | "env">): string | undefined => {
+  if (record.env && process.env.CI) return "$CI"
   for (const [name, digest] of Object.entries(record.env ?? {})) if (variableDigest(name) !== digest) return `$${name}`
   const replaced = new Set(record.replaced)
   for (const [path, digest] of Object.entries(record.outputs)) {
