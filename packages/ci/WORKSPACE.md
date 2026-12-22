@@ -78,6 +78,16 @@ commit asks the approval after it again. One that only resolves `CI.env` or
 step still registers its rollback. `ci run --force` runs every step, approvals
 included.
 
+The cache never keeps a secret. A file that a command with a secret wrote may
+hold it, also after a move, in a later run or after a killed one. A step that
+reads such a file runs every time and says which:
+
+```
+[test] cat dist/config.js: not cached: 'dist/config.js' may hold a secret: a command given a secret wrote it
+```
+
+Commit the file, or write it again without the secret, and the step is reused.
+
 ## yield* CI.workspace
 
 `yield* CI.workspace` returns this run's checkout with its dependencies
