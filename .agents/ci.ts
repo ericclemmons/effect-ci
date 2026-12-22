@@ -78,7 +78,7 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 // validate waits for all of them.
 export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, ...tests, build, tutorial]);
 
-// After each release, once, on the released commit (a dispatch: publish.yml starts it on GitHub).
+// After each release, once, on main as it is then (a dispatch: publish.yml starts it on GitHub; the run names the commit).
 export const afterRelease = CI.all([oraclesTraced, ...oracles]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
