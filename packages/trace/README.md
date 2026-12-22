@@ -4,6 +4,7 @@
 
 - A folder the program made (`mkdir`) counts as a write, like a file it wrote: a fresh checkout doesn't have it, so it can't be an input.
 - On Linux, fspy runs programs (glibc, musl, static, Bun, Go) through its own launcher and traps file system syscalls with seccomp. Where seccomp is unavailable, such as x86-64 Docker under Rosetta, the trace reports `incomplete` and the command isn't cached.
+- `effect-ci-trace --end-leftovers <out.json> <program>` is how a host runs it: every process the program leaves behind is ended before the trace is written, whatever it did to hide (`setsid`, an empty environment), because one that lived on could change the trace. If one can't be ended, the program counts as failed (exit 127). Output may still arrive for 5 seconds after the program exits. Without the flag they live on: a step on a laptop may start a server for its next command, and only that machine's own runs use the trace. macOS ignores the flag. `--untraced <program>` ends them too, without a trace (Linux).
 - Stable Rust builds it: the fspy dependency is a `prebuilt-<commit>` tag of vite-task, whose build script downloads the preload library for the target instead of building it with nightly `-Z bindeps`.
 
 The `effect-ci` npm package ships prebuilt binaries in `packages/effect-ci/trace/<platform>-<arch>/`, for `darwin-arm64` and `linux-x64` only. Rebuild them after changing this crate:

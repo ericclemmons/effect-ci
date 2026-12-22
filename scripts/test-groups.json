@@ -259,6 +259,7 @@
     "packages/cloudflare/src/cache-runtime.test.ts",
     "packages/cloudflare/src/check-cache.test.ts",
     "packages/cloudflare/src/check-events-runtime.test.ts",
+    "packages/cloudflare/src/stored-result.test.ts",
     "packages/cloudflare/src/command-outcome-runtime.test.ts",
     "packages/cloudflare/src/container-slots-runtime.test.ts",
     "packages/cloudflare/src/execution-journal.test.ts",
@@ -371,6 +372,7 @@
   "setup": [
     "apps/effect-ci/src/host-access.test.ts",
     "apps/effect-ci/src/host-record.test.ts",
+    "apps/effect-ci/src/replaced-images.test.ts",
     "apps/effect-ci/src/shared-host-images.test.ts",
     "packages/alchemy-cloudflare/src/providers.test.ts"
   ],

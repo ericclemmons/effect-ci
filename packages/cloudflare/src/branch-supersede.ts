@@ -545,8 +545,8 @@ export interface SupersededCommand {
   /** The secrets the host gives its command, sealed by whoever gives them (`sealedVariables`). Read again
    * elsewhere, a secret changed meanwhile would be recorded as shipped. */
   readonly variables?: CheckVariables | undefined
-  /** Runs a shell command in the check's Container. */
-  readonly execute: (command: string) => Promise<CheckResult>
+  /** Runs a shell command in the check's Container. `attempt`: this check's on the branch, for `recordStoredResult`. */
+  readonly execute: (command: string, attempt: string) => Promise<CheckResult>
   /** Reads a file relative to `cwd`, or undefined when it is missing. */
   readonly readFile: (path: string) => Promise<string | undefined>
   /** The Object whose Container runs it. */
@@ -561,6 +561,16 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 const short = Supersede.short
 
 export { checkReadsOf, installTracePath, type CheckoutBefore, type CheckReads, type InstallTrace } from "./check-reads.ts"
+
+/** Writes the result of a command that ended, whose Object was reset or failed before it recorded that: a later deploy
+ * of an older commit must see that this one passed. Without what it read or printed, it counts for no other commit. */
+export const recordStoredResult = async (coordinator: BranchCoordinatorApi, id: string, exitCode: number): Promise<void> => {
+  const attempt = await coordinator.attempt(id)
+  if (!attempt || attempt.state === "passed" || attempt.state === "cancelled") return
+  const state = exitCode === 0 ? "passed" : "failed"
+  await coordinator.update(id, { state })
+  await coordinator.log(`${short(attempt.commit)} ${attempt.label}: ${state}; the host lost what it read, so it counts for no other commit`).catch(() => undefined)
+}
 
 /** How soon to ask again after no answer; twice as long each time. */
 const askAgainMs = 5_000
@@ -637,7 +647,7 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-11": kept compressed, run with CI=true, and reads with the real paths its links led to, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-11": left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths its links led to, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
   JSON.stringify(["reads-11", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
@@ -864,6 +874,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   }
   await say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(unpackReads(prediction)?.files ?? {}).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`)
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
+  // What a check leaves running could change its record. Only Linux, where a host's checks run, can find it all.
+  const endLeftovers = " $([ ! -d /proc/self ] || echo --end-leftovers)"
   const tracePath = `.effect-ci/cache/supersede-${crypto.randomUUID()}.json`
   // A check that can't run under a tracer (it starts its own) runs as is: no reads, so it counts as changed.
   // In another image than the host chose (`fallbackImage`): its pass counts for no other run.
@@ -879,7 +891,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const traced = report + marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath)}${summarizeReads(tracePath, check.root)}(exit $c); ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath)}${summarizeReads(tracePath, check.root)}(exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.
@@ -911,7 +923,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     }
     return undefined
   })()
-  const running = check.execute(traced)
+  const running = check.execute(traced, id)
   const outcome = await Promise.race([
     running.then(result => ({ result }), (error: unknown) => ({ error })),
     watching.then(superseded => superseded ? { superseded } : new Promise<never>(() => {})),
