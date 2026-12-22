@@ -405,6 +405,9 @@ export const installedNode = "/workspace/.effect-ci-installed-node";
 export const findProjectNode = `p="$(dirname "$(readlink -f "$(command -v effect-ci)")")/project-node-main.js"`;
 export const useProjectNode = `if [ -d ${projectNodeHome}/current ]; then PATH="${projectNodeHome}/current/bin:$PATH"; export PATH; fi`;
 
+/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own. */
+const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
+
 /** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
  * already here that another Node.js installed go: their native addons may not load in this one. */
 const chooseNode = (folder: string) => [
@@ -412,7 +415,8 @@ const chooseNode = (folder: string) => [
   `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
   `  v=$("$own" --version); ${useProjectNode}`,
   `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
-  "    find . -name node_modules -type d -prune -exec rm -rf {} +; r=\"its image has another Node.js\"",
+  // Without its marker, node_modules isn't the image's: a committed file can keep the folder there.
+  `    ${dropInstalled}; rm -f ${dependencyMarker}; r="its image has another Node.js"`,
   "  fi",
   `  node --version > ${installedNode}`,
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
@@ -439,7 +443,7 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   `    [ $r -eq ${needsInstall} ] || exit $r`,
   "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
   // pnpm 11 links it only in an install that starts from nothing.
-  "    find . -name node_modules -type d -prune -exec rm -rf {} +",
+  `    ${dropInstalled}`,
   "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
   "fi",
   "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
