@@ -247,8 +247,10 @@ export const setup = async (options: StorageOptions = {}) => {
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
   return { dir, work, remote, port, environment, workflow, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, left, outputs, waits, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
     // Everything ends: a push still following a waiting run would keep this process alive after its tests.
-    close: () => {
+    close: async () => {
       for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");
+      // What the queue still does after a push's answer needs the storage below.
+      while (left.length) await Promise.allSettled(left.splice(0));
       for (const server of [host, artifactsStorage.server, plainStorage.server]) { server.close(); server.closeAllConnections(); }
       rmSync(dir, { recursive: true, force: true });
     } };

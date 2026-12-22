@@ -45,6 +45,17 @@ test("real git: push to main through the host lands only green commits, with the
   void red;
 });
 
+test("real git: storage stays until the queue has done what it left for after a push's answer", async () => {
+  const { commit, push, left, close } = await setup({ holdMs: 400 });
+  commit("first");
+  assert.equal((await push("main")).status, 0);
+  assert.ok(left.length > 0, "its own ref of the landed commit");
+  let done = false;
+  void Promise.allSettled([...left]).then(() => { done = true; });
+  await close();
+  assert.ok(done);
+});
+
 test("real git: a deploy a newer commit replaced isn't shown as a failure: the push says by which, with its run", async t => {
   const { commit, push, outputs, close } = await setup();
   t.after(close);

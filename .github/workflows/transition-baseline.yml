@@ -3,8 +3,9 @@
 # Delete after ~20 paired runs (branch pushes, queue landings, main); see
 # scripts/case-study-pairs.ts.
 name: GitHub Actions baseline (transition)
+run-name: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'release') && format('Oracles after release, {0}', github.sha) || github.event.pull_request.title || github.event.head_commit.message }}
 
-# Main's check on push (tests + check), pull requests, releases (publish.yml dispatches it) and by hand.
+# The checks on pull requests and main's push; the oracles after a release (publish.yml dispatches it) or by hand.
 on:
   pull_request:
   push:
@@ -23,11 +24,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
+  # Pull requests and main: one runner per check (check, build and the tutorial share one; together
+  # they take about 2 minutes). Each job runs its exports, under the same check names.
   ci:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     uses: ./.github/workflows/effect-ci.yml
     with:
       workflow: .agents/ci.ts
-      # Every trigger runs all the checks and never deploys. .agents/ci.ts handles no dispatch or
-      # release, so those would run nothing and pass; its push to main also deploys the host.
+      # Main's push runs the checks too, and never deploys here; the host deploys itself.
       event: pull_request
+      matrix: >-
+        {"include":[
+        {"mode":"plan"},
+        {"mode":"execute","group":"check","actions":"[\"check\",\"build\",\"tutorial\"]"},
+        {"mode":"execute","group":"test 1 of 2","actions":"[\"test1\"]"},
+        {"mode":"execute","group":"test 2 of 2","actions":"[\"test2\"]"},
+        {"mode":"execute","group":"test small","actions":"[\"testSmall\"]"},
+        {"mode":"execute","group":"test sdk","actions":"[\"testSdk\"]"},
+        {"mode":"execute","group":"test host","actions":"[\"testHost\"]"},
+        {"mode":"execute","group":"test apps","actions":"[\"testApps\"]"},
+        {"mode":"execute","group":"test setup","actions":"[\"testSetup\"]"}
+        ]}
+    secrets: inherit
+
+  # After each release (publish.yml dispatches it) or by hand: the oracles, once, on that commit.
+  # They hold up nothing; a red one is a failed run that names the commit.
+  after-release:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    uses: ./.github/workflows/effect-ci.yml
+    with:
+      workflow: .agents/ci.ts
+      event: workflow_dispatch
     secrets: inherit
