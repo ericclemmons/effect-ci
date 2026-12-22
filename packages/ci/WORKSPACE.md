@@ -182,3 +182,6 @@ instead, the error says the outcome is unknown: reconcile, do not retry blindly.
 Remote runners point package managers at `.effect-ci/cache` on every command, so
 a plain `npm ci` or `pnpm install` reuses downloads between runs. Local commands
 keep your own caches.
+
+Every command sees `CI=true`, on a host and on your machine, as on any CI. Test runners, package managers
+and projects' own configs ask for it.

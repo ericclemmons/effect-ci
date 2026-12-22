@@ -363,6 +363,7 @@ fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), script
 export const projectInstall = (install: string) => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
+  "export CI=true",
   traceInstall,
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
