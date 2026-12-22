@@ -562,7 +562,7 @@ test("the host plans a project in one Container, then runs each check in its own
 });
 
 // Least privilege on the host: a secret reaches only the `effect-ci run` command of a check whose
-// steps declare it (CI.env / CI.secret, prerequisites included). No install, plan or other check
+// steps declare it (prerequisites included). No install, plan or other check
 // command gets it, so neither does any process they start.
 test("a host secret reaches only the check that declares it, and only its effect-ci run command", async () => {
   const project = twoChecks();
@@ -571,9 +571,9 @@ test("a host secret reaches only the check that declares it, and only its effect
     writeFileSync(ci, readFileSync(ci, "utf8").replace(`  const workspace = yield* checkout
 
   return yield* workspace.exec("node check.mjs b")`, `  const workspace = yield* checkout
-  yield* CI.env("LP_TOKEN")
 
-  return yield* workspace.exec('test "$LP_TOKEN" = lp-host-canary-9b1c && node check.mjs b')`));
+  return yield* workspace.exec('test "$LP_TOKEN" = lp-host-canary-9b1c && node check.mjs b').pipe(CI.env({ LP_TOKEN: Config.Redacted("LP_TOKEN") }))`)
+      .replace("\n", "\nimport * as Config from \"effect/Config\"\n"));
     const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
     assert.equal(failure, undefined, String(failure));
     const granted = commands.filter(({ secrets }) => secrets.length).map(({ stepId, command, secrets }) => [stepId, command.includes("$r run checkB "), secrets]);

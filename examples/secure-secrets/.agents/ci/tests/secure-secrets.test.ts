@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import * as CI from "@effect-ci/ci"
+import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 
@@ -22,15 +23,15 @@ assert.doesNotMatch(JSON.stringify(executed), new RegExp(secret))
 // `CI.on` returns no value, so the step runs in a plain workflow to show what it received.
 const received = await CI.runPromise(CI.workflow("secure-secrets", () => authenticate), { output: "silent", secrets })
 
-assert.equal(String(received.value), "<redacted:GITHUB_TOKEN>")
+assert.equal(String(received.value), "<redacted>")
 assert.doesNotMatch(JSON.stringify(received), new RegExp(secret))
 
 const missing = CI.step<Redacted.Redacted<string>>("missing secret", function* () {
-  return yield* CI.secret("EFFECT_CI_TEST_MISSING_SECRET")
+  return yield* Config.Redacted("EFFECT_CI_TEST_MISSING_SECRET")
 })
 
 await assert.rejects(
   CI.runPromise(CI.workflow("missing-secret", () => missing), { output: "silent" }),
-  (error) => error instanceof CI.SecretError &&
-    error.secret === "EFFECT_CI_TEST_MISSING_SECRET",
+  (error) => error instanceof CI.VariableError &&
+    error.variable === "EFFECT_CI_TEST_MISSING_SECRET",
 )

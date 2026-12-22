@@ -384,6 +384,36 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}` : held[name] ?? null]));
 };
 
+/** What identifies a run's event to runEnvironment. */
+const runEventOf = (parameters: GitHubCloudflare.WorkflowParameters) => ({
+  ...(parameters.ref ? { ref: parameters.ref } : {}),
+  ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
+  ...(parameters.trigger === "remote" && parameters.event ? { event: parameters.event } : {}),
+  ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}),
+});
+
+/** What every command of a run is given that isn't secret, besides its event. */
+const plainEnvironment = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters): Record<string, string> => ({
+  EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
+  ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
+  ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
+  // Where this host is (not secret): a deploy step in the project deploys the host itself.
+  ...hostIdentity(environment),
+  // Whose images that deploy may remove (workflow-images.ts placeImages).
+  ...repositoryOnHost(environment, parameters.repository),
+  ...(environment.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: environment.EFFECT_CI_CLI_PACKAGE } : {}),
+});
+
+/** The plain variables this run's commands get. A name the operator holds as a secret isn't one.
+ * CLOUDFLARE_ACCOUNT_ID comes only with a deploy token. */
+const givenPlain = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters): Promise<Record<string, string>> => {
+  const event = runEventOf(parameters), held = hostSecrets(environment);
+  const deploys = deployTokenFor(environment, { ...event, landed: await ("event" in event ? landedEventRun : hostLandedRun)(environment, exports, parameters) });
+  const plain = { ...await runEnvironment(environment, { instanceId: "", ...event, landed: false }), ...plainEnvironment(environment, parameters),
+    ...(deploys ? { CLOUDFLARE_ACCOUNT_ID: environment.EFFECT_CI_DEPLOY_ACCOUNT_ID! } : {}) };
+  return Object.fromEntries(Object.entries(plain).filter(([name]) => !Object.hasOwn(held, name) && name !== deployTokenName));
+};
+
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
@@ -394,7 +424,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
-    variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
+    variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
     // No `landings`: a queued commit reruns every check. A check's reads can name a file its install
     // built, which no commit holds, so a change to its source looks like no change; that must never land one.
     ...(queue ? { queue } : {}),
@@ -542,8 +572,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Only the project's commands (its plan and checks) see the push event, the operator's
     // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
-    // Each secret is listed in EFFECT_CI_ENV, so `CI.env(NAME)` passes it to the commands after
-    // it in one step and the CLI withholds it from every other command.
+    // Each secret is listed in EFFECT_CI_ENV, so a workflow must read it with
+    // Config.Redacted, and the CLI gives it only to the commands that declare it.
     // EFFECT_CI_IMAGE tells CI.image which host image this run is in.
     // An image build's push step alone gets a 15-minute registry push credential.
     commandEnvironment: async (environment, parameters, run) => GitHubCloudflare.runBuild(parameters) && run.stepId === `push ${GitHubCloudflare.runBuild(parameters)}`
@@ -558,23 +588,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             ? await landedEventRun(environment as unknown as Environment, run.exports, parameters)
             : await hostLandedRun(environment as unknown as Environment, run.exports, parameters));
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
-            { instanceId: run.instanceId, ...(parameters.ref ? { ref: parameters.ref } : {}),
-              landed: grantsDeployToken(run.secrets) && landed,
-              ...(parameters.trigger === "remote" && parameters.schedule ? { schedule: parameters.schedule } : {}),
-              ...(parameters.trigger === "remote" && parameters.event ? { event: parameters.event } : {}),
-              ...(parameters.trigger === "remote" && parameters.queue ? { queue: parameters.queue, revision: parameters.revision } : {}) });
+            { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed });
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
         ...taskCacheEnvironment(environment as unknown as Environment, run.instanceId, parameters),
-        EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
-        ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
-        ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
-        // Where this host is (not secret): a deploy step in the project deploys the host itself.
-        ...hostIdentity(environment as unknown as Environment),
-        // Whose images that deploy may remove (workflow-images.ts placeImages).
-        ...repositoryOnHost(environment as unknown as Environment, parameters.repository),
-        ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
+        ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},
   },
 );

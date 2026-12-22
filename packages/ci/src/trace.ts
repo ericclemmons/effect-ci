@@ -117,7 +117,7 @@ const publicVariable = /^(NODE_ENV|CLOUDFLARE_ACCOUNT_ID)$/
  * a short value could be guessed. Records from another machine that depend on one never match.
  */
 let machineKey: Buffer | undefined
-const keyed = (value: string | Buffer): string => {
+export const keyed = (value: string | Buffer): string => {
   if (!machineKey) {
     const path = join(homedir(), ".config", "effect-ci", "record-key")
     try {

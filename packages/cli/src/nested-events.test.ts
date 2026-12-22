@@ -65,9 +65,9 @@ test("an actually broken parent event pipe still fails closed", () => {
 
 test("a command a host check runs doesn't inherit the host's control variables", () => {
   const root = temporaryDirectory(join(tmpdir(), "effect-ci-host-control-"))
-  writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
+  writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};import * as Config from "effect/Config";
     const checkout=CI.step('checkout',function*(){const source=yield*CI.Source;return yield* source.checkout()});
-    const command=CI.step('command',function*(){const w=yield*checkout;return yield* w.exec('node -p "JSON.stringify([process.env.EFFECT_CI_IMAGE,process.env.EFFECT_CI_HOSTED_APPROVALS,process.env.EFFECT_CI_HOST_CHECK,process.env.KEEP])"')});
+    const command=CI.step('command',function*(){const w=yield*checkout;return yield* w.exec('node -p "JSON.stringify([process.env.EFFECT_CI_IMAGE,process.env.EFFECT_CI_HOSTED_APPROVALS,process.env.EFFECT_CI_HOST_CHECK,process.env.KEEP])"')}).pipe(CI.env({KEEP:Config.String('KEEP')}));
     export default CI.workflow('outer',()=>command);`)
   const result = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts"), "--format=text"], {
     cwd: root, encoding: "utf8", timeout: 15_000,

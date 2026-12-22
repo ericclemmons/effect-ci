@@ -61,7 +61,8 @@ Error [CI_APPROVAL_UNAVAILABLE]: deploy waits for approval: Ship it?
 ```
 
 The key is the step's id and source, the workflow file and every local file it
-imports, and the `CLOUDFLARE_*`, `VITE_*` and `NODE_ENV` variables. Editing any
+imports, the plain variables it [declares](./SECRET.md#cienv) and the set
+`CLOUDFLARE_*`, `VITE_*` and `NODE_ENV` ones. Editing any
 imported helper runs every step again. A Cloudflare credential (a
 `CLOUDFLARE_*` name ending in `TOKEN`, `SECRET`, `PASSWORD` or `KEY`) counts by
 its name and `CLOUDFLARE_ACCOUNT_ID`, never its value: a rotated token for the
@@ -72,8 +73,7 @@ script (Vite+ caches those itself) or runs a command with `{ trace: false }`
 always runs, and so does an approval after it. A step that runs no command, such
 as a checkout-only step, is reused while its source, the workflow's imports, the
 keyed variables, the checked-out commit and the working tree all match; a new
-commit asks the approval after it again. One that only resolves `CI.env` or
-`CI.secret` always runs. A replayed
+commit asks the approval after it again. One that only reads a `Config` always runs. A replayed
 step still registers its rollback. `ci run --force` runs every step, approvals
 included.
 

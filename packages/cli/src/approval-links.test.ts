@@ -32,7 +32,7 @@ const runExample = async (environment: NodeJS.ProcessEnv) => {
     event: CI.Event.Push({ ref: "refs/heads/main", raw: { provider: "local" } }),
     source: { checkout: Effect.sync(() => CI.Workspace.local(example)) },
     approval: environmentApprovalHandler(environment, undefined, "ci run", () => links),
-    secrets: { resolve: (name) => Effect.fail(new CI.SecretError(name)) },
+    secrets: { resolve: (name) => Effect.fail(new CI.VariableError(name)) },
   })
   const settled = run.then(() => "passed", (cause: unknown) => cause instanceof Error ? cause.message : String(cause))
   const restore = () => {

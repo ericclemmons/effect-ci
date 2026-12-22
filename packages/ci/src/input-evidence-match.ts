@@ -31,8 +31,7 @@ export interface InputEvidence {
   /** The env vars the run's cache key includes, each unset (null). A run with one set leaves no
    * evidence: evidence is published, and even a hash lets anyone guess a short value. */
   readonly env: Readonly<Record<string, null>>
-  /** The names of every variable that was set, sorted. Vite+ names only the ones a task declares or
-   * its tool asked for that were set, so any set later may be one the run would have read. */
+  /** Which of the variables every command sees were set (see `setVariables`). */
   readonly set: ReadonlyArray<string>
   /** Present when the run read `node_modules`. */
   readonly lockfile?: LockfileEvidence
@@ -41,11 +40,10 @@ export interface InputEvidence {
   readonly writes?: ReadonlyArray<string>
 }
 
-/** The names of the set variables that count: not the ones a host, Vite+ or npm sets for itself, which
- * differ between a queue run and main's, nor a shell's own bookkeeping. */
+/** The names of the set variables a check's command could have read: it sees PATH, HOME and CI, and a
+ * check that declares any other leaves no evidence. */
 export const setVariables = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> =>
-  Object.keys(env).filter(name => env[name] !== undefined &&
-    !/^(EFFECT_CI_(?!EVENT)|VP_|npm_(lifecycle|package)_)|^(npm_execpath|npm_node_execpath|npm_command|_|PWD|OLDPWD|SHLVL|AI_AGENT)$/.test(name)).sort()
+  ["CI", "HOME", "PATH"].filter(name => env[name] !== undefined)
 
 /** Whether a pass is known to have written no files, so skipping it leaves the workspace as it would be. */
 export const writesNothing = (evidence: InputEvidence): boolean =>

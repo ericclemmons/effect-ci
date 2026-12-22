@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as Config from "effect/Config"
 
 export const build = CI.step("build", function* () {
   const source = yield* CI.Source
@@ -22,8 +23,9 @@ export const pack = CI.step("pack", function* () {
 export const stage = CI.step("stage", function* () {
   const workspace = yield* pack
 
-  yield* CI.env("NPM_TOKEN")
-  return yield* workspace.exec("npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json")
+  return yield* workspace.exec("npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json").pipe(
+    CI.env({ NPM_TOKEN: Config.Redacted("NPM_TOKEN") }),
+  )
 })
 
 export const approve = CI.step("approve", function* () {

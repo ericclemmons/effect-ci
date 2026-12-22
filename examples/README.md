@@ -77,7 +77,7 @@ yourself with `workspace.exec(…)`.
 - [Give one workflow its own Dockerfile](./customize-container)
 - [Run Python builds on Cloudflare](./cloudflare-toolchain)
 
-## CI.env and CI.secret
+## CI.env
 
 [API](../packages/ci/SECRET.md)
 

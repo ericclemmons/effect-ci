@@ -1,15 +1,15 @@
 # Pass a secret to a command with CI.env
 
-Use `CI.env` just before the first command that needs the secret. Here, both
-commands run in the same step. Only the second sees `DEMO_KEY`.
+Pipe `CI.env` onto the command that needs the secret. Both commands run in the
+same step. Only the second sees `DEMO_KEY`.
 
-[Need 22: before and after CI.env](./need-22.ts#L5-L7 "source")
+[Need 22: one command gets the key](./need-22.ts#L6-L7 "source")
 
-The host must allow the name. Run with the public dummy value:
+Run with the public dummy value:
 
 ```sh
 cd examples/secure-secrets
-DEMO_KEY=demo-only EFFECT_CI_ENV=DEMO_KEY effect-ci --workflow need-22.ts run --format=text
+DEMO_KEY=demo-only effect-ci --workflow need-22.ts run --format=text
 ```
 
 The second [check](./check.mjs) also writes the fixed dummy text. The CLI
@@ -21,10 +21,8 @@ DEMO_KEY present
 Fixture: [redacted]
 ```
 
-Later commands in the step also receive the key. Other steps, nested actions
-and retries start without it. The runner redacts the value from command output.
-On Cloudflare, [reusable checks and durable recording](../../packages/ci/SECRET.md#cloudflare-caching-and-durable-recording)
-keep working. Rotating a value alone does not invalidate a cached pass.
+Pipe it onto the step instead to give every command in it the key
+([CI.env](../../packages/ci/SECRET.md)).
 
 ## Compare with GitHub Actions
 
@@ -32,12 +30,12 @@ GitHub Actions uses `env:` to pass a secret to a step:
 
 [`.github/workflows/github.yml`](./.github/workflows/github.yml#L17-L20 "source")
 
-## Less common: read a secret in workflow code with CI.secret
+## Less common: read a secret in ci.ts
 
-Use `CI.secret` when workflow code needs a redacted value and commands should
-not receive it. This action returns an Effect `Redacted<string>`:
+`yield*` the `Config` itself, and no command gets the value. This step returns
+an Effect `Redacted<string>`:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source 'CI.secret(\"GITHUB_TOKEN\")'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source 'Config.Redacted(\"GITHUB_TOKEN\")'")
 
 The workflow runs that action:
 

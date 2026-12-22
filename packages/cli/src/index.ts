@@ -951,12 +951,12 @@ const classifyFailure = (error: unknown): CliFailure => {
     )
   }
 
-  if (error instanceof CI.SecretError) {
+  if (error instanceof CI.VariableError) {
     return new CliFailure(
-      "CI_SECRET_MISSING",
+      "CI_VARIABLE_MISSING",
       ExitCode.workflowFailure,
       error.message,
-      { name: error.secret },
+      { name: error.variable },
     )
   }
 

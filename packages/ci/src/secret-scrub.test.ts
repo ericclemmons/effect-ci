@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { after } from "node:test"
+import * as Config from "effect/Config"
 import * as CI from "./index.ts"
 
 // Every temporary directory goes, even when a test fails.
@@ -16,7 +17,7 @@ after(() => {
   for (const directory of temporaryDirectories) rmSync(directory, { recursive: true, force: true })
 })
 
-test("need 22: only commands after CI.env in this step get the key", async (t) => {
+test("need 22: only the commands CI.env gives the key get it", async (t) => {
   const name = "DEMO_KEY"
   const value = "xy7"
   const previous = { ...process.env }
@@ -27,9 +28,9 @@ test("need 22: only commands after CI.env in this step get the key", async (t) =
     const w = yield* (yield* CI.Source).checkout()
     yield* CI.step("test", function* () {
       yield* w.exec('test -z "${DEMO_KEY+x}"')
-      yield* CI.env(name)
-      yield* w.exec(`node -e 'if (!process.env.DEMO_KEY) throw Error("Missing DEMO_KEY")'`)
-      yield* w.exec(`printf 'ok:%s' "$DEMO_KEY"; printf '%s' "$DEMO_KEY" >&2`)
+      const key = CI.env({ [name]: Config.Redacted(name) })
+      yield* w.exec(`node -e 'if (!process.env.DEMO_KEY) throw Error("Missing DEMO_KEY")'`).pipe(key)
+      yield* w.exec(`printf 'ok:%s' "$DEMO_KEY"; printf '%s' "$DEMO_KEY" >&2`).pipe(key)
     })
     yield* CI.step("other", function* () {
       yield* w.exec('test -z "${DEMO_KEY+x}"')
@@ -42,10 +43,10 @@ test("need 22: only commands after CI.env in this step get the key", async (t) =
   const result = await CI.runPromise(workflow, { output: "silent", onEvent: event => { events.push(event) } })
   assert.ok(!JSON.stringify([plan, result, events]).includes(value))
   assert.deepEqual(events.flatMap(event => event.type === "step.output" ? [event.text] : []), ["ok:[redacted]", "[redacted]"])
-  delete process.env.EFFECT_CI_ENV
-  await assert.rejects(CI.runPromise(workflow, { output: "silent" }), CI.SecretError)
+  delete process.env.DEMO_KEY
+  await assert.rejects(CI.runPromise(workflow, { output: "silent" }), CI.VariableError)
   await assert.rejects(CI.runPromise(workflow, { output: "silent",
-    secrets: { resolve: () => assert.fail("read access does not grant command access") } }), CI.SecretError)
+    secrets: { resolve: () => assert.fail("read access does not grant command access") } }), CI.VariableError)
 })
 
 test("a retry starts isolated and a split write stays redacted in failure diagnostics", async (t) => {
@@ -58,15 +59,14 @@ test("a retry starts isolated and a split write stays redacted in failure diagno
     const w = yield* (yield* CI.Source).checkout()
     yield* w.exec('test -z "${RETRY_KEY+x}"')
     attempts++
-    yield* CI.env("RETRY_KEY")
-    return yield* w.exec(`node -e 'const key = process.env.RETRY_KEY; process.stdout.write(key.slice(0, 2)); setTimeout(() => { console.log(key.slice(2)); process.exitCode = 3 }, 10)'`)
+    return yield* w.exec(`node -e 'const key = process.env.RETRY_KEY; process.stdout.write(key.slice(0, 2)); setTimeout(() => { console.log(key.slice(2)); process.exitCode = 3 }, 10)'`).pipe(CI.env({ RETRY_KEY: Config.Redacted("RETRY_KEY") }))
   }, { retries: { limit: 1, delay: 1 } })
   await assert.rejects(CI.runPromise(CI.workflow("retry", () => action), { output: "silent" }),
     (error: unknown) => error instanceof CI.CommandError && error.output?.stdout === "[redacted]\n")
   assert.equal(attempts, 2)
 })
 
-test("CI.secret keeps its variable from commands and scrubs its value from their output", async () => {
+test("a secret read in a step keeps its variable from commands and scrubs its value from their output", async () => {
   const value = "secret-scrub-canary-7f3a"
   const out = join(temporaryDirectory(join(tmpdir(), "scrub-")), "env.txt")
   process.env.SCRUB_TEST_TOKEN = value
@@ -74,12 +74,12 @@ test("CI.secret keeps its variable from commands and scrubs its value from their
   // The same value reaching a command another way, e.g. a tool's config file.
   process.env.SCRUB_TEST_COPY = value
   const probe = CI.step<void>("probe", function* () {
-    yield* CI.secret("SCRUB_TEST_TOKEN")
+    yield* Config.Redacted("SCRUB_TEST_TOKEN")
     const source = yield* CI.Source
     const workspace = yield* source.checkout()
     yield* workspace.exec(`printf '%s|%s' "\${SCRUB_TEST_TOKEN-unset}" "$SCRUB_TEST_PLAIN" > '${out}'`)
     yield* workspace.exec(`printf 'leak:%s' "$SCRUB_TEST_COPY"; printf 'err:%s' "$SCRUB_TEST_COPY" >&2; exit 3`)
-  })
+  }).pipe(CI.env({ SCRUB_TEST_PLAIN: Config.String("SCRUB_TEST_PLAIN"), SCRUB_TEST_COPY: Config.String("SCRUB_TEST_COPY") }))
   await assert.rejects(CI.runPromise(CI.workflow("scrub", () => probe), { output: "silent" }), (error: unknown) => {
     const output = (error as CI.CommandError).output
     assert.equal(output?.stdout, "leak:[redacted]")
@@ -88,6 +88,6 @@ test("CI.secret keeps its variable from commands and scrubs its value from their
   })
   assert.equal(readFileSync(out, "utf8"), "unset|not-a-secret")
   assert.equal(CI.scrubSecrets(`x${value}y`), "x[redacted]y")
-  // The CLI process itself keeps it, for CI.secret.
+  // The CLI process itself keeps it, for its own steps.
   assert.equal(process.env.SCRUB_TEST_TOKEN, value)
 })

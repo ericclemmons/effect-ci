@@ -358,11 +358,11 @@ git reset --hard HEAD~1
 
 Add a deploy for main that waits for lint and build, then asks you:
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16-17,19-22,24-25,31}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {17-18,20-23,25-27,33}")
 
 `CI.when` deploys only from main; branches just lint and build.
-`CI.Approval` asks a person before the deploy runs. `CI.env` gives the
-commands after it `CLOUDFLARE_API_TOKEN`, and keeps the value out of logs. On
+`CI.Approval` asks a person before the deploy runs. `CI.env` gives that
+command `CLOUDFLARE_API_TOKEN`, and keeps the value out of logs. On
 your host, a run on `main` gets a short-lived token. `cf deploy --prebuilt` deploys the files `build` made, without building
 again.
 
@@ -531,8 +531,7 @@ $ ci run
 ```
 
 A local run can't wait, so Enter rejects, the same as `n`. To deploy from your
-machine, set `CLOUDFLARE_API_TOKEN`, allow it with
-`EFFECT_CI_ENV=CLOUDFLARE_API_TOKEN` ([CI.env](../../packages/ci/SECRET.md#cienv)),
+machine, set `CLOUDFLARE_API_TOKEN` ([CI.env](../../packages/ci/SECRET.md#cienv))
 and answer `y`.
 
 Run it again and it asks again. Vite+ replayed the commands inside build and
@@ -681,7 +680,7 @@ You don't need a condition for "build only when the source changed": Vite+
 can replay commands whose files didn't change (step 4). A condition is for a
 decision about the event, like step 9's deploy from main:
 
-[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {30-31}")
+[`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {32-33}")
 
 A plain `if` works too, but the plan can't see it: on a branch, the deploy
 disappears from the plan. `CI.when` keeps it in the plan with its condition, so

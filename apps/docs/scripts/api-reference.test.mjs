@@ -94,6 +94,7 @@ const internalEnvironment = {
   EFFECT_CI_EXTERNAL_ID: "set by the repository's GitHub workflows to name a check run",
   EFFECT_CI_HOST_WORKSPACE: "set by the host on workspace commands",
   EFFECT_CI_HOST_CHECK: "marks the host command that runs one planned check, which the host supersedes by inputs",
+  EFFECT_CI_HOST_VARIABLES: "set by the host: where a hosted check reports the names of the plain variables it read (internal.ts)",
   EFFECT_CI_HOST_EVIDENCE: "set by the host: where a hosted run reports its passing checks for receipts",
   EFFECT_CI_CLI_PACKAGE: "testing only: a host deploy run with it set runs an unreleased CLI tarball",
   EFFECT_CI_HOSTED_APPROVALS: "set by the host so the CLI reports approvals instead of prompting",

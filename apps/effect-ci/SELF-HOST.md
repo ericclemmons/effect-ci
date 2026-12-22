@@ -469,9 +469,11 @@ the run ends. Runs on other branches get no token. You never copy a token.
    ```ts
    const deploy = CI.step("deploy", function* () {
      const workspace = yield* build;
-     yield* CI.env("CLOUDFLARE_API_TOKEN"); // granted only on main
      return yield* workspace.exec("pnpm exec cf deploy");
-   });
+   }).pipe(CI.env({
+     CLOUDFLARE_API_TOKEN: Config.Redacted("CLOUDFLARE_API_TOKEN"), // granted only on main
+     CLOUDFLARE_ACCOUNT_ID: Config.String("CLOUDFLARE_ACCOUNT_ID"),
+   }));
 
    export default CI.on({
      Push: function* ({ branch }) {
@@ -485,7 +487,7 @@ the run ends. Runs on other branches get no token. You never copy a token.
    Every pushed run sees the push as `CI.WorkflowEvent`: event `push` and
    `ref` `refs/heads/<branch>`. `effect-ci plan` lists `CLOUDFLARE_API_TOKEN`
    under the deploy step's secrets. On a host set up without `--deploy-from-main`, the
-   step fails with `Missing required secret: CLOUDFLARE_API_TOKEN`.
+   step fails with `CLOUDFLARE_API_TOKEN is not set`.
 
 How it works: on a run for a deploy ref, the Workflow uses the issuer to create
 a user token named `effect-ci run <run id>`, just before the project's workflow
@@ -496,8 +498,7 @@ requests to api.cloudflare.com and registry.cloudflare.com, for that account onl
 cf and Docker work unchanged; the container trusts the host's interception
 certificate. An image build's registry push login is held the same way. The host
 lists `CLOUDFLARE_API_TOKEN` in `EFFECT_CI_ENV`,
-so the CLI keeps the token from every command except those after
-`CI.env("CLOUDFLARE_API_TOKEN")` in the same step. Checkout and install never see it. After the run,
+and the CLI gives the token only to the commands `CI.env` declares it for. Checkout and install never see it. After the run,
 whether it passed or failed, the Workflow step `revoke deploy credentials`
 deletes every token with that name. Output that contains the token value is
 redacted.
@@ -507,7 +508,7 @@ redacted.
 | `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
 | `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
-The workflow code itself can read the token with `CI.secret`. Only list a
+The workflow code itself can read the token with `Config.Redacted`. Only list a
 deploy ref if you trust its code. To stop runs from getting
 a token, set `EFFECT_CI_DEPLOY_REFS` to a ref nobody pushes and rerun setup.
 
@@ -566,7 +567,7 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 
 | Worker secret | What a run gets |
 | --- | --- |
-| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
+| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `Config.Redacted("<NAME>")` reads it, for a command (`CI.env`) or in `ci.ts`. Checkout and install never see it. |
 | `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. |
 | `EFFECT_CI_EVENTS_SECRET` | Not given to runs. Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
@@ -578,8 +579,8 @@ database password): any code in that check's Container can read it.
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
 
-The CLI keeps every host secret out of the commands it runs, except those after
-`CI.env` names it in the same step, and scrubs its value from their output.
+The CLI keeps every host secret out of the commands it runs, except those
+`CI.env` gives it to, and scrubs its value from their output.
 The host also scrubs every value it injected from command output, whatever the
 variable is called. Scrubbing matches the whole value; a command that prints
 part of a secret, or an encoded form, is not caught.

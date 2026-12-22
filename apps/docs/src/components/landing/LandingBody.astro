@@ -210,13 +210,14 @@ const approvalLayers = {
 // the replay.
 // Least privilege on the host (GATE-1, #741), the rule self-host-profile.test.ts:433 asserts:
 // e2e declares LP_TOKEN with CI.env; the host grants it to one command, e2e's `effect-ci run`,
-// and inside that run only to the commands after CI.env in e2e's own step (not to build,
+// and inside that run only to the command it is piped to (not to build,
 // a step of its own that e2e runs on its way).
 const lpCode = `export const e2e = CI.step("e2e", function* () {
   const workspace = yield* build
-  yield* CI.env("LP_TOKEN")
 
-  return yield* workspace.exec("pnpm e2e")
+  return yield* workspace.exec("pnpm e2e").pipe(
+    CI.env({ LP_TOKEN: Config.Redacted("LP_TOKEN") }),
+  )
 })`
 const lpTest = "https://github.com/ericclemmons/effect-ci/blob/c0208b6d/apps/effect-ci/src/self-host-profile.test.ts#L433"
 const lpRows: ReadonlyArray<{ cmd: string; who: string; sees: boolean; nested?: boolean }> = [
@@ -225,7 +226,7 @@ const lpRows: ReadonlyArray<{ cmd: string; who: string; sees: boolean; nested?: 
   { cmd: "effect-ci run lint", who: "another check", sees: false },
   { cmd: "effect-ci run e2e", who: "declares it", sees: true },
   { cmd: "pnpm build", who: "build's own step", sees: false, nested: true },
-  { cmd: "pnpm e2e", who: "after CI.env", sees: true, nested: true },
+  { cmd: "pnpm e2e", who: "given by CI.env", sees: true, nested: true },
 ]
 const vpRoot = `{
   "name": "my-monorepo",
@@ -561,11 +562,11 @@ const eventRuns = [
   ]} />
 </Section>
 
-<Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check, and only the commands after it."
+<Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check, and only the commands you name."
   docs={{ label: "The test that proves it", href: lpTest }}>
   <ul class="explain" slot="pitch">
     <li><b>▸</b> On the host, a secret reaches only the check that declares it, and only its <code>effect-ci run</code>. Never installs, plans or other checks.</li>
-    <li><b>↓</b> Inside that run, <code>CI.env</code> hands it only to the commands after it in its own step.</li>
+    <li><b>↓</b> Inside that run, <code>CI.env</code> hands it only to the command you pipe it to.</li>
     <li><b>✓</b> Deploy credentials, and secrets with listed hosts, never enter a container.</li>
   </ul>
   <div class="split-proof">

@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -86,31 +87,35 @@ export const deploy = CI.step<void>("deploy", function* () {
 // landed main runs. It runs in an image with Docker, so a changed CI.image deploys from the host too.
 // Reused like any step when its inputs are unchanged; when a host deploy restarts the run, the
 // relaunched step's deploy finds nothing to change.
-const hostSecrets = ["HOST_DEPLOY_TOKEN", "HOST_TOKEN_ISSUER", "HOST_OPERATOR_EMAILS"];
 // Not `yield* validate` here: the Push handler runs it first, so the host checks it once, as its own
 // checks, and this step's Container runs only the deploy (a dependency would rerun every untraced test in it).
 export const deployHost = CI.step("deploy host", function* () {
   // Docker, so a deploy can build a changed CI.image. Only a landed main run reaches this step:
   // the host starts that run in this image (its checks replay from the queue run's receipts).
   yield* CI.image(new URL("./ci/deploy-host.Dockerfile", import.meta.url));
-  for (const name of hostSecrets) yield* CI.env(name);
   const workspace = (yield* install).directory("apps/effect-ci");
-  return yield* workspace.exec([
-    'CI=true EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare',
-    'CLOUDFLARE_API_TOKEN="$HOST_DEPLOY_TOKEN" EFFECT_CI_TOKEN_ISSUER="$HOST_TOKEN_ISSUER"',
-    'EFFECT_CI_OPERATOR_EMAILS="$HOST_OPERATOR_EMAILS" CLOUDFLARE_ACCOUNT_ID="$EFFECT_CI_DEPLOY_ACCOUNT_ID" EFFECT_CI_WORKER_NAME="$EFFECT_CI_HOST_NAME"',
-    'pnpm exec alchemy deploy --stage "$EFFECT_CI_HOST_NAME" --yes',
-  ].join(" "));
+  return yield* workspace.exec('pnpm exec alchemy deploy --stage "$EFFECT_CI_WORKER_NAME" --yes');
   // The deploy builds the repository browser and bundles the Worker: in the default 4 GiB it peaked
   // at 3.99 GiB and the Container killed it (effect-ci-checks, 2026-12-21).
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, memory: "8 GiB" });
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, memory: "8 GiB" }).pipe(CI.env({
+  CI: "true",
+  EFFECT_CI_SELF_DEPLOY: "1",
+  EFFECT_CI_STATE_STORE: "cloudflare",
+  CLOUDFLARE_API_TOKEN: Config.Redacted("HOST_DEPLOY_TOKEN"),
+  EFFECT_CI_TOKEN_ISSUER: Config.Redacted("HOST_TOKEN_ISSUER"),
+  EFFECT_CI_OPERATOR_EMAILS: Config.Redacted("HOST_OPERATOR_EMAILS"),
+  CLOUDFLARE_ACCOUNT_ID: Config.String("EFFECT_CI_DEPLOY_ACCOUNT_ID"),
+  EFFECT_CI_WORKER_NAME: Config.String("EFFECT_CI_HOST_NAME"),
+  EFFECT_CI_CLI_PACKAGE: Config.String("EFFECT_CI_CLI_PACKAGE").pipe(Config.option),
+  EFFECT_CI_HOST_REPOSITORY: Config.String("EFFECT_CI_HOST_REPOSITORY").pipe(Config.option),
+}));
 
 const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
 
 // A flag going live is announced, with no checkout: its step never needs the tree.
 // The topic is the host secret NTFY_TOPIC, granted to this step only.
 const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
-  const topic = Redacted.value(yield* CI.secret("NTFY_TOPIC"));
+  const topic = Redacted.value(yield* Config.Redacted("NTFY_TOPIC"));
   yield* Effect.promise(() => fetch(`https://ntfy.sh/${topic}`, { method: "POST", body: `🚩 ${flag} is live` }));
 });
 

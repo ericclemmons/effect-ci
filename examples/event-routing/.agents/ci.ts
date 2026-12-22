@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
@@ -11,7 +12,7 @@ const test = CI.step("test", function* () {
 
 // No tree: this step never checks out.
 const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
-  const topic = Redacted.value(yield* CI.secret("NTFY_TOPIC"))
+  const topic = Redacted.value(yield* Config.Redacted("NTFY_TOPIC"))
   yield* Effect.promise(() => fetch(`https://ntfy.sh/${topic}`, { method: "POST", body: `🚩 ${flag} is live` }))
   yield* Effect.logInfo(`announced ${flag}`)
 })

@@ -247,7 +247,7 @@ interface PlanNodeShape {
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
-  /** The secrets its body declares (CI.secret, CI.env), by name. */
+  /** The secrets its body declares (Config.Redacted), by name. */
   readonly secrets?: ReadonlyArray<string>;
   readonly options?: { readonly memory?: unknown };
 }

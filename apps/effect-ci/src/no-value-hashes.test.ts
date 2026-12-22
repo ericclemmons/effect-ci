@@ -55,18 +55,19 @@ test("a short secret can't be guessed from anything a run stores or sends", { ti
   writeFileSync(join(root, "scripts/copy.js"), `import { readFileSync, writeFileSync } from "node:fs"\nwriteFileSync(process.argv[3] ?? "copy.json", readFileSync(process.argv[2] ?? "out.json"))\n`);
   writeFileSync(join(root, "src/app.txt"), "hello\n");
   writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+import * as Config from "effect/Config"
+const PIN = CI.env({ PIN: Config.Redacted("PIN") })
 const lint = CI.step("lint", function* () { const w = yield* CI.workspace; yield* w.exec("npm run lint") })
 const inherited = CI.step("inherited", function* () { const w = yield* CI.workspace; yield* w.exec("npm run inherited") })
 const file = CI.step("file", function* () { const w = yield* CI.workspace; yield* w.exec("npm run env") })
 const traced = CI.step("traced", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/env.js") })
 const bound = CI.step("bound", function* () {
   const w = yield* CI.workspace
-  yield* CI.env("PIN")
-  yield* w.exec("node_modules/.bin/vp run --cache declared", { trace: false })
+  yield* w.exec("node_modules/.bin/vp run --cache declared", { trace: false }).pipe(PIN)
 })
 // What it writes holds the PIN, and so does what a later step without the secret makes from it.
-const write = CI.step("write", function* () { const w = yield* CI.workspace; yield* CI.env("PIN"); yield* w.exec("node scripts/write.js"); return yield* w.readFile("out.json") })
-const untraced = CI.step("untraced", function* () { const w = yield* CI.workspace; yield* CI.env("PIN"); yield* w.exec("node scripts/write.js untraced.json", { trace: false }) })
+const write = CI.step("write", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/write.js").pipe(PIN); return yield* w.readFile("out.json") })
+const untraced = CI.step("untraced", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/write.js untraced.json", { trace: false }) }).pipe(PIN)
 const copyUntraced = CI.step("copy untraced", function* () { yield* copy; yield* untraced; const w = yield* CI.workspace; yield* w.exec("node scripts/copy.js untraced.json untraced-copy.json") })
 const copy = CI.step("copy", function* () { yield* write; const w = yield* CI.workspace; yield* w.exec("node scripts/copy.js") })
 export default CI.workflow("pin", function* () { yield* lint; yield* inherited; yield* file; yield* traced; yield* bound; yield* copy; yield* copyUntraced })
@@ -152,7 +153,7 @@ export default CI.workflow("pin", function* () { yield* lint; yield* inherited; 
   assert.deepEqual(await trusted(), before);
 });
 
-test("a check that passed with a variable unset runs again once it is set", { timeout: 300_000 }, async t => {
+test("a check that passed with a variable unset can't see it once it is set, unless its step declares it: then it runs", { timeout: 300_000 }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-unset-variable-")));
   const root = join(base, "project"), report = join(base, "report.jsonl"), trusted = join(base, "trusted.json");
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -164,10 +165,13 @@ test("a check that passed with a variable unset runs again once it is set", { ti
   named: { command: "node read.js", cache: { env: ["APP_MODE"] } }, pattern: { command: "node read.js", cache: { env: ["APP_*"] } } } } }\n`);
   write("read.js", `import { readFileSync } from "node:fs"\nreadFileSync("package.json")\nif (process.env.APP_MODE === "broken") { console.error("APP_MODE is broken"); process.exit(1) }\n`);
   write(".agents/ci.ts", `import * as CI from ${JSON.stringify(ci)}
+import * as Config from "effect/Config"
+const PIN = CI.env({ PIN: Config.Redacted("PIN") })
 const step = (name) => CI.step(name, function* () { const w = yield* CI.workspace; yield* w.exec("npm run check-" + name) })
 export const named = step("named")
 export const pattern = step("pattern")
-export default CI.workflow("unset", function* () { yield* named; yield* pattern })
+export const declared = CI.step("declared", function* () { const w = yield* CI.workspace; yield* w.exec("npm run check-named") }).pipe(CI.env({ APP_MODE: Config.String("APP_MODE").pipe(Config.option) }))
+export default CI.workflow("unset", function* () { yield* named; yield* pattern; yield* declared })
 `);
   write(".gitignore", "node_modules\n.effect-ci\n");
   execFileSync("pnpm", ["install"], { cwd: root, stdio: "ignore" });
@@ -185,13 +189,17 @@ export default CI.workflow("unset", function* () { yield* named; yield* pattern 
   const first = run({ EFFECT_CI_HOST_EVIDENCE: report });
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const lines = readFileSync(report, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.deepEqual(lines.map(line => line.subject.stepId).sort(), ["named", "pattern"]);
+  assert.deepEqual(lines.map(line => line.subject.stepId).sort(), ["declared", "named", "pattern"]);
   const trust = () => { writeFileSync(trusted, JSON.stringify(lines.map(line => ({ ...line, agent: "host-run:main", issuedAt: "now" })))); return { EFFECT_CI_TRUSTED_EVIDENCE: trusted }; };
   const same = run(trust());
-  assert.equal((same.stdout + same.stderr).match(/verified by the receipt/g)?.length, 2, same.stdout + same.stderr);
+  assert.equal((same.stdout + same.stderr).match(/verified by the receipt/g)?.length, 3, same.stdout + same.stderr);
   for (const name of ["named", "pattern"]) {
-    const broken = run({ ...trust(), APP_MODE: "broken" }, [name]);
-    assert.notEqual(broken.status, 0, broken.stdout + broken.stderr);
-    assert.match(broken.stdout + broken.stderr, /env APP_MODE is set now/);
+    const hidden = run({ APP_MODE: "broken" }, [name]);
+    assert.equal(hidden.status, 0, hidden.stdout + hidden.stderr);
+    const reused = run({ ...trust(), APP_MODE: "broken" }, [name]);
+    assert.match(reused.stdout + reused.stderr, /verified by the receipt/);
   }
+  const broken = run({ ...trust(), APP_MODE: "broken" }, ["declared"]);
+  assert.notEqual(broken.status, 0, broken.stdout + broken.stderr);
+  assert.match(broken.stdout + broken.stderr, /APP_MODE is broken/);
 });

@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { relative, resolve } from "node:path"
 import type { CheckCache, CheckCacheRequest } from "./index.ts"
 import * as Trace from "./trace.ts"
+import { baseEnvironment } from "./command-env.ts"
 import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
@@ -128,7 +129,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
     cwd,
     // The CLI's own environment holds secrets its commands never get, and Vite+ sends the remote cache a
     // plain hash of each variable a task declares. The run it just cached is in the local cache.
-    env: { ...process.env, VP_REMOTE_CACHE: "off" },
+    env: { ...baseEnvironment(), VP_REMOTE_CACHE: "off" },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     maxBuffer: 16 * 1024 * 1024,
@@ -189,7 +190,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
       } else inputs[path] = input
     }
     for (const name of fingerprint?.env ?? []) {
-      if (process.env[name] !== undefined) return undefined
+      if (baseEnvironment()[name] !== undefined) return undefined
       env[name] = null
     }
   }

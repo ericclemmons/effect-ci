@@ -27,10 +27,10 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
-   * and nothing else changed a file while it ran. Older records may
+  /** 8: Git data, files outside the checkout, installed files, every listed folder and the variables it read
+   * are recorded, and nothing else changed a file while it ran. Older records may
    * hide an input, so they never replay. */
-  readonly version: 7
+  readonly version: 8
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
@@ -39,8 +39,30 @@ export interface StepRecord {
   readonly folders: ReadonlyArray<string>
   /** Each command, as written, and what it printed, in order. */
   readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
+  /** The variables the step read, by name (see `recordVariables`). */
+  readonly variables: Readonly<Record<string, string | null>>
   readonly value: StoredValue
 }
+
+/** A variable a step declared: a secret counts by its name only, so its value isn't kept here. */
+export interface VariableRead {
+  readonly secret: boolean
+  readonly value: string | undefined
+}
+
+export const secretVariable = "secret"
+
+/** Plain values by this machine's keyed hash, unset ones as null, and secrets by name only: nothing of a secret is stored. */
+export const recordVariables = (reads: ReadonlyMap<string, VariableRead>): Record<string, string | null> =>
+  Object.fromEntries([...reads].map(([name, { secret, value }]) =>
+    [name, secret ? secretVariable : value === undefined ? null : Trace.keyed(value)]))
+
+/** The first variable that isn't as the recorded run read it. A secret counts by its name only. */
+export const changedVariable = (recorded: Readonly<Record<string, string | null>>, env: NodeJS.ProcessEnv): string | undefined =>
+  Object.keys(recorded).find(name => {
+    const value = env[name]
+    return recorded[name] !== secretVariable && (value === undefined ? null : Trace.keyed(value)) !== recorded[name]
+  })
 
 /** What a step returned: nothing, JSON, or a local workspace relative to the cache root. */
 export type StoredValue =
@@ -142,7 +164,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 7 ? record : undefined
+    return record.version === 8 ? record : undefined
   } catch {
     return undefined
   }
