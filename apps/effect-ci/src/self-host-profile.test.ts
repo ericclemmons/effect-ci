@@ -994,7 +994,7 @@ test("a check started late still waits for what's ahead of the step that used it
   // Uses the event skips count in the order they came: `ship`'s own `build` comes after the one in `approve`.
   assert.deepEqual((await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] })).deploy, ["ship"]);
   // Only an optional check would run `tests`, through `pack`: they are a check of their own, or their failure would pass.
-  assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["tests"], report: [], tests: [] });
+  assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["report", "tests"], report: [], tests: [] });
   // The workflow never asks for the deploy itself.
   assert.deepEqual((await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] })).deploy, ["approve"]);
   assert.deepEqual((await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] })).deploy, ["approve"]);

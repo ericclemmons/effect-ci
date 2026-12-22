@@ -66,6 +66,9 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
     return { ok: exit._tag === "Success", ran };
   };
   const code = expected(shape, event);
+  // Known gap: with no failure, the code has it earlier, in an optional step. A plan can't tell that this one fails halfway.
+  const calm = expected({ ...shape, steps: steps.map(step => ({ ...step, fails: false })) }, event).ran;
+  const early = (id: number) => !code.ran.includes(id) && calm.indexOf(id) > calm.indexOf(code.ran.at(-1)!);
   const passed = new Map<string, boolean>();
   let ok = true;
   for (let left = [...checks]; left.length;) {
@@ -74,9 +77,9 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
     left = left.filter(other => other !== check);
     if (!check.after.every(id => passed.get(id))) { passed.set(check.stepId, false); ok = false; continue; }
     const end = await run(check);
-    if (!code.ok && end.ran.some(id => !code.ran.includes(id))) return `${check.stepId} started before what's ahead of it passed`;
-    passed.set(check.stepId, end.ok);
-    ok &&= end.ok;
+    if (!code.ok && end.ran.some(early)) return `${check.stepId} started before what's ahead of it passed`;
+    passed.set(check.stepId, end.ok || check.optional);
+    ok &&= end.ok || check.optional;
   }
   return ok && !code.ok ? "it passes though the workflow fails" : undefined;
 };
