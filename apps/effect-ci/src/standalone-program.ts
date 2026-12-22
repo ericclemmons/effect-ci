@@ -453,6 +453,18 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
   ")"].join("\n");
 
+/** Whether the repository's lockfile has the project in `folder` (exit 0). If it doesn't, the root's install did nothing for the
+ * project: its check would find the root's version of a dependency, or none. When it can't tell (Yarn 1), it says no.
+ * Only where a lockfile names its workspace's folders: a dependency can have a folder's name. */
+const listed = (manager: keyof typeof CI.lockedInstall, folder: string) => `node -e ${shellQuote(`const fs = require("node:fs"), folder = ${JSON.stringify(folder)}
+const lines = file => { try { return fs.readFileSync(file, "utf8").split(/\\r?\\n/) } catch { return [] } }
+const under = (file, section, top, keys) => { let inside = false; return lines(file).some(line => { if (top.test(line)) inside = line.startsWith(section); return inside && keys.some(key => line.startsWith(key + ":")) }) }
+const found = { npm: () => { const [file] = ["npm-shrinkwrap.json", "package-lock.json"].filter(fs.existsSync); return !!file && Object.hasOwn(JSON.parse(fs.readFileSync(file, "utf8")).packages ?? {}, folder) },
+  pnpm: () => under("pnpm-lock.yaml", "importers:", /^\\S/, ["", "\\x27", "\\""].map(quote => "  " + quote + folder + quote)),
+  yarn: () => lines("yarn.lock").some(line => line.includes("@workspace:" + folder + "\\"")),
+  bun: () => under("bun.lock", "  \\"workspaces\\":", /^ {0,2}\\S/, ["    \\"" + folder + "\\""]) }
+process.exit(found.${manager}() ? 0 : 1)`)}`;
+
 /** The host's own steps: they run in the run's own Container, never a check's. */
 export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -806,8 +818,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
-    yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, root), shown);
+    const shared = manager !== "pnpm" ? CI.lockedInstall[manager]
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`;
+    yield* repository.exec(projectInstall(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, root), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.

@@ -65,7 +65,8 @@ const cloudflare = (t: { after: (clean: () => void) => void }, worker = true) =>
     const log = console.error;
     console.error = (line: string) => { said.push(line); };
     try {
-      const { access } = await liveHost(login, "effect-ci", { EFFECT_CI_MAX_RUNS: "20" });
+      const { access, broken } = await liveHost(login, "effect-ci", { EFFECT_CI_MAX_RUNS: "20" });
+      if (broken) throw broken;
       keepOperators(process.env, "effect-ci", access, you);
       const later = await prepareLogins(login, "effect-ci", process.env, access, { ask, plan: options.plan ?? false });
       const stack = Alchemy.Stack("HostAccess", { providers: Layer.mergeAll(Providers.providers, HostAccessProvider.pipe(Layer.provide(Providers.providers))) as any, state: inMemoryState(state) as any }, Effect.gen(function* () {

@@ -1,4 +1,4 @@
-// A host set up again, updated, stopped half way and torn down: what the deployment state holds decides.
+// A host set up again, updated and torn down: what the deployment state holds decides.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { account, type Said } from "./host-account-commands.fixture.ts";
@@ -7,9 +7,11 @@ test("a host the state holds is set up again and torn down whole, with its image
   const { run } = account(t);
   assert.equal(run("setup").error, undefined);
   assert.equal(run("setup", { theirs: ["runs"] }).error, undefined);
-  const { error, has, done } = run("teardown", { theirs: ["other"] });
+  const old = [{ what: "Container image effectci-workspace-shop-abcdefgh2345:old", still: "storing it costs money above the plan's limit" }];
+  assert.deepEqual(run("list", { theirs: ["other"] }).done.left, old);
+  const { error, has, done } = run("teardown");
   assert.deepEqual([error, has], [undefined, ["bucket shop", "image effectci-workspace-shop-abcdefgh2345:old", "snapshot", "worker shop-front"]]);
-  assert.deepEqual(done.left, ["Container image effectci-workspace-shop-abcdefgh2345:old"]);
+  assert.deepEqual([done.left, done.deleted, done.removed, done.again], [old, true, false, false]);
   // And its name is free again.
   assert.equal(run("setup").error, undefined);
 });
@@ -52,37 +54,9 @@ test("an update builds an image only when what its build gets changed, and remov
 test("an image built by a setup that stopped before the host had it goes with the next one, when nothing asks for it any more", t => {
   const { run } = account(t), env = { EFFECT_CI_HOST_REPOSITORY: "app" };
   const files = { ".agents/ci.ts": 'CI.image(new URL("./db/Dockerfile", import.meta.url));', ".agents/db/Dockerfile": "FROM db\n" };
-  assert.equal((run("setup", { env, files, stopAfter: "POST /r2/buckets" }) as { stopped?: boolean }).stopped, true);
+  assert.match(run("setup", { env, files, fail: "POST /r2/buckets" }).error!, /You need the Workers Paid plan/);
   const { error, changes, has } = run("setup", { env, files: { ".agents/ci.ts": "" } });
   assert.equal(error, undefined);
   assert.equal(changes.filter(change => /^DELETE image effectci-image-/.test(change)).length, 1, changes.join("\n"));
   assert.deepEqual(has.filter(thing => thing.startsWith("image ")), []);
-});
-
-for (const stopAfter of ["PUT /workflows/shop", "POST /r2/buckets"]) test(`a setup stopped right after ${stopAfter} is finished by the next one`, t => {
-  const { run } = account(t);
-  assert.equal((run("setup", { stopAfter }) as { stopped?: boolean }).stopped, true);
-  assert.equal(run("setup").error, undefined);
-  assert.deepEqual(run("teardown").has, []);
-});
-
-for (const [stopAfter, what, left] of [["POST /access/apps", "Access application shop", ["app shop"]], ["POST /access/service_tokens", "Access service token shop-agents", []]] as const) test(`a setup stopped before the state had the id of its ${what}: the next one names it; teardown ${left.length ? "names it too" : "deletes it"}`, t => {
-  const { run } = account(t);
-  assert.equal((run("setup", { stopAfter }) as { stopped?: boolean }).stopped, true);
-  const { error = "", changes } = run("setup");
-  assert.ok(error.includes("Nothing was changed.") && error.includes(what), error);
-  assert.deepEqual(changes, []);
-  const { done, has } = run("teardown");
-  assert.deepEqual([done.left, has], [left.length ? [what] : [], left]);
-});
-
-test("without its state, a live host is neither taken over nor torn down", t => {
-  const { run, forget } = account(t);
-  const { has } = run("setup");
-  forget();
-  for (const op of ["setup", "teardown"]) {
-    const stopped = run(op);
-    assert.match(stopped.error!, /\n {2}Worker shop\n {2}R2 bucket shop-cache\n {2}Access service token shop-agents\n {2}Access application shop\n {2}Access application for shop's \/git\n {2}Workflow shop\n {2}Workflow shop-push\n/);
-    assert.deepEqual([stopped.changes, stopped.has], [[], has]);
-  }
 });

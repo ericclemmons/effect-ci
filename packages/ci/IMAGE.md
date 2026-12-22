@@ -27,8 +27,7 @@ beside the lockfile, so the lockfile is in its build context:
 yield* CI.image(new URL("../../Dockerfile", import.meta.url))
 ```
 
-Then install in the run, from the image's store. pnpm only links packages, in
-seconds:
+Then install in the run, from the image's store. pnpm only links packages:
 
 ```sh
 pnpm install --offline --frozen-lockfile --store-dir /pnpm-store
