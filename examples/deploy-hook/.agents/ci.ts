@@ -4,6 +4,8 @@ import * as actions from "./ci/actions.ts"
 
 export const requested = CI.Condition.event("deploy_hook", "deployment")
 
-const workflow = CI.on(["Push", "PullRequest", "Other"], actions.deploy.pipe(CI.when(requested)))
+const deploy = actions.deploy.pipe(CI.when(requested))
+
+const workflow = CI.on({ Push: deploy, PullRequest: deploy, Other: deploy, MergeQueue: actions.build })
 
 export default workflow

@@ -71,8 +71,13 @@ The run's name is the project's: the `name` in its `package.json`.
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=default "source {2-7}")
 
 Always handle `MergeQueue` with your checks. The host's protected `main` lands
-a commit only after its `MergeQueue` run passes, so without a handler nothing is
-checked before landing.
+a commit only after its `MergeQueue` run passes. A run there that reaches no
+step fails, and nothing lands:
+
+```
+nothing was checked, so nothing lands: ci.ts runs no step in the merge queue. Add your checks there: CI.on(["Push", "MergeQueue"], checks)
+deploy: skipped, only on main
+```
 
 | Kind | When | Extra fields |
 | --- | --- | --- |
