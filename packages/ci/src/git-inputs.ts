@@ -11,7 +11,7 @@ export const gitQuestions = {
   "its branch": ["rev-parse", "--abbrev-ref", "HEAD"],
   "its top folder": ["rev-parse", "--show-cdup"],
   "its files": ["rev-parse", "HEAD^{tree}"],
-  // Only for a check that read nothing else of Git's history, and never for one that ships something: see `changesFor`.
+  // Never for a check that read more of Git's history, or one that ships something: see `changesFor`.
   "its commit": ["rev-parse", "HEAD"],
 } as const satisfies Readonly<Record<string, ReadonlyArray<string>>>
 /** Those whose answer a record leaves empty: a host tells from the two commits whether it is the same one. */

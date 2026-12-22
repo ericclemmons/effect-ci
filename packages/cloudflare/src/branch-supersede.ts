@@ -585,7 +585,7 @@ export const branchSupersede = (options: {
     // Every checkout on a host is detached, with the run's own repository as its origin.
     changes: async (from, to) => {
       const changes = await options.changes(from, to), sameFiles = from === to || !changes.unknown && !changes.files.size && !changes.dirs.size
-      return { ...changes, answers: { "its origin": options.repository, "its branch": "HEAD", "its top folder": "", ...(sameFiles ? { "its files": "", "its commit": "" } : {}) } }
+      return { ...changes, answers: { "its origin": options.repository, "its branch": "HEAD", "its top folder": "", "its commit": "", ...(sameFiles ? { "its files": "" } : {}) } }
     }, environment: options.environment,
     ...(options.installed ? { installed: options.installed } : {}),
     ...(options.version ? { version: options.version } : {}),
@@ -767,8 +767,8 @@ const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt,
   return [...new Set([...Object.keys(now), ...Object.keys(saw)])].find(name => now[name]?.seen !== saw[name]?.seen)
 }
 
-/** What changed between two commits, for `check`. Another commit with the same files gives a check that asked for the
- * commit's name the same result, but for that name. One that is given a secret, or that a person approves (it, or
+/** What changed between two commits, for `check`. Another commit gives a check that asked for the commit's name the same
+ * result, but for that name, while no file it read changed. One that is given a secret, or that a person approves (it, or
  * what it waits for), may ship under that name: for it, another commit is another answer. */
 const changesFor = async (options: SupersedeOptions, check: AskedCheck, from: string, to: string): Promise<Supersede.CommitChanges> => {
   const changes = await options.changes(from, to)

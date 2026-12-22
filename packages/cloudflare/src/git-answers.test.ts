@@ -10,7 +10,7 @@ import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, branchSupersede, reusedResult, runSuperseded } from "./branch-supersede.ts"
 
 // A check that asks Git for its origin or its branch gets the same answer on every commit, so it doesn't depend
-// on the commit; for its commit, the same one on every commit with the same files. Anything else it asks does. The checks, their traces and Git are real; the queue is a stand-in.
+// on the commit; and its commit's name alone is no reason to run again. Anything else it asks does. The checks, their traces and Git are real; the queue is a stand-in.
 const storage = () => {
   const map = new Map<string, any>()
   return { get: async (key: string) => structuredClone(map.get(key)),
@@ -123,6 +123,7 @@ const same: Record<string, readonly [string, Host?]> = {
   "its top folder": ["cd folder; git rev-parse --show-cdup"],
   "its files, on an empty commit": ["git rev-parse HEAD^{tree}", { next: empty }],
   "its commit, on an empty commit": ["git rev-parse HEAD", { next: empty }],
+  "its commit, on one with another file it never read": ["git rev-parse HEAD"],
   "its commit, two empty commits later": ["git rev-parse HEAD", { between: empty, next: empty }],
   "its commit, on an empty commit in a whole checkout": ["git rev-parse HEAD", { next: empty, fetch: "whole" }],
   "all that Turborepo asks, which reads the index": ["cd folder; git rev-parse --show-cdup; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD^{tree}; cat ../.git/index >/dev/null", { next: empty }],
@@ -141,8 +142,8 @@ const own = `${origin} >/dev/null; ${branch} >/dev/null; `
 const changed: Record<string, readonly [string, Host?]> = {
   "for its origin, which changed": [origin, { origin: "https://host.example/moved" }],
   "for its origin, which changed, on an empty commit": [origin, { origin: "https://host.example/moved", next: empty }],
-  "for its commit, on one with other files": ["git rev-parse HEAD"],
-  "for its commit, after a change and its revert": ["git rev-parse HEAD", { between: changedReadme, next: revert }],
+  "for its commit, on one with another file it read": ["git rev-parse HEAD; cat README.md"],
+  "for its commit, after a change to a file it read and its revert": ["git rev-parse HEAD; cat README.md", { between: changedReadme, next: revert }],
   "for its commit, with a secret": ["git rev-parse HEAD", { next: empty, ships: "secret" }],
   "for its commit, with an approval": ["git rev-parse HEAD", { next: empty, ships: "approval" }],
   "for its commit, and its message": ["id=$(git rev-parse HEAD); git log -1 --format=%B $id", { next: empty }],
