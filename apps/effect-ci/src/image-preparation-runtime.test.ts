@@ -10,7 +10,7 @@ test("Workerd retries only exact digest-pinned idempotent image preparation afte
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }));
   const output = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
-    import {DeploymentProxy} from './deployment-proxy.ts';
+    import {DeploymentProxy,deploymentToken} from './deployment-proxy.ts';
     export default {async fetch(request){
       const mode=new URL(request.url).pathname.slice(1);
       const image='registry.cloudflare.com/'+(mode==='foreign'?'other':'account')+'/fixture@sha256:'+'a'.repeat(64);
@@ -18,7 +18,7 @@ test("Workerd retries only exact digest-pinned idempotent image preparation afte
         mode==='extra'?{image,extra:'not-in-contract'}:{image};
       const path=mode==='upload'?'workers/scripts/fixture':'containers/image-preparations';
       return new DeploymentProxy('account','host-fixture-token').fetch(new Request('https://api.cloudflare.com/client/v4/accounts/account/'+path+(mode==='query'?'?unknown=value':''),{
-        method:mode==='get'?'GET':'POST',headers:{'content-type':'application/json','x-fixture-mode':mode},
+        method:mode==='get'?'GET':'POST',headers:{authorization:'Bearer '+deploymentToken,'content-type':'application/json','x-fixture-mode':mode},
         ...(mode==='get'?{}:{body:JSON.stringify(body)}),
       }));
     }};

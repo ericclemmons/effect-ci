@@ -203,7 +203,7 @@ test(
     for (const command of passed.commands)
       assert.deepEqual([command.image, command.instance, command.loginShell], ["repository", "standard-1", false]);
     assert.match(passed.commands.find(command => command.cwd === "examples/node-pnpm" && command.stepId === "install")!.command,
-      /^pnpm install --ignore-workspace --frozen-lockfile/);
+      /^pnpm install --frozen-lockfile/);
     // The demo row runs the walkthrough project, not examples/demo, under its own check name.
     const demo = passed.commands.filter(command => command.cwd === "test/fixtures/demo");
     assert.match(demo.find(command => command.stepId === "install")!.command, /npm ci/);

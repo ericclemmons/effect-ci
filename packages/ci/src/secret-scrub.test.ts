@@ -24,15 +24,16 @@ test("need 22: only commands after CI.env in this step get the key", async (t) =
   process.env.DEMO_KEY = value
   process.env.EFFECT_CI_ENV = name
   const workflow = CI.workflow("need-22", function* () {
-    const w = yield* (yield* CI.Source).checkout()
+    const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
     yield* CI.step("test", function* () {
+      const w = yield* checkout
       yield* w.exec('test -z "${DEMO_KEY+x}"')
       yield* CI.env(name)
       yield* w.exec(`node -e 'if (!process.env.DEMO_KEY) throw Error("Missing DEMO_KEY")'`)
       yield* w.exec(`printf 'ok:%s' "$DEMO_KEY"; printf '%s' "$DEMO_KEY" >&2`)
     })
     yield* CI.step("other", function* () {
-      yield* w.exec('test -z "${DEMO_KEY+x}"')
+      yield* (yield* checkout).exec('test -z "${DEMO_KEY+x}"')
     })
   })
   const plan = await CI.runPromise(workflow, { mode: "plan", output: "silent",
