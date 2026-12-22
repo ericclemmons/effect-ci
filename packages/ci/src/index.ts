@@ -36,7 +36,7 @@ import {
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
-import { makeDemandOrder } from "./demand-order.ts"
+import { makeDemandOrder, type Use as DemandUse } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
@@ -541,7 +541,8 @@ interface Ask {
 interface Demand {
   readonly id: string
   readonly ask: Ask
-  readonly completed: ReadonlyArray<string>
+  readonly use: DemandUse
+  readonly completed: ReadonlyArray<DemandUse>
   readonly commands: number
 }
 const plainAsk: Ask = { conditions: [], live: true, optional: false }
@@ -3125,8 +3126,8 @@ const makeRuntime = (
         })
       }),
       demand: (parent, child, ask = plainAsk) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
-        Effect.tap(({ before, holds, first, completed }) => Effect.sync(() => {
-          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, completed, commands: nodes.get(parent)?.commands.length ?? 0 }])
+        Effect.tap(({ before, holds, first, use, completed }) => Effect.sync(() => {
+          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, use, completed, commands: nodes.get(parent)?.commands.length ?? 0 }])
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
@@ -3703,7 +3704,7 @@ const toPlan = (
         passed = new Set([...known.passed].filter((other) => passed.has(other)))
       }
       const works = (now: ReadonlySet<string>) => { for (const target of awaits(step)) if (uses.has(target) && target !== step && !now.has(target) && !within(target).includes(id)) found.add(target) }
-      const gained = new Map<string, ReadonlySet<string>>(), all = new Set(passed)
+      const gained = new Map<DemandUse, ReadonlySet<string>>(), all = new Set(passed)
       let commands = 0
       for (const demand of runtime.bodies.get(step) ?? []) if (demand.ask.live) {
         if (demand.commands > commands) works(all)
@@ -3711,8 +3712,8 @@ const toPlan = (
         const now = new Set([...passed, ...demand.completed.flatMap((other) => [...gained.get(other) ?? []])])
         const gain = run(demand.id, now)
         // What it goes on without may have failed.
-        gained.set(demand.id, new Set([...now, ...gained.get(demand.id) ?? [], ...demand.ask.optional ? [] : gain]))
-        for (const other of gained.get(demand.id)!) all.add(other)
+        gained.set(demand.use, demand.ask.optional ? now : new Set([...now, ...gain]))
+        for (const other of gained.get(demand.use)!) all.add(other)
       }
       works(all)
       const result = new Set([...all, step])

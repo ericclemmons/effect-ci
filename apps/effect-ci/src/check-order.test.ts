@@ -97,8 +97,8 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
   return ok && !code.ok ? "it passes though the workflow fails" : undefined;
 };
 
-/** Holds each step open in turn, as an approval that waits: no check may do what the code couldn't have reached yet.
- * And with each step failing in turn, the checks may not all pass when the code fails. Nothing really runs here. */
+/** Holds each step open in turn, as an approval that waits, then fails it, as one refused: no check may do what the code
+ * couldn't have reached by then, and the checks may not all pass when the code fails. Nothing really runs here. */
 const early = async (shape: Shape, cwd: string): Promise<string | undefined> => {
   const { event, checks } = await planned(shape, cwd, command);
   if (!checks) return undefined;
@@ -120,6 +120,9 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
     };
     return { did, step, workflow: () => body(top, "ci") };
   };
+  const free = runner(-1, "fails");
+  free.workflow();
+  const order = [...free.did];
   for (const stuck of steps.keys()) for (const how of ["waits", "fails"] as const) {
     const code = runner(stuck, how), end = code.workflow();
     const ended = new Map<string, string>(), did = new Set<string>();
@@ -133,8 +136,10 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
       ended.set(check.stepId, end === "fails" && check.optional ? "ok" : end);
       for (const each of own.did) did.add(each);
     }
-    const first = how === "waits" && [...did].find(each => !code.did.has(each));
-    if (first) return `${first} runs while s${stuck} waits`;
+    const last = order.indexOf([...code.did].at(-1)!);
+    // Known gap: when a step fails halfway in an optional one, a check of its own may still do what came next there. The code had gone past that.
+    const first = [...did].find(each => !code.did.has(each) && (how === "waits" || order.indexOf(each) > last));
+    if (first) return `${first} runs though s${stuck} ${how}`;
     if (end === "fails" && checks.every(check => check.optional || ended.get(check.stepId) === "ok")) return `it passes though s${stuck} fails`;
   }
   return undefined;
@@ -166,6 +171,8 @@ test("the host's checks keep the workflow's order, and lose no failure", async (
     { event: events[2], top: [2, 0, 3].map(to => ({ to, how: [] })), steps: [{ uses: [{ to: 1, how: [] }, { to: 2, how: [] }], fails: false }, { uses: [{ to: 3, how: ["optional"] }], fails: false }, { uses: [], fails: true }, { uses: [], fails: false }] },
     // s0 uses `pre` and `deploy` beside each other; s1 is `pre`, which asks for s2, the approval, before s3, the deploy.
     { event: events[2], top: [1, 0].map(to => ({ to, how: [] })), steps: [{ uses: [[{ to: 1, how: [] }, { to: 3, how: [] }]], fails: false }, { uses: [{ to: 2, how: [] }, { to: 3, how: [] }], fails: false }, { uses: [], fails: true }, { uses: [], fails: false }] },
+    // s0 goes on without the approval s1, then asks for it again beside the deploy, s2: the first time finished, the second didn't.
+    { event: events[2], top: [{ to: 1, how: [] }, { to: 0, how: ["optional"] }], steps: [{ uses: [{ to: 1, how: ["optional"] }, [{ to: 1, how: [] }, { to: 2, how: [] }]], fails: false }, { uses: [], fails: true }, { uses: [], fails: false }] },
   ];
   await allRight([...fixed, ...Array.from({ length: count }, () => randomShape(random))], wrong);
 });
@@ -181,6 +188,8 @@ test("no check does anything while an approval ahead of it waits, or passes when
     { event: on, top: [use(1), use(0)], steps: [step([use(1), use(2)]), step(use(3), use(2)), step(), step()] },
     // a{ship|queue; optional note{ship{deploy|queue; G; deploy}}}; deploy
     { event: on, top: [use(0), use(3)], steps: [step(use(2, "queue"), use(1, "optional")), step(use(2)), step(use(3, "queue"), use(4), use(3)), step(), step()] },
+    // G; optional a{optional G; all(G, deploy)}
+    { event: on, top: [use(1), use(0, "optional")], steps: [step(use(1, "optional"), [use(1), use(2)]), step(), step()] },
     ...Array.from({ length: count }, () => randomShape(random, 0.25)),
   ], early);
 });
