@@ -40,6 +40,9 @@ export const check = CI.step("check", function* () {
   yield* w.exec('echo "ref=$GITHUB_REF"')
 })
 export default CI.workflow("w", function* () { yield* check })\n`)
+  // What it read is known only in a Git checkout.
+  writeFileSync(join(root, ".gitignore"), ".effect-ci\n")
+  for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0)
   // Stands in for effect-ci-trace: this test is about variables, so one file read is enough.
   writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; code=$?\nprintf '{"exitCode":%s,"incomplete":null,"reads":["${root}/package.json"],"readDirs":[],"writes":[]}' $code > "$out"; exit $code\n`, { mode: 0o755 })
 

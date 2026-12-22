@@ -29,7 +29,7 @@ const temporary = (t: TestContext) => {
 }
 
 /** A project whose `prepare` builds dist/ from src/, and a check that imports lib.js from `folder`. */
-const project = (t: TestContext, folder: "dist" | "src") => {
+const project = (t: TestContext, folder: "dist" | "src", also = "") => {
   const origin = temporary(t), tracer = traceBinary()!
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim()
   const commit = (files: Readonly<Record<string, string>>) => {
@@ -44,7 +44,7 @@ const project = (t: TestContext, folder: "dist" | "src") => {
     ".gitignore": "dist\nnode_modules\n.effect-ci\n", "readme.md": "1",
     "build.mjs": "import f from 'node:fs'; f.mkdirSync('dist', { recursive: true }); f.writeFileSync('dist/lib.js', f.readFileSync('src/lib.js'))",
     "src/lib.js": "export const add = (a, b) => a + b\n",
-    "a.test.mjs": `import { add } from './${folder}/lib.js'; if (add(1, 2) !== 3) process.exit(1)`,
+    "a.test.mjs": `import { add } from './${folder}/lib.js'; if (add(1, 2) !== 3) process.exit(1); ${also}`,
   })
   const objects = new Map<string, BranchState>(), landed: Array<string> = []
   const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, new BranchState(storage())).get(name)! } as unknown as DurableObjectNamespace
@@ -84,4 +84,10 @@ for (const folder of ["dist", "src"] as const) test(`a queued commit that change
   const { first, commit, queue } = project(t, folder)
   assert.equal(await queue(first), "passed")
   assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+})
+
+test("a queued check that reads the checkout's commit from Git runs again for another commit", { skip: !traceBinary() && "no tracer here" }, async t => {
+  const { first, commit, queue } = project(t, "src", "(await import('node:fs')).readFileSync('.git/HEAD')")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "passed")
 })

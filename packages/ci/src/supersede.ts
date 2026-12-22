@@ -6,8 +6,7 @@
  * - changed: it is cancelled and reruns on the new commit.
  *
  * A running check has no trace for this commit yet, so its last record (same command, same
- * checkout) predicts its reads. A check with no record is treated as changed, unless both commits
- * have the same tree. Once a kept check finishes, its real reads are checked against the same
+ * checkout) predicts its reads. A check with no record is treated as changed. Once a kept check finishes, its real reads are checked against the same
  * change; any overlap reruns it.
  *
  * The protected default branch never cancels: every commit there gets a verdict.
@@ -89,12 +88,12 @@ export interface TracedPaths {
 
 /**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
- * No record (no trace yet, or an untraced check) could have read anything: changed, unless the two
- * commits have the same tree.
+ * No record (no trace yet, or an untraced check) could have read anything, the commit's message too:
+ * changed for any other commit, one with the same files as well.
  */
 export const changedInput = (record: TracedPaths | undefined, changes: CommitChanges): string | undefined => {
   if (changes.unknown) return "an unreadable diff"
-  if (!record) return changes.files.size || changes.dirs.size ? "no trace yet" : undefined
+  if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
   const tree = changes.files.size > 0
   for (const path of Object.keys(record.files))
     if (changes.files.has(path) || (path === ".git/index" && tree) || (namesCommit(path) && changes.from !== changes.to)) return path
