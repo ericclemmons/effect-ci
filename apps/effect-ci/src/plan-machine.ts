@@ -23,7 +23,7 @@ const machine = { navigator: "reads navigator, the machine it plans on", WebAsse
 /** Variables a plan Container has beside the run's own: its image's (Dockerfile.standalone), its shell's, Cloudflare's. */
 const container = /^(PATH|HOME|HOSTNAME|PWD|OLDPWD|SHLVL|SHELL|TERM|USER|LOGNAME|LANG|LC_\w+|TZ|TMPDIR|DEBIAN_FRONTEND|_|NODE_\w+|YARN_VERSION|npm_\w+|CF_\w+|CLOUDFLARE_\w+|EFFECT_CI_\w+)$/;
 /** Not set in any: read by the SDK itself. A CI.image may set the others, so they're only known unset in the default one. */
-const unset = /^(GITHUB_\w+|EFFECT_CI_(EVENT|EVENT_PAYLOAD|REVISION|BASE_REVISION|EVENT_FD|ENV|TRACE|TRACED)|FSPY|NO_COLOR|FORCE_COLOR|NODE_DISABLE_COLORS)$/;
+const unset = /^(GITHUB_\w+|EFFECT_CI_(EVENT|EVENT_PAYLOAD|REVISION|BASE_REVISION|EVENT_FD|ENV|TRACE|TRACED|INSTALL_TRACE)|FSPY|NO_COLOR|FORCE_COLOR|NODE_DISABLE_COLORS)$/;
 const environment = (values: Record<string, string>) => {
   const known = (name: string | symbol) => typeof name === "symbol" || Object.hasOwn(values, name) || unset.test(name) || (values.EFFECT_CI_IMAGE === "default" && !container.test(name))
     || refuse(`reads the environment variable ${name}, which only its Container knows`);

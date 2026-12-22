@@ -7,6 +7,8 @@ export const production = CI.Condition.all(
   CI.Condition.ref("refs/heads/main"),
 )
 
-const workflow = CI.on(["Push", "PullRequest"], actions.deploy.pipe(CI.when(production)))
+const deploy = actions.deploy.pipe(CI.when(production))
+
+const workflow = CI.on({ Push: deploy, PullRequest: deploy, MergeQueue: actions.test })
 
 export default workflow

@@ -40,13 +40,17 @@ const randomShape = (random: () => number, commands = 0): Shape => {
   return { steps: Array.from({ length: count }, (_, index) => ({ uses: uses(index), fails: random() < 0.3 })), top: uses(-1), event: pick(events) };
 };
 
-/** What the code says: a failure goes up until something optional takes it. */
+/** What the code says: an optional step may fail, what it needs may not. */
 const expected = ({ steps, top }: Shape, event: CI.Event) => {
-  const ended = new Map<number, boolean>(), ran: number[] = [];
-  const use = ({ to, how }: Use): boolean => how.some(gate => gate in gates && !CIInternal.matchesCondition(gates[gate]!, event)) || run(to) || how.includes("optional");
+  const ended = new Map<number, "ok" | "fails" | "needs">(), ran: number[] = [];
+  const use = ({ to, how }: Use): boolean => {
+    if (how.some(gate => gate in gates && !CIInternal.matchesCondition(gates[gate]!, event))) return true;
+    const end = run(to);
+    return end === "ok" || (end === "fails" && how.includes("optional"));
+  };
   const all = (uses: Uses) => uses.every(each => each === "command" ? true : "to" in each ? use(each) : each.map(use).every(Boolean));
-  const run = (id: number): boolean => {
-    if (!ended.has(id)) { const ready = all(steps[id]!.uses); if (ready) ran.push(id); ended.set(id, ready && !steps[id]!.fails); }
+  const run = (id: number) => {
+    if (!ended.has(id)) { const ready = all(steps[id]!.uses); if (ready) ran.push(id); ended.set(id, !ready ? "needs" : steps[id]!.fails ? "fails" : "ok"); }
     return ended.get(id)!;
   };
   return { ok: all(top), ran };
@@ -90,11 +94,15 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
     if (!check.after.every(id => passed.get(id))) { passed.set(check.stepId, false); ok = false; continue; }
     const end = await run(check);
     if (!code.ok && end.ran.some(id => !code.ran.includes(id))) return `${check.stepId} started before what's ahead of it passed`;
-    passed.set(check.stepId, end.ok || check.optional);
-    ok &&= end.ok || check.optional;
+    // A host doesn't let an optional check fail yet: the run ends there.
+    passed.set(check.stepId, end.ok);
+    ok &&= end.ok;
   }
   return ok && !code.ok ? "it passes though the workflow fails" : undefined;
 };
+
+/** How a step ends: it fails itself, or because of what it needs. */
+type End = "ok" | "waits" | "fails" | "needs";
 
 /** Holds each step open in turn, as an approval that waits, then fails it, as one refused: no check may do what the code
  * couldn't have reached by then, and the checks may not all pass when the code fails. Nothing really runs here. */
@@ -103,18 +111,18 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
   if (!checks) return undefined;
   const { steps, top } = shape, runs = ({ how }: Use) => how.every(gate => !(gate in gates) || CIInternal.matchesCondition(gates[gate]!, event));
   const runner = (stuck: number, how: "waits" | "fails") => {
-    const did = new Set<string>(), ended = new Map<number, "ok" | "waits" | "fails">();
+    const did = new Set<string>(), ended = new Map<number, End>();
     const body = (uses: Uses, name: string) => {
       for (const [index, each] of uses.entries()) {
         if (each === "command") { did.add(`${name}'s command ${index}`); continue; }
-        const ends = ("to" in each ? [each] : each).map(one => { const end = runs(one) ? step(one.to) : "ok"; return end === "fails" && one.how.includes("optional") ? "ok" : end; });
-        const end = ends.find(end => end === "fails") ?? ends.find(end => end === "waits");
+        const ends = ("to" in each ? [each] : each).map(one => { const end = runs(one) ? step(one.to) : "ok"; return end !== "fails" ? end : one.how.includes("optional") ? "ok" : "needs"; });
+        const end = ends.find(end => end === "needs") ?? ends.find(end => end === "waits");
         if (end) return end;
       }
       return "ok";
     };
     const step = (id: number) => {
-      if (!ended.has(id)) { let end: "ok" | "waits" | "fails" = body(steps[id]!.uses, `s${id}`); if (end === "ok") { did.add(`s${id}`); if (id === stuck) end = how; } ended.set(id, end); }
+      if (!ended.has(id)) { let end: End = body(steps[id]!.uses, `s${id}`); if (end === "ok") { did.add(`s${id}`); if (id === stuck) end = how; } ended.set(id, end); }
       return ended.get(id)!;
     };
     return { did, step, workflow: () => body(top, "ci") };
@@ -131,15 +139,14 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
       left = left.filter(other => other !== check);
       const own = runner(stuck, how);
       const end = check.after.every(id => ended.get(id) === "ok") ? own.step(Number(check.target.slice(1))) : "waits";
-      // What comes after an optional check goes on without it.
-      ended.set(check.stepId, end === "fails" && check.optional ? "ok" : end);
+      ended.set(check.stepId, end);
       for (const each of own.did) did.add(each);
     }
     const last = order.indexOf([...code.did].at(-1)!);
     // Known gap: when a step fails halfway in an optional one, a check of its own may still do what came next there. The code had gone past that.
     const first = [...did].find(each => !code.did.has(each) && (how === "waits" || order.indexOf(each) > last));
     if (first) return `${first} runs though s${stuck} ${how}`;
-    if (end === "fails" && checks.every(check => check.optional || ended.get(check.stepId) === "ok")) return `it passes though s${stuck} fails`;
+    if (end === "needs" && checks.every(check => ended.get(check.stepId) === "ok")) return `it passes though s${stuck} fails`;
   }
   return undefined;
 };

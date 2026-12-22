@@ -3,6 +3,7 @@
  * in the check's Container (check-reads-main.ts): the traces of a big project are many megabytes, and its Objects
  * share 128 MB. Only the compressed record leaves it.
  */
+import type { GitAnswers } from "@effect-ci/ci/supersede"
 import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
 import { packedLimit, packReads, type PackedReads } from "./packed-reads.ts"
@@ -11,6 +12,7 @@ import { packedLimit, packReads, type PackedReads } from "./packed-reads.ts"
 export interface CheckReads {
   readonly files: Readonly<Record<string, true>>
   readonly dirs: Readonly<Record<string, true>>
+  readonly answers?: GitAnswers
 }
 
 /** The text of the written files a record lists one by one; above it, their folders. */
@@ -99,6 +101,7 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   if (install?.untraced) return install.untraced
   const lost = before.earlier?.find(trace => trace.incomplete)
   if (lost) return lost.incomplete!
+  if ([raw, ...before.earlier ?? []].some(trace => trace.git)) return "what it asked Git isn't known"
   if (![raw, ...before.earlier ?? []].every(trace => trace.followed)) return "where the links it read through lead isn't known"
   const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
   if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
@@ -127,6 +130,7 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
       .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
     dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
+    ...(raw.answers ? { answers: raw.answers } : {}),
   }
   return reads
 }

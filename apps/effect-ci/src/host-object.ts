@@ -19,6 +19,9 @@ interface HostEnvironment {
   readonly EFFECT_CI_MAX_CONTAINERS?: string;
 }
 
+/** The image the last landing of a slot wanted, and those built or being built that no run started from yet. */
+interface DependencyBuilds { readonly last?: string; readonly unusedImages: ReadonlyArray<string> }
+
 /** The host's one Object (`hostObject`, named "host"): check receipts, the run index
  * and built images, and the Container budget (container-budget.ts). Receipts' integrity
  * comes from the host's signature, not from this store. Receipts are `${repo}/` keys; everything
@@ -115,9 +118,11 @@ export class Host extends DurableObject<HostEnvironment> {
     await this.ctx.storage.delete(`#dependencies-unused/${image.name}`);
     await this.ctx.storage.put(`#dependencies/${repo}`, { image } satisfies DependencyImage);
   }
-  /** A failed build is recorded, and changes nothing else: the image in use stays. */
+  /** A failed build is recorded: the image in use stays, and it isn't one no run started from. */
   async failDependencyImage(repo: string, failed: NonNullable<DependencyImage["failed"]>): Promise<void> {
     await this.ctx.storage.put(`#dependencies/${repo}`, { ...await this.dependencyImage(repo), failed } satisfies DependencyImage);
+    const builds = await this.ctx.storage.get<DependencyBuilds>(`#dependencies-attempts/${repo}`);
+    if (builds) await this.ctx.storage.put(`#dependencies-attempts/${repo}`, { ...builds, unusedImages: builds.unusedImages.filter(name => name !== failed.name) });
   }
   /** What the merge queue's run of `revision` started from: the landed run starts from it too. */
   async setQueuedDependencies(slot: string, revision: string, choice: DependencyChoice): Promise<void> {
@@ -130,15 +135,15 @@ export class Host extends DurableObject<HostEnvironment> {
   /** Whether a landing that wants the image `name` builds it. After two builds no run started from (each landing changes
    * its dependencies or its CI.image), only one that wants what the landing before it wanted. */
   async buildsDependencyImage(slot: string, name: string): Promise<boolean> {
-    const { last, unused = 0 } = await this.ctx.storage.get<{ readonly last?: string; readonly unused?: number }>(`#dependencies-builds/${slot}`) ?? {};
-    const builds = unused < 2 || last === name;
-    if (last !== name) await this.ctx.storage.put(`#dependencies-builds/${slot}`, { last: name, unused: builds ? unused + 1 : unused });
+    const { last, unusedImages } = await this.ctx.storage.get<DependencyBuilds>(`#dependencies-attempts/${slot}`) ?? { unusedImages: [] };
+    const builds = unusedImages.length < 2 || last === name;
+    await this.ctx.storage.put(`#dependencies-attempts/${slot}`, { last: name, unusedImages: builds && !unusedImages.includes(name) ? [...unusedImages, name] : unusedImages });
     return builds;
   }
   /** A run starts from the slot's image. */
   async usesDependencyImage(slot: string): Promise<void> {
-    const builds = await this.ctx.storage.get<{ readonly last?: string; readonly unused?: number }>(`#dependencies-builds/${slot}`);
-    if (builds?.unused) await this.ctx.storage.put(`#dependencies-builds/${slot}`, { ...builds, unused: 0 });
+    const builds = await this.ctx.storage.get<DependencyBuilds>(`#dependencies-attempts/${slot}`);
+    if (builds?.unusedImages.length) await this.ctx.storage.put(`#dependencies-attempts/${slot}`, { ...builds, unusedImages: [] });
   }
   /** The names of dependency images replaced before `before`. */
   async replacedDependencyImages(before: number): Promise<ReadonlyArray<string>> {
