@@ -20,7 +20,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { grantedSecrets, uncached } from "./uncached.ts"
+export { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"

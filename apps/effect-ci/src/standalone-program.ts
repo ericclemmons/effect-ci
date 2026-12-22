@@ -3,6 +3,7 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
@@ -499,6 +500,25 @@ export interface CheckCommand {
   readonly secrets: ReadonlyArray<string>;
 }
 
+/** How one check ended, as the host saw it. For people only: nothing is decided from it. */
+export interface CheckEnd {
+  readonly check: string;
+  /** `cancelled`: a newer commit has it, or a check it follows failed. */
+  readonly result: "passed" | "failed" | "reused" | "cancelled";
+  /** A failure that doesn't fail the run (`CI.optional`). */
+  readonly optional?: true;
+  /** Its Container had the project's dependencies, or installed them. */
+  readonly dependencies?: "ready" | "installed";
+  /** Why it was cancelled, or why it installed. */
+  readonly why?: string;
+}
+
+/** Whether a check installed, and why, from what `projectInstall` printed. */
+export const installedBy = (printed: string): Pick<CheckEnd, "dependencies" | "why"> => {
+  const [, ready, why] = /^dependencies: (?:(from the project's image)|installing here: ([^;\n]*))/m.exec(printed) ?? [];
+  return ready ? { dependencies: "ready" } : { dependencies: "installed", ...(why ? { why: why.trim().slice(0, 200) } : {}) };
+};
+
 /** A check its host cancelled for a newer commit: `supersededExitCode` in packages/cloudflare. */
 const replacedExitCode = 130;
 
@@ -516,6 +536,8 @@ export interface StandaloneOptions {
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
+  /** Called once for each check as it ends. Never throws. */
+  readonly ended?: (end: CheckEnd) => void;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
@@ -578,12 +600,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       },
   );
   /** The project's dependencies, installed from its lockfile, in this action's Container. */
-  const install = (repository: CI.Workspace) => Effect.gen(function* () {
+  const install = (repository: CI.Workspace, printed?: (output: { readonly stderr: string }) => void) => Effect.gen(function* () {
+    const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
     const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), { [CIInternal.uncached]: true });
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), { [CIInternal.uncached]: true });
+    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), shown);
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
@@ -594,7 +617,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
     yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), { [CIInternal.uncached]: true });
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -788,6 +811,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
   const checks = new Map<string, Effect.Effect<unknown, unknown, any>>();
+  /** What each check that ran here did, for `ended`. */
+  const seen = new Map<string, Partial<CheckEnd>>();
+  const saw = (check: PlannedCheck, what: Partial<CheckEnd>) => { seen.set(check.stepId, { ...seen.get(check.stepId), ...what }); };
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
@@ -796,7 +822,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
         const previous = all.get(before);
-        const done = previous && (yield* checkAction(previous, all)) as { readonly replaced?: string } | undefined;
+        const done = previous && (yield* checkAction(previous, all).pipe(Effect.tapError(() => Effect.sync(() =>
+          saw(check, { result: "cancelled", why: `${previous.stepId} ${seen.get(previous.stepId)?.result === "cancelled" ? "was cancelled" : "failed"}` }))))) as { readonly replaced?: string } | undefined;
         // What it follows is live from a newer commit: this one has nothing of its own to check.
         if (done?.replaced) return { check: check.target, replaced: done.replaced };
       }
@@ -806,6 +833,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         const cwd = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
         if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd, secrets: check.secrets }).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
+          saw(check, { result: "reused" });
           return { check: check.target };
         }
       }
@@ -813,9 +841,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        const workspace = yield* install(repository);
+        const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
         return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
           Effect.as({ check: check.target }),
+          Effect.tapError(error => Effect.sync(() => {
+            // The host's own words for a check it cancelled (branch-supersede.ts).
+            const why = error instanceof CI.CommandError && error.exitCode === replacedExitCode ? /^effect-ci: (.*)$/m.exec(error.output?.stderr ?? "")?.[1] : undefined;
+            if (why) saw(check, { result: "cancelled", why: why.split(/;|: not run|, cancelled/)[0]!.slice(0, 200) });
+          })),
           Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === replacedExitCode && options.replaced !== undefined,
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
@@ -844,7 +877,16 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       // Every check runs to its end, as GitHub runs every job: a failed or cancelled
       // check doesn't stop the others (a newer commit's run may be waiting for one).
       // Then the run fails with the first check that failed.
-      yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)),
+      const planning = (yield* CI.executionMode) === "plan";
+      yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)).pipe(Effect.tap(exit => Effect.sync(() => {
+        // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
+        if (planning || options.alreadyReplaced?.[check.stepId]) return;
+        // An optional check that failed ends with no value.
+        const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } | undefined : undefined;
+        const { result, ...what } = seen.get(check.stepId) ?? {};
+        options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...what,
+          ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(check.optional ? { optional: true as const } : {}) });
+      }))),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
       const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, any>;
       const replaced: Replaced = Object.fromEntries(checks.flatMap((check, index) => results[index]?.replaced ? [[check.stepId, results[index].replaced]] : []));

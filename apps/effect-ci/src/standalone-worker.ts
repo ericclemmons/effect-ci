@@ -1,12 +1,12 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import type * as CI from "@effect-ci/ci";
 import { operatorRemote } from "./remote-identity.ts";
-import { gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
+import { checkEndStep, gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
 import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type ImageAsk, type Replaced } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, type Replaced } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -460,6 +460,8 @@ const releaseContainer = (environment: Environment, name: string, reason: string
 /** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
 const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
+/** Where each attempt says how a check ended, by the attempt's own parameters. */
+const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
@@ -513,6 +515,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
+        ended: end => checkEnds.get(parameters)?.(end),
         planInIsolate }).workflow;
   },
   {
@@ -772,14 +775,17 @@ export class EffectCIWorkflow extends RunWorkflow {
    * that planned it, and a build its own. Released beside what follows: it delays no revocation. */
   async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
     let done = false;
+    // A step of its own for each check's end: a push, and /runs/<id>/events, read it there.
+    const ends: Array<Promise<unknown>> = [];
     try {
       // Kept for the whole run: a host deploy meanwhile changes nothing it already started.
       const imageContents = await step.do("identify the image", () => identifyContents(this.env as unknown as Environment, event.payload, event.instanceId));
       const payload = { ...event.payload, imageContents } as unknown as GitHubCloudflare.WorkflowParameters;
+      checkEnds.set(payload, end => { ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
       const result = await super.run({ ...event, payload }, step).catch((error: unknown) => {
         const ask = imageAsks.get(payload);
         throw ask ? new ImageAsked(ask) : error;
-      });
+      }).finally(() => Promise.all(ends));
       done = GitHubCloudflare.runBuild(event.payload) === undefined;
       const repo = artifactsRepoName(this.env as unknown as Environment, event.payload.repository), branch = event.payload.ref?.replace(/^refs\/heads\//, "");
       return repo && branch ? markReplaced(result, replacedChecks.get(payload) ?? {}, commit => landedRunId(repo, branch, commit)) : result;

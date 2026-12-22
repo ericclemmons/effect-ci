@@ -123,7 +123,7 @@ const host = (t: TestContext) => {
     }, `run-${++runs}`);
     if (!results) assert.equal(result.failure, undefined, String(result.failure));
     const image = [...result.images].find(([container]) => container.endsWith(":step=check-a"))?.[1];
-    return { image, built: builds.length - before, receipts, record: keys[0], failure: result.failure, output: result.output,
+    return { image, built: builds.length - before, receipts, record: keys[0], failure: result.failure, output: result.output, ends: result.ends,
       steps: Object.fromEntries([...result.images].flatMap(([container, image]) => container.includes(":step=") ? [[container.split(":step=")[1]!, image]] : [])) };
   };
   return { repo, push, landings, ran, branches, started, running, baked, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
@@ -218,6 +218,9 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   assert.deepEqual(Object.keys(first.steps).filter(step => step === "check-a" || step === "ship"), ["check-a", "ship"]);
   assert.equal(first.steps["check-a"], "cloudflare/debian-trixie", "installs, as nothing is built yet");
   assert.ok(is(first.steps.ship as string, main[path] as string), String(first.steps.ship));
+  // Each check's end is a step of the run: what a push and /runs/<id>/events show.
+  assert.deepEqual(first.ends, { 'check:"check-a"': { check: "check-a", result: "passed" },
+    [`${label}:check:"ship"`]: { check: "ship", result: "passed" } });
   const next = await run(commit({ ...project, "app.txt": "2" }));
   assert.equal(next.steps["check-a"], bakedRef, "and then starts from the project's dependency image");
   assert.ok(is(next.steps.ship as string, main[path] as string));
@@ -230,6 +233,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
     const lies = await push("app", commit({ ...project, "app.txt": name }), label, path, "refs/heads/main", undefined, { LOADER: sandbox() }, false, target => target === "checkA" ? output : undefined);
     assert.match(String(lies.failure), /Command failed \(1\)/, name);
     assert.deepEqual(Object.keys(lies.steps), ["check-a"], name);
+    assert.deepEqual(lies.ends, { 'check:"check-a"': { check: "check-a", result: "failed" } }, name);
   }
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));

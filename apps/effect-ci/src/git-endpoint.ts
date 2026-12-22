@@ -13,6 +13,7 @@ import { replacedBy } from "./commit-checks.ts";
 import { queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import type { MergeQueue } from "./merge-queue.ts";
+import type { CheckEnd } from "./standalone-program.ts";
 
 const zero = "0".repeat(40);
 const sha = /^[a-f0-9]{40}$/;
@@ -436,6 +437,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   const asked = new Set<string>();
   // An error's lines already shown: a check's error comes again in the run's (#839).
   const shown = new Set<string>();
+  /** The checks that failed the run, in the order they ended. */
+  const failures = new Set<string>();
   const errorLines = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
   const quietMs = context.pollMs ?? 2000;
   // Asked once each time the run goes quiet after an event, not on a timer.
@@ -475,6 +478,12 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
         waits.saw(event);
+        const end = checkEndOf(event);
+        if (end) {
+          if (end.result === "failed" && !end.optional) failures.add(end.check);
+          progress(checkEndLine(end));
+          continue;
+        }
         for (const text of event.error ? errorLines(event) : eventLines(event)) {
           // Each check runs in a Container of its own and says it there: once is enough for a push.
           if (text.includes(CIInternal.tracerCannotStart)) { if (shown.has(CIInternal.tracerCannotStart)) continue; shown.add(CIInternal.tracerCannotStart); }
@@ -506,7 +515,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         if (typeof message === "string") for (const line of errorLines({ error: { message } })) progress(line);
       }
       const newer = outcome === "passed" ? replacedBy(await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
-      progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed`);
+      progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
       return outcome;
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
@@ -552,6 +561,26 @@ export const containerWaits = (progress: (line: string) => void, ms = 2000) => {
 };
 
 interface RunEvent { readonly type?: string; readonly stepName?: unknown; readonly output?: unknown; readonly error?: { readonly message?: unknown } }
+
+/** The host's step that says how a check ended (standalone-worker.ts). */
+export const checkEndStep = (check: string) => `check:${JSON.stringify(check)}`;
+
+/** `check:"<check>"-1`, after `<image>:` in a project's own image. */
+export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
+  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !/^(?:[^:["]+:)?check:"/.test(event.stepName)) return undefined;
+  let value = event.output;
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
+  const end = value as Partial<CheckEnd> | null | undefined;
+  return typeof end?.check === "string" && ["passed", "failed", "reused", "cancelled"].includes(end.result!) ? end as CheckEnd : undefined;
+};
+
+/** One line for a check that ended. Never `✗`: `effect-ci push` fails on that, and an optional check may fail. */
+export const checkEndLine = ({ check, result, optional, dependencies, why }: CheckEnd): string => {
+  const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
+  const about = result === "cancelled" ? why
+    : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
+  return `${mark} ${check}: ${result}${result === "failed" && optional ? " (optional)" : ""}${about ? `, ${about}` : ""}`.replace(/[\r\n]+/g, " ");
+};
 
 /** A request the run published (github-cloudflare's approval handler), with where to answer it. */
 export interface PushApproval {
