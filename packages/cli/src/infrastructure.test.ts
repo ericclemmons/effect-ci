@@ -28,15 +28,15 @@ const budgetLines = ["Budget: $10 a month. At $8 pushes warn; at $10 new ones ar
 
 /** `ci setup` with Cloudflare and the browser faked; returns what the person sees and which logins ran. */
 const setup = async (args: string[], deps: Partial<SetupDependencies> & { format?: "text" | "json" } = {}) => {
-  const budgets: unknown[] = [], lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = []
+  const budgets: unknown[] = [], lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = [], asks: boolean[] = []
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
-    deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
+    deploy: async (_source, { ask, ...flags }) => { asks.push(ask !== undefined); deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
     login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, pushUrl: () => `${url}/git/my-app.git`,
     budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
-  return { lines, logins, deploys, budgets }
+  return { lines, logins, deploys, budgets, asks }
 }
 
 test("setup names the host, its URL, the next commands and the GitHub Actions values", () => {
@@ -215,4 +215,19 @@ test("setup in a terminal builds the project's image once signed in; its failure
   assert.ok(failed.lines.includes("Next:"))
   await setup([], { interactive: false, projectImage: async () => { built.push("headless") } })
   assert.deepEqual(built, [url])
+})
+
+test("--email, --members and --no-members say what setup may change; it asks only a person", async t => {
+  const before = { ...process.env }
+  t.after(() => { process.env = before })
+  const chosen = async (args: string[]) => {
+    for (const key of ["OPERATORS_CHOSEN", "OPERATOR_EMAILS", "MEMBERS"]) delete process.env[`EFFECT_CI_${key}`]
+    await setup(args)
+    return [process.env.EFFECT_CI_OPERATORS_CHOSEN, process.env.EFFECT_CI_OPERATOR_EMAILS, process.env.EFFECT_CI_MEMBERS]
+  }
+  assert.deepEqual(await chosen([]), [undefined, undefined, undefined])
+  assert.deepEqual(await chosen(["--members"]), ["members", undefined, "1"])
+  assert.deepEqual(await chosen(["--no-members", "--email", "a@example.invalid", "--email", "b@example.invalid"]), ["emails,members", "a@example.invalid,b@example.invalid", "0"])
+  await assert.rejects(setup(["--members", "--no-members"]), /not both/)
+  assert.deepEqual([(await setup([])).asks, (await setup([], { interactive: false })).asks, (await setup(["--format=json"])).asks], [[true], [false], [false]])
 })
