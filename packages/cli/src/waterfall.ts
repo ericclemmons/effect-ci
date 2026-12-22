@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import type { RunRecord, StepTime, StepWhy } from "./run-record.ts"
 
 const seconds = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round(ms % 60_000 / 1000)} s`
@@ -6,7 +7,7 @@ const cut = (text: string, width: number) => text.length > width ? `${text.slice
 export const whyText = (why: StepWhy | undefined): string | undefined => {
   if (!why) return undefined
   switch (why.reason) {
-    case "inputs-changed": return `${why.files[0]} changed${why.files.length > 1 ? ` +${why.files.length - 1}` : ""}`
+    case "inputs-changed": return `${why.files[0]?.replace(`${homedir()}/`, "~/")} changed${why.files.length > 1 ? ` +${why.files.length - 1}` : ""}`
     case "dependency-ran": return `${why.step} gave it something else`
     case "setting-changed": return `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
@@ -17,6 +18,8 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "not-reusable": return undefined
   }
 }
+
+const nameOf = (step: StepTime) => step.title ?? step.id
 
 /** Rows of steps that did something, and how wide it may be. */
 const most = 12, widest = 80
@@ -34,32 +37,37 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
 
   const longest = timed.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, timed[0]!)
   const counts = [["ran", timed.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
-  const head = run.ok ? `✓ passed in ${seconds(run.totalMs)}` : `× ${failed.length ? `${cut(failed.map(step => step.id).join(", "), 30)} failed` : "failed"} in ${seconds(run.totalMs)}`
+  const head = run.ok ? `✓ passed in ${seconds(run.totalMs)}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"} in ${seconds(run.totalMs)}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
   // Room for the reused row, the idle one and the folded one.
   const room = most - (reused.length ? 1 : 0) - (idle.length ? 1 : 0)
   const kept = timed.length <= room ? timed : [...timed].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed") || (b.durationMs ?? 0) - (a.durationMs ?? 0)).slice(0, room - 1)
   const folded = timed.filter(step => !kept.includes(step)), rows = timed.filter(step => kept.includes(step)).sort((a, b) => a.startMs! - b.startMs!)
-  const names = Math.min(24, Math.max(6, ...rows.map(step => step.id.length))), times = Math.max(5, ...rows.map(step => seconds(step.durationMs ?? 0).length))
+  const names = Math.min(24, Math.max(6, ...rows.map(step => nameOf(step).length))), times = Math.max(5, ...rows.map(step => seconds(step.durationMs ?? 0).length))
   const left = 2 + names + 2 + times + 2, mark = "← longest"
-  // The longest bar is always followed by its mark, so the bars leave room for it.
-  const bars = width - left - (rows.length > 1 ? mark.length + 2 : 0)
+  const allFirst = rows.every(step => step.why?.reason === "first-run")
+  const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst ? "" : whyText(step.why) ?? ""
+  const noteOf = (step: StepTime) => step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
+  // The longest and the last bar have something behind them.
+  const behind = (text: string) => text ? text.length + 2 : 0
+  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(30, behind(why(rows[0]!))) : 0, 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
   if (reused.length) {
     const text = `  ⚡ ${reused.length} reused  `
-    lines.push(`${text}${grey(cut(reused.map(step => step.id).join(", "), width - text.length))}`)
+    lines.push(`${text}${grey(cut(reused.map(nameOf).join(", "), width - text.length))}`)
   }
-  const allFirst = rows.every(step => step.why?.reason === "first-run")
   for (const step of rows) {
     const start = Math.min(scale(step.startMs!), bars - 1), length = Math.max(1, Math.min(bars, scale(step.startMs! + (step.durationMs ?? 0))) - start)
     const bar = "█".repeat(length), failedHere = step.status === "failed", isLongest = step === longest && rows.length > 1
     const end = left + start + length
-    const note = failedHere ? "× failed" : isLongest ? mark : ""
-    const room = width - end - (note ? note.length + 2 : 0) - 2, why = step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst ? undefined : whyText(step.why), fits = why && why.length <= room ? why : ""
-    lines.push(`  ${cut(step.id, names).padEnd(names)}  ${seconds(step.durationMs ?? 0).padStart(times)}  ${" ".repeat(start)}${isLongest || failedHere ? orange(bar) : grey(bar)}${note ? `  ${orange(note)}` : ""}${fits ? `  ${grey(fits)}` : ""}`)
+    const note = noteOf(step)
+    const says = why(step), after = says.length > 0 && says.length <= width - end - (note ? note.length + 2 : 0) - 2
+    // Else before the bar, where it started late enough.
+    const lead = !after && says && says.length + 2 <= start ? `${grey(says)}  ` : "", gap = " ".repeat(lead ? start - says.length - 2 : start)
+    lines.push(`  ${cut(nameOf(step), names).padEnd(names)}  ${seconds(step.durationMs ?? 0).padStart(times)}  ${gap}${lead}${isLongest || failedHere ? orange(bar) : grey(bar)}${note ? `  ${orange(note)}` : ""}${after ? `  ${grey(says)}` : ""}`)
   }
   if (folded.length) lines.push(grey(`  ${folded.length} others  under ${seconds(Math.ceil(Math.max(...folded.map(step => step.durationMs ?? 0)) / 100) * 100)} each`))
-  if (idle.length) lines.push(grey(cut(`  – ${idle.map(step => `${step.id}${step.why ? ` ${whyText(step.why)}` : ""}`).join(", ")}`, width)))
+  if (idle.length) lines.push(grey(cut(`  – ${idle.map(step => `${nameOf(step)}${step.why ? ` ${whyText(step.why)}` : ""}`).join(", ")}`, width)))
   return [...lines, "", grey("ci profile · every call")].join("\n")
 }

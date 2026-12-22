@@ -14,6 +14,10 @@ export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pas
 
 export interface StepTime {
   readonly id: string
+  /** An approval's question. */
+  readonly title?: string
+  /** The answer was no. */
+  readonly rejected?: true
   readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled" | "waiting"
   /** From when `ci` started. Absent for a step that never started. */
   readonly startMs?: number
@@ -91,6 +95,7 @@ export const followRun = (command: string, forced: boolean) => {
     end: (root: string, plan: CI.WorkflowPlan, ok: boolean): RunRecord => {
       const earlier = localRuns(root), id = `r-${randomUUID().slice(0, 8)}`
       const status = (node: CI.PlanNode) => statuses.get(node.id)?.status ?? node.status
+      const asks = (node: CI.PlanNode) => { const own = node.kind === "approval" ? node.approvals?.at(-1) : undefined; return own ? { title: own.title, ...(own.status === "rejected" ? { rejected: true as const } : {}) } : {} }
       const failed = new Set(plan.nodes.filter(node => status(node) === "failed").map(node => node.id))
       const steps = plan.nodes.flatMap((node): ReadonlyArray<StepTime> => {
         const known = statuses.get(node.id), now = status(node), before = [...node.dependencies, ...node.after]
@@ -102,15 +107,15 @@ export const followRun = (command: string, forced: boolean) => {
         if (reusedStatuses.has(now) || now === "complete" && node.tasks && node.tasks.reused === node.tasks.total && !node.tasks.otherCommands) {
           const last = earlier.flatMap(run => run.steps.filter(step => step.id === node.id).map(step => ({ run: run.id, step })))[0]
           const from = last?.step.status === "ran" ? { from: last.run, thenMs: last.step.durationMs } : last?.step.status === "reused" ? { from: last.step.from, thenMs: last.step.thenMs } : {}
-          return [{ id: node.id, status: "reused", ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]
+          return [{ id: node.id, ...asks(node), status: "reused", ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]
         }
-        if (now === "failed" || now === "warning") return [{ id: node.id, status: "failed", ...time, ...needs, ...whyOf(node.id) }]
+        if (now === "failed" || now === "warning") return [{ id: node.id, ...asks(node), status: "failed", ...time, ...needs, ...whyOf(node.id) }]
         if (now === "skipped" || now === "planned" || now === "queued" || now === "running") {
           const blocked = [...failed].find(other => reaches(plan, node.id, other))
           if (ok && !blocked) return []
           return [{ id: node.id, status: known?.started === undefined ? "skipped" : "cancelled", ...time, ...needs, ...(blocked ? { why: { reason: "waits-for", step: blocked } } : {}) }]
         }
-        return [{ id: node.id, status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...needs, ...whyOf(node.id) }]
+        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...needs, ...whyOf(node.id) }]
       })
       function whyOf(step: string): { readonly why?: StepWhy } {
         const why = whys.get(step)
