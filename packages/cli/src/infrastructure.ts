@@ -1,5 +1,7 @@
 // CLI argument adapter only. Resource lifecycles live in the host stack (apps/effect-ci/infrastructure.ts).
 import { existsSync, readFileSync } from "node:fs"
+import { request as requestHttp } from "node:http"
+import { request as requestHttps } from "node:https"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createInterface } from "node:readline/promises"
@@ -53,6 +55,8 @@ export interface SetupDependencies {
   readonly repository?: (host: string) => string | undefined
   /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
   readonly ready?: (url: string) => Promise<void>
+  /** Resolves once the new host sends a visitor to sign in, which `cf access login` needs. */
+  readonly signInReady?: (url: string, log: (line: string) => void) => Promise<void>
   /** Reads the host's budget and what is used of it and, given one, sets it first. */
   readonly budget?: (host: string, budget?: number | "off", options?: { readonly plan?: boolean; readonly project?: HostProject }) => Promise<HostBudget>
 }
@@ -68,6 +72,29 @@ export const waitForGit = async (url: string, fetcher: typeof fetch = fetch, tim
     await new Promise(resolve => setTimeout(resolve, delayMs))
   }
   throw Error(`${url} is deployed but its Git route is not answering yet. Wait a minute, then push.`)
+}
+
+/** Whether a visitor is sent to the Access sign-in: what `cf access login` looks for too. On a new
+ * connection each time, since Cloudflare's servers learn of a new Access application one by one. */
+const asksToSignIn = (url: string) => new Promise<boolean>(resolve => {
+  const request = (url.startsWith("https:") ? requestHttps : requestHttp)(url, { method: "HEAD", agent: false, signal: AbortSignal.timeout(5000) }, response => {
+    response.resume()
+    resolve((response.headers.location ?? "").includes("/cdn-cgi/access/login"))
+  })
+  request.on("error", () => resolve(false)).end()
+})
+
+/** One redirect is not enough: the deploy itself has seen one (AccessIssuer) and the sign-in still
+ * reached a server that didn't know the application. So several connections at once must all get it. */
+export const waitForSignIn = async (url: string, log: (line: string) => void, { timeoutMs = 60_000, delayMs = 1000, quietMs = 2000 } = {}) => {
+  const started = Date.now(), { host } = new URL(url)
+  const notice = setTimeout(() => log(`Waiting for ${host} to be ready…`), quietMs)
+  try {
+    while (!(await Promise.all(Array.from({ length: 5 }, () => asksToSignIn(url)))).every(Boolean)) {
+      if (Date.now() - started + delayMs > timeoutMs) throw Error(`${host} doesn't ask for a sign-in yet`)
+      await new Promise(resolve => setTimeout(resolve, delayMs))
+    }
+  } finally { clearTimeout(notice) }
 }
 
 const defaultLogin = (url: string, existingSession: boolean) =>
@@ -171,8 +198,11 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   const remembered = (deps.configured ?? (() => readUserConfig().remoteUrl))()
   if (session && remembered !== undefined && new URL(remembered).origin === origin) log(`Already signed in to ${origin}.`)
   else {
-    log(session ? `Checking your Access session for ${origin}…` : `Signing in to ${origin} (ci login)…`)
-    try { await (deps.login ?? defaultLogin)(result.url, session) } catch (error) {
+    try {
+      await (deps.signInReady ?? waitForSignIn)(origin, log)
+      log(session ? `Checking your Access session for ${origin}…` : `Signing in to ${origin} (ci login)…`)
+      await (deps.login ?? defaultLogin)(result.url, session)
+    } catch (error) {
       throw new Error(`The host is deployed, but signing in failed: ${error instanceof Error ? error.message : String(error)}\nRun: ci login ${result.url}`)
     }
   }
