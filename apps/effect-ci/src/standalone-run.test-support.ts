@@ -108,8 +108,8 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
 };
 
 /** The green run the host answers `pushed` with, starting none. */
-export const answer = async (pushed: { readonly repository: string; readonly ref: string; readonly revision: string }, { environment = {}, store = {}, object: named }: Platform): Promise<string | undefined> => {
+export const answer = async (pushed: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }, { environment = {}, store = {}, object: named }: Platform): Promise<{ readonly run: string; readonly commit: string } | undefined> => {
   const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => undefined) });
-  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => named?.(name, id) ?? object, idFromName: (id: string) => id }) });
+  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => named?.(name, id) ?? object, idFromName: (id: string) => id, get: (store as any).get }) });
   return answered({ EFFECT_CI_CLI_VERSION: "1.2.3", ...environment }, exports)(pushed);
 };

@@ -445,8 +445,9 @@ export interface SupersedeOptions {
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
   /** A merge queue run: the coordinator of the branch its commit was pushed to, and the runs the host itself
-   * started for that push. Only a check one of them ran on this very commit counts here (`pushedResult`). */
-  readonly pushed?: () => Promise<{ readonly coordinator: BranchCoordinatorApi; readonly runs: ReadonlyArray<string> } | undefined>
+   * started for that push; or `commit`'s, an earlier one. Only a check one of them ran on this very commit, or on one with
+   * the very same files, counts here (`pushedResult`). */
+  readonly pushed?: (commit?: string) => Promise<{ readonly coordinator: BranchCoordinatorApi; readonly runs: ReadonlyArray<string> } | undefined>
   /** Whether a run still goes; it throws when it can't tell. One stopped from outside (a dashboard, `cf`)
    * never says that it ended. */
   readonly alive?: (run: string) => Promise<boolean>
@@ -511,8 +512,8 @@ export const branchSupersede = (options: {
   /** The commits the host landed on the default branch, newest first (`SupersedeOptions.landed`). */
   readonly landed?: SupersedeOptions["landed"]
   readonly mainRun?: SupersedeOptions["mainRun"]
-  /** The branch the queued commit was pushed to, and the runs the host started for that push. */
-  readonly pushed?: () => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> } | undefined>
+  /** The branch the queued commit (or `commit`) was pushed to, and the runs the host started for that push. */
+  readonly pushed?: (commit?: string) => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> } | undefined>
   readonly alive?: SupersedeOptions["alive"]
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
@@ -544,8 +545,8 @@ export const branchSupersede = (options: {
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
       .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, queue.base, commit) })) } : {}),
-    ...(queue && pushed ? { pushed: async () => {
-      const found = await pushed()
+    ...(queue && pushed ? { pushed: async commit => {
+      const found = await pushed(commit)
       return found && { coordinator: branchCoordinator(options.namespace, options.repository, found.branch), runs: found.runs }
     } } : {}),
     ...(options.variables ? { variables: options.variables } : {}),
@@ -752,15 +753,21 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 
 /** A merge queue run's first look at a check: its own commit's push already ran it, with the same command and image,
  * and given the same variables. What a step does only for some events it reports as a variable, so such a check runs again.
- * Never a check that is granted a secret, one a person approves in the queue (it, or what it waits for), or a pass from another commit: that commit's code may have forged it. */
+ * So did an earlier commit of that branch with the very same files (an empty commit changes none).
+ * Never a check that is granted a secret, one a person approves in the queue (it, or what it waits for), or a pass from a commit with any other file: that commit's code may have forged it. */
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
   if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
   const pushed = await options.pushed()
   const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run)
-  if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused || proven.commit !== check.commit || !pushed.runs.includes(ownRun(proven.run))) return undefined
+  if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
+  const changes = await options.changes(proven.commit, check.commit)
+  if (changes.unknown || changes.files.size || changes.dirs.size) return undefined
+  // The host's own run of that commit, on this branch: whoever starts one by hand chooses its ref.
+  const from = proven.commit === check.commit ? pushed : await options.pushed(proven.commit)
+  if (!from?.runs.includes(ownRun(proven.run))) return undefined
   if (Object.values(proven.variables ?? {}).some(({ secret }) => secret) || await changedVariable(options, proven, check) !== undefined) return undefined
-  if (changedRead(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined) return undefined
-  return adopt(options, check, proven, proven.result, `passed on ${short(check.commit)} in its branch's run: reused`)
+  if (changedRead(proven.reads, changes) !== undefined) return undefined
+  return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run: reused`)
 }
 
 /** Then the last candidate that landed with an attempt at it.

@@ -28,5 +28,7 @@ RUN curl -fsSL -o /tmp/install-vp.sh https://vite.plus \
   && CI=1 VP_VERSION=1.6.0 VP_HOME=/home/node/.vite-plus VP_NODE_MANAGER=no VP_PM_MANAGER=no bash /tmp/install-vp.sh \
   && rm /tmp/install-vp.sh && /home/node/.vite-plus/bin/vp --version
 ENV PATH=/home/node/.vite-plus/bin:$PATH
+# The host's own CLI runs, not the effect-ci a project installs (local-cli.ts).
+ENV EFFECT_CI_NO_LOCAL=1
 WORKDIR /workspace
 CMD ["sleep", "infinity"]

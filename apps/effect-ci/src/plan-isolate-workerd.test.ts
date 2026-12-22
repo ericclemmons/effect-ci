@@ -142,9 +142,9 @@ export default CI.on(['Push', 'PullRequest', 'MergeQueue'], () => checks)
 });
 
 /** The CLI's own plan of `root`, as a host's Container makes it after the install. */
-const cliPlan = (root: string, goals: ReadonlyArray<string>) => {
+const cliPlan = (root: string, goals: ReadonlyArray<string>, image?: string) => {
   const { stdout, stderr } = spawnSync(process.execPath, [join(repository, "packages/cli/src/hosted.ts"), "plan", ...goals, "--format=json"], { cwd: root, encoding: "utf8", maxBuffer: 1e8,
-    env: { PATH: process.env.PATH, HOME: root, EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_EVENT: push.name, GITHUB_REF: push.ref, EFFECT_CI_FAILED_CHECKS: "[]" } });
+    env: { PATH: process.env.PATH, HOME: tmpdir(), EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_EVENT: push.name, GITHUB_REF: push.ref, EFFECT_CI_FAILED_CHECKS: "[]", ...(image ? { EFFECT_CI_IMAGE: image } : {}) } });
   return { stdout, stderr };
 };
 /** A copy of one of our Vite+ projects, with the packages its config imports, installed elsewhere here. */
@@ -406,4 +406,8 @@ for (const name of examples)
     const asked = /CI_IMAGE_REQUIRED: .*"(image-[a-f0-9]+)"/.exec(result.planned!.plan.error?.message ?? "")?.[1];
     const planned = asked ? await plan(join(repository, "examples", name), { event: push, image: asked }) : result;
     assert.equal(planned.planned?.plan.error, undefined);
+    // A check's own Container finds its step by the name in this plan, so it has to be the CLI's.
+    const { stdout, stderr } = cliPlan(join(repository, "examples", name), planned.goals, asked);
+    assert.ok(stdout.startsWith("{"), stderr);
+    assert.deepEqual(planned.planned!.plan.plan.nodes.map(({ id }) => id), (JSON.parse(stdout) as { plan: { nodes: ReadonlyArray<{ id: string }> } }).plan.nodes.map(({ id }) => id));
   });
