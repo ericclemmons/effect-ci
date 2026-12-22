@@ -220,8 +220,7 @@ for (const manager of ["pnpm", "npm"] as const) test(`${manager}: a check in the
 });
 
 test("an install no other commit can have is never used: one that asks for the commit, changes Git's settings or a committed file, wasn't traced, or is another package manager's than proven", { skip: !traceBinary() && "no tracer here" }, () => {
-  for (const [script, why, install = "npm ci"] of [["true", /only pnpm's and npm's/, "yarn install --immutable"], // macOS hides what its own Git reads from the tracer.
-    ["git rev-parse HEAD > id.txt", process.platform === "darwin" ? /changed since|couldn't be traced/ : /changed since/], ["git config core.hooksPath .husky", /changes Git's settings/], ["echo 2 > a.txt", /changes a file the project committed/]] as const) {
+  for (const [script, why, install = "npm ci"] of [["true", /only pnpm's and npm's/, "yarn install --immutable"], ["git rev-parse HEAD > id.txt", /changed since/], ["git config core.hooksPath .husky", /changes Git's settings/], ["echo 2 > a.txt", /changes a file the project committed/]] as const) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-never-"))), checkout = join(root, "workspace/repository"), cli = join(root, "cli");
     try {
       write(cli, { "effect-ci": "", "image-install-main.js": `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/image-install-main.ts", import.meta.url).href)})` });
@@ -237,7 +236,8 @@ test("an install no other commit can have is never used: one that asks for the c
       write(checkout, Object.fromEntries(["package.json", "package-lock.json", "a.txt"].map(path => [path, readFileSync(join(root, "source", path), "utf8")])));
       for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "another"], ["checkout", "-q", "--detach"]]) execFileSync("git", args, { cwd: checkout });
       const used = shell(useImageInstall);
-      assert.equal(used.status, 0, used.output); assert.match(used.output, why, script);
+      assert.equal(used.status, 0, used.output); // macOS hides what its own Git reads from the tracer: that alone is a reason there.
+      assert.match(used.output, process.platform === "darwin" ? new RegExp(`${why.source}|couldn't be traced`) : why, script);
       assert.match(shell(projectInstall(install)).output, /dependencies: installing here/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
