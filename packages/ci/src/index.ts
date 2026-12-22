@@ -2097,12 +2097,14 @@ const runStep = <A>(
       (value === undefined ? mayReturn(definition) && [...usedBy(runtime, id)].some((each) => runtime.guess.absent.has(each)) : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given.add(id)
     return value
     // One it goes on without gave it the failure.
-  }).pipe(Effect.tapError(error => Effect.gen(function* () {
-    if (unlooked(error)) return
+  }).pipe(Effect.tapCause(cause => Effect.gen(function* () {
+    // A crash too, which the step may go on from (`Effect.catchDefect`).
+    const error = Cause.squash(cause)
+    if (unlooked(error) || !(Cause.hasFails(cause) || Cause.hasDies(cause))) return
     const runtime = yield* Runtime, parent = yield* CurrentStep
     runtime.receive(parent, id, failureValue(error))
     // An optional one may fail by itself, not for what it needs.
-    if (!(yield* Asking).optional || runtime.nodes.get(id)?.status === "skipped") runtime.needed(parent)
+    if (!(yield* Asking).optional || Cause.hasDies(cause) || runtime.nodes.get(id)?.status === "skipped") runtime.needed(parent)
   })))
   actionIds.set(effect as object, id)
   actionDefinitions.set(effect as object, definition)

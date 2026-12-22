@@ -2,6 +2,7 @@
 // A check never starts before what the workflow puts ahead of it has passed, and no failure is lost.
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import assert from "node:assert/strict";
@@ -16,7 +17,7 @@ import { type NextChecks, splitPlan, type PlannedCheck } from "./standalone-prog
 interface Use { readonly to: number; readonly how: ReadonlyArray<string> }
 /** What a body does, in order: one use, several beside each other (`CI.all`), or a command of its own. */
 type Uses = ReadonlyArray<Use | ReadonlyArray<Use> | "command">
-interface Shape { readonly top: Uses; readonly steps: ReadonlyArray<{ readonly uses: Uses; readonly fails: boolean }>; readonly event: readonly [name: string, ref: string] }
+interface Shape { readonly top: Uses; readonly steps: ReadonlyArray<{ readonly uses: Uses; readonly fails: boolean | "crashes" }>; readonly event: readonly [name: string, ref: string] }
 
 const gates: Readonly<Record<string, CI.Condition>> = { main: CI.Condition.ref("refs/heads/main"), push: CI.Condition.event("Push"), queue: CI.Condition.event("MergeQueue") };
 const events = [["merge_group", "refs/heads/effect-ci-queue/main/abc"], ["push", "refs/heads/feature"], ["push", "refs/heads/main"]] as const;
@@ -37,24 +38,27 @@ const randomShape = (random: () => number, commands = 0): Shape => {
     while (mixed.length) if (from >= 0 && random() < commands) out.push("command"); else out.push(mixed.length > 1 && random() < 0.3 ? mixed.splice(0, 2) : mixed.shift()!);
     return out;
   };
-  return { steps: Array.from({ length: count }, (_, index) => ({ uses: uses(index), fails: random() < 0.3 })), top: uses(-1), event: pick(events) };
+  return { steps: Array.from({ length: count }, (_, index) => ({ uses: uses(index), fails: random() < 0.3 && (random() < 0.25 ? "crashes" as const : true) })), top: uses(-1), event: pick(events) };
 };
 
 /** What the code says: an optional step may fail, what it needs may not, unless the code catches that. */
 const expected = ({ steps, top }: Shape, event: CI.Event) => {
-  const ended = new Map<number, "ok" | "fails" | "needs">(), ran: number[] = [];
+  const ended = new Map<number, "ok" | "fails" | "needs" | "crashes">(), ran: number[] = [];
   /** Steps that went on without one they need. */
   const unmet = new Set<number>();
+  /** Steps that use one that crashed: nothing goes on from that. */
+  const crashed = new Set<number>();
   const use = ({ to, how }: Use, by = -1): boolean => {
     if (how.some(gate => gate in gates && !CIInternal.matchesCondition(gates[gate]!, event))) return true;
     const end = run(to);
+    if (end === "crashes") { crashed.add(by); return false; }
     if (end === "needs" || (end === "fails" && !how.includes("optional"))) unmet.add(by);
     return end === "ok" || (end === "fails" && how.includes("optional")) || how.includes("caught");
   };
   const all = (uses: Uses, by?: number) => uses.every(each => each === "command" ? true : "to" in each ? use(each, by) : each.map(one => use(one, by)).every(Boolean));
   const run = (id: number) => {
     // Its own error, that no command gave, counts as theirs when one it needs failed.
-    if (!ended.has(id)) { const ready = all(steps[id]!.uses, id); if (ready) ran.push(id); ended.set(id, !ready ? "needs" : steps[id]!.fails ? unmet.has(id) ? "needs" : "fails" : "ok"); }
+    if (!ended.has(id)) { const ready = all(steps[id]!.uses, id); if (ready) ran.push(id); ended.set(id, !ready ? crashed.has(id) ? "crashes" : "needs" : steps[id]!.fails === "crashes" ? "crashes" : steps[id]!.fails ? unmet.has(id) ? "needs" : "fails" : "ok"); }
     return ended.get(id)!;
   };
   return { ok: all(top), ran };
@@ -81,7 +85,7 @@ const planned = async ({ steps, top, event: [name, ref] }: Shape, cwd: string, o
 };
 const stopped = new Error("a needed step failed");
 /** How a step ends: it fails itself, or because of what it needs; or its check stops at a step only it runs (`--needs`). */
-type End = "ok" | "waits" | "fails" | "needs" | "stops";
+type End = "ok" | "waits" | "fails" | "needs" | "stops" | "crashes";
 /** Runs the checks as the host does: `run` each once what it comes after passed, and ask again when one fails. Whether the run passes. */
 const host = async (first: NextChecks, next: (failed: ReadonlyArray<CIInternal.FailedCheck>) => Promise<NextChecks | undefined>, run: (check: PlannedCheck) => Promise<End> | End) => {
   const ended = new Map<string, End>(), failed: CIInternal.FailedCheck[] = [];
@@ -92,8 +96,8 @@ const host = async (first: NextChecks, next: (failed: ReadonlyArray<CIInternal.F
     const end = await run(check), own = end === "fails";
     ended.set(check.stepId, end);
     if (end === "ok" || end === "waits") continue;
-    failed.push({ id: check.stepId, own });
-    if (end !== "stops" && (check.recovers === "any" || (own && check.recovers))) now = (await next(failed))!;
+    failed.push({ id: check.stepId, own, ...(end === "stops" || end === "crashes" ? { stuck: true as const } : {}) });
+    if (end !== "stops" && end !== "crashes" && (check.recovers === "any" || (own && check.recovers))) now = (await next(failed))!;
     else lost = true;
   }
   return !lost && now.passes && now.checks.every(({ stepId }) => ended.get(stepId) === "ok") && [...ended.keys()].every(id => now.asked.includes(id));
@@ -104,7 +108,7 @@ const command = function* (): Generator<any, void, any> { yield* (yield* CI.work
 const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => {
   let ran: number[] = [], planning = true;
   const { event, made, next } = await planned(shape, cwd, function* (id) {
-    if (!planning) { ran.push(id); if (shape.steps[id]!.fails) yield* Effect.fail(new Error(`s${id}`)); }
+    if (!planning) { ran.push(id); if (shape.steps[id]!.fails === "crashes") throw new Error(`s${id}`); if (shape.steps[id]!.fails) yield* Effect.fail(new Error(`s${id}`)); }
   });
   const first = await next([]);
   if (!first) return "it runs whole";
@@ -119,7 +123,7 @@ const wrong = async (shape: Shape, cwd: string): Promise<string | undefined> => 
         source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) } } as never).pipe(Effect.provideService(CIInternal.StepsNeeded, { ids: check.needs ?? [], failed: () => { stops = true; } })), MinimumLogLevel, "None"));
     if (ran.some(id => !code.ran.includes(id))) early ??= `${check.stepId} started before what's ahead of it passed`;
     for (const id of ran) all.add(id);
-    return exit._tag === "Success" ? "ok" : stops ? "stops" : own ? "fails" : "needs";
+    return exit._tag === "Success" ? "ok" : stops ? "stops" : Cause.hasDies(exit.cause) ? "crashes" : own ? "fails" : "needs";
   });
   return early ?? (ok !== code.ok ? ok ? "it passes though the workflow fails" : "it fails though the workflow passes" : ok && code.ran.some(id => !all.has(id)) ? "it skips a step" : undefined);
 };
@@ -169,7 +173,7 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
 const text = ({ steps, top, event }: Shape) => {
   const one = ({ to, how }: Use) => [`s${to}`, ...how].join("|");
   const uses = (all: Uses) => all.map(each => each === "command" ? each : "to" in each ? one(each) : `all(${each.map(one).join(", ")})`).join("; ");
-  return `${event.join(" ")}: ${uses(top)}\n${steps.map((step, id) => `  s${id}${step.fails ? " (fails)" : ""}: ${uses(step.uses)}`).join("\n")}`;
+  return `${event.join(" ")}: ${uses(top)}\n${steps.map((step, id) => `  s${id}${step.fails ? ` (${step.fails === true ? "fails" : step.fails})` : ""}: ${uses(step.uses)}`).join("\n")}`;
 };
 
 const randomFrom = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };

@@ -20,8 +20,9 @@ export interface PlanCheck {
    * even where its own code goes on without them. */
   readonly needs?: ReadonlyArray<string>
 }
-/** A check that failed: itself, or because something it needs did. */
-export interface FailedCheck { readonly id: string; readonly own: boolean }
+/** A check that failed: itself, or because something it needs did. `stuck`: it crashed, or never ended (cancelled, its
+ * machine lost). No code goes on from that as from a failure, so to the code it stays open. */
+export interface FailedCheck { readonly id: string; readonly own: boolean; readonly stuck?: true }
 export interface PlanChecks {
   /** Every step the code asks for, those that need no Container of their own too. */
   readonly asked: ReadonlyArray<string>
@@ -159,20 +160,20 @@ export const planChecks = <R>(down: ReadonlyArray<FailedCheck>, first: ReadonlyA
 const same = (some: ReadonlyArray<string>, others: ReadonlyArray<string>) => some.length === others.length && some.every((id) => others.includes(id))
 interface Bodies { readonly opens: (from: string, id: string, earlier: (other: string) => boolean) => boolean; readonly runs: (id: string) => ReadonlySet<string> }
 const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies | undefined, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
-  const failed = new Map(down.map((check) => [check.id, check]))
+  const failed = new Map(down.flatMap((check) => check.stuck ? [] : [[check.id, check] as const])), stuck = new Set(down.flatMap((check) => check.stuck ? [check.id] : []))
   const looked = new Set<string>()
   let gaveUp = false
   const evaluate = Effect.fnUntraced(function* (blocked: (id: string) => boolean, also: ReadonlyArray<FailedCheck> = []) {
-    const gate: Gate = { blocked, failed: new Map([...failed, ...also.map((check) => [check.id, check] as const)]), reached: new Set(), named: new Set(), looked: new Set(), open: false, deadline, gaveUp, over: false }
+    const gate: Gate = { blocked: (id) => stuck.has(id) || blocked(id), failed: new Map([...failed, ...also.map((check) => [check.id, check] as const)]), reached: new Set(), named: new Set(), looked: new Set(), open: false, deadline, gaveUp, over: false }
     const passed = gaveUp ? undefined : yield* run(gate)
     gaveUp ||= gate.gaveUp
     if (!also.length) for (const id of gate.looked) looked.add(id)
     return { passed, reached: gate.reached, looked: gate.looked.size > 0 }
   })
   const whole = yield* evaluate(() => false)
-  const varies = whole.passed === undefined ? { varies: true as const } : {}
+  const varies = whole.passed === undefined && (gaveUp || !stuck.size) ? { varies: true as const } : {}
   if (!bodies) return { checks: [], asked: [...whole.reached], passes: false, ...varies }
-  const ids = [...whole.reached].filter((id) => !failed.has(id)), after = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]))
+  const ids = [...whole.reached].filter((id) => !failed.has(id) && !stuck.has(id)), after = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]))
   for (const id of ids) {
     const { reached } = yield* evaluate((other) => other === id)
     for (const other of ids) if (other !== id && !reached.has(other)) after.get(other)!.add(id)
@@ -187,7 +188,7 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies | undefine
   for (const id of ids) for (const own of [true, false]) {
     const { passed, reached, ...saw } = yield* evaluate(() => false, [{ id, own }])
     if (saw.looked) { looks.add(id); break }
-    if (!passed && ![...reached].some((other) => other !== id && !failed.has(other) && (!after.has(other) || after.get(other)!.has(id)))) break
+    if (!passed && ![...reached].some((other) => other !== id && !failed.has(other) && !stuck.has(other) && (!after.has(other) || after.get(other)!.has(id)))) break
     recovers.set(id, own ? "own" : "any")
   }
   // Whatever the reason, one that waits for itself would never start.

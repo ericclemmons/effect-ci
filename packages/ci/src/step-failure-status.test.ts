@@ -62,6 +62,10 @@ test("an optional step may fail; what it needs may not, one or several together"
   assert.deepEqual(await run(function* () { yield* CI.all([CI.all([fails("lint"), fails("types")]), fails("docs")]) }), ["Failure", "skipped"])
   assert.deepEqual(await run(function* () { yield* fails("lint").pipe(Effect.mapError(() => new Error("no report"))) }), ["Failure", "skipped"])
   assert.deepEqual(await run(function* () { yield* CI.optional(fails("lint")); yield* Effect.fail(new Error("its own")) }), ["Success", "warning"])
+  // One it needs crashed, also when the step goes on with an error of its own. A crash of its own isn't optional either.
+  const crashes = CI.step("crash", function* () { throw new Error("crashed") })
+  assert.deepEqual(await run(function* () { yield* crashes.pipe(Effect.catchDefect(() => Effect.fail(new Error("no report")))) }), ["Failure", "skipped"])
+  assert.deepEqual(await run(function* () { throw new Error("crashed") }), ["Failure", "failed"])
   const together = CI.step("both", function* () { yield* CI.all([fails("lint"), fails("types")]) })
   assert.deepEqual(await run(function* () { yield* together }), ["Failure", "skipped"])
 })

@@ -1463,9 +1463,14 @@ test("what comes after a failure: never decided by why it failed, nor by a cance
   const cancelled = "effect-ci: superseded by 0a1b2c3: 'a/input.txt' changed, cancelled; the run for 0a1b2c3 reruns it\n";
   const top = (body: string) => `import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Cause from "effect/Cause"
 import * as Exit from "effect/Exit"
 const run = (command) => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
 export const test = CI.step("test", run("exit 2"))
+export const lint = CI.step("lint", run("exit 3"))
+export const crash = CI.step("crash", function* () { yield* run("true")(); if ((yield* CI.executionMode) === "execute") throw new TypeError("crashed") })
+export const needsCrash = CI.step("needs-crash", function* () { yield* crash })
+export const needsTest = CI.step("needs-test", function* () { yield* test })
 export const notify = CI.step("notify", run("echo notified"))
 export const deploy = CI.step("deploy", run("echo deployed"))
 export const approve = CI.step("approve", function* () { yield* CI.approval({ title: "Ship though the test failed?" }) })
@@ -1479,7 +1484,16 @@ export default CI.workflow("ci", function* () { ${body} })\n`;
     // Only that it failed is known.
     ["yield* test.pipe(Effect.catch(() => approve)); yield* deploy", 0, 1, "approve deploy test"],
     ["const e = yield* Effect.exit(test); if (Exit.isFailure(e)) yield* approve; yield* deploy", 0, 1, "approve deploy test"],
+    // A crash isn't a failure the code goes on from, whoever crashed: one process stops too.
+    ["yield* crash.pipe(Effect.catch(() => Effect.void)); yield* deploy", 0, 0, "crash"],
+    ["yield* CI.optional(crash); yield* deploy", 0, 0, "crash"],
+    ["yield* needsCrash.pipe(Effect.catch(() => Effect.void)); yield* deploy", 0, 0, "needs-crash"],
+    ["const e = yield* Effect.exit(crash); if (Exit.isFailure(e) && Cause.hasDies(e.cause)) yield* approve; yield* deploy", 0, 0, "crash"],
+    // Nor once another check failed as code can go on from.
+    ["yield* CI.all([CI.optional(crash), test.pipe(Effect.catch(() => Effect.void))]); yield* deploy", 0, 0, "crash test"],
+    ["yield* needsTest.pipe(Effect.catch(() => approve)); yield* deploy", 0, 1, "approve deploy needs-test"],
     // It never ended, so it didn't fail.
+    ["yield* CI.all([CI.optional(lint), CI.optional(test)]); yield* deploy", 130, 0, "lint test"],
     ["yield* test.pipe(Effect.catch(() => notify))", 130, 0, "test"],
     ["yield* CI.optional(test); yield* deploy", 130, 0, "test"],
   ] as const) {
