@@ -26,7 +26,7 @@ import { SecretProxy, secretHosts, secretPlaceholder } from "./secret-proxy.ts";
 const prefix = "EFFECT_CI_SECRET_";
 
 export interface HostSecretsEnvironment {
-  readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket; readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string;
+  readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket; readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string; readonly EFFECT_CI_HOST_NAME?: string;
 }
 
 /** `{ NAME: value }` for every `EFFECT_CI_SECRET_NAME` Worker secret. `EFFECT_CI_SECRET_HOSTS_NAME`
@@ -207,7 +207,7 @@ export class WorkspaceContainer extends Base {
     for (const host of ["api.cloudflare.com", "registry.cloudflare.com"])
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();
-    this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry) };
+    this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry, (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME) };
     const placeholders = Object.fromEntries(deployCredentialNames.filter(name => environment![name]).map(name => [name, deploymentToken]));
     return { ...environment, ...placeholders, NODE_EXTRA_CA_CERTS: interceptionCa };
   }

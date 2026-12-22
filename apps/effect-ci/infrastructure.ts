@@ -30,7 +30,7 @@ import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { deleteContainers, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers } from "./host-ownership.ts"
+import { deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
@@ -508,7 +508,7 @@ const readRecord = (login: { readonly token: string }, host: string): Promise<Ho
 
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. One that stopped is gone on with by the next. */
-export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean }) => {
+export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean; apps?: "delete" | "keep" | undefined }) => {
   const login = await prepareDeployment({ host: true }), { project } = options
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", origin = await hostOrigin(login, host)
   if (project) refuseElsewhere(login, project, origin, "teardown")
@@ -525,6 +525,10 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
     refuseAnothers(host, recorded, project, "teardown")
     refuseShared(host, recorded, project, projects)
   }
+  // The live sites the host's runs deployed: never deleted unless asked for, never forgotten without being told.
+  const apps = await hostApps(login, host), proven = apps.filter(app => app.proven)
+  if (options.confirm && proven.length && !options.apps) throw Error([`Nothing was deleted. Host ${host} deployed ${proven.length === 1 ? "this live site" : "these live sites"}:`,
+    ...appLines(proven), "Say what happens to them:", `  ci teardown${flagsFor(host)} --yes --apps         # delete them too`, `  ci teardown${flagsFor(host)} --yes --keep-apps    # keep them live`].join("\n"))
   if (options.confirm && projects?.some(name => name !== project?.repository)) console.error(`These projects lose host ${host}: ${projects.join(", ")}`)
   const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? await workerContainers(login, host) : []]) }
   const unrecorded = record.containers.filter(({ id }) => !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
@@ -546,8 +550,15 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       ...repositories.map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })),
       ...snapshots.length ? [{ action: "delete", resource: `${snapshots.length} Container snapshots` }] : []]
     let left = others.filter(({ ours }) => !ours), stopped: string | undefined
+    const appsDeleted: string[] = []
     if (options.confirm && (resources.length || record.tearingDown)) {
       const tearingDown = { ids: record.ids, audiences: record.audiences, containers: record.containers, bucket: record.tearingDown?.bucket ?? bucketMade }
+      // The sites first: once the host is gone, nothing could prove they are its.
+      if (options.apps === "delete") for (const app of proven) {
+        const response = yield* Effect.promise(() => fetch(`https://api.cloudflare.com/client/v4/accounts/${login.accountId}/workers/scripts/${encodeURIComponent(app.name)}?force=true`, { method: "DELETE", headers: { authorization: `Bearer ${login.token}` } }))
+        if (!response.ok && response.status !== 404) return yield* Effect.fail(Error(`Could not delete live site ${app.name}: Cloudflare API failed with HTTP ${response.status}. Nothing of the host was deleted.`))
+        appsDeleted.push(app.name)
+      }
       yield* keepTeardown(plan, tearingDown)
       // Access can still see a just-deleted application's policy using the agents
       // service token (service_token_in_use): plan what is left and delete it again.
@@ -582,9 +593,15 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       }
     }
     const done = options.confirm && (resources.length > 0 || record.tearingDown !== undefined)
-    return { host, ...(origin ? { url: origin } : {}), projects, deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
+    return { host, ...(origin ? { url: origin } : {}), projects, apps, appsDeleted, ...(options.apps ? { appsChoice: options.apps } : {}), deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
       // What is left is the host's own, and the next teardown tries it again.
       again: options.confirm && (stopped !== undefined || left.some(({ ours }) => ours)), artifactsNamespace }
   })
   return runAlchemist(program)
 }
+
+const flagsFor = (host: string) => ` --name ${host}`
+/** Each live site, and what deleting its Worker takes with it. */
+export const appLines = (apps: ReadonlyArray<App>): ReadonlyArray<string> => [
+  ...apps.map(({ name, durableObjects }) => `  ${name}${durableObjects ? ` (its ${durableObjects} Durable Object ${durableObjects === 1 ? "class" : "classes"} and all their data go with it)` : ""}`),
+  "  Databases, KV namespaces and R2 buckets they use aren't touched."]

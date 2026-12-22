@@ -1,3 +1,5 @@
+import { AppMarker, workerWritten } from "./deployed-apps.ts";
+
 /** Non-secret CLI credentials. Real credentials exist only in the host proxy. */
 export const deploymentToken = "effect-ci-outbound-proxy";
 
@@ -9,15 +11,20 @@ export class DeploymentProxy {
   private readonly account: string;
   private readonly token: string;
   private readonly upstream: (request: Request) => Promise<Response>;
+  /** Marks the Workers this host's command makes (deployed-apps.ts); none without the host's name. */
+  private readonly apps: AppMarker | undefined;
   constructor(account: string, token: string,
     // Workers' global fetch requires its global receiver. Storing fetch itself
     // and invoking this.upstream(request) binds it to this proxy (Node permits
     // that, Workerd throws). Keep the default call in the global scope.
     upstream: (request: Request) => Promise<Response> = request => fetch(request),
     /** A registry login the host already holds (an image build's push), used for the dummy one Docker sends. */
-    registry?: { readonly username: string; readonly password: string }) {
+    registry?: { readonly username: string; readonly password: string },
+    host?: string) {
     this.account = account; this.token = token; this.upstream = upstream;
     if (registry) this.registry = { ...registry };
+    this.apps = host && token ? new AppMarker(host, (path, init = {}) => this.upstream(new Request(`https://api.cloudflare.com/client/v4/accounts/${account}${path}`,
+      { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${token}` } }))) : undefined;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -49,6 +56,10 @@ export class DeploymentProxy {
             && /^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/.test(value.image.slice(prefix.length))) preparationBody = body;
         } catch { /* Unknown requests keep their original one-shot behavior. */ }
       }
+      // Only a write made with the host's own credentials can make a Worker the host made.
+      const app = api && dummy && this.apps ? workerWritten(this.account, request.method, url,
+        request.method === "POST" && url.pathname.endsWith("/workers/workers") ? await request.clone().text() : undefined) : undefined;
+      if (app) await this.apps!.seen(app);
       const outbound = new Request(request, { headers, redirect: "manual",
         ...(preparationBody === undefined ? {} : { body: preparationBody }) });
       let response: Response;
@@ -84,6 +95,7 @@ export class DeploymentProxy {
             ...(body.access_token ? { access_token: deploymentToken } : {}) });
         }
       }
+      if (app && response.ok) await this.apps!.mark(app);
       // Never follow an authenticated redirect in the host. Docker can follow
       // registry upload locations itself; that request is intercepted again.
       return response;

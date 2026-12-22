@@ -266,7 +266,10 @@ export const setupText = (result: SetupResult, push?: string): string => {
 
 export interface TeardownDependencies {
   readonly host?: SetupDependencies["host"]
-  readonly destroy?: (source: HostSource, options: { confirm: boolean; project: HostProject }) => Promise<TeardownResult>
+  readonly destroy?: (source: HostSource, options: { confirm: boolean; project: HostProject; apps?: "delete" | "keep" | undefined }) => Promise<TeardownResult>
+  /** A person is at the terminal (and not CI): only then does teardown ask. */
+  readonly interactive?: boolean
+  readonly ask?: Ask
   /** Removes the host's git credential helpers; returns the config keys removed. */
   readonly removeHelpers?: (host: string) => ReadonlyArray<string>
   /** Removes the project's Git remote for the host at `url`; false when it had none. */
@@ -290,6 +293,10 @@ export interface TeardownResult {
   /** Where the host's pushed repositories live; teardown keeps them. */
   readonly artifactsNamespace?: string
   readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
+  /** The live sites the host's runs deployed; only `proven` ones can be deleted. */
+  readonly apps?: ReadonlyArray<{ readonly name: string; readonly proven: boolean; readonly why?: string; readonly durableObjects: number }>
+  readonly appsDeleted?: ReadonlyArray<string>
+  readonly appsChoice?: "delete" | "keep"
   /** What Cloudflare still has by the host's names after it, or would have; `still`: what that can do or cost. */
   readonly left?: ReadonlyArray<{ readonly what: string; readonly still: string }>
 }
@@ -298,10 +305,10 @@ export interface TeardownResult {
 export const runTeardown = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }, deps: TeardownDependencies = {}) => {
   const log = deps.log ?? console.log
   const { values } = parseArgs({ args: [...args], options: {
-    name: { type: "string" }, yes: { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    name: { type: "string" }, yes: { type: "boolean" }, apps: { type: "boolean" }, "keep-apps": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci teardown [--name <host>] [--yes]
+    log(`ci teardown [--name <host>] [--yes [--apps | --keep-apps]]
 List what ci setup created for the host on Cloudflare: the Worker, its Durable
 Objects and Containers, Workflows, Access applications, service token, API tokens
 and the task cache bucket. Nothing is deleted without --yes.
@@ -309,9 +316,12 @@ and the task cache bucket. Nothing is deleted without --yes.
 --name <host>            Host name. Default: your project's own, effect-ci-<project>.
                          Needed for a host with other projects on it
 --yes                    Delete them
+--apps                   With --yes: delete the live sites the host's runs deployed too
+--keep-apps              With --yes: keep them live
 --format=text|json       Output format
 
-Kept: Artifacts repositories (your pushed code) and Workers your projects deployed.
+At a terminal, ci teardown alone lists, then asks about the host and its live sites.
+Kept: Artifacts repositories (your pushed code), and any Worker the host didn't deploy itself.
 The project's Git remote for the host goes too.`)
     return
   }
@@ -320,7 +330,22 @@ The project's Git remote for the host goes too.`)
   const host = (deps.host ?? (asked => chooseHost(process.cwd(), asked)))(hostNamed(values.name))
   process.env.EFFECT_CI_WORKER_NAME = host.name
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
-  const result = await destroy(options.source, { confirm: values.yes ?? false, project: host })
+  if (values.apps && values["keep-apps"]) throw Error("Choose one: --apps or --keep-apps")
+  const json = (values.format ?? options.format) === "json"
+  let apps: "delete" | "keep" | undefined = values.apps ? "delete" : values["keep-apps"] ? "keep" : undefined, confirm = values.yes ?? false
+  const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
+  if (!confirm && interactive && !json) {
+    // A person: show it all, then ask. A live site is kept unless they say otherwise.
+    const listing = await destroy(options.source, { confirm: false, project: host })
+    log(teardownText(listing, { asking: true }))
+    if (!listing.plan.length) return
+    const ask = deps.ask ?? askInTerminal
+    if (!await ask(`Delete host ${listing.host}?`)) return log("Nothing was deleted.")
+    const proven = (listing.apps ?? []).filter(app => app.proven)
+    apps ??= proven.length ? await ask(`Delete ${proven.length === 1 ? "this live site" : "these live sites"} too (${proven.map(({ name }) => name).join(", ")})?`) ? "delete" : "keep" : undefined
+    confirm = true
+  }
+  const result = await destroy(options.source, { confirm, project: host, ...apps ? { apps } : {} })
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
   if (result.removed || result.deleted && !result.left?.some(({ what }) => what.startsWith("Worker "))) {
     for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
@@ -328,7 +353,7 @@ The project's Git remote for the host goes too.`)
   }
   const done = result.removed || !result.deleted
   if (!done) process.exitCode = 1
-  if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: done, command: "teardown", ...result }))
+  if (json) return log(JSON.stringify({ ok: done, command: "teardown", ...result }))
   log(teardownText(result))
 }
 
@@ -336,7 +361,18 @@ const teardownCommand = (host: string) =>
   `${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "EFFECT_CI_STATE_STORE=cloudflare " : ""}` +
   `ci teardown --name ${host} --yes`
 
-export const teardownText = (result: TeardownResult): string => {
+/** The live sites block: deletable ones, and the ones only named. */
+const appsText = (result: TeardownResult): ReadonlyArray<string> => {
+  const apps = result.apps ?? [], proven = apps.filter(app => app.proven), named = apps.filter(app => !app.proven)
+  if (!apps.length) return []
+  const lines = (list: typeof apps) => list.map(({ name, durableObjects, why }) => `  ${name}${durableObjects ? ` (its ${durableObjects} Durable Object ${durableObjects === 1 ? "class" : "classes"} and all their data go with it)` : ""}${why ? `: ${why}` : ""}`)
+  return ["", ...result.appsDeleted?.length ? [`Deleted the live sites host ${result.host} deployed:`, ...result.appsDeleted.map(name => `  ${name}`)]
+      : proven.length ? [result.appsChoice === "keep" || result.deleted ? `Kept live, deployed by host ${result.host}:` : `Live sites host ${result.host} deployed (asked separately, kept unless you say so):`, ...lines(proven)] : [],
+    ...proven.length && !result.appsDeleted?.length ? ["  Databases, KV namespaces and R2 buckets they use aren't touched either way."] : [],
+    ...named.length ? ["Kept, not proven to be the host's (delete by hand if you know they are):", ...lines(named)] : []]
+}
+
+export const teardownText = (result: TeardownResult, options: { asking?: boolean } = {}): string => {
   const left = (result.left ?? []).map(({ what, still }) => `  ${what}: ${still}`)
   const byHand = "Teardown can't tell whose these are. Delete by hand what you know is the host's."
   if (!result.plan.length && !result.deleted) return [`Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`,
@@ -351,7 +387,7 @@ export const teardownText = (result: TeardownResult): string => {
       `  cf artifacts namespaces repos list --namespace ${result.artifactsNamespace}`,
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
-    "Kept: Workers your projects deployed.",
+    ...appsText(result),
     ...(result.deleted ? [] : [...(left.length ? ["These have the host's name too, and stay:", ...left, byHand] : []),
-      ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])])].join("\n")
+      ...(result.removed || options.asking ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}${(result.apps ?? []).some(app => app.proven) ? " --apps   # or --keep-apps" : ""}`])])].join("\n")
 }

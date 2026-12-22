@@ -4,6 +4,7 @@
 import { applicationIds, bucketRule, type HostRecord } from "./host-record.ts"
 import { hostImageRepositories, registry, registryCatalog, registryCredential, tagsOf } from "./src/host-images.ts"
 import { snapshotsOf } from "./src/snapshot-sweep.ts"
+import { deploymentOf, hostTag, newest } from "./src/deployed-apps.ts"
 
 type Login = { readonly token: string; readonly accountId: string }
 type Op = "setup" | "teardown"
@@ -152,3 +153,21 @@ export const refuseHalfGone = (host: string, record: HostRecord): void => {
 }
 
 const stateIn = () => process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "in the account's State Store" : "on this computer"
+
+/** A live site the host's runs deployed (src/deployed-apps.ts). `proven`: the host made it and made its last deployment;
+ * otherwise `why` not, and teardown only names it. */
+export interface App { readonly name: string; readonly proven: boolean; readonly why?: string; readonly durableObjects: number }
+
+/** The Workers that carry this host's mark. Only those can be the host's: a Worker someone made under the same name has none. */
+export const hostApps = async (login: Login, host: string): Promise<ReadonlyArray<App>> => {
+  const get = reader(login, "Could not look for the sites the host deployed")
+  const scripts = await get<ReadonlyArray<{ id: string; tags?: ReadonlyArray<string> | null }>>("/workers/scripts") ?? []
+  const marked = scripts.filter(({ id, tags }) => id !== host && tags?.includes(hostTag(host)))
+  if (!marked.length) return []
+  const namespaces = await get<ReadonlyArray<{ script?: string }>>("/workers/durable_objects/namespaces?per_page=1000") ?? []
+  return Promise.all(marked.map(async ({ id, tags }) => {
+    const made = deploymentOf(tags ?? []), live = newest((await get<{ deployments?: ReadonlyArray<{ id?: string; created_on?: string }> }>(`/workers/scripts/${encodeURIComponent(id)}/deployments`))?.deployments ?? [])
+    const why = !made ? "no deployment of the host's is recorded on it" : made !== live ? "deployed by someone else after the host's last deploy" : undefined
+    return { name: id, proven: !why, ...why ? { why } : {}, durableObjects: namespaces.filter(({ script }) => script === id).length }
+  }))
+}
