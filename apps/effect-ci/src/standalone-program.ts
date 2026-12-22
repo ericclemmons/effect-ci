@@ -618,9 +618,9 @@ export const sharedSecrets = (planned: unknown, event?: CI.Event): PlanFailed | 
   const nodes = (planned as { readonly plan: { readonly plan: { readonly nodes: ReadonlyArray<PlanNodeShape> } } }).plan.plan.nodes;
   const holders = nodes.filter(node => !isSkipped(node, event) && node.secrets?.length).map(({ id }) => id);
   const { made, circle, unsure } = split, asks = unsure.some(id => nodes.some(node => node.id === id && node.kind === "approval"));
-  const why = asks ? "The approval in the workflow itself may show what an earlier step returned, which only a run knows. Ask in a step of its own that yields that step: " +
+  const why = asks ? "The approval in the workflow itself may show what an earlier step returned, and for now a host can't know that before it runs. Until it can, ask in a step of its own that yields that step: " +
       "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"
-    : unsure.length ? `An earlier step gives the workflow a value only a run knows, so whether ${quoted(unsure)} ${unsure.length > 1 ? "run" : "runs"}, or a step before, can't be planned. Decide inside a step: ` +
+    : unsure.length ? `An earlier step returns a value to the workflow, and for now a host can't know before it runs whether that changes what comes next (${quoted(unsure)}). Until it can, use the value inside a step: ` +
       'export const release = CI.step("release", function* () { const v = yield* version; if (v) yield* approve; yield* deploy })'
     : made.length ? `The workflow makes ${quoted(made)} while it runs, so ${made.length > 1 ? "they" : "it"} can't run in a Container of ${made.length > 1 ? "their" : "its"} own. ` +
       `Make ${made.length > 1 ? "each" : "it"} at the top of ci.ts and export it: export const ${identifier(made[0]!)} = CI.step(${JSON.stringify(made[0]!)}, …)`

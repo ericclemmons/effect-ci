@@ -80,8 +80,9 @@ comes back from a Container as JSON. A workflow that throws while it is planned 
 the run, and nothing runs. A check that isn't exported runs by its id (`effect-ci run --step <id>`). A workflow
 that creates a check inside its own body runs whole in the planning Container, as one action:
 create steps outside the workflow, so each gets its own Container. If one of its steps
-declares a secret, it doesn't run at all: every step in that Container could read it. A step's
-Container also runs the steps it yields: a deploy that yields a build runs it next to its token.
+declares a secret, it doesn't run at all: every step in that Container could read it. For now the
+same goes for a workflow in which more steps follow one that returns a value (other than a workspace):
+use that value inside a step. A step's Container also runs the steps it yields: a deploy that yields a build runs it next to its token.
 
 [Host program](./src/standalone-program.ts#symbol=standaloneProgram "source")
 

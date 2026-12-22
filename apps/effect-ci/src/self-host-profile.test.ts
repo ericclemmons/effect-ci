@@ -1267,7 +1267,7 @@ export default CI.workflow("ci", function* () { yield* tests; yield* release })\
       writeFileSync(join(project, ".agents/ci.ts"), head.replace("SECRET", secret ? 'yield* CI.env("LP_TOKEN")' : "") + code);
       const { commands, failure, asked } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
       const where = `${name}, ${secret ? "with" : "without"} a secret`, refused = secret && !splits, ran = commands.filter(({ command }) => command.includes("$r run"));
-      if (refused) assert.match(String(failure), name.startsWith("whether") ? /no check ran: .*a value only a run knows.*"deploy" runs.* CI\.step\("release"/ : /no check ran: .*The approval in the workflow itself may show .* CI\.step\("approve"/, where);
+      if (refused) assert.match(String(failure), name.startsWith("whether") ? /no check ran: .*returns a value to the workflow, and for now .*\("deploy"\).* CI\.step\("release"/ : /no check ran: .*The approval in the workflow itself may show .* CI\.step\("approve"/, where);
       else assert.equal(failure, undefined, `${where}: ${failure}`);
       assert.equal(asked.join(), refused ? "" : title, where);
       assert.equal(new Set(ran.map(({ stepId }) => stepId)).size > 1, splits, where);
@@ -1295,7 +1295,7 @@ test("tests, an approval and a deploy each run by themselves, whatever the proje
     assert.equal(await plan(function* () { yield* CI.all([tests, lint]); yield* ask(); yield* site; }, files, exported), "lint[] tests[] ci approval[lint,tests] site[ci approval]", where);
     // The value comes last and decides nothing; or it decides whether there's more.
     assert.equal(await plan(function* () { yield* tests; if (yield* changed) yield* lint; }, files, exported), "whole", where);
-    assert.match(await plan(function* () { yield* deploy; if (yield* changed) yield* lint; }, files, exported), /a value only a run knows/, where);
+    assert.match(await plan(function* () { yield* deploy; if (yield* changed) yield* lint; }, files, exported), /returns a value to the workflow, and for now/, where);
   }
 });
 
