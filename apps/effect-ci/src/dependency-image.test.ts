@@ -444,6 +444,37 @@ test("an install runs on the project's Node.js, drops what another one installed
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("another Node.js drops what was installed, never what the project committed under node_modules", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-committed-modules-"));
+  try {
+    const repository = join(root, "workspace/repository"), bin = join(root, "bin");
+    write(root, { "bin/effect-ci": "", "workspace/.effect-ci-dependencies": "key-1\n", "bin/project-node-main.js": `const fs = require("node:fs"), home = process.argv[4]
+      fs.mkdirSync(home + "/99.1.0/bin", { recursive: true }); fs.writeFileSync(home + "/99.1.0/bin/node", "#!/bin/sh\\necho v99.1.0\\n", { mode: 0o755 })
+      fs.rmSync(home + "/current", { force: true }); fs.symlinkSync("99.1.0", home + "/current")` });
+    chmodSync(join(bin, "effect-ci"), 0o755);
+    const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: repository, encoding: "utf8" });
+    // A check that runs the fixtures it finds would pass without them. `packages/a/node_modules` is a committed link.
+    const committed = { "fixtures/a/node_modules/dep/test.js": "throw Error('fails')", "node_modules/own/index.js": "1" };
+    write(repository, { ...committed, "packages/a/index.js": "1" });
+    symlinkSync("../../fixtures/a/node_modules", join(repository, "packages/a/node_modules"));
+    git("init", "-q"); git("add", "-A"); git("commit", "-qm", "one");
+    for (const env of [{}, { EFFECT_CI_DEPENDENCY_KEY: "key-1" }]) {
+      const installed = ["node_modules/addon.node", "fixtures/a/node_modules/other/index.js", "packages/b/node_modules/addon.node"];
+      write(repository, Object.fromEntries(installed.map(path => [path, "built on the host's"])));
+      // A dependency from Git has a repository of its own.
+      git("init", "-q", "node_modules/from-git");
+      const { status, stderr } = spawnSync("/bin/sh", ["-c", local(root, projectInstall("node --version > installed"))],
+        { cwd: repository, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(root, "home"), ...env } });
+      assert.equal(status, 0, stderr);
+      assert.match(stderr, /installing here/);
+      assert.deepEqual([...installed, "node_modules/from-git"].filter(path => existsSync(join(repository, path))), []);
+      assert.equal(git("status", "--porcelain"), "?? installed\n");
+      rmSync(join(root, "workspace/.effect-ci-installed-node")); rmSync(join(repository, "installed"));
+      write(root, { "workspace/.effect-ci-dependencies": "key-1\n" });
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a run that gave up on a slow read has no image and starts no build, and its landing agrees with it", async () => {
   const image = { name: "dependencies-a", ref: "ref-a", key: "a" };
   const queued = await chooseDependencies({ repo: "app", limit: 5, landed: async () => true, key: () => new Promise(() => {}), current: async () => ({ image }) });
