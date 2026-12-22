@@ -61,6 +61,8 @@ type Environment = GitHubCloudflare.WorkerEnvironment & OidcEnvironment & Artifa
   readonly EFFECT_CI_INSTANCE_TYPE?: string;
   /** "workspace" (a BYO named image) or the Cloudflare-managed image. */
   readonly EFFECT_CI_WORKSPACE_IMAGE?: string;
+  /** "1": build and use dependency images (dependency-image.ts). */
+  readonly EFFECT_CI_DEPENDENCY_IMAGES?: string;
   /** Images the host's deploy built from the project's CI.image Dockerfiles, by content (image-source.ts boundImage). */
   readonly EFFECT_CI_IMAGES?: string;
   /** This host's name: its registry repository for images runs build is `<name>-ci-images`. */

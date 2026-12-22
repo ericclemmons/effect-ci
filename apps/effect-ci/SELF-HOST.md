@@ -217,6 +217,7 @@ Remove it, then set the host up again with the settings you want (repositories s
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
 | `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
+| | `EFFECT_CI_DEPENDENCY_IMAGES` | off | `1`: checks start from an image with the project's [dependencies](#dependencies) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
@@ -306,8 +307,9 @@ the plan.
 
 ### Dependencies
 
-Checks don't install. The host builds an image with your project's `node_modules`, and checks
-start from it:
+Each check installs. With `EFFECT_CI_DEPENDENCY_IMAGES=1` at setup, the host builds an image with your
+project's `node_modules`, and checks start from it (`0` turns it off again). It is off because a check
+that starts from the image is not yet faster than one that installs.
 
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.

@@ -436,10 +436,11 @@ DEPENDENCIES_INSTALL
 };
 
 
-/** Why a host builds no dependency images, if it can't, from the environment its deploy gives it: that always
- * names a workspace image, the managed one unless the owner chose another. */
-export const noDependencyImages = (host: { readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
-  (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
+/** Why a host neither builds nor uses dependency images, if it doesn't, from the environment its deploy gives it: that
+ * always names a workspace image, the managed one unless the owner chose another. Off until a check from one is faster. */
+export const noDependencyImages = (host: { readonly EFFECT_CI_DEPENDENCY_IMAGES?: string | undefined; readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
+  host.EFFECT_CI_DEPENDENCY_IMAGES !== "1" ? "dependency images are off on this host"
+    : (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
     : containersApi ? undefined : "this host has no Containers token to build images with";
 
 /** What a repository's dependency image is now (Host object, `#dependencies/<repo>`). */
