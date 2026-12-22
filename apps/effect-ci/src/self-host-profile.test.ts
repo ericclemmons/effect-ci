@@ -1412,6 +1412,10 @@ test("a smoke test gets the URL its deploy returned, and nothing ships before th
     ["asked with its URL", 'const url = yield* deploy; yield* CI.approval({ title: `Keep ${url}?` }); yield* smokeTest(url)', ["shipped", "asked", "smoked https://1.site.example"]],
     ["asked twice", 'const url = yield* deploy; yield* approve; yield* smokeTest(url); yield* CI.approval({ title: `Keep ${url}?` })', ["shipped", "asked", "smoked https://1.site.example", "asked"]],
     ["one that can be rolled back", 'const url = yield* deploy.pipe(CI.rollback(CI.step("undo", function* () { yield* run("echo undone >> LOG") }))); yield* approve; yield* smokeTest(url)', ["shipped", "asked", "smoked https://1.site.example"]],
+    ["refused after the deploy", 'const url = yield* deploy.pipe(undo); yield* CI.approval({ title: "No?" }); yield* smokeTest(url)', ["shipped", "asked", "undone to v1"]],
+    ["refused inside a step", 'yield* CI.step("release", function* () { yield* deploy.pipe(undo); yield* CI.approval({ title: "No?" }) })', ["shipped", "asked", "undone to v1"]],
+    ["refused the second time", 'const url = yield* deploy.pipe(undo); yield* approve; yield* smokeTest(url); yield* CI.approval({ title: "No?" })', ["shipped", "asked", "smoked https://1.site.example", "asked", "undone to v1"]],
+    ["refused, and one rollback fails", 'yield* live; yield* deploy.pipe(undo); yield* tests.pipe(CI.rollback(broken)); yield* CI.approval({ title: "No?" })', ["shipped", "tested", "asked", "broken", "undone to v1"]],
     ["refused", 'yield* CI.approval({ title: "No?" }); const url = yield* deploy; yield* smokeTest(url)', ["asked"]],
   ] as const) {
     const project = twoChecks(), log = join(project, "..", `effect-ci-ships-${randomUUID()}`), where = `${name}, ${secret ? "with" : "without"} a secret`;
@@ -1427,11 +1431,14 @@ const deploy = CI.step("deploy", function* () {
   const work = yield* run(\`${secret ? 'test -n "$LP_TOKEN" && ' : ""}echo shipped >> ${log} && printf "https://$(grep -c shipped ${log}).site.example" > URL\`)
   return yield* work.readFile("URL")
 })
+const live = CI.step("live", function* () { return "v1" })
+const undo = CI.rollback(CI.step("undo", function* () { const version = yield* live; yield* run(\`echo undone to \${version} >> ${log}\`) }))
+const broken = CI.step("broken", function* () { yield* run("echo broken >> ${log}; exit 1") })
 const smokeTest = (url: string) => CI.step("smoke test", function* () { yield* run(\`test -z "$LP_TOKEN" && echo "smoked \${url}" >> ${log}\`) })
 export default CI.workflow("ci", function* () { ${body.replace("LOG", log)} })\n`);
     try {
       const { failure, commands } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }), undefined, undefined, undefined, {}, undefined, undefined, title => appendFileSync(log, "asked\n"));
-      if (name === "refused") assert.ok(failure, where); else assert.equal(failure, undefined, `${where}: ${failure}`);
+      if (name.startsWith("refused")) assert.ok(failure, where); else assert.equal(failure, undefined, `${where}: ${failure}`);
       assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ships, where);
       assert.equal(new Set(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId)).size, 1, where);
     } finally { rmSync(project, { recursive: true, force: true }); rmSync(log, { force: true }); }
