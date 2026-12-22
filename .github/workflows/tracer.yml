@@ -29,8 +29,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Real x64, as on a host: what a check or an install leaves behind can't change the record of what it read.
-      - run: node --test packages/cloudflare/src/leftover-processes.test.ts apps/effect-ci/src/generated-inputs.test.ts
+      # Real x64, as on a host: the real file behind every link is a read, and what a check or an install leaves behind can't change the record.
+      - run: node --test packages/cloudflare/src/leftover-processes.test.ts apps/effect-ci/src/generated-inputs.test.ts apps/effect-ci/src/link-reads.test.ts
       - name: Pack the CLI
         working-directory: packages/effect-ci
         run: pnpm pack --pack-destination "$RUNNER_TEMP" && mv "$RUNNER_TEMP"/effect-ci-*.tgz "$RUNNER_TEMP/cli.tgz"
