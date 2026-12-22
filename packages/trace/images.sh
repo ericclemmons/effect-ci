@@ -24,6 +24,12 @@ if [ "$expected" = none ]; then
   grep "not reused: the tracer can't start in this image" /tmp/output
 else
   ran 1
+  # What a program leaves behind is gone before its trace is written.
+  tracer=$(find "$(npm root --global)/effect-ci/trace/linux-x64" -name effect-ci-trace)
+  for how in "/tmp/trace.json" "--end-leftovers"; do
+    "$tracer" "$how" /bin/sh -c 'env -i setsid sleep 987 >/dev/null 2>&1 & exit 0'
+    if grep -qs 'sleep.987' /proc/[0-9]*/cmdline; then echo "a process it left lives on ($how)" >&2; exit 1; fi
+  done
   # A changed input runs it again.
   echo changed > in.txt
   run
