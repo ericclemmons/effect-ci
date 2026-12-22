@@ -210,9 +210,21 @@ test("teardown removes only the torn-down host's workers.dev credential helpers"
   assert.deepEqual(removeGitCredentialHelpers("bad name; rm", () => { throw Error("never") }), [])
 })
 
-test("setup in a terminal builds the project's image once signed in; its failure doesn't fail setup, and a script gets no build", async () => {
+test("setup in a terminal builds the project's image once signed in; its failure doesn't fail setup, and a script or a host without images gets no build", async t => {
+  const before = process.env.EFFECT_CI_DEPENDENCY_IMAGES
+  t.after(() => { if (before === undefined) delete process.env.EFFECT_CI_DEPENDENCY_IMAGES; else process.env.EFFECT_CI_DEPENDENCY_IMAGES = before })
   const built: string[] = []
-  const signedIn = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  // Off, as a host is unless its owner turned them on: not asked for, and not a word about it.
+  for (const off of ["", "0"]) {
+    process.env.EFFECT_CI_DEPENDENCY_IMAGES = off
+    const { lines } = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
+    assert.deepEqual(built, [])
+    assert.ok(lines.includes("Next:"))
+    assert.doesNotMatch(lines.join("\n"), /image/i)
+  }
+  // The deploy reads the host's own setting when this terminal has none.
+  delete process.env.EFFECT_CI_DEPENDENCY_IMAGES
+  const signedIn = await setup([], { deploy: async () => { process.env.EFFECT_CI_DEPENDENCY_IMAGES = "1"; return deployed }, projectImage: async (host, log) => { built.push(host); log("building the image") } })
   assert.deepEqual(built, [url])
   assert.ok(signedIn.lines.indexOf("building the image") > signedIn.lines.findIndex(line => line.startsWith("Signing in")))
   const failed = await setup([], { projectImage: async () => { throw new Error("no git") } })
