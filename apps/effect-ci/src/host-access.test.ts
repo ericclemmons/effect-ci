@@ -124,6 +124,31 @@ test("rules setup can't write stop it, and --email clears them as its message sa
   }
 });
 
+test("no deploy drops a policy's session length or a required security key", async t => {
+  const { setup, people, dashboard, fake } = cloudflare(t);
+  await setup([a, b]);
+  const mfa = { allowed_authenticators: ["security_key"], mfa_disabled: false, session_duration: "1h" };
+  // Renamed, so that a deploy has to write the whole application.
+  dashboard((policy, app) => { policy.session_duration = "30m"; app.policies[1].session_duration = "2h"; app.name = "My CI"; app.mfa_config = mfa; });
+  const kept = () => [fake.app.name, fake.app.mfa_config, fake.app.policies.map((policy: any) => policy.session_duration)];
+  assert.ok((await setup()).writes > 0);
+  assert.deepEqual([kept(), people()], [["effect-ci", mfa, ["30m", "2h"]], [a, b]]);
+  assert.equal((await setup()).writes, 0);
+  await setup([a, c]);
+  assert.deepEqual([kept(), people()], [["effect-ci", mfa, ["30m", "2h"]], [a, c]]);
+
+  // On the policy itself, Alchemy would drop it: no setup goes on, --email included, nor does one already running.
+  const onPolicy = () => dashboard(policy => { policy.mfa_config = mfa; });
+  for (const named of [undefined, [a]]) {
+    dashboard((_, app) => { app.name = "My CI"; });
+    await assert.rejects(setup(named, { during: onPolicy }), /changed during this deploy.*its own MFA settings/);
+    await assert.rejects(setup(named), /"operators" has its own MFA settings, which a deploy would remove\. Nothing was changed\.\nSet them on the Access application instead/);
+    assert.equal(fake.writes, 0);
+    assert.deepEqual([fake.app.policies[0].mfa_config, people()], [mfa, [a, c]]);
+    dashboard(policy => { delete policy.mfa_config; });
+  }
+});
+
 test("setup never says it changed the list when Cloudflare still has another", async t => {
   const { setup, dashboard, fake } = cloudflare(t);
   await setup([a]);

@@ -72,13 +72,17 @@ export const HostAccessProvider = Provider.effect(Cloudflare.Access.Application,
     }),
     reconcile: Effect.fn(function* (input) {
       const id = input.output?.applicationId ?? input.news.applicationId
-      if (input.id !== "Access" || !id || process.env.EFFECT_CI_OPERATORS_CHOSEN === "1") return yield* native.reconcile(input)
-      const now = yield* live(id)
+      const now = input.id === "Access" && id ? yield* live(id) : undefined
       if (!now) return yield* native.reconcile(input)
-      const access = signIn(now)
-      if ("unkept" in access) return yield* Effect.die(Error(`Who may sign in was changed during this deploy, which can't write it back: ${access.unkept}. Access was left as it is.`))
-      const [operators, ...others] = input.news.policies as ReadonlyArray<Cloudflare.Access.InlineApplicationPolicy>
-      return yield* native.reconcile({ ...input, news: { ...input.news, policies: [{ ...operators!, include: access.emails.map(email => ({ email: { email } })) }, ...others] } })
+      const access = signIn(now), changed = (why: string) => Effect.die(Error(`Who may sign in was changed during this deploy, which can't write it back: ${why}. Access was left as it is.`))
+      if ("unkept" in access && (access.mfa || process.env.EFFECT_CI_OPERATORS_CHOSEN !== "1")) return yield* changed(access.unkept)
+      // How long a policy's sessions last is no setting of setup's: a write without it would drop it.
+      const [operators, ...others] = (input.news.policies as ReadonlyArray<Cloudflare.Access.InlineApplicationPolicy>).map(policy => {
+        const before = now.policies?.find(other => other.name === policy.name && other.decision === policy.decision)
+        return { ...policy, ...(before?.sessionDuration ? { sessionDuration: before.sessionDuration } : {}) }
+      })
+      const include = process.env.EFFECT_CI_OPERATORS_CHOSEN === "1" || "unkept" in access ? operators!.include : access.emails.map(email => ({ email: { email } }))
+      return yield* native.reconcile({ ...input, news: { ...input.news, policies: [{ ...operators!, include }, ...others] } })
     }),
   }
 }))
