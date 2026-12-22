@@ -79,7 +79,7 @@ test("the key is the root's lockfile and tool files, read with the commit and it
 test("only a landed commit builds an image, and every run of its repository starts from it", async () => {
   const dependencies = await built(project());
   const name = await dependencyImageName("app", dependencies);
-  const { key } = dependencies;
+  const { key, made } = dependencies;
   const choose = (current: DependencyImage | undefined, landed: boolean) =>
     chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => dependencies, current: async () => current });
   // An unlanded branch: never builds, installs, and says why.
@@ -92,11 +92,11 @@ test("only a landed commit builds an image, and every run of its repository star
   assert.equal(landed.build?.name, name);
   assert.match(landed.reason!, /this run started its build/);
   const foundation = imageFoundation();
-  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key, foundation } }, false), { key, imageRef: "ref-a" });
-  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key, foundation } }, true), { key, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key, foundation } }, false), { key, made, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name, ref: "ref-a", key, foundation } }, true), { key, made, imageRef: "ref-a" });
   // Built for another lockfile: it still has downloads. A landing builds the next one meanwhile.
-  assert.deepEqual(await choose({ image: { name: "old", ref: "old", key: "other", foundation } }, false), { key, imageRef: "old", older: true });
-  assert.deepEqual(await choose({ image: { name: "old", ref: "old", key: "other", foundation } }, true), { key, imageRef: "old", older: true, build: { name, dependencies } });
+  assert.deepEqual(await choose({ image: { name: "old", ref: "old", key: "other", foundation } }, false), { key, made, imageRef: "old", older: true });
+  assert.deepEqual(await choose({ image: { name: "old", ref: "old", key: "other", foundation } }, true), { key, made, imageRef: "old", older: true, build: { name, dependencies } });
   // One that holds its install in another way, or is built on another CI.image, is never used; another repository's has a name of its own.
   assert.equal((await choose({ image: { name, ref: "old", key, foundation: "other" } }, false)).imageRef, undefined);
   assert.notEqual(await dependencyImageName("other", dependencies), name);
@@ -108,8 +108,8 @@ test("only a landed commit builds an image, and every run of its repository star
   assert.equal(await dependencyImageName("app", { ...dependencies, cliVersion: "2.0.0" } as Dependencies), name);
   const older = await dependencyImageName("app", dependencies, { effect: "0.0.1" });
   assert.notEqual(older, name);
-  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, false), { key, imageRef: "ref-a" });
-  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, true), { key, imageRef: "ref-a", build: { name, dependencies } });
+  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, false), { key, made, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, true), { key, made, imageRef: "ref-a", build: { name, dependencies } });
 });
 
 test("a CI.image gets an image of its own, on top of that image and never in place of the default one", async () => {

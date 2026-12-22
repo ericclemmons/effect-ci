@@ -289,6 +289,8 @@ export interface PlannedCheck {
 type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs" | "approval">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
+  /** The checks that wait for it, maybe through others; undefined when what comes next can change. */
+  readonly later?: ReadonlyArray<PlannedCheck> | undefined;
 };
 
 interface PlanNodeShape {
@@ -690,8 +692,9 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -729,6 +732,14 @@ export interface StandaloneOptions {
   /** An earlier Container's plan, when nothing it read changed: this run plans with no Container. */
   readonly keptPlan?: () => Promise<RunPlan | undefined>;
 }
+
+/** The checks that wait for `check`, maybe through others. Undefined after a failure, or when one could change what comes next. */
+const checksAfter = (check: PlannedCheck & Pick<CheckMarks, "failed">, all: ReadonlyMap<string, PlannedCheck>): ReadonlyArray<PlannedCheck> | undefined => {
+  const checks = [...all.values()], later = new Set([check.stepId]);
+  if (check.failed?.length || checks.some(({ recovers }) => recovers)) return undefined;
+  for (let count = 0; count !== later.size;) { count = later.size; for (const other of checks) if (other.after.some(id => later.has(id))) later.add(other.stepId); }
+  return checks.filter(({ stepId }) => stepId !== check.stepId && later.has(stepId));
+};
 
 /** A command as the host's reuse question names it (`options.reuse`). */
 export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
@@ -851,6 +862,15 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
     "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
 
+  /** A check as the host's reuse question names it. */
+  const askedCheck = (check: PlannedCheck): AskedCommand =>
+    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted !== undefined, [], check), cwd: checkDirectory, secrets: check.secrets });
+  const allReused = async (checks: ReadonlyArray<PlannedCheck> | undefined) => {
+    if (!checks || !options.reuse) return false;
+    for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
+    return true;
+  };
+
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
@@ -894,8 +914,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           const next = nextApproval(approved, request);
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
-          if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
+          // What waits for it would be reused too: nothing new ships. Else only the same files count.
+          if (check && marks.stepId && options.approved && !force && (yield* Effect.promise(async () => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets,
+            sameFiles: marks.followed === true && !await allReused(marks.later), later: marks.later?.map(askedCheck) }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
@@ -1075,8 +1096,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd: checkDirectory, secrets: check.secrets }).catch(() => false))) {
+        if (yield* Effect.promise(() => options.reuse!(askedCheck(check)).catch(() => false))) {
           yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
           saw(check, { result: "reused" });
           return { check: check.target };
@@ -1087,7 +1107,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
         const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
-        return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
+        return yield* runGoals(workspace, [check.target], true, check.secrets, { ...check, later: checksAfter(check, all) }).pipe(
           Effect.as({ check: check.target }),
           Effect.tapError(error => Effect.sync(() => {
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);

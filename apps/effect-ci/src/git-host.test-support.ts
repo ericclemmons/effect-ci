@@ -35,6 +35,8 @@ const backend = (root: string, request: IncomingMessage, response: Sink, body?: 
     ...(request.headers["git-protocol"] ? { GIT_PROTOCOL: String(request.headers["git-protocol"]) } : {}),
     ...(request.headers["content-encoding"] ? { HTTP_CONTENT_ENCODING: String(request.headers["content-encoding"]) } : {}),
     REMOTE_USER: "host", REMOTE_ADDR: "127.0.0.1" } });
+  // Git may answer and stop before it read all of it, a refused push for one: what it answered counts.
+  child.stdin.on("error", () => {});
   if (body) child.stdin.end(body); else request.pipe(child.stdin);
   let head = Buffer.alloc(0), sent = false;
   child.stdout.on("data", (chunk: Buffer) => {

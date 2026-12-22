@@ -27,6 +27,8 @@ export const installFiles: ReadonlyArray<string> = [...lockfiles, ...nodeFiles, 
 export interface Dependencies {
   /** `installFiles` as this commit has them: a pass counts for another commit with the same key, whatever installed them. */
   readonly key: string;
+  /** Each of them, with its hash, to name the one that changed. */
+  readonly made: Readonly<Record<string, string>>;
   /** The CLI the image is built with. Not in the key: it changes no install. */
   readonly cliVersion: string;
   /** The project's CI.image they are installed on; the host's own image otherwise. */
@@ -55,7 +57,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     if (!has(lockfiles)) return { reason: "no lockfile" };
     // Its context is the whole repository: every commit would need an image of its own.
     if (base && !base.inputs && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
-    return { key: await hex(JSON.stringify(["dependencies", files])), cliVersion, ...(base ? { base } : {}) };
+    return { key: await hex(JSON.stringify(["dependencies", files])), made: Object.fromEntries(files.map(([name, , hash]) => [name, hash.slice(0, 12)])), cliVersion, ...(base ? { base } : {}) };
   // Taken for absent, a file would key an image this commit's install doesn't match.
   } catch (error) { if (error instanceof MissingObject) return { reason: `the host couldn't read ${error.what}` }; throw error; }
 };
@@ -75,7 +77,7 @@ export const dependencySlot = (repo: string, base?: IdentifiedImage) => base ? `
 
 /** The image: the host's tools, then one layer with what the project's own install left, scripts and all, and its
  * downloads. The checkout is mounted for that one command, never copied into a layer. */
-export const dependencyDockerfile = (options: Dependencies, install: string): string => `FROM ${options.base ? `effect-ci/${options.base.image}
+export const dependencyDockerfile = (options: Omit<Dependencies, "made">, install: string): string => `FROM ${options.base ? `effect-ci/${options.base.image}
 USER root` : dependencyBase}
 RUN <<'DEPENDENCIES_SETUP'
 [ -e /root/.npm ] || npm=/root/.npm
@@ -125,6 +127,8 @@ export interface DependencyImage {
 export interface DependencyChoice {
   /** What an install of this commit's dependencies depends on, with an image or without one. */
   readonly key?: string;
+  /** `Dependencies.made`. */
+  readonly made?: Readonly<Record<string, string>>;
   readonly imageRef?: string;
   /** The image was built for other lockfiles or tool files. */
   readonly older?: true;
@@ -151,15 +155,16 @@ export const chooseDependencies = async (options: {
     timer = setTimeout(() => resolve({ reason: tooSlow }), options.limit);
   })]).finally(() => clearTimeout(timer));
   if ("reason" in dependencies) return { reason: dependencies.reason };
+  const { key, made } = dependencies;
   const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
   const build = landed && current?.image?.name !== name ? { build: { name, dependencies } } : {};
   const failed = current?.failed && `build failed: ${current.failed.why} (run ${current.failed.run})`;
   // Whatever it was built for: a check finds out there whether the install in it is this commit's, and else has its downloads.
-  if (current?.image?.foundation === imageFoundation(dependencies.base)) return { key: dependencies.key, imageRef: current.image.ref,
-    ...(current.image.key === dependencies.key ? {} : { older: true as const }), ...build };
+  if (current?.image?.foundation === imageFoundation(dependencies.base)) return { key, made, imageRef: current.image.ref,
+    ...(current.image.key === key ? {} : { older: true as const }), ...build };
   // The key even without an image: a pass from an install counts in the image that holds the same install.
-  if (current?.failed?.name === name) return { key: dependencies.key, reason: `the image ${failed}`, ...build };
-  return { key: dependencies.key, reason: `the project has no image yet; ${landed ? "this run started its build" : "one is built when a commit lands on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
+  if (current?.failed?.name === name) return { key, made, reason: `the image ${failed}`, ...build };
+  return { key, made, reason: `the project has no image yet; ${landed ? "this run started its build" : "one is built when a commit lands on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
 
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */
