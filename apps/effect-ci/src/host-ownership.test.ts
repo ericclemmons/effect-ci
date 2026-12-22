@@ -45,7 +45,7 @@ test("a host the state holds is set up again and torn down whole, with its image
   assert.equal(run("setup").error, undefined);
 });
 
-test("an update builds an image only when what its build gets changed, and removes those its project's workflow no longer asks for", t => {
+test("an update builds an image only when what its build gets changed, and removes those neither it nor the version before it asks for", t => {
   const { run } = account(t), env = { EFFECT_CI_HOST_REPOSITORY: "app" };
   const asks = (...names: string[]) => names.map(name => `CI.image(new URL("./${name}/Dockerfile", import.meta.url));`).join("\n");
   const files = { ".agents/ci.ts": asks("tools", "db"), ".agents/tools/Dockerfile": "FROM node:24\nCOPY lock /x\n", ".agents/tools/lock": "1", ".agents/tools/helper.ts": "1", ".agents/db/Dockerfile": "FROM db\n",
@@ -60,6 +60,10 @@ test("an update builds an image only when what its build gets changed, and remov
 
   // One goes, and one changes.
   const smaller = { ...edited, ".agents/ci.ts": asks("tools"), ".agents/tools/lock": "2" };
+  const next = run("setup", { env, files: smaller });
+  assert.equal(next.changes.filter(change => /^DELETE/.test(change)).length, 0, "the host can be rolled back");
+  assert.ok(next.said.some(line => /kept to roll back to the version before this one: image-\w+, image-\w+\. The next update removes them\.$/.test(line)), next.said.join("\n"));
+  assert.equal(images(next).length, 4);
   for (const progress of [{ running: 1 }, { running: "unreadable" }, { waiting: "image-0123456789ab: available" }, { running: 2, env: { ...env, EFFECT_CI_HOST_NAME: "shop" } }]) {
     const busy = run("setup", { env, files: smaller, ...progress });
     assert.equal(busy.changes.filter(change => /^DELETE/.test(change)).length, 0);
