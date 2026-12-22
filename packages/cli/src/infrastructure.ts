@@ -83,7 +83,7 @@ Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
 session for it is still valid. Run it in a project that has landed a commit:
-the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun ci setup to update the host:
+a host with EFFECT_CI_DEPENDENCY_IMAGES=1 then builds the project's image (tools and dependencies). Rerun ci setup to update the host:
 a setting you don't pass stays as it is.
 
 --name <worker>          Host name (default effect-ci)
