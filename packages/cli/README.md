@@ -483,7 +483,9 @@ makes `effect-ci` Git's credential helper for the host:
 ```ini
 [credential "https://<host>"]
 	helper =
-	helper = !'/path/to/node' '/path/to/effect-ci' git-credential
+	helper = !f() { test "$1" = store || '/path/to/node' '/path/to/effect-ci' git-credential "$1"; }; f
+[http "https://<host>"]
+	proactiveAuth = basic
 ```
 
 ```console
