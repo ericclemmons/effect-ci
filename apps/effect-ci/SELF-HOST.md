@@ -482,9 +482,9 @@ evidence comes from the run's own container, where the project's code runs besid
 the CLI that reports it, so a branch could forge it. The queue therefore runs every
 check again, unless an earlier commit that landed passed it there with the same inputs, or
 the very commit it tests passed it when its branch was pushed: that run ran the same code.
-A check runs again when it uses the event, is granted a secret, asks for an approval or
-waits for one. A rebased or squashed commit is a new commit: what its branch passed doesn't
-count for it.
+The branch's pass doesn't count for a check that uses the event, is granted a secret, asks
+for an approval or waits for one. Nor does it count for a rebased or squashed commit, which
+is a new one.
 The Vite+ remote task cache is one run's own: its checks share what they build.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
