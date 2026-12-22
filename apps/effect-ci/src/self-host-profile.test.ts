@@ -1033,6 +1033,17 @@ test("a landing that deploys runs 0 checks in the deploy's Container: the deploy
     [["build", [], false], ["test", [], true], ["deployHost", ["build", "test"], false]]);
 });
 
+// Else lint and build would run twice: by themselves, and in the deploy's Container.
+test("a deploy that starts with the same CI.all as the workflow runs it once, unless something there has to wait", async () => {
+  const [lint, build, approve] = ["lint", "build", "approve"].map(id => CI.step(id, running(id))) as any[];
+  const deploy = CI.step("deploy", function* () { yield* CI.all([lint, build]); yield* running("deploy")(); }), steps = { lint, build, approve, deploy };
+  const checks = async (body: () => Generator<any, any, any>) => (await checksOf(body, steps))?.map(check => [check.target, check.after, check.needs]);
+  assert.deepEqual(await checks(function* () { yield* CI.all([lint, build]); yield* deploy; }), [["deploy", [], ["lint", "build"]]]);
+  // The build waits for lint here, which the deploy's own `CI.all` wouldn't.
+  assert.deepEqual(await checks(function* () { yield* lint; yield* deploy; }), [["lint", [], undefined], ["deploy", ["lint"], undefined]]);
+  assert.deepEqual((await checks(function* () { yield* lint; yield* build; yield* deploy; }))?.[0], ["lint", [], undefined]);
+});
+
 test("a plan says which CI.image it needs, so the run starts again in that image before running anything", () => {
   const message = 'CI_IMAGE_REQUIRED: this workflow runs in the host\'s "image-da9a5838c418" image (.agents/ci/deploy-host.Dockerfile), not "default"';
   const asked = imageAsked({ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message } } });

@@ -409,6 +409,8 @@ export interface RuntimeShape {
   readonly addDependency: (parent: string, child: string) => Effect.Effect<void>
   /** Records that `parent`'s current sequence yields `child`: a dependency, and an order after what it yielded before. */
   readonly demand: (parent: string, child: string, ask?: Ask) => Effect.Effect<void>
+  /** Whether `parent` has done nothing yet, and waits for what it asks for next. */
+  readonly opening: (parent: string) => Effect.Effect<boolean>
   /** What each step asked for, in order. */
   readonly bodies: ReadonlyMap<string, ReadonlyArray<Demand>>
   /** Gives each step no use reached the order its skipped uses had. */
@@ -547,7 +549,11 @@ interface Demand {
   readonly ask: Ask
   /** The step did nothing before it, and goes on only when it ends. */
   readonly opens: boolean
+  /** What starts with it (`CI.all`), when it opens the body beside others. */
+  readonly beside?: ReadonlyArray<string>
 }
+/** The steps a body starts with, all at once: a `CI.all` of nothing but steps. */
+const Together = Context.Reference<{ readonly parent: string; readonly ids: ReadonlyArray<string> } | undefined>("@effect-ci/Together", { defaultValue: () => undefined })
 const plainAsk: Ask = { conditions: [], live: true, optional: false }
 const Asking = Context.Reference<Ask>("@effect-ci/Asking", { defaultValue: () => plainAsk })
 /** The steps this run fails with (StepsNeeded), and the first that failed. */
@@ -2280,9 +2286,18 @@ export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | R
   const limited = typeof options.concurrency === "number"
     ? Effect.map(Semaphore.make(options.concurrency), (semaphore) => mapActions(actions, semaphore.withPermits(1)))
     : Effect.succeed(actions)
-  return Effect.flatMap(limited, (actions) => options.failFast
+  const run = Effect.flatMap(limited, (actions) => options.failFast
     ? Effect.all(actions, { concurrency: "unbounded" })
-    : settle(actions)) as never
+    : settle(actions))
+  return Effect.flatMap(Effect.serviceOption(Runtime), (found) => {
+    const runtime = found._tag === "Some" ? found.value : undefined, ids = runtime?.mode !== "plan" ? []
+      : Object.values(Symbol.iterator in Object(actions) ? [...actions as Iterable<object>] : actions).map((action) => actionIds.get(action as object))
+    if (!runtime || !ids.length || ids.includes(undefined)) return run
+    return Effect.gen(function* () {
+      const parent = yield* CurrentStep
+      return yield* (yield* runtime.opening(parent)) ? run.pipe(Effect.provideService(Together, { parent, ids: ids as ReadonlyArray<string> })) : run
+    })
+  }) as never
 }
 
 const mapActions = <Arg>(actions: Arg, f: (effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>): Arg =>
@@ -3200,10 +3215,11 @@ const makeRuntime = (
           timestamp: new Date().toISOString(),
         })
       }),
-      demand: (parent, child, ask = plainAsk) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
+      opening: (parent) => Effect.map(order.opening, (first) => first && !nodes.get(parent)?.commands.length && !nodes.get(parent)?.approvals.length),
+      demand: (parent, child, ask = plainAsk) => Effect.flatMap(Together, (together) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
         Effect.tap(({ before, holds, opens }) => Effect.sync(() => {
-          const did = nodes.get(parent)
-          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, opens: opens && !did?.commands.length && !did?.approvals.length }])
+          const did = nodes.get(parent), beside = together?.parent === parent ? together.ids.filter((id) => id !== child) : undefined
+          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, opens: !!beside || (opens && !did?.commands.length && !did?.approvals.length), ...(beside?.length ? { beside } : {}) }])
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
@@ -3219,7 +3235,7 @@ const makeRuntime = (
           reach(child)
         })),
         Effect.andThen(runtime.addDependency(parent, child)),
-      ),
+      )),
       bodies,
       settleOrder: () => { for (const all of skippedOrder.values()) for (const [id, before] of all) if (order.mark(id)) for (const other of before) afterEdges.add(`${id}->${other}`) },
       root: order.root,
@@ -3926,14 +3942,20 @@ const interpret = <A>(
     )
     const failed = mode === "plan" ? yield* ChecksAsked : undefined
     /** The steps `from` asks for in this event, and those they ask for. */
-    const below = (from: string, uses: (demand: Demand) => boolean, all = new Set<string>()): ReadonlySet<string> => {
-      for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live && uses(demand) && !all.has(demand.id)) { all.add(demand.id); below(demand.id, uses, all) }
+    const below = (from: string, all = new Set<string>()): ReadonlySet<string> => {
+      for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live && !all.has(demand.id)) { all.add(demand.id); below(demand.id, all) }
       return all
+    }
+    /** `from` does nothing before `id`, but what `earlier` says. */
+    const opens = (from: string, id: string, earlier: (other: string) => boolean): boolean => {
+      const live = (runtime.bodies.get(from) ?? []).filter((demand) => demand.ask.live)
+      return live.some((demand) => demand.opens && (demand.id === id || opens(demand.id, id, earlier)) &&
+        (demand.beside ?? []).every((other) => other === id || earlier(other) || !live.some((each) => each.id === other)))
     }
     const installs = runtime.definitions.get("install") === actionDefinitions.get(workspace as object) ? ["install"] : []
     const found = failed && (yield* planChecks(failed,
       { // Every Container installs before anything else, so nothing has to wait for the install by itself.
-        opens: (id) => new Set([...installs, ...below(id, (demand) => demand.opens)]), runs: (id) => below(id, () => true) },
+        opens: (from, id, earlier) => installs.includes(id) || opens(from, id, earlier), runs: (id) => below(id) },
       (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(workflowDefinition.effect.pipe(Effect.provideService(PlanGate, gate)))) }).pipe(
         Effect.ensuring(Effect.sync(() => { runningWorkflows-- })))))
 
