@@ -2,7 +2,8 @@
  * A host's Container budget (COST-GUARD). Containers bill by the second whatever runs them, so a host
  * runs at most `EFFECT_CI_MAX_CONTAINERS` check Containers at once across all its runs: GitHub Free's
  * 20 concurrent jobs by default. A check past the cap waits on its run's event (`containerSlotEventType`)
- * until one frees; it never polls and never fails for it. A check frees its slot when it ends
+ * until one frees; it never polls and never fails for it. The checks of main's runs get the next free slot,
+ * the others follow in the order they asked. A check frees its slot when it ends
  * (`releaseCheck`), or while it waits for an approval, after which it queues again; a slot its run never freed (the run died) is reclaimed after `slotLease`.
  */
 
@@ -12,6 +13,8 @@ export interface SlotWaiter {
   readonly instance: string;
   /** Which of the check's requests this is, when not its first (`containerSlotEventType`). */
   readonly turn?: number;
+  /** A check of main's merge queue, or of main's run of what landed: it goes before the others. */
+  readonly main?: true;
 }
 
 export interface BudgetState {
@@ -28,18 +31,19 @@ export const defaultMaxContainers = 20;
 export const slotLease = 3 * 60 * 60_000;
 
 /** A slot for `key` now (true), or a place in the queue (false). Asking again changes nothing. */
-export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number, turn = 1): boolean => {
+export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number, turn = 1, main = false): boolean => {
   if (state.leases[key]) return true;
   if (state.waiting.some(waiter => waiter.key === key)) return false;
   if (Object.keys(state.leases).length < cap && !state.waiting.length) {
     state.leases[key] = { instance, at: now };
     return true;
   }
-  state.waiting.push({ key, instance, ...(turn > 1 ? { turn } : {}) });
+  const place = main ? state.waiting.findIndex(waiter => !waiter.main) : -1;
+  state.waiting.splice(place < 0 ? state.waiting.length : place, 0, { key, instance, ...(turn > 1 ? { turn } : {}), ...(main ? { main } : {}) });
   return false;
 };
 
-/** Grants freed slots to waiters, in order: the runs to tell. */
+/** Grants freed slots to waiters, in their order: the runs to tell. */
 const grant = (state: BudgetState, cap: number, now: number): Array<SlotWaiter> => {
   const granted: Array<SlotWaiter> = [];
   while (state.waiting.length && Object.keys(state.leases).length < cap) {
