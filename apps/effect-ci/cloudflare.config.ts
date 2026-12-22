@@ -24,7 +24,7 @@ const demo = defineConfig({
     entrypoint: "./src/worker.ts",
     compatibilityDate: "2026-10-07",
     compatibilityFlags: ["nodejs_compat"],
-    observability: { enabled: true, headSamplingRate: 1, redactQueryString: true, traces: { enabled: true, headSamplingRate: 1 } },
+    observability: { enabled: true, headSamplingRate: 1, redactQueryString: true },
     exports: {
       TokenLease: exports.durableObject({ storage: "sqlite" }),
       OidcRepositories: exports.durableObject({ storage: "sqlite" }),
