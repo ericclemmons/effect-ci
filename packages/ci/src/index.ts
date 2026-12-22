@@ -2664,6 +2664,7 @@ const makeRuntime = (
     const order = makeDemandOrder()
     /** By what asked: what a use the event skips would have started after. It counts only when no use holds. */
     const skippedOrder = new Map<string, Map<string, ReadonlyArray<string>>>()
+    const liveSkipped = new Set<string>()
     const firstBy = new Map<string, string>()
     const bodies = new Map<string, ReadonlyArray<Demand>>()
     const completedRollbacks: Array<{
@@ -3129,7 +3130,10 @@ const makeRuntime = (
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
-            return void skippedOrder.set(parent, all.has(child) ? all : all.set(child, before))
+            // A use the event skips counts only until one it doesn't.
+            if (!all.has(child) || (ask.live && !liveSkipped.has(`${parent}->${child}`))) { all.delete(child); all.set(child, before) }
+            if (ask.live) liveSkipped.add(`${parent}->${child}`)
+            return void skippedOrder.set(parent, all)
           }
           if (first) firstBy.set(child, parent)
           for (const id of before) afterEdges.add(`${child}->${id}`)
@@ -3670,8 +3674,7 @@ const toPlan = (
       (isOptional(from) ? after.get(from) ?? [] : before(from)).some((next) => reaches(next, to, seen)))
   const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) ||
     before(id).some((other) => other !== target && reaches(other, target))
-  const ahead = (id: string) => anyLoose
-    ? [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).some((other) => reaches(other, target))).sort() : []
+  const ahead = (id: string) => [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).some((other) => reaches(other, target))).sort()
 
   /** All that has to pass before `id` starts. */
   const awaited = new Map<string, ReadonlySet<string>>()
@@ -3686,14 +3689,17 @@ const toPlan = (
   }
   /** Runs `id` by itself, as a check does, and finds what it reaches only after something that waits for it. */
   const late = (id: string): ReadonlyArray<string> => {
-    const uses = new Set<string>(), found = new Set<string>(), did = new Map<string, ReadonlySet<string>>()
+    const uses = new Set<string>(), found = new Set<string>(), did = new Map<string, { readonly passed: ReadonlySet<string>; readonly result: ReadonlySet<string> }>()
     const visit = (from: string) => { if (!uses.has(from)) { uses.add(from); for (const { id: used, ask } of runtime.bodies.get(from) ?? []) if (ask.live) visit(used) } }
     visit(id)
     /** What passed once `step` has, when `passed` had before it. */
     const run = (step: string, passed: ReadonlySet<string>): ReadonlySet<string> => {
+      // Beside another (`CI.all`), or after one it went on without, this use may be the first: only what passed before every use counts.
       const known = did.get(step)
-      if (known) return known
-      did.set(step, new Set())
+      if (known) {
+        if ([...known.passed].every((other) => passed.has(other))) return known.result
+        passed = new Set([...known.passed].filter((other) => passed.has(other)))
+      }
       const works = (now: ReadonlySet<string>) => { for (const target of awaits(step)) if (uses.has(target) && target !== step && !now.has(target) && !within(target).includes(id)) found.add(target) }
       const gained = new Map<string, ReadonlySet<string>>(), all = new Set(passed)
       let commands = 0
@@ -3708,7 +3714,7 @@ const toPlan = (
       }
       works(all)
       const result = new Set([...all, step])
-      did.set(step, result)
+      did.set(step, { passed, result })
       return result
     }
     run(id, new Set())
