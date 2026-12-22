@@ -2241,7 +2241,8 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   for (const name of markedSecrets.names) delete inherited[name]
   for (const name of hostControl) delete inherited[name]
   for (const name of EventInputs.eventVariables) delete inherited[name]
-  return inherited
+  // As on any CI, on a laptop too: test runners, package managers and projects' own configs ask for it.
+  return { ...inherited, CI: "true" }
 }
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
@@ -2605,7 +2606,7 @@ const makeRuntime = (
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 9, ...combined, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
+            StepReplay.writeStep(root, key(), { version: 10, ...combined, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
           } catch {
             // The next run only loses the replay.
           }
