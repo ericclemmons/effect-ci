@@ -325,6 +325,13 @@ export const hostVariablesName = "EFFECT_CI_HOST_VARIABLES"
 /** The name of every plain variable this process's steps read. Shared by every loaded copy of the SDK. */
 export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/readVariables")] ??= new Set()) as Set<string>
 
+/** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
+export const callsName = "EFFECT_CI_CALLS"
+const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void }
+export const recordCalls = (write: (line: string) => void) => { calls.write = write }
+/** One call's name and time, never its output. `name` holds no secret: the caller has redacted it. */
+export const recordCall = (name: string, start: number, end = Date.now()) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end)])}\n`) }
+
 /** In a Container that started from its host's fallback image, not the one the host chose: nothing it
  * runs may be reused as if it ran there. */
 export const otherImageFile = "/tmp/effect-ci-other-image"

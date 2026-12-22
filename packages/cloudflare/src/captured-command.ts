@@ -1,9 +1,12 @@
 import * as Schema from "effect/Schema"
+import { insideSpans, type TimedSpan } from "./setup-times.ts"
 
 interface Output {
   readonly exitCode: number
   readonly stdout: ArrayBuffer
   readonly stderr: ArrayBuffer
+  /** What the command says it did inside (`callsFile`), on this host's clock. */
+  readonly calls?: ReadonlyArray<TimedSpan>
 }
 interface Capture {
   readonly exec: (argv: readonly string[]) => Promise<{ output(): Promise<Output> }>
@@ -53,7 +56,10 @@ d=$1; boot=$2
 test -f "$d/boot" || exit 2
 test "$(cat "$boot")" = "$(cat "$d/boot")"
 test -f "$d/result" || exit 2
-cat "$d/result"`
+cat "$d/result"
+[ ! -s "$d/calls" ] || { date +%s%3N; head -c 65536 "$d/calls"; }`
+/** Where a command that is told so writes the time of each call it makes (internal.ts `recordCall`). */
+export const callsFile = (directory: string) => `${directory}/calls`
 /** The most of each stream a readback brings into the Durable Object: its last bytes. A run keeps
  * only each stream's last 256 KiB (check-launch.ts), and a step can print far more than an Object's
  * 128 MB (the unsharded test suite's spec output): reading it whole blocked the Object and lost the
@@ -108,8 +114,9 @@ export async function readCapturedCommand(input: Pick<Capture, "exec" | "running
   const metadata = await (await input.exec(["/bin/sh", "-c", record, "sh", input.directory, boot])).output()
   if (metadata.exitCode === 2) return undefined
   if (metadata.exitCode !== 0) throw Error("Command completion record is unavailable or belongs to another VM boot")
-  const result = Schema.decodeSync(Schema.fromJsonString(Result))(new TextDecoder().decode(metadata.stdout))
+  const [line = "", ...calls] = new TextDecoder().decode(metadata.stdout).split("\n"), now = Date.now()
+  const result = Schema.decodeSync(Schema.fromJsonString(Result))(line)
   const output = await (await input.exec(["/bin/sh", "-c", read, "sh", input.directory])).output()
   if (output.exitCode !== 0) throw Error("Command output readback failed")
-  return { exitCode: result.exitCode, stdout: output.stdout, stderr: output.stderr }
+  return { exitCode: result.exitCode, stdout: output.stdout, stderr: output.stderr, calls: insideSpans(calls, now) }
 }
