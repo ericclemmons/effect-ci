@@ -41,6 +41,7 @@ import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked } from "./plan-checks.ts"
+import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
@@ -2159,7 +2160,8 @@ const runStep = <A>(
     if (replay?.touched && !installs) replay.later.add(id)
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
-    const asked = Cache.get(runtime.cache, id).pipe(Effect.provideService(Asking, plainAsk),
+    const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
+    const asked = (waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
     const value = instead?.id === id ? instead.value as A : own
@@ -3157,13 +3159,14 @@ const makeRuntime = (
               }),
             )
           : body
+        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return reusableBody })
 
         const execution = mode === "execute" && definition.concurrency
           ? coordinator
             ? coordinate(coordinator, definition.concurrency, event,
-              reusableBody.pipe(Effect.provideService(PolicyBody, true)))
+              tracked.pipe(Effect.provideService(PolicyBody, true)))
             : Effect.fail(new WorkflowPlanError(`Step ${id} needs a shared concurrency coordinator`))
-          : reusableBody
+          : tracked
         return order.sequence(queued.pipe(Effect.andThen(execution))).pipe(
           Effect.provideService(CurrentStep, id),
           Effect.annotateLogs({ "ci.step": id, "ci.attempt": 1 }),
@@ -3252,6 +3255,7 @@ const makeRuntime = (
             }
             return started.pipe(Effect.andThen(status))
           }),
+          Effect.ensuring(Effect.flatMap(Waiting, (waits) => waits ? waits.ends(id) : Effect.void)),
         )
       },
     })
@@ -3701,6 +3705,7 @@ const makeRuntime = (
           Effect.mapError((error) => error instanceof ApprovalError
             ? error
             : new ApprovalError(stepId, "unavailable", String(error))),
+          Effect.catchIf((error) => hostedApprovals.has(error), (error) => Effect.flatMap(Waiting, (waits) => waits ? waits.ask(stepId, error) : Effect.fail(error))),
         )
         approval.status = result.decision
         yield* emitEvent({
@@ -4013,8 +4018,14 @@ const interpret = <A>(
     const secretWrites = Trace.secretWrites(markedSecrets.values)
     runningWorkflows++
     const needs = yield* StepsNeeded, needed = needs.ids.length ? { ids: new Set(needs.ids), fail: needs.failed, failed: yield* Deferred.make<never, unknown>(), over: false } : undefined
+    const waits = mode === "execute" && options.approval ? makeWaits(yield* Deferred.make<never, unknown>()) : undefined
+    const { execute } = runtime
+    if (waits) Object.assign(runtime, { execute: (...args: Parameters<typeof execute>) => waits.command(args[0], execute(...args)) } satisfies Pick<RuntimeShape, "execute">)
+    /** What ends the workflow from outside its code. */
+    const ends = [...(needed ? [needed.failed] : []), ...(waits ? [waits.stopped] : [])]
     const evaluate = <A, E, R>(effect: Effect.Effect<A, E, R>) => runtime.root(effect).pipe(
       Effect.provideService(Needed, needed),
+      Effect.provideService(Waiting, waits),
       Effect.provideService(Runtime, runtime),
       Effect.provideService(CurrentStep, "$workflow"),
       Effect.provideService(PolicyBody, false),
@@ -4031,9 +4042,13 @@ const interpret = <A>(
       Fiber.join(fiber).pipe(
         Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail(new WorkflowPlanError(`its code didn't end in ${limit / 1000} s. A plan runs no command, so ci.ts waits for something else: do that inside a command`)) }),
         Effect.ensuring(Effect.sync(() => { fiber.interruptUnsafe() }))))
-    const result = yield* evaluate((needed ? Effect.forkDetach(workflowDefinition.effect).pipe(Effect.flatMap((fiber) => Effect.raceFirst(Fiber.join(fiber), Deferred.await(needed.failed)).pipe(
-      // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
-      Effect.ensuring(Effect.suspend(() => needed.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber)))))) : limited(workflowDefinition.effect)).pipe(
+    const ended = !ends.length ? limited(workflowDefinition.effect) : Effect.forkDetach(workflowDefinition.effect).pipe(
+      Effect.flatMap((fiber) => Effect.raceAllFirst([Fiber.join(fiber), ...ends.map((end) => Deferred.await(end))]).pipe(
+        // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
+        Effect.ensuring(Effect.suspend(() => needed?.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber))))),
+      // Code that gave up on the answer (`Effect.timeout`) ended without it.
+      Effect.exit, Effect.flatMap((exit) => waits?.error() ? Effect.fail(waits.error()) : exit))
+    const result = yield* evaluate(ended.pipe(
       // `Effect.validate` lets concurrent actions finish and fails with every error.
       // A failure shared by several branches is one failure.
       Effect.mapError((error) => Array.isArray(error) && error.length > 0 ? failedTogether(error) : error),
@@ -4090,7 +4105,7 @@ const interpret = <A>(
       ...(previous ? { previousAttemptId: previous.id } : {}),
       requested: Object.freeze([...(selection?.requested ?? [])]),
       plan,
-      outputs: Object.freeze(Object.fromEntries(runtime.outputs)),
+      outputs: Object.freeze(Object.fromEntries([...runtime.outputs].filter(([id]) => waits?.keeps(id) ?? true))),
       conclusion: Exit.isFailure(result) ? "failure" as const : "success" as const,
       startedAt,
       completedAt,

@@ -20,6 +20,9 @@ approval before it runs the release command:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=release "source {3-8}")
 
+A step whose inputs are unchanged is normally reused, not run. `CI.always` makes every
+approval release, for example the same build again after a rollback.
+
 The action does not know whether the question goes to Slack or the terminal.
 The host decides. This example prints the release command instead of deploying a
 production service.

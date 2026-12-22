@@ -69,6 +69,15 @@ export const approvalRequestOf = (error: CI.CommandError): WorkspaceApprovalRequ
   } catch { return undefined; }
 };
 
+/** The rollbacks to run if the answer is no, as the workspace CLI reported them. */
+const undoOf = (error: CI.CommandError): ReadonlyArray<string> => {
+  const line = `${error.output?.stderr ?? ""}\n${error.details ?? ""}`.split("\n").reverse().find(line => line.startsWith(CIInternal.approvalUndoMarker));
+  try {
+    const value = JSON.parse(line?.slice(CIInternal.approvalUndoMarker.length) ?? "[]") as unknown;
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+};
+
 /** Cloudflare-managed image: Node.js 24 on Debian trixie slim. Nothing to build or push. */
 export const managedImage = "cloudflare/debian-trixie";
 
@@ -482,10 +491,14 @@ const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`
  * the run's): the project's plan (`effect-ci plan --format=json`). */
 export const planScript = `import { exec } from "node:child_process"
+import { createHash } from "node:crypto"
 exec(process.env.R + " plan " + process.env.GOALS + " " + process.env.FLAGS + " --format=json", { maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => {
   let plan
   try { plan = JSON.parse(stdout) } catch {}
-  process.stdout.write(JSON.stringify({ plan }))
+  const text = JSON.stringify({ plan })
+  process.stdout.write(text)
+  // Its record names what it answered: a kept plan is used only for the very answer it is (kept-plan.ts).
+  console.error("planned " + createHash("sha256").update(text).digest("hex"))
 })`;
 
 /** What to run next, each in a Container of its own: the steps the project's workflow asks for itself, found by
@@ -672,6 +685,8 @@ export interface StandaloneOptions {
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
+  /** The newest commit that landed on the default branch after this run's own; "" when the host can't tell. */
+  readonly landedLater?: () => Promise<string | undefined>;
   /** Called once for each check as it ends. Never throws. */
   readonly ended?: (end: CheckEnd) => void;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
@@ -698,7 +713,19 @@ export interface StandaloneOptions {
    * why it can't (the host then plans in a Container, and the run says so). `image`: as if in that one.
    * `failed`: the checks that failed, for what comes next. */
   readonly planInIsolate?: ((goals: ReadonlyArray<string>, workflowPath: string, image?: string, failed?: ReadonlyArray<CIInternal.FailedCheck>) => Promise<SandboxPlan | { readonly refused: string }>) | undefined;
+  /** How this run was planned, for what a later push of the same files, or of files no check read, is answered from
+   * (kept-plan.ts). Undefined once a check failed: what came next wasn't in that plan. */
+  readonly planned?: (plan: RunPlan | undefined) => void;
+  /** An earlier Container's plan, when nothing it read changed: this run plans with no Container. */
+  readonly keptPlan?: () => Promise<RunPlan | undefined>;
 }
+
+/** A command as the host's reuse question names it (`options.reuse`). */
+export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
+/** A run's plan: its checks, and what it depends on: files the sandbox read, or the command a Container ran, traced as a check is. */
+export type RunPlan = { readonly checks: ReadonlyArray<string> } & (
+  | { readonly reads: ReadonlyArray<string>; readonly dirs: ReadonlyArray<string> }
+  | { readonly asked: AskedCommand; readonly text: string });
 
 export interface SandboxPlan {
   /** `planned.imaged`: the steps that ask for another image, when only some steps do. */
@@ -806,6 +833,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
       "--format=text"].join(" ");
 
+  /** After a no: undoes a step that passed before the question. No check, and nothing it proves is recorded. */
+  const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
+    "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
+
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
@@ -865,7 +896,16 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
-          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }));
+          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
+            const undo = undoOf(error);
+            if (!undo.length) return;
+            // The answer may come hours later: what is live by then is the newer commit's.
+            const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
+            if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
+            const restored = yield* saved.restore();
+            for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
+              Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
+          }))));
           const restored = yield* saved.restore();
           yield* writeEvidence(restored);
           return yield* attempt(restored, next);
@@ -891,13 +931,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const planFlags = flags.filter(flag => flag.startsWith("--workflow")).join(" ");
     // As the host workspace, as each check's `effect-ci run` is: a local run's `git status`
     // reads every file, and the traced plan would depend on the whole tree.
-    const planCommand = [...cli, `R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify(failed))}`,
+    // Traced as a check is, so a later run knows what it read: never after a failure, whose plan is only that run's.
+    const planCommand = [...cli, `${failed.length ? "" : `${checkRunMarker} ${CIInternal.planCheckMarker} `}R="$r" GOALS='${goals.join(" ")}' FLAGS='${planFlags}' EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify(failed))}`,
       `node --input-type=module > ${written} <<'EFFECT_CI_PLAN' || true\n${planScript}\nEFFECT_CI_PLAN`].join(" ");
-    return (workspace: CI.Workspace) => Effect.gen(function* () {
-      yield* workspace.exec(`rm -f ${written}; ${planCommand}`, { [CIInternal.uncached]: true });
-      const text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
-      return text ? yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
+    const asked = `# effect-ci plan\nrm -f ${written}; ${planCommand}`;
+    let text: string | undefined;
+    const planIn = (workspace: CI.Workspace) => Effect.gen(function* () {
+      yield* workspace.exec(asked, { [CIInternal.uncached]: true });
+      const plan = text = yield* repository.readFile(planFile).pipe(Effect.orElseSucceed(() => undefined));
+      return plan ? yield* Effect.try(() => JSON.parse(plan) as unknown).pipe(Effect.orElseSucceed(() => undefined)) : undefined;
     });
+    return { asked, planIn, text: () => text };
   };
   const noticedWith = (lines: ReadonlyArray<string>) => lines.length ? { notice: lines.join("\n") } : {};
   /** Plans the project here. A workflow that can't be planned fails the run with its error: nothing runs, lands or deploys.
@@ -938,9 +982,17 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${next.checks.length} checks with no Container`);
+      options.planned?.({ checks: next.checks.map(check => check.stepId), reads: isolated.reads, dirs: isolated.dirs });
       return { ...next, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
     // Never silent: planning here costs a checkout and a Container on every push (4-9 s).
+    const kept = !planning && !targets.length && !workflow ? yield* Effect.promise(async () => options.keptPlan?.().catch(() => undefined)) : undefined;
+    const again = kept && "text" in kept ? JSON.parse(kept.text) as unknown : undefined, next = splitPlan(again, options.event);
+    if (kept && next && "checks" in next) {
+      yield* Effect.logInfo("planned with no Container: nothing the last plan read changed");
+      options.planned?.(kept);
+      return { ...next, ...noticedWith([...differs, ...skippedSteps(again, options.event)]) };
+    }
     const notice = isolated ? `planned in a Container, not the sandbox: ${isolated.refused}` : undefined;
     if (notice) yield* Effect.logWarning(notice);
     const notices = [...differs, ...notice ? [notice] : []];
@@ -956,7 +1008,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     let declared: ReadonlyArray<string> = [];
     let installed: CI.Workspace | undefined;
     if (fanOut) {
-      const planIn = planCommandIn(goals, repository);
+      const { asked, planIn, text } = planCommandIn(goals, repository);
       // The CLI brings its own @effect-ci/ci and effect, so most workflows plan before any
       // install (seconds, not the install's minute). One that imports the project's own
       // dependencies fails to load; it plans again once they are installed.
@@ -973,7 +1025,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const next = splitPlan(plan, options.event);
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan, options.event);
-      if (next && "checks" in next) return { ...next, checkedOut: true, ...skipped };
+      if (next && "checks" in next) {
+        options.planned?.({ checks: next.checks.map(check => check.stepId), asked: { stepId: "project workflow", command: asked, cwd: checkDirectory, secrets: [] }, text: text()! });
+        return { ...next, checkedOut: true, ...skipped };
+      }
       const unreadable = unreadablePlan(plan, options.event);
       if (unreadable) return yield* unreadable;
     }
@@ -1044,7 +1099,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const stepId = `plan after ${failed.map(({ id }) => id).join(", ")}`;
     const planned = sandboxed && !("refused" in sandboxed) ? sandboxed.planned : yield* CI.step<unknown>(stepId, () => Effect.ensuring(Effect.gen(function* () {
       const repository = options.checkout ?? (yield* checkout), unInstalled = root === "." ? repository : repository.directory(root);
-      const planIn = planCommandIn(yield* goalsOf(unInstalled), repository, failed), plan = yield* planIn(unInstalled);
+      const { planIn } = planCommandIn(yield* goalsOf(unInstalled), repository, failed), plan = yield* planIn(unInstalled);
       return splitPlan(plan, options.event) ? plan : yield* planIn(yield* install(repository));
     }), Effect.promise(() => options.releaseCheck?.(stepId).catch(() => undefined) ?? Promise.resolve())));
     const failure = planFailure(planned);
@@ -1089,6 +1144,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // What comes first in this image runs again in the next one, where its failure counts.
         if (image && recovers) return;
         errors.push((exit as Exit.Failure<unknown, unknown>).cause);
+        options.planned?.(undefined);
         failed.push({ id: check.id ?? check.stepId, own, ...(typed ? {} : { stuck: true as const }) });
         if (!recovers) {
           lost = true;

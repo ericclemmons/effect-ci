@@ -8,7 +8,7 @@ since a pass, the step can be reused, and the files it wrote come back:
 > run with `--force` or pipe the step through `CI.always`.
 >
 > The clock and random numbers aren't inputs. A step that uses them can be reused.
-> The host makes the plan of your `ci.ts` again for every run.
+> So can the plan of your `ci.ts`, while the files it read are unchanged.
 
 | Step, same traced inputs as an earlier pass on its branch | What happens |
 | --- | --- |

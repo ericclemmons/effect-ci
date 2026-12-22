@@ -30,6 +30,7 @@ import {
   canonical, matchesInputEvidence, readInputEvidenceRecords, writeInputEvidenceRecords,
   type InputEvidence, type PathEvidence, type SignedInputEvidence,
 } from "../../packages/ci/src/input-evidence.ts"
+import { setVariables } from "../../packages/ci/src/input-evidence-match.ts"
 
 const run = promisify(execFile)
 const arg = (name: string, fallback: string) => {
@@ -168,7 +169,7 @@ const evidenceOf = (cwd: string, check: Check): InputEvidence => {
   const { dirs, files } = check.reads(cwd), inputs: Record<string, PathEvidence> = {}
   for (const d of dirs) inputs[d] = { type: "dir", entries: listing(cwd, d) }
   for (const f of files) inputs[f] = { type: "file", sha256: sha256File(join(cwd, f)) }
-  return { root: ".", inputs, env: {} }
+  return { root: ".", inputs, env: {}, set: setVariables(process.env) }
 }
 const keyOf = (check: Check) => JSON.stringify({ command: `node ${check.argv.join(" ")}`, repository: "bench", scope: "inputs",
   stepId: check.id, task: check.id, workflowId: "ci" })
@@ -354,3 +355,8 @@ for (const [granularity, landing] of combos) {
   console.log()
 }
 if (JSON_OUT) writeFileSync(JSON_OUT, JSON.stringify({ agents: AGENTS, seed: SEED, packages: PACKAGES, results }, null, 2))
+for (const r of results) {
+  if (!["inputs", "receipts"].includes(r.strategy) || r.agent.executed + r.main.executed < r.agent.total + r.main.total) continue
+  console.error(`${r.strategy} reused nothing (${r.granularity}, ${r.landing}): its evidence never matched.`)
+  process.exitCode = 1
+}

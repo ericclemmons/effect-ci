@@ -14,6 +14,14 @@ this run and this exact question, and expires after 24 hours.
 POST the link straight from the notification, so one tap answers without opening
 a page.
 
+Make up a topic of your own and subscribe to it in the app. Without `NTFY_TOPIC`,
+the run posts nothing to ntfy:
+
+```sh
+export NTFY_TOPIC=deploys-$(openssl rand -hex 8)
+echo $NTFY_TOPIC
+```
+
 Your phone must reach the run. Tunnel the run's link port, then run on
 `main` with the tunnel's URL:
 

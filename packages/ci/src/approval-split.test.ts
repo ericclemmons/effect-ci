@@ -179,3 +179,16 @@ test("an approval in a workflow body gates what the workflow yields after it", a
     request: () => Effect.succeed({ decision: "rejected" as const }),
   } }), /body approval was rejected/)
 })
+
+test("a no is a failure the workflow can go on from", async () => {
+  const seen: Array<string> = []
+  const release = CI.step("release", function* () {
+    yield* CI.approval({ title: "Ship?" })
+    seen.push("released")
+  })
+  const program = CI.workflow("caught", function* () {
+    yield* release.pipe(Effect.catch(() => Effect.sync(() => { seen.push("notified") })))
+  })
+  await Effect.runPromise(CI.run(program, { output: "silent", approval: { request: () => Effect.succeed({ decision: "rejected" as const }) } }))
+  assert.deepEqual(seen, ["notified"])
+})

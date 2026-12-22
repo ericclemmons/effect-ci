@@ -32,10 +32,11 @@ export class DeploymentProxy {
     if (registry && !this.registry) return deny();
     const headers = new Headers(request.headers);
     headers.delete("cookie");
-    headers.set("authorization", api ? `Bearer ${this.token}`
-      : request.headers.get("authorization") === `Bearer ${deploymentToken}` && this.registryBearer
-        ? `Bearer ${this.registryBearer}`
-        : `Basic ${btoa(`${this.registry!.username}:${this.registry!.password}`)}`);
+    const dummy = headers.get("authorization") === `Bearer ${deploymentToken}`;
+    if (registry) headers.set("authorization", dummy && this.registryBearer ? `Bearer ${this.registryBearer}`
+      : `Basic ${btoa(`${this.registry!.username}:${this.registry!.password}`)}`);
+    // Any other key is the command's own, such as the one Cloudflare gives cf to upload a Worker's page files.
+    else if (dummy) headers.set("authorization", `Bearer ${this.token}`);
     try {
       let preparationBody: string | undefined;
       if (api && request.method === "POST" && !url.search && url.pathname === `/client/v4/accounts/${this.account}/containers/image-preparations`) {

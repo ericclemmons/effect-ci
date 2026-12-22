@@ -12,6 +12,7 @@ interface Push { readonly title: string; readonly actions?: ReadonlyArray<{ read
 
 /** Runs the example with its links served locally; ntfy.sh is answered here, the links are real HTTP. */
 const runExample = async (environment: NodeJS.ProcessEnv) => {
+  process.env.NTFY_TOPIC = "test-topic"
   const { default: workflow } = await import(new URL("../../../examples/approve-from-phone/.agents/ci.ts", import.meta.url).href) as { readonly default: CI.Workflow<unknown> }
   const pushes: Array<Push> = []
   const events: Array<CI.RunEvent> = []
