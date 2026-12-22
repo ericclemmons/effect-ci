@@ -3,7 +3,7 @@
 // agents see from `git push`, clone and fetch.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { artifactsRunId, landedRunId, queueRunId } from "./artifacts-push.ts";
@@ -65,7 +65,7 @@ test("real git: a push whose deploy waits for an earlier commit's says which run
 });
 
 test("real git: ci setup asks the host for the project's image, follows its build, and sends no source", async t => {
-  const { dir, work, port, commit, push, run, storageHead, storageGit, started, close } = await setup();
+  const { dir, work, port, commit, push, run, storageHead, storageGit, storagePath, started, close } = await setup();
   t.after(close);
   const main = commit("first");
   const ask = () => run(work, ["--input-type=module", "-e", `import { buildProjectImage } from ${JSON.stringify(new URL("../../../packages/cli/src/push.ts", import.meta.url).href)};
@@ -77,8 +77,7 @@ test("real git: ci setup asks the host for the project's image, follows its buil
   assert.equal(early.status, 0, early.output);
   assert.match(early.output, /nothing has landed yet/);
   assert.deepEqual(started, []);
-  assert.equal(storageHead(`${main}^{commit}`), undefined, "the project's commit never reached the host");
-  assert.equal(storageGit("for-each-ref"), "", "the ref that asked is gone");
+  assert.ok(!existsSync(storagePath), "no repository yet: the first push makes it, with its own branch as the protected one");
 
   assert.equal((await push("main")).status, 0);
   const runs = started.length;
