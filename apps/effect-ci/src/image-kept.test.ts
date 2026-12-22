@@ -50,8 +50,8 @@ for (const kind of Object.keys(kinds) as ReadonlyArray<keyof typeof kinds>) for 
     "lib/package.json": JSON.stringify({ name: "lib", version: "1.0.0", ...(program ? { bin: { "lib-program": "built.mjs" } } : {}),
       scripts: { postinstall: "node -e \"fs.writeFileSync('built.mjs', '#!/usr/bin/env node\\nexport default 1', { mode: 0o755 })\"" } }),
     ...(kind === "folder" ? { "folder/package.json": JSON.stringify({ name: "folder", version: "1.0.0" }) } : {}),
-    "readme.md": "1", ".gitignore": "node_modules\n.effect-ci\nbuilt.mjs\nran.log\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
-    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}${manager} run own") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
+    "fixtures/a/node_modules/dep/index.mjs": "1", "readme.md": "1", ".gitignore": "node_modules\n!/fixtures/*/node_modules\n.effect-ci\nbuilt.mjs\nran.log\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}${manager} run own && node fixtures/a/node_modules/dep/index.mjs") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
   execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "ignore" })
   const first = commit({})
   const source = { readCommit: async (revision: string) => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
