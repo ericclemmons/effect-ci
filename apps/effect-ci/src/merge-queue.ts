@@ -211,6 +211,14 @@ export class BranchQueue implements MergeQueue {
         continue;
       }
       if (stale && stale !== entry.after && stale !== result.built) drop(stale);
+      // Everything it pushed is there already. Ahead in the queue: it lands, or not, with that.
+      if (result.built === onto) {
+        delete entry.runId; delete entry.built; delete entry.onto;
+        if (onto !== head) continue;
+        entry.lines.push(`✓ ${branch} already has ${short(entry.after)}`);
+        finish(entry, { landed: head });
+        continue;
+      }
       const run = await startQueueRun(environment, workflow, index, repo, branch, result.built);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
@@ -235,6 +243,8 @@ export class BranchQueue implements MergeQueue {
     if (rebased.kind === "conflict")
       return { conflict: rebased.path };
     if (rebased.kind === "not-fast-forward") return { error: `is not a fast-forward of ${short(entry.before)}` };
+    // Nothing to store: the pushed commit already is on top of `onto`, or all of it is there already.
+    if (rebased.objects.size === 0) return { built: rebased.head };
     const { remote } = await artifacts.info();
     const write = await artifacts.createToken("write", 120);
     try {
