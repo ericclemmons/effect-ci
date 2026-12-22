@@ -69,8 +69,9 @@ imported helper runs every step again. A Cloudflare credential (a
 its name and `CLOUDFLARE_ACCOUNT_ID`, never its value: a rotated token for the
 same account replays. With a credential set and no `CLOUDFLARE_ACCOUNT_ID`, the
 account is unknown and no step replays. A step replays only when every command it ran was traced:
-a step that installs dependencies (writes `node_modules`), runs a Vite+ package
-script (Vite+ caches those itself) or runs a command with `{ trace: false }`
+a step that installs dependencies (writes `node_modules`; `npm ci` can be skipped,
+see [CI.workspace](#yield-ciworkspace)), runs a Vite+ package script
+(Vite+ caches those itself) or runs a command with `{ trace: false }`
 always runs, and so does an approval after it. A step that runs no command, such
 as a checkout-only step, is reused while its source, the workflow's imports, the
 keyed variables, the checked-out commit and the working tree all match; a new
@@ -114,6 +115,10 @@ many steps ask:
 | `bun.lock` or `bun.lockb` | `bun install --frozen-lockfile` |
 | `package.json` without a lockfile | `<manager> install` |
 | No `package.json` | none |
+
+Run again on your machine, `npm ci` is skipped while all it read (the lockfile, `package.json`,
+`.npmrc`, Node.js, npm) and everything in `node_modules` is as it left it. The other managers always
+run: they see by themselves that nothing changed.
 
 The manager comes from `packageManager` in `package.json`, then
 `devEngines.packageManager.name`, then the lockfile, else npm. For another
