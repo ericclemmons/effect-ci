@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, projectInstall, standaloneSetup } from "./standalone-program.ts";
@@ -18,6 +18,19 @@ const project = (): Record<string, string> => ({
   "packages/app/index.js": "1\n", "patches/left-pad.patch": "one\n",
 });
 
+/** Reads `root`'s Git objects as the host reads Artifacts'. */
+const gitSource = (root: string): DependencySource => {
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, ...args]);
+  return {
+    readCommit: async revision => ({ treeHash: git("rev-parse", `${revision}^{tree}`).toString().trim() }),
+    readTree: async hash => git("ls-tree", hash).toString().trim().split("\n").map(line => {
+      const [meta, name] = line.split("\t") as [string, string];
+      return { name, type: ({ "100755": "exec", "120000": "symlink" } as Record<string, string>)[meta.split(" ")[0]!] ?? meta.split(" ")[1]!, hash: meta.split(" ")[2]! };
+    }),
+    readBlob: async hash => ({ arrayBuffer: async () => new Uint8Array(git("cat-file", "blob", hash)).buffer }),
+  };
+};
+
 /** The key of a commit holding `files`, read from a real Git repository as the host reads Artifacts. */
 const keyOf = async (files: Record<string, string>, base?: IdentifiedImage, links: Record<string, string> = {}) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-dependencies-"));
@@ -26,15 +39,7 @@ const keyOf = async (files: Record<string, string>, base?: IdentifiedImage, link
     for (const [path, content] of Object.entries(files)) { mkdirSync(join(root, dirname(path)), { recursive: true }); writeFileSync(join(root, path), content); }
     for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
     git("init", "-q"); git("add", "-A"); git("commit", "-qm", "c");
-    const source: DependencySource = {
-      readCommit: async revision => ({ treeHash: git("rev-parse", `${revision}^{tree}`).toString().trim() }),
-      readTree: async hash => git("ls-tree", hash).toString().trim().split("\n").map(line => {
-        const [meta, name] = line.split("\t") as [string, string];
-        return { name, type: ({ "100755": "exec", "120000": "symlink" } as Record<string, string>)[meta.split(" ")[0]!] ?? meta.split(" ")[1]!, hash: meta.split(" ")[2]! };
-      }),
-      readBlob: async hash => ({ arrayBuffer: async () => new Uint8Array(git("cat-file", "blob", hash)).buffer }),
-    };
-    return await dependencyKey(source, "HEAD", "1.0.0", base);
+    return await dependencyKey(gitSource(root), "HEAD", "1.0.0", base);
   } finally { rmSync(root, { recursive: true, force: true }); }
 };
 const built = async (files: Record<string, string>, base?: IdentifiedImage): Promise<Dependencies> => {
@@ -275,6 +280,42 @@ test("the image's layers get the checkout only as a mount, and no credential; th
   assert.doesNotMatch(command, /REGISTRY|TOKEN|PASSWORD/);
   assert.match(command, /Dockerfile\.dockerignore/);
   assert.equal(spawnSync("/bin/sh", ["-n", "-c", command]).status, 0);
+});
+
+test("a commit's key reads only the Git objects it changed since the last key, and is the same key", async () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-remembered-"));
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).toString();
+  try {
+    git("init", "-q");
+    const commit = (files: Record<string, string>) => {
+      for (const [path, content] of Object.entries(files)) { mkdirSync(join(root, dirname(path)), { recursive: true }); writeFileSync(join(root, path), content); }
+      git("add", "-A"); git("commit", "-qm", "c", "--allow-empty");
+    };
+    let stored: string | undefined;
+    const keyed = async () => {
+      const remembered = rememberedSource(gitSource(root), stored === undefined ? undefined : JSON.parse(stored));
+      const [now, whole] = [await dependencyKey(remembered.source, "HEAD", "1.0.0"), await dependencyKey(gitSource(root), "HEAD", "1.0.0")];
+      assert.deepEqual(now, whole);
+      const kept = remembered.objects();
+      stored = kept ?? stored;
+      return { key: (now as Dependencies).key, reads: remembered.reads(), kept: kept !== undefined };
+    };
+    commit(project());
+    const first = await keyed();
+    assert.ok(first.kept);
+    // A file at the root: the commit and its root tree, nothing to keep.
+    commit({ "readme.md": "a\n" });
+    assert.deepEqual(await keyed(), { key: first.key, reads: 2, kept: false });
+    // A source file: the trees on its way too.
+    commit({ "packages/app/index.js": "2\n" });
+    assert.deepEqual(await keyed(), { key: first.key, reads: 4, kept: true });
+    // A manifest: read, and another key.
+    commit({ "packages/app/package.json": JSON.stringify({ name: "app", dependencies: { lib: "workspace:*", other: "1" } }) });
+    const changed = await keyed();
+    assert.notEqual(changed.key, first.key);
+    assert.equal(changed.reads, 5);
+    assert.ok(first.reads > changed.reads);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("an image whose CLI can't start, or is another version, isn't built", () => {

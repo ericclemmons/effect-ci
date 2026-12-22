@@ -175,6 +175,7 @@ Who may sign in to effect-ci is now: you@example.com, new@example.com; added new
 
 Setup writes only emails. If the Access application has any other rule, such as a domain
 or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
+To require a security key or other MFA, set it on the application, not on a policy: there it stays.
 
 #### A host whose Worker was deleted
 
@@ -462,8 +463,8 @@ the run ends. Runs on other branches get no token. You never copy a token.
 1. Run `ci setup --deploy-from-main`. Setup creates the token
    issuer, a user API token named `effect-ci <host> issuer` that may create API
    tokens, with your `cf` login. It keeps the issuer value in its encrypted record
-   and reuses it on redeploy; there is no implicit rotation. Pass the flag on every
-   setup: a setup without it deletes the issuer and the deploy token.
+   and reuses it on redeploy; there is no implicit rotation. Later setups keep both
+   tokens without the flag; `--no-deploy-from-main` deletes them.
 2. Gate the deploy in your `.agents/ci.ts`:
 
    ```ts
@@ -751,6 +752,10 @@ event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
+
+Teardown stops, and deletes nothing, when the host is there but its record isn't
+(another computer set it up), and when you are signed in to another Cloudflare
+account than the one the host was set up in. Setup stops in that second case too.
 
 Kept: the account's Zero Trust organization, the GitHub environment setup wrote,
 Workers your projects deployed (`cf workers scripts delete <name>`), and the

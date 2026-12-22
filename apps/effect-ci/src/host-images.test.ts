@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
 import {
-  buildCommand, builtImageRef, deleteImage, ImageAsked, inRequiredImage, prepareImage, pushCommand, pushedImage, registry, requiredImage,
+  buildCommand, builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushCommand, pushedImage, registry, requiredImage,
   staleImages, type ImageBuilder, type ImageHost, type ImageSteps,
 } from "./host-images.ts";
 
@@ -170,9 +170,9 @@ test("an image is deleted by its tag: the registry answers a delete by digest an
     return new Response(null, { status: 204 });
   }) as typeof fetch;
   const credential = { username: "u", password: "p" };
-  await deleteImage(`registry.cloudflare.com/a/x@${one}`, credential, fetcher);
-  assert.deepEqual([...images.keys()], ["two"]);
-  assert.equal(await deleteRepositoryImages("a/x", credential, fetcher), 1);
+  await deleteImages({ host: "registry.cloudflare.com", accountId: "a", repository: "a/x" }, ["one"], async () => true, credential, fetcher);
+  assert.deepEqual([...images.keys()], ["also-one", "two"]);
+  assert.equal(await deleteRepositoryImages("a/x", credential, fetcher), 2);
   assert.equal(images.size, 0);
   assert.deepEqual(await registryCatalog(credential, fetcher), ["a/x", "a/y"]);
 });

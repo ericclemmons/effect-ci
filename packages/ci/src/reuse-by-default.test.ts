@@ -55,7 +55,7 @@ test("CI.always is the only opt-out: it never asks and always runs", async () =>
 })
 
 test("a receipt skips only a pass that wrote nothing; one that wrote files is restored by Vite+", () => {
-  const base = { root: ".", inputs: {}, env: {} }
+  const base = { root: ".", inputs: {}, env: {}, set: [] }
   assert.equal(writesNothing({ ...base, writes: [] }), true)
   assert.equal(writesNothing({ ...base, writes: ["dist/index.js"] }), false)
   // A receipt from before writes were recorded: unknown, so not skipped.

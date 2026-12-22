@@ -191,6 +191,8 @@ export interface TeardownDependencies {
 export interface TeardownResult {
   readonly host: string
   readonly removed: boolean
+  /** false: setup left no record, and `plan` is what was found by the host's name. */
+  readonly recorded?: boolean
   /** Where the host's pushed repositories live; teardown keeps them. */
   readonly artifactsNamespace?: string
   readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
@@ -217,6 +219,8 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   }
   if (values.format && !["text", "json"].includes(values.format)) throw Error("Expected --format=text or --format=json")
   if (!options.source) throw Error("No packaged host bundle; run teardown from apps/effect-ci or install effect-ci from npm")
+  // An empty one, such as an unset variable, must not become the default host.
+  if (values.name !== undefined && !values.name.trim()) throw Error("--name needs a host name")
   if (values.name !== undefined) process.env.EFFECT_CI_WORKER_NAME = values.name
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
   const result = await destroy(options.source, { confirm: values.yes ?? false })
@@ -232,7 +236,8 @@ const teardownCommand = (host: string) =>
 
 export const teardownText = (result: TeardownResult): string => {
   if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
-  return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
+  const what = result.recorded === false ? `what is left of host ${result.host}, which has no record and no Worker` : `host ${result.host}`
+  return [result.removed ? `Removed ${what}:` : result.recorded === false ? `Teardown would remove ${what}:` : `Host ${result.host} would remove:`,
     ...result.plan.map(step => `  ${step.action} ${step.resource}`),
     "",
     ...(result.artifactsNamespace ? [`Kept: Artifacts repositories (your pushed code) in namespace ${result.artifactsNamespace}. To delete them too:`,

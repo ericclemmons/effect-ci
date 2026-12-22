@@ -16,6 +16,7 @@ import type { ProviderService } from "alchemy/Provider"
 import type { ResourceLike } from "alchemy/Resource"
 import { Workflow, WorkflowProvider } from "./workflow.ts"
 import { WorkerEventTriggers, WorkerEventTriggersProvider } from "./worker-event-triggers.ts"
+import { WorkerSecrets, WorkerSecretsProvider } from "./worker-secrets.ts"
 import { WriteOnceWorkerSecret, WriteOnceWorkerSecretProvider } from "./write-once-worker-secret.ts"
 
 // Exercise the real Distilled serializers against a local Cloudflare API fixture.
@@ -45,6 +46,12 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       result = { bindings: [{ type: "plain_text", name: "SIZE", text: "lite" }] }
     } else if (path.endsWith("/schedules")) {
       result = { schedules: [] }
+    } else if (path.endsWith("/secrets-bulk") && req.method === "PATCH") {
+      // A JSON Merge Patch, as Cloudflare documents it: null deletes, and what isn't named stays.
+      for (const [name, value] of Object.entries(body.secrets as Record<string, { text: string } | null>)) if (value) secrets.set(name, value.text); else secrets.delete(name)
+      result = body.secrets
+    } else if (path.endsWith("/deployments")) {
+      result = { deployments: [{ id: "live", source: "api", strategy: "percentage", created_on: "2026-12-08T00:00:00Z", versions: [{ version_id: "with-secrets", percentage: 100 }] }] }
     } else if (path.endsWith("/secrets")) {
       if (req.method === "PUT") {
         secrets.set(body.name, body.text)
@@ -81,7 +88,7 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
     Layer.succeed(CloudflareEnvironment, Effect.succeed({ type: "apiToken" as const, apiToken: Redacted.make("fixture"), accountId: "account", source: { type: "env" as const } })),
   )
   const nativeWorker = Layer.succeed(Provider<Worker>("Cloudflare.Worker") as unknown as Context.Key<unknown, unknown>, { diff: () => Effect.undefined } as never)
-  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider, WorkerProvider.pipe(Layer.provide(nativeWorker))).pipe(Layer.provideMerge(environment))
+  const providers = Layer.mergeAll(WorkflowProvider, WorkerEventTriggersProvider, WriteOnceWorkerSecretProvider, WorkerSecretsProvider, WorkerProvider.pipe(Layer.provide(nativeWorker))).pipe(Layer.provideMerge(environment))
   // The providers don't use reporting services; the fixture supplies the engine identity.
   const input = <R extends ResourceLike>(news: R["Props"], output?: R["Attributes"]) => ({
     id: "fixture", fqn: "Fixture/fixture", instanceId: "fixture", news, output, olds: undefined, bindings: [],
@@ -98,6 +105,12 @@ test("providers preserve adopted keys and reconcile workflow concurrency and eve
       yield* secret.reconcile(input<WriteOnceWorkerSecret>({ ...fresh, value: Redacted.make("different") }, created))
       assert.equal(secrets.get("fresh"), "new-key")
       assert.equal(writes.filter(path => path.endsWith("/secrets")).length, 1)
+
+      // `ci setup` with one secret in its environment: the host's others stay.
+      const before = Object.fromEntries(secrets), runSecrets = yield* Provider<WorkerSecrets>(WorkerSecrets.Type)
+      const rotated = yield* runSecrets.reconcile(input<WorkerSecrets>({ scriptName: "host", versionId: "uploaded", secrets: { EFFECT_CI_SECRET_A: Redacted.make("a2") } }))
+      assert.equal(rotated.versionId, "with-secrets")
+      assert.deepEqual(Object.fromEntries(secrets), { ...before, EFFECT_CI_SECRET_A: "a2" })
 
       const run = yield* Provider<Workflow>(Workflow.Type)
       const props = { workflowName: "run", className: "Run", scriptName: "host", concurrency: { limit: 3 }, schedules: ["0 3 * * *"] }

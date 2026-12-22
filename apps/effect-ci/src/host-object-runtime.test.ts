@@ -34,7 +34,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         await host.failDependencyImage("repo", { name: "image-3", run: "run-3" });
         const dependencies = { now: await host.dependencyImage("repo"), other: await host.dependencyImage("repo-2") ?? null,
           early: await host.replacedDependencyImages(2000), due: await host.replacedDependencyImages(2001) };
-        await host.forgetDependencyImage("ref-1");
+        await host.forgetDependencyImage("image-1");
         dependencies.left = await host.replacedDependencyImages(9000);
         return Response.json({ first, second, held: Object.keys(held.leases), cap: held.cap, receipts: receipts.map(r => r.claim.evidence),
           run: await host.runFor("repo", "a".repeat(40)), landed: await host.landed("repo", "main", "a".repeat(40)), landings,
@@ -55,7 +55,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
       first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true, landings: ["b", "c", "a"],
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],
-      dependencies: { now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["ref-1"], left: [] },
+      dependencies: { now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3" } }, other: null, early: [], due: ["image-1"], left: [] },
     });
   } finally { await runtime.dispose(); }
 });

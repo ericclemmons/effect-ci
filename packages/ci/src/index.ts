@@ -127,6 +127,9 @@ interface StepAttemptReplay {
   readonly split: () => void
 }
 
+/** Where this run's secrets may be on disk; `interpret` gives each run its own. */
+const SecretWrites = Context.Reference<Trace.SecretWrites>("@effect-ci/SecretWrites", { defaultValue: Trace.secretWrites })
+
 const StepEnvironment = Context.Reference<{
   stepId: string
   bindings: Map<string, Redacted.Redacted<string>>
@@ -834,6 +837,7 @@ export class Workspace {
       }
       // A command the tracer doesn't see: its step can't be replayed.
       if (own?.replay) own.replay.uncached = true
+      if (bindings) (yield* SecretWrites).unseen = true
       return yield* runtime.execute(stepId, workspace, command, direct)
     })
   }
@@ -1105,6 +1109,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
     const known = knownUntraceable(cwd, command)
     if (known || Trace.foundUntraceable(root, untraceable)) {
+      if (bindings) (yield* SecretWrites).unseen = true
       yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
@@ -1211,6 +1216,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const replay = yield* ownReplay
+    const secretWrites = yield* SecretWrites
     const base = join(Trace.cacheDirectory(root), key)
     const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}) } as const
     const run = `${base}.run.json`
@@ -1219,6 +1225,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const before = Trace.beforeRun(root)
     // The tracer didn't start, so nothing ran yet: this is the command's one execution.
     const untraced = (note: Effect.Effect<void>) => note.pipe(
+      Effect.tap(() => Effect.sync(() => { if (bindings) secretWrites.unseen = true })),
       Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
       Effect.map(result => ({ result, retried: true })))
     // The command ran traced and broke partway: its result stands, and the next run with this
@@ -1230,6 +1237,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
+        if (bindings) secretWrites.unseen = true
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
@@ -1248,9 +1256,10 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     }
     const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
-    const reads = Trace.recordRun(root, cwd, command, trace, before)
+    const reads = Trace.recordRun(root, cwd, command, trace, before, secretWrites, !!bindings)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
-    const next = changed === undefined ? reads : undefined
+    const secret = !!reads && Trace.holdsSecret(secretWrites, root, reads)
+    const next = changed === undefined && !secret ? reads : undefined
     // Stored as the run printed it: a replay must never show a secret, even one rotated since.
     const redact = redactBound(bindings)
     const captured = (stream: string) => existsSync(`${run}.${stream}`) ? redact(readFileSync(`${run}.${stream}`, "utf8")) : ""
@@ -1259,7 +1268,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
-      const reason = changed !== undefined ? `'${changed}' changed while it ran` : Trace.uncacheable(root, trace, before) ?? "it read nothing in the checkout"
+      const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ? "a file it read or wrote may hold a secret" : Trace.uncacheable(root, trace, before) ?? "it read nothing in the checkout"
       yield* Effect.logInfo(`${command}: not cached: ${reason}`)
     }
     return { result, record: reads }
@@ -1836,7 +1845,9 @@ const encodeStepValue = (root: string, value: unknown): StepReplay.StoredValue |
   }
   try {
     const json: unknown = JSON.parse(JSON.stringify(value))
-    return isDeepStrictEqual(json, value) ? { kind: "json", json } : undefined
+    // A value that holds a secret is never stored, so the step runs again.
+    const text = JSON.stringify(value) ?? ""
+    return isDeepStrictEqual(json, value) && scrubSecrets(text) === text ? { kind: "json", json } : undefined
   } catch {
     return undefined
   }
@@ -3350,6 +3361,7 @@ const interpret = <A>(
       Effect.provideService(WorkflowEvent, event),
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
+      Effect.provideService(SecretWrites, Trace.secretWrites()),
       Effect.exit,
     )
 

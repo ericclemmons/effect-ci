@@ -88,6 +88,13 @@ export class Host extends DurableObject<HostEnvironment> {
     return [...entries].map(([key, value]) => ({ name: key.slice("#image/".length), ...value }))
       .filter(image => typeof image.ref === "string").sort((a, b) => b.usedAt - a.usedAt);
   }
+  /** The Git objects a repository's last dependency key was made from (dependency-image.ts rememberedSource), as JSON. */
+  async dependencyObjects(repo: string): Promise<string | undefined> {
+    return this.ctx.storage.get<string>(`#dependencies-objects/${repo}`);
+  }
+  async setDependencyObjects(repo: string, objects: string): Promise<void> {
+    await this.ctx.storage.put(`#dependencies-objects/${repo}`, objects);
+  }
   // Each repository's dependency image (dependency-image.ts): the current one, and replaced ones to delete.
   async dependencyImage(repo: string): Promise<DependencyImage | undefined> {
     return this.ctx.storage.get<DependencyImage>(`#dependencies/${repo}`);
@@ -95,8 +102,9 @@ export class Host extends DurableObject<HostEnvironment> {
   /** `image` is the repository's now. The one it replaces is deleted by a later build: running checks may still start from it. */
   async setDependencyImage(repo: string, image: NonNullable<DependencyImage["image"]>, now: number): Promise<void> {
     const previous = (await this.dependencyImage(repo))?.image;
-    if (previous && previous.ref !== image.ref) await this.ctx.storage.put(`#dependencies-replaced/${previous.ref}`, now);
-    await this.ctx.storage.delete(`#dependencies-replaced/${image.ref}`);
+    // By name, its registry tag: built again, a name is one tag, now of the new image.
+    if (previous && previous.name !== image.name) await this.ctx.storage.put(`#dependencies-unused/${previous.name}`, now);
+    await this.ctx.storage.delete(`#dependencies-unused/${image.name}`);
     await this.ctx.storage.put(`#dependencies/${repo}`, { image } satisfies DependencyImage);
   }
   /** A failed build is recorded, and changes nothing else: the image in use stays. */
@@ -111,16 +119,19 @@ export class Host extends DurableObject<HostEnvironment> {
   async queuedDependencies(slot: string, revision: string): Promise<DependencyChoice | undefined> {
     return (await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`))?.find(([queued]) => queued === revision)?.[1];
   }
-  /** Replaced dependency images replaced before `before`. */
+  /** The names of dependency images replaced before `before`. */
   async replacedDependencyImages(before: number): Promise<ReadonlyArray<string>> {
-    return [...await this.ctx.storage.list<number>({ prefix: "#dependencies-replaced/" })]
-      .filter(([, replacedAt]) => replacedAt < before).map(([key]) => key.slice("#dependencies-replaced/".length));
+    return [...await this.ctx.storage.list<number>({ prefix: "#dependencies-unused/" })]
+      .filter(([, replacedAt]) => replacedAt < before).map(([key]) => key.slice("#dependencies-unused/".length));
   }
-  async forgetDependencyImage(ref: string): Promise<void> {
-    await this.ctx.storage.delete(`#dependencies-replaced/${ref}`);
+  /** False when it is the repository's image again. */
+  async forgetDependencyImage(name: string): Promise<boolean> {
+    return this.ctx.storage.delete(`#dependencies-unused/${name}`);
   }
-  async forgetImage(name: string): Promise<void> {
-    await this.ctx.storage.delete(`#image/${name}`);
+  /** False when a run used it after `usedAt`: it stays. */
+  async forgetImage(name: string, usedAt: number): Promise<boolean> {
+    if ((await this.ctx.storage.get<{ usedAt: number }>(`#image/${name}`))?.usedAt !== usedAt) return false;
+    return this.ctx.storage.delete(`#image/${name}`);
   }
 
   private cap(): number {
