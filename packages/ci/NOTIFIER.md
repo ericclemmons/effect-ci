@@ -38,10 +38,10 @@ of the run.
 
 | Layer | Posts to | Host secret |
 | --- | --- | --- |
-| `Slack.layer({ channel })` from `effect-ci/slack` | The run card: a summary with progress, repository@commit and Dashboard; a thread reply with the steps and approval buttons. Both update in place | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
+| `Slack.layer({ channel })` from `effect-ci/slack` | The run card: a summary with progress, repository@commit and Dashboard; a thread reply with the steps. Both update in place | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_WEBHOOK_URL`, the channel's webhook |
 | `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
-| `GoogleChat.layer` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_WEBHOOK_URL`, the space's incoming webhook |
+| `GoogleChat.layer` from `effect-ci/google-chat` | One thread per run: what waits for approval, each answer, the result | `GOOGLE_CHAT_WEBHOOK_URL`, the space's incoming webhook |
 | `CI.notifier(id, fn)` | Whatever `fn` does | Any |
 
 The repository names only the channel. Tokens stay with whoever runs CI: your
@@ -74,14 +74,12 @@ fails when one is missing:
 | --- | --- | --- |
 | `Started` | The run starts | `workflow`, and when the run has them `repository`, `revision`, `url` (its page, such as the GitHub Actions run) |
 | `StepFinished` | A step passes, fails, replays from cache, or is skipped | `workflow`, `step`, `status` |
-| `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `title`, `summary`, `links` |
+| `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `title`, `summary` |
 | `ApprovalResolved` | Someone answers | `workflow`, `step`, `decision`, `actor` |
 | `Finished` | The run ends | `workflow`, `conclusion` |
 
-`links` is `{ approve, reject }`: signed one-tap answer links, when the run
-serves them. A GET shows the question; a POST answers it. ntfy, Google Chat and
-Slack render them as buttons
-([Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)).
+A notifier says that a run waits for you. Answer in your terminal, or in Cloudflare's
+dashboard from the link a push prints ([Approvals](../cli/README.md#approvals)).
 
 For an Effect-based notifier, build a layer of `CI.Notifier` yourself:
 `Layer.succeed(CI.Notifier, { id, notify: (event) => … })`.

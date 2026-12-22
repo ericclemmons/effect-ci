@@ -1,7 +1,8 @@
 # CI.Approval
 
 Use `yield* CI.Approval` to get the host's approval service. An action can pause
-before a release without choosing Slack, GitHub, or an approval UI itself.
+before a release without choosing where it is asked: your terminal, Cloudflare's
+dashboard or GitHub.
 
 ## request
 
@@ -15,7 +16,7 @@ Planning records the request without asking a reviewer.
 The host owns request delivery, reviewer identity, and response handling. An
 approval does not independently authorize credentials or deployment targets.
 
-[GitHub](../../examples/hitl-deploy) · [Slack](../../examples/cloudflare-hitl-release)
+[Terminal and Cloudflare's dashboard](../cli/README.md#approvals) · [GitHub](../../examples/hitl-deploy)
 
 ## approval
 
@@ -93,9 +94,7 @@ host, including hosted runs and `effect-ci push`, fails the request with the
 command to run, instead of approving without it. Without a terminal (agents,
 CI), `EFFECT_CI_APPROVAL_<TITLE>=true` runs it.
 
-A request with a command gets no one-tap links: a phone can't answer npm's 2FA in
-your terminal. A replayed approval (`⚡ previously approved`) never runs the
-command again.
+A replayed approval (`⚡ previously approved`) never runs the command again.
 
 ## Host wiring
 
@@ -105,11 +104,5 @@ id is its title in capitals, `Ship it?` is `SHIP_IT`, so
 `EFFECT_CI_APPROVAL_DEPLOY=approved` still answers every approval in `deploy`; a
 title without letters or digits uses the step's name.
 Without one, a local `effect-ci run` in a terminal asks there
-([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
-signed one-tap links, so a phone, Slack or Google Chat can answer
-([Approve from your phone](../../examples/approve-from-phone)).
-
-A host that mints links implements `links` on its `ApprovalHandler`: it returns
-`{ approve, reject }` for a request before the run announces it. Each link is
-bound to the run, the request id and the request's `key` (its hash), and
-expires; the host answers each request once.
+([CLI approvals](../cli/README.md#approvals)). On your host, `ci push` asks in the
+terminal, and a push that waits prints a link to the run in Cloudflare's dashboard.

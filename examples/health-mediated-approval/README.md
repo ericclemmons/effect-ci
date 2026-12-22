@@ -19,5 +19,5 @@ adds a bounded review wait to [automatic health gating](../health-mediated-relea
 Its administrative lab uses version-attributed HTTP probes against a dedicated
 target and restores the baseline after completion.
 
-Slack approval is not connected to this standalone recipe. See the
-[Slack release example](../cloudflare-hitl-release) for the approval integration.
+To ask before a release on your own host, see
+[Approvals](../../packages/cli/README.md#approvals).

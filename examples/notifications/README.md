@@ -51,8 +51,8 @@ acme/shop@0123456 • Dashboard
 ```
 
 While an approval waits, the summary reads `∗ notifications · Ship it? · Awaiting
-review · 2 steps done`, and the thread shows the question with Approve and
-Reject buttons.
+review · 2 steps done`. Answer it in your terminal, or in Cloudflare's dashboard
+from the link a push prints ([Approvals](../../packages/cli/README.md#approvals)).
 
 ## Write your own notifier
 

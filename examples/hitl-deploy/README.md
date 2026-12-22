@@ -55,4 +55,5 @@ through an artifact. The `deploy` job selects the `production` environment:
 
 [`.github/workflows/github.yml`](./.github/workflows/github.yml#L9-L38 "source 'environment: production'")
 
-For approval in Slack instead, see [Slack approval](../cloudflare-hitl-release).
+On your own host, answer in the terminal or in Cloudflare's dashboard:
+[Approvals](../../packages/cli/README.md#approvals).
