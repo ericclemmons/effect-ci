@@ -336,39 +336,31 @@ the plan.
 
 ### Dependencies
 
-While your lockfile stays the same, checks install nothing: they start from an image with your project's
-`node_modules`, which the host builds. `EFFECT_CI_DEPENDENCY_IMAGES=0` at setup turns it off, `1` on again.
+Checks start from an image that holds your project's own install, scripts and all, which the host builds. When nothing that
+install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES=0` at setup turns it off, `1` on again.
 
+- **When something it read did change** (a lockfile, a `package.json`, a file your `postinstall` reads), the check deletes what
+  the image installed and installs afresh, from the downloads in the same image.
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.
-- **After that:** a landed commit with a new lockfile builds the next image the same way.
+- **After that:** a landed commit that changes the lockfile or a tool file at the repository's root (`package.json`, `.npmrc`,
+  `pnpm-workspace.yaml`, `patches/`, `.node-version`…) builds the next image the same way. The old one serves until then.
 - **To build it now:** run `effect-ci setup` in your project. It starts the build from the last landed
   commit, doesn't wait for it, and needs no Docker on your machine.
 
-- **What makes a new image:** the lockfile, a workspace manifest, `.npmrc`, pnpm settings, patches,
-  `file:` dependencies, a workspace package's programs, or an Effect CI version with other dependencies. The build sees only
-  these files.
-- **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
-  its own checkout.
 - **Each check says which it did:** `dependencies: from the project's image, no install`, or
   `dependencies: installing here:` and why.
 - **A pass counts in both:** one from an install counts in the image, and the other way round, while what the install
   depends on is the same.
 - **Pin a version if the exact one matters to you**, such as `24.20.0` in `.node-version`. With a range, or none, the image
   and an install can have different ones, and a pass counts for both.
-- **The image has no package store:** `pnpm install --offline` can pass after an install and fail in the image.
-- **Only landed commits build images**, and the build gets no secrets. A branch that changes the
-  lockfile installs until it lands.
-- **These install in each check:**
+- **Only landed commits build images**, only your repository's runs start from them, and the build gets no secrets.
+- **These use only the image's downloads, and install in each check:** an install that asks Git for the commit, changes Git's settings (Husky)
+  or a committed file, or can't be traced (Bun)
+- **These have no image, and install in each check:**
+  - a project in a subdirectory, or without a lockfile
+  - an install that needs a credential
   - a `CI.image` that changes with every commit, such as `COPY .` beside your app's source
-  - Yarn and Bun projects, and projects in a subdirectory
-  - an `.npmrc` that needs a credential
-  - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
-  - a dependency with an install script the host doesn't know (Puppeteer, Cypress): it may read your
-    own files. esbuild, sharp and others that don't are fine
-  - pnpm before version 10
-  - `ignore-scripts`, a lockfile per package, or dependencies outside `node_modules`
-  - npm workspace programs that aren't committed as executable, and symbolic links to install files
   - hosts with their own workspace image, or without a Containers token
 
 `effect-ci teardown` deletes the images.

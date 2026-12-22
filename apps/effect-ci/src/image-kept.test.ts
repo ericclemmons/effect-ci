@@ -14,6 +14,7 @@ import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts"
 import { dependencyDockerfile, dependencyKey, type DependencySource } from "./dependency-image.ts"
+import { useImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts"
 import { projectInstall } from "./standalone-program.ts"
 
 const bin = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url)), ci = new URL("../../../packages/ci/src/index.ts", import.meta.url).href
@@ -38,6 +39,10 @@ for (const program of [false, true]) for (const [manager, version] of [["pnpm", 
     git("add", "-A"); git("commit", "-qm", "c", "--allow-empty")
     return git("rev-parse", "HEAD")
   }
+  // The host's CLI in its Container (image-install-main.ts).
+  const cli = join(base, "cli"); mkdirSync(cli)
+  writeFileSync(join(cli, "effect-ci"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  writeFileSync(join(cli, "image-install-main.js"), `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/image-install-main.ts", import.meta.url).href)})`)
   mkdirSync(origin); git("init", "-q", "-b", "main")
   // `prepare` as Husky and Vite+ write it: it asks Git for a setting, and Git reads HEAD to find the repository.
   commit({ "package.json": JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", packageManager: `${manager}@${version}`,
@@ -52,8 +57,7 @@ for (const program of [false, true]) for (const [manager, version] of [["pnpm", 
   execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "ignore" })
   const first = commit({})
   const source = { readCommit: async (revision: string) => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
-    readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [meta, name] = line.split("\t") as [string, string]; return { name, type: types[meta.split(" ")[0]!]!, hash: meta.split(" ")[2]! } }),
-    readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)) } as unknown as DependencySource
+    readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [meta, name] = line.split("\t") as [string, string]; return { name, type: types[meta.split(" ")[0]!]!, hash: meta.split(" ")[2]! } }) } as unknown as DependencySource
   const image = await dependencyKey(source, first, "1.0.0")
   assert.ok("key" in image, JSON.stringify(image))
   const { EFFECT_CI_TRACED: _, ...inherited } = process.env, objects = new Map<string, BranchState>()
@@ -69,25 +73,25 @@ for (const program of [false, true]) for (const [manager, version] of [["pnpm", 
     const at = mkdtempSync(join(base, "container-")), workspace = join(at, "workspace"), directory = join(workspace, "repository"), home = join(at, "home")
     mkdirSync(directory, { recursive: true }); mkdirSync(home)
     const shell = (command: string, env: Readonly<Record<string, string>> = {}) => {
-      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/home/node", home).replaceAll("/mnt/source", origin).replaceAll("/tmp/lockfile-verified", join(at, "verified"))
-        .replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")],
-      { cwd: directory, encoding: "utf8", env: { ...inherited, HOME: home, AI_AGENT: "", ...env } })
+      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/home/node", home).replaceAll("/mnt/source", origin).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")],
+      { cwd: directory, encoding: "utf8", env: { ...inherited, HOME: home, AI_AGENT: "", PATH: `${cli}:${process.env.PATH}`, ...env } })
       return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
     }
-    const built = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile(image))![1]!)
+    const built = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile(image, lockedInstall[manager]))![1]!.replace("cp -R /mnt/source/. .", "git -C /mnt/source archive HEAD | tar -x"))
     assert.equal(built.exitCode, 0, built.stdout + built.stderr)
-    rmSync(join(directory, ".git"), { recursive: true, force: true })
     for (const args of [["init", "-q"], ["fetch", "-q", origin, revision], ["checkout", "-q", "--force", "--detach", "FETCH_HEAD"]]) execFileSync("git", args, { cwd: directory })
+    const used = shell(useImageInstall.replace('"$@"', '"$PWD"'))
+    assert.equal(used.exitCode, 0, used.stderr)
     // An install that starts over writes a new file.
     const file = () => statSync(join(directory, "node_modules/ms/package.json")).ino, before = file()
     const host = { ...packageCacheEnvironment, CI: "true", EFFECT_CI_DEPENDENCY_KEY: image.key }
     const install = shell(projectInstall(lockedInstall[manager]), host)
     assert.equal(install.exitCode, 0, install.stdout + install.stderr)
-    assert.match(install.stderr, program ? /installing here: an install script built a program that an install links/ : /dependencies: from the project's image/)
+    assert.match(install.stderr, /dependencies: from the project's image/)
     const { exitCode, stdout, stderr } = await runSuperseded(options, { ...check, interrupt: async () => {}, execute: async command => shell(command, host),
       readFile: async path => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined })
     assert.equal(exitCode, 0, stdout + stderr)
-    assert.ok(program || file() === before, `the check replaced the image's node_modules: ${install.stdout}${stdout}${stderr}`)
+    assert.ok(file() === before, `the check replaced the image's node_modules: ${install.stdout}${stdout}${stderr}`)
     // The host's step ran it: here, its read of Git's HEAD would count as the check's.
     assert.doesNotMatch(stdout + stderr, /core\.hooksPath/)
     return "passed"

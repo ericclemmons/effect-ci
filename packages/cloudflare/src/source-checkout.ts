@@ -19,6 +19,17 @@ export const bakedNodeModulesMarker = "/workspace/.effect-ci-node-modules"
 export const bakedNodeModulesCheck = `read -r f h < "$2" && cd "$1" && [ -d node_modules ] && [ -f "$f" ] && ` +
   `[ "$(sha256sum "$f" | cut -c1-64)" = "$h" ]`
 
+/** In `/workspace` of a project's image: the install it holds (image-install.ts). A commit's checkout takes it, once. */
+export const imageInstallName = ".effect-ci-image-install.json"
+/** What that leaves for the host's install step: the command of the install the commit uses, its trace beside it (`.json`),
+ * or why it can't use it (`.why`). */
+export const keptInstallName = ".effect-ci-kept-install"
+const ownInstall = (task: string) => `node "$(dirname "$(readlink -f "$(command -v effect-ci)")")/image-install-main.js" ${task}`
+/** `sh -c useImageInstall sh <checkout> <cache path>...`: exits 3 in a Container whose image holds no install. */
+export const useImageInstall = `[ -f /workspace/${imageInstallName} ] || exit 3; ${ownInstall('use "$@"')}`
+/** In the image's build, followed by `<checkout> <the install's command> <the checkout's .git before it>`. */
+export const recordImageInstall = ownInstall("record")
+
 /** A restored workspace's commit (a snapshot of some recent main), when it is `revision` or one of
  * its first parents: pinned as refs/effect-ci/baseline, so an undeepened fetch offers it as `have`
  * and brings only the commits after it. A cache only: the checkout still checks out `revision`

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildFailure } from "./check-failure.ts";
-import { dependencySlot, type Dependencies } from "./dependency-image.ts";
+import { dependencySlot, imageFoundation, type Dependencies } from "./dependency-image.ts";
 import { committedImage } from "./image-source.ts";
 import { run } from "./standalone-run.test-support.ts";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
@@ -62,7 +62,6 @@ const host = (t: TestContext) => {
   const repositories = new Map<string, ReturnType<typeof repository>>();
   const repo = (name: string) => { let found = repositories.get(name); if (!found) repositories.set(name, found = repository(t)); return found; };
   const records = new Map<string, string>(), registry = new Map<string, string>(), builds: string[] = [];
-  let objects: string | undefined;
   const counted = new Map<string, unknown>(), hosted = new Host({ storage: { get: async (key: string) => counted.get(key), put: async (key: string, value: unknown) => { counted.set(key, value); } }, exports: {} }, {});
   /** Builds the host started, and those that still run (they never end here). */
   const started: string[] = [], running = new Set<string>(), created: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }[] = [];
@@ -76,16 +75,15 @@ const host = (t: TestContext) => {
     landed: async (_repo: string, branch: string) => branch === "main", landings: async () => landings,
     create: async ({ id, params }: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
       started.push(id); created.push({ id, params });
-      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
+      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key, foundation: imageFoundation(params.dependencyBuild.base) });
     },
-    setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
+    setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string; foundation: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
     dependencyImage: async (slot: string) => ({ ...await hosted.dependencyImage(slot), ...(baked.has(slot) ? { image: baked.get(slot) } : {}) }),
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
     failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => hosted.failDependencyImage(slot, failed),
-    dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
-  const baked = new Map<string, { name: string; ref: string; key: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
+  const baked = new Map<string, { name: string; ref: string; key: string; foundation: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
   const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
   /** The one built on the project's own CI.image. */
   const ownRef = bakedRef.replace(/d{64}$/, "e".repeat(64));

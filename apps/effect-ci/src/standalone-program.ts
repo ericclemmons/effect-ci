@@ -11,6 +11,7 @@ import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
+import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -223,15 +224,16 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
  * push with the short-lived registry credential only that step receives. */
 export const imageBuildProgram = (required: IdentifiedImage) => buildAndPush(required.image, buildCommand(required), required.name);
 
-/** `command` builds `effect-ci/<image>` from the run's checkout; then the push, as `tag`. */
-export function buildAndPush(image: string, command: string, tag = image) {
+/** `command` builds `effect-ci/<image>` from the run's checkout, given what installs its project; then the push, as `tag`. */
+export function buildAndPush(image: string, command: string | ((install: string) => string), tag = image) {
   const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
   });
   const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    return yield* repository.exec(command, { [CIInternal.uncached]: true });
+    const text = typeof command === "string" ? command : command(CI.lockedInstall[yield* CI.packageManagerOf(repository)]);
+    return yield* repository.exec(text, { [CIInternal.uncached]: true });
   });
   const push = CI.step(`push ${image}`, function* () {
     const repository = yield* build;
@@ -333,13 +335,6 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
-/** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
- * commands that run the project's own install scripts from its checkout. */
-export const dependencyMarker = "/workspace/.effect-ci-dependencies";
-/** The exit status of those commands when the check must install after all. */
-export const needsInstall = 75;
-export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
-
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
  * manager reads: the trace does. */
@@ -361,8 +356,7 @@ const traceInstall = [
   // Whether it starts here is known first, so a tracer that is gone afterwards was ended by the install.
   "  if [ -x /usr/local/bin/effect-ci-trace ] && EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $e $o/probe /bin/sh -c : >/dev/null 2>&1; then",
   "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $e $o/trace.json /bin/sh -c \"$1\"; c=$?",
-  // `dependencyScripts` ran to its end and asks for an install after it.
-  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
+  `    if [ $c -eq 0 ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
   // On Linux the tracer ended everything it left. Elsewhere that may still write, and its trace is over.
   "      [ -d /proc/self ] || ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F' || touch $o/running",
   "      return $c",
@@ -436,8 +430,7 @@ const chooseNode = (folder: string) => [
   `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
   `  v=$("$own" --version); ${useProjectNode}`,
   `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
-  // Without its marker, node_modules isn't the image's: a committed file can keep the folder there.
-  `    ${dropInstalled}; rm -f ${dependencyMarker}; r="its image has another Node.js"`,
+  `    if [ -f ${keptInstall} ]; then git clean -ffdxq --exclude=/.effect-ci; rm -f ${keptInstall}; r="its image has another Node.js"; else ${dropInstalled}; fi`,
   "  fi",
   `  node --version > ${installedNode}`,
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
@@ -446,9 +439,10 @@ const chooseNode = (folder: string) => [
 /** For a project with nothing to install: `projectInstall` still gives it the Node.js it names. */
 const noInstall = ":";
 
-/** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
- * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
- * image whose build saw just what its key covers can be known to hold the same result. */
+/** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
+const keptInstall = `/workspace/${keptInstallName}`;
+
+/** `install`, unless the checkout kept the one its image holds: then that install's record is the check's. */
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
@@ -458,18 +452,11 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
   chooseNode(folder),
-  // The host computed this commit's key and started its image: nothing to install. The project's own
-  // scripts read its source, so they run on this checkout, never from the image.
-  `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
-  `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
-  `    s=$(date +%s%3N); traced "sh ${dependencyScripts}" >&2; r=$?`,
-  "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; describe; exit 0; }",
-  `    [ $r -eq ${needsInstall} ] || exit $r`,
-  "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
-  // pnpm 11 links it only in an install that starts from nothing.
-  `    ${dropInstalled}`,
-  "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
+  `if [ "$(cat ${keptInstall} 2>/dev/null)" = ${shellQuote(install)} ]; then`,
+  `  cp ${keptInstall}.json $t.json; echo "dependencies: from the project's image, no install" >&2; exit 0`,
   "fi",
+  `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
+  "[ -z \"${EFFECT_CI_DEPENDENCY_KEY:-}\" ] || EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"",
   ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
