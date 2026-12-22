@@ -87,6 +87,7 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), ".pnpmfile.cjs": "module.exports = {}\n" }, /pnpmfile/],
     [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\npnpmfile: tools/hooks.cjs\n" }, /pnpmfile/],
     [{ ...project(), "packages/app/binding.gyp": "{}" }, /native code/],
+    [{ "package.json": "{}", "package-lock.json": JSON.stringify({ lockfileVersion: 1, dependencies: { puppeteer: { version: "24.0.0" } } }) }, /npm 6 or older/],
     [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nignoreScripts: true\n" }, /ignore-scripts/],
     [{ ...project(), ".npmrc": "ignore-scripts=true\n" }, /ignore-scripts/],
     [{ ...project(), "pnpm-workspace.yaml": "packages: ['packages/**']\nsharedWorkspaceLockfile: false\n" }, /lockfile each/],

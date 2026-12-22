@@ -2,31 +2,52 @@
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
 import { artifactsRunId, queueRunId, queueRunKey, type RunIndex } from "./artifacts-push.ts";
 
-export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped";
+export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced";
+
+/** A commit that landed later and passed a check first, and its run. */
+export interface ReplacedBy { readonly commit: string; readonly run: string }
 
 export interface CommitChecks {
   readonly run: string;
   readonly status: CheckStatus;
   readonly checks: ReadonlyArray<{ readonly name: string; readonly status: CheckStatus }>;
+  /** The newest commit that took over one of its checks. */
+  readonly replacedBy?: ReplacedBy;
 }
 
-interface RunNode { readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
+interface RunNode { readonly dependencies?: ReadonlyArray<string>; readonly replacedBy?: ReplacedBy; readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
 
 const nodeStatus = (status: unknown): CheckStatus =>
   status === "complete" ? "passed" : status === "skipped" ? "skipped" :
   status === "errored" || status === "failed" || status === "terminated" ? "failed" :
   status === "waiting" ? "waiting" : "running";
 
+/** `output` with the checks in `by`, and those that follow one of them, marked as skipped for a newer commit. */
+export const markReplaced = <A>(output: A, by: Readonly<Record<string, string>>, runOf: (commit: string) => string): A => {
+  const nodes = (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes;
+  if (!nodes) return output;
+  const known = new Map(nodes.map(node => [node.id, node] as const));
+  const commitOf = (id: unknown): string | undefined => by[String(id)] ?? known.get(id)?.dependencies?.map(commitOf).find(commit => commit !== undefined);
+  return { ...output, nodes: nodes.map(node => {
+    const commit = commitOf(node.id);
+    return commit ? { ...node, status: "skipped", replacedBy: { commit, run: runOf(commit) } } : node;
+  }) };
+};
+/** The commit a finished run left a check to. */
+export const replacedBy = (output: unknown): ReplacedBy | undefined =>
+  (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes?.find(node => node.replacedBy)?.replacedBy;
+
 /** A finished run passes only when every required check passed or was skipped (as hosted.mjs reads it). */
 export const commitChecks = (run: string, instance: { readonly status: string; readonly output?: unknown }): CommitChecks => {
   const nodes = ((instance.output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes ?? [])
     .filter((node): node is RunNode & { readonly id: string } => typeof node.id === "string" && node.id !== "checkout");
-  const checks = nodes.map(node => ({ name: node.id, status: nodeStatus(node.status) }));
+  const checks = nodes.map(node => ({ name: node.id, status: node.replacedBy ? "replaced" as const : nodeStatus(node.status) }));
+  const replaced = replacedBy(instance.output);
   const failed = nodes.some((node, index) => node.optional !== true && checks[index]!.status === "failed");
-  const status: CheckStatus = instance.status === "complete" ? (failed ? "failed" : "passed")
+  const status: CheckStatus = instance.status === "complete" ? (failed ? "failed" : replaced ? "replaced" : "passed")
     : instance.status === "errored" || instance.status === "terminated" ? "failed"
     : instance.status === "waiting" ? "waiting" : "running";
-  return { run, status, checks };
+  return { run, status, checks, ...(replaced ? { replacedBy: replaced } : {}) };
 };
 
 /** Each commit's run, read together; commits without a run are left out. */

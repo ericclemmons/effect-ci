@@ -67,14 +67,18 @@ export const managedImage = "cloudflare/debian-trixie";
 export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alpha"] as const;
 
 /** npm lists a version up to minutes before its download answers, and its CDN keeps that 404 for
- * five minutes. So a failed install asks for the download with a fresh query, which no cached 404
- * answers, waits up to five minutes for it, and installs from that address. */
+ * five minutes. So an install that failed on a 404 asks for the download with a fresh query, which no
+ * cached 404 answers, waits up to five minutes for it, and installs that file once it has the hash npm lists.
+ * After any other failure npm's own install is tried once more. */
 const installCli = (cliVersion: string) => {
   const install = "npm install --global --no-fund --no-audit --loglevel=error", download = `https://registry.npmjs.org/effect-ci/-/effect-ci-${cliVersion}.tgz`;
   return cliVersion === "latest" ? `${install} effect-ci@latest` : `${install} effect-ci@${cliVersion} || { ` +
-    `tries=0; until curl -fsSL -o /dev/null "${download}?t=$(date +%s)"; do tries=$((tries + 1)); ` +
+    `if [ "$(curl -sL -o /dev/null -w '%{http_code}' "${download}")" != 404 ]; then ${install} effect-ci@${cliVersion}; else ` +
+    `f="$(mktemp -d)/effect-ci.tgz"; tries=0; until curl -fsSL -o "$f" "${download}?t=$(date +%s)"; do tries=$((tries + 1)); ` +
     `[ $tries -lt 60 ] || { echo "effect-ci ${cliVersion} can't be downloaded from npm" >&2; exit 1; }; sleep 5; done; ` +
-    `${install} "${download}?t=$(date +%s)"; }`;
+    `[ "sha512-$(node -p 'require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64")' "$f")" = ` +
+    `"$(npm view effect-ci@${cliVersion} dist.integrity --json=false)" ] || { echo "effect-ci ${cliVersion}'s download isn't the file npm lists (its hash differs)" >&2; exit 1; }; ` +
+    `${install} "$f" && rm -rf "$(dirname "$f")"; fi; }`;
 };
 
 /** Replaces an installed CLI's own files with `version`'s: one download, unpacked beside it and moved in. Fails, for a
@@ -486,6 +490,9 @@ export interface CheckCommand {
   readonly secrets: ReadonlyArray<string>;
 }
 
+/** A check its host cancelled for a newer commit: `supersededExitCode` in packages/cloudflare. */
+const replacedExitCode = 130;
+
 export interface StandaloneOptions {
   /** The event the project sees: planned checks whose `CI.when` it fails are not forked. */
   readonly event?: CI.Event;
@@ -497,6 +504,9 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  /** The commit that landed later and already passed this check, when the host left it to that one: asked
+   * of the host's own records, never of the check's output. */
+  readonly replaced?: (stepId: string) => Promise<string | undefined>;
   /** Frees a check's Container once its step ends, passed, failed or cancelled: nothing reads it
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
@@ -768,10 +778,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.step<{ readonly check: string }>(check.stepId, function* () {
+    const step = CI.step<{ readonly check: string; readonly replaced?: boolean }>(check.stepId, function* () {
       for (const before of check.after) {
         const previous = all.get(before);
-        if (previous) yield* checkAction(previous, all);
+        const done = previous && (yield* checkAction(previous, all)) as { readonly replaced?: true } | undefined;
+        // What it follows is live from a newer commit: this one has nothing of its own to check.
+        if (done?.replaced) return { check: check.target, replaced: true };
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
@@ -784,11 +796,15 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) === "plan") { if (!options.checkout) yield* checkout; return { check: check.target }; }
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
-      yield* Effect.ensuring(Effect.gen(function* () {
+      return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        yield* runGoals(yield* install(repository), [check.target], true, check.secrets, check);
+        const workspace = yield* install(repository);
+        return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
+          Effect.as({ check: check.target }),
+          Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === replacedExitCode && options.replaced !== undefined,
+            error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
+              Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: true }) : Effect.fail(error)))));
       }), release);
-      return { check: check.target };
     }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;
     checks.set(check.stepId, action);

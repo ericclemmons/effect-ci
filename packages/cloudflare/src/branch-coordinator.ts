@@ -30,6 +30,9 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
   latest(key: string, run: string) { return this.#state.latest(key, run) }
   since(id: string) { return this.#state.since(id) }
   attempt(id: string) { return this.#state.attempt(id) }
+  replaced(run: string) { return this.#state.replaced(run) }
+  waits(run: string, stepId: string, why: string | null) { return this.#state.waits(run, stepId, why) }
+  waiting(run: string) { return this.#state.waiting(run) }
   ahead(id: string) { return this.#state.ahead(id) }
   passedFor(step: string, commits: ReadonlyArray<string>) { return this.#state.passedFor(step, commits) }
   start(attempt: CheckAttempt) { return this.#state.start(attempt) }

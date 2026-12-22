@@ -80,6 +80,12 @@ export interface BranchCoordinatorApi {
   last(key: string): Promise<CheckReads | undefined>
   latest(key: string, run: string): Promise<CheckAttempt | undefined>
   attempt(id: string): Promise<CheckAttempt | undefined>
+  /** The steps `run` left to a commit that landed later and passed them first, with that commit. */
+  replaced(run: string): Promise<Readonly<Record<string, string>>>
+  /** `run`'s check waits for another run, and why; null once it doesn't. */
+  waits(run: string, stepId: string, why: string | null): Promise<void>
+  /** The checks of `run` that wait for another run: for which one, and how to go on. */
+  waiting(run: string): Promise<ReadonlyArray<string>>
   /** The attempt of the same step that started before attempt `id` and still runs. */
   ahead(id: string): Promise<CheckAttempt | undefined>
   /** The first of `commits` that passed `step`, or that a pass of it counts for. */
@@ -124,6 +130,11 @@ const capped = (result: CheckResult): CheckResult => ({
   stderr: result.stderr.length > outputLimit ? result.stderr.slice(-outputLimit) : result.stderr,
 })
 
+/** A run asks whether the one before it still runs as it starts to wait, and tells everyone waiting. */
+const howToGoOn = "If someone stopped that run, start this step again: both go on"
+/** A run in an image of its own is `<run>:<image>`. */
+const ownRun = (run: string) => run.replace(/:.*$/, "")
+
 /**
  * A branch's state (the `BranchCoordinator` Durable Object keeps one per repository and branch):
  * the branch head, every check attempt the branch's runs made, each check's last trace, and a
@@ -166,6 +177,21 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   /** A step's attempts still running, oldest first, the last one that started or ended, and the last commits that passed it. */
   async #step(step: string): Promise<{ readonly running: ReadonlyArray<string>; readonly last?: string; readonly passed: ReadonlyArray<string> }> {
     return await this.storage.get(`step:${step}`) ?? { running: [], passed: [] }
+  }
+
+  async replaced(run: string): Promise<Readonly<Record<string, string>>> {
+    const attempts = [...(await this.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()]
+    return Object.fromEntries(attempts.flatMap(({ run: by, state, inTurn, cancelled, step }) =>
+      ownRun(by) === run && state === "cancelled" && inTurn && cancelled ? [[(JSON.parse(step) as [string, string])[1], cancelled.by]] : []))
+  }
+
+  async waits(run: string, stepId: string, why: string | null): Promise<void> {
+    if (why === null) await this.storage.delete(`waits:${run}\n${stepId}`)
+    else await this.storage.put(`waits:${run}\n${stepId}`, `${stepId}: ${why}`)
+  }
+
+  async waiting(run: string): Promise<ReadonlyArray<string>> {
+    return [...(await this.storage.list<string>({ prefix: `waits:${run}` })).entries()].flatMap(([key, why]) => ownRun(key.slice(6).split("\n")[0]!) === run ? [why] : [])
   }
 
   async ahead(id: string): Promise<CheckAttempt | undefined> {
@@ -244,6 +270,8 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   async ended(run: string): Promise<ReadonlyArray<CheckAttempt>> {
+    const waits = [...(await this.storage.list({ prefix: `waits:${run}\n` })).keys()]
+    if (waits.length) await this.storage.delete(waits)
     const running = [...(await this.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()].filter(attempt => attempt.run === run && attempt.state === "running")
     const ended = await Promise.all(running.map(async ({ id, label, container, inTurn }) => {
       try { if (container) await this.#stop(container, `Run ${run} ended`) }
@@ -744,14 +772,13 @@ const waitFor = async (options: SupersedeRun, attempt: CheckAttempt, say: (line:
   } finally { done(); await events.close() }
 }
 
-/** A run asks whether the one before it still runs as it starts to wait, and tells everyone waiting. */
-const howToGoOn = "If someone stopped that run, start this step again: both go on"
-
 /** Waits until every attempt of the step that started before attempt `id` ended. */
-const turn = async (options: SupersedeRun, id: string, say: (line: string) => Promise<unknown>): Promise<void> => {
+const turn = async (options: SupersedeRun, check: Pick<SupersededCommand, "run" | "stepId">, id: string, say: (line: string) => Promise<unknown>): Promise<void> => {
   const first = await options.coordinator.ahead(id)
   if (first === undefined) return
-  await say(`waiting for its turn, after run ${first.run}. ${howToGoOn}`)
+  const why = `waiting for its turn, after run ${ownRun(first.run)}. ${howToGoOn}`
+  await options.coordinator.waits(check.run, check.stepId, why)
+  await say(why)
   const events = await subscription(options.subscribe)
   let asked: string | undefined, done = () => {}
   try {
@@ -762,7 +789,7 @@ const turn = async (options: SupersedeRun, id: string, say: (line: string) => Pr
         done = await endIfDead(options, before, say)
       } else if (!await events.next()) throw Error("Stopped listening for the check's turn")
     }
-  } finally { done(); await events.close() }
+  } finally { done(); await events.close(); await options.coordinator.waits(check.run, check.stepId, null) }
 }
 
 /** The exit code a cancelled check reports: 128 + SIGINT, as a shell reports an interrupted command. */
@@ -899,8 +926,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     } else {
       const predicted = Supersede.changedInput(earlier.prediction, changes)
       if (predicted === undefined) {
-        await say(`running on ${short(earlier.commit)}, inputs unchanged: waiting for the result of run ${earlier.run}. ${howToGoOn}`)
-        const done = await waitFor(options, earlier, say)
+        const why = `waiting for the result of run ${ownRun(earlier.run)}. ${howToGoOn}`
+        await say(`running on ${short(earlier.commit)}, inputs unchanged: ${why}`)
+        await coordinator.waits(check.run, check.stepId, why)
+        const done = await waitFor(options, earlier, say).finally(() => coordinator.waits(check.run, check.stepId, null))
         const since = !done.abandoned && done.state === "passed" && done.result ? await changedSince(options, done, check) : undefined
         const read = done.abandoned ? `stopped waiting: ${done.abandoned}`
           : since ? "input" in since ? since.input : undefined
@@ -923,7 +952,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
   if (inTurn) {
-    await turn(options, id, say)
+    await turn(options, check, id, say)
     // Its own run was stopped while it waited: it ships nothing. (No answer: it has its turn, so it runs.)
     if ((await coordinator.attempt(id))?.state !== "running" || await options.alive?.(check.run).catch(() => true) === false) {
       await coordinator.update(id, { state: "failed", abandoned: `run ${check.run} was stopped before its turn` })

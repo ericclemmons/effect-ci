@@ -1,5 +1,5 @@
 // Kept free of the cf auth client so tests can import it.
-export const LOGIN_HINT = "Run `cf auth login`, then rerun effect-ci setup."
+export const LOGIN_HINT = "Run `cf auth login`, then `ci setup` again. No `cf` yet? npm install --global cf"
 
 /** A plain setup creates one account API token (Containers). A login that can't manage account
  * tokens still deploys the host, without image builds and snapshot deletes, and says how to fix it. */

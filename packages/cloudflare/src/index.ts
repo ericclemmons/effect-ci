@@ -372,6 +372,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     throw new Error("This host has no Workflow to send check results to")
   }
 
+  /** Whether a run surely ended. Default: nobody can tell, so its commands run on. */
+  protected async runOver(_instance: string): Promise<boolean> { return false }
+
   private readonly branchListeners = new Set<(event: BranchEvent) => void>()
 
   /** The branch's coordinator pushes its events here while a check listens (push-driven supersession).
@@ -582,6 +585,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   override async alarm(): Promise<void> {
     await this.resumed
     if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+    // A run stopped from outside sends nothing: asked at each heartbeat, so its command (a deploy) stops too.
+    for (const key of this.launching) {
+      const launch = await this.ctx.storage.get<LaunchRecord>(key)
+      if (!launch || !await this.runOver(launch.instance).catch(() => false)) continue
+      await this.stopCheck("Its run was stopped").catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
+      break
+    }
     await this.sweepDueSnapshots()
     await this.stopDue()
   }
@@ -747,11 +757,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.answers()
     if (options.setupCommand) {
       const setupStarted = Date.now()
+      // Answers once the image is on this machine and running: what is left of the setup's time is the setup's own.
+      const up = container.exec(["true"]).then(run => run.output()).then(() => Date.now() - setupStarted, () => undefined)
       const setup = await (await container.exec(["/bin/sh", "-c", options.setupCommand])).output()
       if (setup.exitCode !== 0)
         throw new Error(`Container setup failed: ${(decoder.decode(setup.stderr) || decoder.decode(setup.stdout)).slice(-2000)}`)
       const setupMs = Date.now() - setupStarted
-      console.info("[workspace] setup", { ms: setupMs, image: imageProvisioned ? "provisioned" : "fresh" })
+      console.info("[workspace] setup", { ms: setupMs, startMs: await up, image: imageProvisioned ? "provisioned" : "fresh" })
       // The image already had everything (a baked image): starting it beats restoring a snapshot.
       // A snapshot of an image with baked node_modules restores slower than the image starts.
       const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker]).then(run => run.output())).exitCode === 0

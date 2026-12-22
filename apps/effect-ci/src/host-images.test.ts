@@ -77,7 +77,7 @@ test("a host that cannot build says what the run needs and what to do", async ()
   const host: ImageHost = { current: () => undefined, resolve: async () => ({ name: "own" }), builder: undefined };
   await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", project([]), none),
     new RegExp(`^Error: This run needs image ${image} built from \\.agents/ci/Dockerfile, which the host doesn't have\\. ` +
-      "To build it in the run, rerun `pnpx effect-ci@latest setup --deploy-from-main` to give the host its token issuer, then retry: `effect-ci push`"));
+      "To build it in the run, rerun `ci setup --deploy-from-main` to give the host its token issuer, then retry: `effect-ci push`"));
 });
 
 test("the Dockerfile path stays a plain path inside the checkout", () => {

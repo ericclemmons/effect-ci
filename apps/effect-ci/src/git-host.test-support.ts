@@ -121,7 +121,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const plainStorage = await storage(bare);
   const repoPath = (name: string) => join(bare, `${name}.git`);
   const repositoryUrl = (name: string) => `http://127.0.0.1:${artifactsStorage.port}/${name}.git`;
-  const states = new Map<string, string>();
+  const states = new Map<string, string>(), outputs = new Map<string, unknown>(), waits = new Map<string, string>();
   const started: string[] = [];
   const storageOf = (repository: string) => repoPath(basename(repository, ".git"));
   const has = (cwd: string, revision: string, word: string) => spawnSync("git", ["grep", "-qI", word, revision], { cwd }).status === 0;
@@ -143,7 +143,7 @@ export const setup = async (options: StorageOptions = {}) => {
     },
     get: async (id: string) => {
       if (!states.has(id)) throw Error("not found");
-      return { status: async () => ({ status: states.get(id), ...(states.get(id) === "complete" ? { output: {} } : {}) }) };
+      return { status: async () => ({ status: states.get(id), ...(states.get(id) === "complete" ? { output: outputs.get(id) ?? {} } : {}) }) };
     },
   } as unknown as Workflow<never>;
   const ARTIFACTS = {
@@ -197,6 +197,7 @@ export const setup = async (options: StorageOptions = {}) => {
         return { message: "building the project's image", instanceId };
       },
       runUrl: id => `http://127.0.0.1:${port}/runs/${id}`, events,
+      waiting: async (_repo, _branch, id) => waits.has(id) ? [waits.get(id)!] : [],
     });
     response.writeHead(answer.status, Object.fromEntries(answer.headers));
     if (answer.body) for await (const chunk of answer.body) response.write(chunk);
@@ -221,7 +222,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
   /** A plain Git server over the same storage: what `git` does without the host. */
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
-  return { dir, work, remote, port, environment, workflow, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
+  return { dir, work, remote, port, environment, workflow, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, outputs, waits, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
     // Everything ends: a push still following a waiting run would keep this process alive after its tests.
     close: () => {
       for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");

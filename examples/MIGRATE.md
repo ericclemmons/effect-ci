@@ -7,7 +7,9 @@ streams them into the job's log, and the job fails when a check fails.
 ## 1. Deploy a host
 
 ```sh
-pnpx effect-ci@latest setup
+npm install --global cf effect-ci
+cf auth login
+ci setup
 ```
 
 Setup deploys the host to your Cloudflare account and writes its Access service

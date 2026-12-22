@@ -2,6 +2,7 @@
 // The landing page's first screen: the prototype banner, the payoff, then the lead demo
 // (an agent pushes, reads the failure, fixes it and lands it), then trying it locally.
 import AgentLoop from "./AgentLoop.astro"
+import { Tabs, TabItem } from "@/components/ui/tabs"
 import { agentChat, agentPush } from "./agent-demo"
 ---
 <header class="hero">
@@ -30,9 +31,13 @@ import { agentChat, agentPush } from "./agent-demo"
       <h2>Try it on your own repository.</h2>
       <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
     </div>
-    <pre aria-label="Try it"><span class="dim">$</span> pnpm add --global effect-ci cf --config.minimum-release-age=0
-<span class="dim">$</span> ci list
-<span class="dim">$</span> ci run build</pre>
+    <Tabs>
+      {["npm install --global cf effect-ci", "pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
+        <TabItem label={install.split(" ")[0]}>
+          <pre aria-label="Try it"><span class="dim">$</span> {install}{"\n"}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
+        </TabItem>
+      ))}
+    </Tabs>
   </div>
 </header>
 

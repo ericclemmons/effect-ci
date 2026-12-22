@@ -10,8 +10,12 @@ Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
 
 As on the [Install](../../README.md#install) page:
 
-```sh
-pnpm add --global effect-ci cf --config.minimum-release-age=0
+```sh tab="npm"
+npm install --global cf effect-ci
+```
+
+```sh tab="pnpm"
+pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
 ```
 
 `ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs
@@ -211,8 +215,7 @@ cf auth login
 ci setup
 ```
 
-Setup deploys the `effect-ci` release this app installed, so the host and your
-CLI run the same release. It also creates the host's API credentials, including
+Setup deploys the `effect-ci` release you installed. It also creates the host's API credentials, including
 a long-lived issuer that gives each run on `main` its own 30-minute deploy token,
 which never enters the container
 ([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
