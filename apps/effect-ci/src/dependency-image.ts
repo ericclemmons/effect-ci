@@ -11,6 +11,7 @@
  * - The layer holds node_modules only: no source, no package store, no credentials. */
 import type { IdentifiedImage } from "./host-images.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
+import { hostImageName } from "@effect-ci/ci/internal";
 import { projectNodeHome } from "@effect-ci/ci/project-node";
 import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, managedImage, needsInstall, standaloneSetup, useProjectNode } from "./standalone-program.ts";
 
@@ -345,7 +346,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v4", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
+  return { key: await hex(JSON.stringify(["v5", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
     manager, lockfile, scripts, builtPrograms, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
@@ -356,7 +357,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
  * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
 export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  `dependencies-${(await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])]))).slice(0, 40)}`;
+  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])])));
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */

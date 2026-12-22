@@ -112,7 +112,7 @@ const hostContainer = (environment: unknown, parameters: GitHubCloudflare.Workfl
   const host = environment as Environment;
   // What the host chose for the run (imageHost), never the name its workflow asked for.
   const chosen = (value: unknown) => builtImageRef(value, host.EFFECT_CI_DEPLOY_ACCOUNT_ID) ??
-    (typeof value === "string" && /^image-[0-9a-f]{12}$/.test(value) ? value : undefined);
+    (CIInternal.isHostImageName("image", value) ? value : undefined);
   const imageRef = chosen((parameters as { imageRef?: unknown }).imageRef);
   if (GitHubCloudflare.runImage(parameters) && !imageRef) throw Error("The host chose no image for this run's CI.image");
   return {
@@ -516,8 +516,11 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const image = GitHubCloudflare.runBuild(parameters);
     const dependencies = dependencyBuild(parameters);
     if (image && dependencies) return buildAndPush(image, writtenBuildCommand(image, dependencyDockerfile(dependencies), dependencies.inputs, dependencies.base));
-    const build = buildRequest(parameters);
-    if (build) return imageBuildProgram(build);
+    if (image) {
+      const build = buildRequest(parameters);
+      if (!build) throw new Error(`The build of ${image} has no Dockerfile the host can read`);
+      return imageBuildProgram(build);
+    }
     const workspace = GitHubCloudflare.runWorkspaceId(parameters, instanceId);
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
@@ -848,7 +851,9 @@ export class EffectCIWorkflow extends RunWorkflow {
       // it runs once more, from a fresh checkout and with its own step names, in that image.
       // A host that lacks the image builds it first, in steps of this run.
       const environment = this.env as unknown as Environment;
-      if (dependencyBuild(event.payload)) {
+      // Throws on a build it doesn't recognize, before anything of the project's starts.
+      if (GitHubCloudflare.runBuild(event.payload)) {
+        if (!dependencyBuild(event.payload)) throw new Error("Only a dependency image is built in a run of its own");
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
           () => this.#attempt(event, prefixedSteps(step, "build: ")));
       }
