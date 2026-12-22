@@ -1,6 +1,5 @@
-# Keep GitHub's triggers and PR checks; run the checks on your Effect CI host.
-# No GitHub App: the job pushes the commit to the host, the host runs it and
-# streams the run back, and `effect-ci push` exits 1 when a check failed.
+# GitHub keeps the code, the pull requests and the merge button. This one job
+# pushes each commit to your Effect CI host and passes or fails with its checks.
 name: CI
 on:
   pull_request:
@@ -22,12 +21,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm i -g effect-ci
       # A PR checks out GitHub's merge commit, detached: name it gh/pr-<number>.
-      # main stays main, so the host's protected main gates it (and may deploy).
+      # main stays main: only main's run gets deploy credentials.
       - run: git checkout -B "${{ github.event_name == 'pull_request' && format('gh/pr-{0}', github.event.pull_request.number) || github.ref_name }}"
-      # A PR's merge commit is new on every update (and a rebase rewrites the branch):
-      # GitHub owns gh/pr-<number>, so the host's copy is replaced, not fast-forwarded.
-      - run: npx --yes effect-ci@latest push --format=text ${{ github.event_name == 'pull_request' && '--force' || '' }}
+      # A PR's merge commit is new on every update: the host's gh/pr-<number> is replaced, not fast-forwarded.
+      - run: ci push --format=text ${{ github.event_name == 'pull_request' && '--force' || '' }}
         env:
           EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

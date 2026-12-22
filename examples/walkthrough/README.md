@@ -537,6 +537,42 @@ your account ([what stays](../../apps/effect-ci/SELF-HOST.md#remove-the-host)).
 
 Using another Effect CI host too? `ci login <its address>` makes it the default again.
 
+## Optional: keep GitHub
+
+Do this before step 11, while the host is up. Your code and pull requests stay on
+GitHub; the host is the check that decides. Put the project on GitHub, with the
+[GitHub Actions example](../github-actions-bridge)'s workflow and its check required:
+
+```console frame="terminal"
+$ curl -fsSL --create-dirs -o .github/workflows/ci.yml https://raw.githubusercontent.com/ericclemmons/effect-ci/main/examples/github-actions-bridge/.github/workflows/ci.yml
+$ git add .github && git commit -m "ci: Effect CI is the check"
+$ gh repo create walkthrough --private --source . --push
+$ gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci-walkthrough.<subdomain>.workers.dev
+$ (. ~/.config/effect-ci/effect-ci-walkthrough.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
+$ (. ~/.config/effect-ci/effect-ci-walkthrough.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
+```
+
+Require the check on `main` ([step 4 there](../github-actions-bridge#set-up)), then open a
+pull request. Its `effect-ci` check is the host's run:
+
+<!-- GAP: real output from the proof in effect-ci-github-baseline. -->
+
+```console frame="terminal"
+$ gh pr create --fill
+$ gh pr checks
+…
+```
+
+Merge it on GitHub. Main's push reuses the pull request's pass, and only main ships:
+
+<!-- GAP: main's job log and its `ci profile` timeline. -->
+
+```console frame="terminal"
+$ gh pr merge --squash
+$ ci profile
+…
+```
+
 ## Next
 
 - [Undo a deploy when a later check fails](../rollback-compensation)
