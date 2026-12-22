@@ -11,7 +11,7 @@ test("the showcase consumes a signed checked build in another run and rebuilds e
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
-    import manifest from '../../../examples/demo/package.json';
+    import manifest from '../../../examples/walkthrough/package.json';
     import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
     export {ShowcaseCIWorkflow} from './showcase-workflow.ts';
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';

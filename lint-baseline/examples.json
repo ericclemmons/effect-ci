@@ -120,62 +120,6 @@
  "examples/d1-migration/src/index.ts": {
   "async-function": 1
  },
- "examples/demo/src/app.ts": {
-  "no-throw": 1
- },
- "examples/demo/tutorial/ci.approval.ts": {
-  "typescript(TS2307)": 2,
-  "typescript(TS7006)": 1
- },
- "examples/demo/tutorial/ci.docs.ts": {
-  "typescript(TS2307)": 1,
-  "typescript(TS7006)": 1
- },
- "examples/demo/tutorial/ci.event.ts": {
-  "typescript(TS2307)": 2,
-  "typescript(TS7006)": 1
- },
- "examples/demo/tutorial/ci.exec.ts": {
-  "typescript(TS2307)": 1
- },
- "examples/demo/tutorial/ci.output.ts": {
-  "typescript(TS2307)": 2,
-  "typescript(TS7006)": 1
- },
- "examples/demo/tutorial/ci.parallel.ts": {
-  "typescript(TS2307)": 2,
-  "typescript(TS7006)": 1
- },
- "examples/demo/tutorial/ci.push.ts": {
-  "typescript(TS2307)": 1
- },
- "examples/demo/tutorial/ci.rollback.ts": {
-  "typescript(TS2307)": 1
- },
- "examples/demo/tutorial/ci.sdk.ts": {
-  "typescript(TS2307)": 1
- },
- "examples/demo/tutorial/ci.walkthrough.ts": {
-  "typescript(TS2307)": 1
- },
- "examples/demo/tutorial/cloudflare.config.ts": {
-  "typescript(TS2307)": 1
- },
- "examples/demo/tutorial/program.ts": {
-  "any-unknown-in-error-context": 25
- },
- "examples/demo/tutorial/verify-local.mjs": {
-  "global-json": 5,
-  "no-throw": 10,
-  "node-builtin-import": 4
- },
- "examples/demo/tutorial/workflow.ts": {
-  "any-unknown-in-error-context": 5
- },
- "examples/demo/vite.config.ts": {
-  "no-throw": 2,
-  "node-builtin-import": 1
- },
  "examples/dependency-aware-reruns/.agents/ci.ts": {
   "any-unknown-in-error-context": 3
  },
@@ -951,6 +895,62 @@
   "any-unknown-in-error-context": 3
  },
  "examples/vite-plus-cache/app/scripts/build.ts": {
+  "node-builtin-import": 1
+ },
+ "examples/walkthrough/src/app.ts": {
+  "no-throw": 1
+ },
+ "examples/walkthrough/tutorial/ci.approval.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/walkthrough/tutorial/ci.docs.ts": {
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 1
+ },
+ "examples/walkthrough/tutorial/ci.event.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/walkthrough/tutorial/ci.exec.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/walkthrough/tutorial/ci.output.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/walkthrough/tutorial/ci.parallel.ts": {
+  "typescript(TS2307)": 2,
+  "typescript(TS7006)": 1
+ },
+ "examples/walkthrough/tutorial/ci.push.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/walkthrough/tutorial/ci.rollback.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/walkthrough/tutorial/ci.sdk.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/walkthrough/tutorial/ci.walkthrough.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/walkthrough/tutorial/cloudflare.config.ts": {
+  "typescript(TS2307)": 1
+ },
+ "examples/walkthrough/tutorial/program.ts": {
+  "any-unknown-in-error-context": 25
+ },
+ "examples/walkthrough/tutorial/verify-local.mjs": {
+  "global-json": 5,
+  "no-throw": 10,
+  "node-builtin-import": 4
+ },
+ "examples/walkthrough/tutorial/workflow.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ "examples/walkthrough/vite.config.ts": {
+  "no-throw": 2,
   "node-builtin-import": 1
  },
  "examples/workers-deploy/.agents/ci.ts": {
