@@ -737,13 +737,8 @@ export const loadProgram = async (
     }
   }
 
-  if (!module.default) {
-    throw new CliFailure(
-      "CI_WORKFLOW_INVALID",
-      ExitCode.usage,
-      `${selected.path} must default-export a CI workflow`,
-    )
-  }
+  if (!CIInternal.isWorkflow(module.default))
+    throw new CliFailure("CI_WORKFLOW_INVALID", ExitCode.usage, CIInternal.notAWorkflow(selected.path, module))
 
   // CI.on has no name: a default export is the project's, a named export its export name.
   for (const [name, value] of Object.entries(module))

@@ -55,3 +55,10 @@ test("a workspace a step returns inside an object is ordinary code", async () =>
     })
   })
 })
+
+test("a workspace no checkout made is anyone's, in this run and the next", async () => {
+  const root = CI.Workspace.local(process.cwd())
+  const build = CI.step("build", function* () { return yield* root.exec("npm run build") })
+  const lint = CI.step("lint", function* () { yield* root.exec("npm run lint") })
+  for (const _ of ["first run", "second run"]) await planned(function* () { yield* build; yield* lint })
+})
