@@ -215,7 +215,7 @@ interface RunOwed {
   /** Scratch folders effect-ci left in the temporary folder. */
   readonly leftovers: number
   /** How often effect-ci copied the checkout's index to read its tree: once per checkout-only step it keys, and once per
-   * approval it remembers there, which counts again only for what the person approved (approval-replay.oracle.ts). */
+   * approval a person gives there, which counts again only for what the person approved (approval-replay.oracle.ts). */
   readonly copies: number
 }
 interface Owed { readonly runs: ReadonlyArray<RunOwed>; readonly replayed: ReadonlyArray<ReadonlyArray<StepId>> }
@@ -341,7 +341,7 @@ const owed = (h: ReplayHistory): Owed => {
       gated,
       staged: 0,
       leftovers: 0,
-      copies: keyed ? !gateReplays && r.approve ? 2 : 1 : 0,
+      copies: (keyed ? 1 : 0) + (!gateReplays && r.approve ? 1 : 0),
       lines: conclusion === "failure" ? null : {
         install: "✓ install",
         build: `✓ build${cached("build") ? " ⚡ reused" : ""}`,
