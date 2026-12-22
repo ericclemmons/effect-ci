@@ -5,8 +5,8 @@
 interface Given {
   /** Who holds each workspace a checkout or restore of this run made. Any other says nothing: a constant is anyone's. */
   readonly holders: WeakMap<object, Set<string>>
-  /** Who gave a workspace to whom, by the step that got it. */
-  readonly givers: WeakMap<object, Map<string, string>>
+  /** Who gave a workspace to whom, by the step that got it. Several may give the very same one. */
+  readonly givers: WeakMap<object, Map<string, Set<string>>>
   /** Steps given an object, which may hold a workspace inside. */
   readonly unsure: Set<string>
 }
@@ -33,7 +33,8 @@ export const sameWorkspace = <W extends object>(made: W, from: object): W => {
 
 const giveFrom = (run: object, stepId: string, workspace: object, giver: string): void => {
   const { givers } = givenIn(run)
-  givers.set(workspace, (givers.get(workspace) ?? new Map<string, string>()).set(stepId, giver))
+  const known = givers.get(workspace) ?? new Map<string, Set<string>>()
+  givers.set(workspace, known.set(stepId, (known.get(stepId) ?? new Set()).add(giver)))
 }
 
 /** The step's own checkout or restore made it. `giver`: the code of a restore; a checkout needs none. */
@@ -58,17 +59,17 @@ export const captured = (run: object, stepId: string, workspace: object): boolea
   return known !== undefined && !known.has(stepId) && !unsure.has(stepId)
 }
 
-/** Where a captured workspace came from: who gave it (none: a checkout), and the workspace they gave, which it may be a folder of. */
-export const cameFrom = <W extends object>(run: object, workspace: W): { readonly giver?: string; readonly given: W } => {
+/** Where a captured workspace came from: who gave it (nobody: a checkout), and the workspace they gave, which it may be a folder of. */
+export const cameFrom = <W extends object>(run: object, workspace: W): { readonly from: ReadonlyArray<string>; readonly given: W } => {
   const { givers } = givenIn(run)
   let given: object = workspace
   for (;;) {
     const known = givers.get(given)
     // What the workflow got is what a step in it can capture; else the step around it got it.
-    const giver = known?.get("$workflow") ?? [...known?.values() ?? []].at(-1)
-    if (giver) return { giver, given: given as W }
+    const from = known?.get("$workflow") ?? [...known?.values() ?? []].at(-1)
+    if (from) return { from: [...from], given: given as W }
     const parent = parents.get(given)
-    if (!parent) return { given: given as W }
+    if (!parent) return { from: [], given: given as W }
     given = parent
   }
 }

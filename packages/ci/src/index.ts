@@ -931,7 +931,10 @@ const lookedFor = (found: boolean) => Effect.gen(function* () {
 /** Refuses a workspace the step captured from outside: the plan wouldn't know the step needs what made it. */
 const ownWorkspace = (runtime: RuntimeShape, stepId: string, workspace: Workspace, use: string): Effect.Effect<void> => {
   if (stepId === "$workflow" || !captured(runtime, stepId, workspace)) return Effect.void
-  const { giver, given } = cameFrom(runtime, workspace), made = giver === undefined ? undefined : runtime.definitions.get(giver)
+  const { from, given } = cameFrom(runtime, workspace)
+  // A command in the workflow is a node too, but nothing a step can yield.
+  const giver = from.findLast((id) => runtime.definitions.get(id)?.command) ?? from.at(-1), made = giver === undefined ? undefined : runtime.definitions.get(giver)
+  const constantOf = (id: string) => exportNames.get(runtime.definitions.get(id) ?? {}) ?? variableName(id)
   const folder = relative(given.cwd, workspace.cwd)
   const refuse = (why: string, code: string) => Effect.die(new WorkflowPlanError(`${stepId} uses a workspace it never asked for${why}:
 
@@ -944,10 +947,11 @@ A function that makes this step takes no workspace: () => CI.step(${JSON.stringi
 `))
   if (giver === undefined) return refuse(". Yield it inside the step", "CI.workspace")
   if (!made) return refuse(". Restore it inside the step", giver)
-  const name = exportNames.get(made) ?? variableName(giver)
   return made.command
-    ? refuse(`. ${JSON.stringify(giver)} ran in it before: make that a step, and yield it inside this one`, name)
-    : refuse(`. It came from the step ${JSON.stringify(giver)}: yield that step inside this one`, name)
+    ? refuse(`. ${JSON.stringify(giver)} ran in it before: make that a step, and yield it inside this one`, constantOf(giver))
+    : from.length > 1
+      ? refuse(`. It came from ${from.map((id) => JSON.stringify(id)).join(" or ")}: yield the one whose files it needs`, from.map(constantOf).join(" /* or */ "))
+      : refuse(`. It came from the step ${JSON.stringify(giver)}: yield that step inside this one`, constantOf(giver))
 }
 /** What a step's constant is probably called: `buildDocs` for "build docs". */
 const variableName = (id: string): string => {

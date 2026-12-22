@@ -100,3 +100,16 @@ test("the error names the step a workspace came from, and its folder: the code i
   await CI.runPromise(CI.workflow("right", () => check), { output: "silent", source })
   assert.equal(readFileSync(join(root, "copied.txt"), "utf8"), "built\n")
 })
+
+test("when several steps gave the workflow the same workspace, the error names them all", async () => {
+  const [build, lint] = ["build", "lint"].map(id => CI.step(id, function* () {
+    const workspace = yield* checkout
+    yield* workspace.exec(id)
+    return workspace
+  })) as [Effect.Effect<CI.Workspace, unknown, never>, Effect.Effect<CI.Workspace, unknown, never>]
+  await assert.rejects(planned(function* () {
+    const workspace = yield* build
+    yield* lint
+    yield* CI.step("test", function* () { yield* workspace.exec("ls dist") })
+  }), /It came from "build" or "lint": yield the one whose files it needs:[^]*yield\* build \/\* or \*\/ lint\n/)
+})

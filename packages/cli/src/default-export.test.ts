@@ -11,7 +11,10 @@ import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 for (const [code, shown] of [
   ['export const compile = CI.step("compile", function* () {})\nexport default compile', "compile"],
   ['export default CI.step("ship it", function* () {})', 'CI.step("ship it", …)'],
-] as const) test(`a ci.ts that default-exports a step says to wrap it in CI.on: ${shown}`, t => {
+  ['export default CI.all([CI.step("a", function* () {})])', "…"],
+  ['export default [CI.step("b", function* () {})]', "…"],
+  ['export default function* () { yield* CI.step("c", function* () {}) }', "…"],
+] as const) test(`a ci.ts whose default export is no workflow says to use CI.on: ${code}`, t => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-default-export-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, ".agents"))
