@@ -33,7 +33,8 @@ import { hostRecord, refuseMissingStore, refuseNoAccount, refuseOtherAccount, ty
 import { notInState, refuseStateless, refuseTaken } from "./host-ownership.ts"
 import { firstBudget } from "./budget.ts"
 import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
-import { confirmOperators, keepOperators, keepSettings, liveHost, refuseOlder, type SignIn } from "./live-settings.ts"
+import { keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
+import { confirmOperators, keepOperators, prepareLogins, wantedPeople, type Ask, type SignIn } from "./sign-in.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, deployedContent, imageList, placeImages, workflowImages, type LiveImage } from "./workflow-images.ts"
@@ -87,7 +88,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
   process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
   process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
-  let access: SignIn | undefined, containersToken: boolean | undefined
+  let access: SignIn | undefined, deployed = false, containersToken: boolean | undefined
   if (options.host) {
     const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
     // Only the host itself says it has one.
@@ -100,9 +101,10 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     }
     if (options.source) {
       refuseOlder(process.env, name, live.version, hostVersion(options.source), options.source.kind)
-      keepOperators(process.env, name, live.access)
+      keepOperators(process.env, name, live.access, login.email)
     }
     access = live.access
+    deployed = live.version !== undefined
     if (options.source) containersToken = live.containersToken
     if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
     process.env.EFFECT_CI_LIVE_IMAGES = JSON.stringify(live.images)
@@ -115,8 +117,9 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     else if (!await containersTokenAllowed(login.token, login.accountId, containersToken)) process.env.EFFECT_CI_CONTAINERS_TOKEN = "off"
     process.env.EFFECT_CI_TOKEN_ISSUER = login.token
   }
-  if (!process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
-  return { ...login, access }
+  // Named by keepOperators for a deploy of the host.
+  if (!(options.host && options.source) && !process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
+  return { ...login, access, deployed }
 }
 
 /** Build the repository browser (repo-browser/) the Worker serves at /repos.
@@ -240,8 +243,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 }, Effect.gen(function* () {
   const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
   if (profile.profile !== "standalone") throw Error("Expected standalone host")
-  const emails = (process.env.EFFECT_CI_OPERATOR_EMAILS ?? "").split(",").map(s => s.trim()).filter(Boolean)
-  if (!emails.length) throw Error("Pass --email <address>: the Cloudflare login has no email to allow")
+  const people = wantedPeople(process.env), { emails } = people
   const tokenVersion = Number(process.env.EFFECT_CI_SERVICE_TOKEN_VERSION ?? "1")
   if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) throw Error("EFFECT_CI_SERVICE_TOKEN_VERSION must be a positive integer")
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
@@ -259,7 +261,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
     Effect.orDie)
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
   // Renamed on Cloudflare with its Worker gone, only live-settings.ts finds it.
-  const access = yield* hostAccess({ name: profile.name, emails, agents: agents.serviceTokenId, applicationId: process.env.EFFECT_CI_ACCESS_APPLICATION || existing.accessId })
+  const access = yield* hostAccess({ name: profile.name, people, accountId, agents: agents.serviceTokenId, applicationId: process.env.EFFECT_CI_ACCESS_APPLICATION || existing.accessId })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
   const token = issuerToken()
   const tokens = deployFromMain() ? yield* Effect.gen(function* () {
@@ -428,10 +430,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   return { host: profile.name, url: worker.url, credentialsFile }
 }))
 
-export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined }) => {
-  const { access, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt, takeNothingOver: true, budget: options.budget })
+export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
+  const { access, deployed, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt, takeNothingOver: true, budget: options.budget })
   if (source.kind === "source") buildRepoBrowser(source.app)
-  const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
+  const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
+  const later = await prepareLogins(login, host, process.env, access, options)
+  // A first setup that failed halfway left its application: this one still says who gets in.
+  const before = deployed || !access || "unkept" in access ? access : undefined
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host,
       operation: "deploy", adopt: options.adopt })
@@ -440,7 +445,7 @@ export const deployHost = async (source: HostSource, options: { plan: boolean; a
   })
   // Setup supplies the cf login's credentials itself: don't announce them as environment variables.
   const result = await runAlchemist(program)
-  await confirmOperators(login, process.env.EFFECT_CI_WORKER_NAME || "effect-ci", process.env, access, { plan: options.plan })
+  await confirmOperators(login, host, process.env, before, { plan: options.plan, ask: !options.plan && (later || before !== access) ? options.ask : undefined })
   return result
 }
 

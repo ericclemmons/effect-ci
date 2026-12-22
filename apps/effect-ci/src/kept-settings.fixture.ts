@@ -53,7 +53,7 @@ try {
     [id, Props.image ?? `registry.cloudflare.com/${"0".repeat(32)}/effectci-${id}-effect-ci-abcdefgh@sha256:${createHash("sha256").update(`${env.EFFECT_CI_IMAGES} ${id}`).digest("hex")}`]));
   console.log(JSON.stringify({
     images, built: Object.keys(images).filter(id => resources[id].Props.dockerfile).sort(),
-    settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email.email),
+    settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email?.email ?? (rule.cloudflareAccountMember.accountId === "0".repeat(32) ? "members" : "others")),
       image: resources.workspace.Props.image ?? "default", tokens: Object.keys(resources).filter(id => /^(TokenIssuer|DeployToken|ContainersToken)$/.test(id)).sort() },
     live: {
       containers: [{ class_name: "WorkspaceContainer", images }],

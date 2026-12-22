@@ -128,9 +128,8 @@ infrastructure engine. `cloudflare.config.ts` is only for the separate demo host
 
 [Reusable Cloudflare providers](../../packages/alchemy-cloudflare/README.md)
 
-The Access application allows your `cf` login's email, or the operator emails you
-pass (repeat `--email` to allow others: `ci setup --email you@example.com --email teammate@example.com`),
-and the service token. The Worker reads the authenticated identity from
+The Access application allows the members of your Cloudflare account, [the people you
+name](#who-may-sign-in) and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
 application closes the host rather than opening it.
@@ -142,7 +141,7 @@ Working on Effect CI itself? `pnpm run deploy` in `apps/effect-ci` of a clone
 deploys the same stack ([`alchemy.run.ts`](./alchemy.run.ts "source")) with the
 Worker built from source, so your changes and `EFFECT_CI_DOCKERFILE` apply. It
 uses the same `cf` login and state. Configure source deployments through the
-environment; the `--name` and `--email` flags above belong to `effect-ci setup`.
+environment; `--name` and the other flags belong to `ci setup`.
 For another host name, set `EFFECT_CI_WORKER_NAME` and pass the same name as `--stage`.
 
 ### Settings
@@ -165,22 +164,28 @@ For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFF
 
 #### Who may sign in
 
-Remove someone in the Cloudflare dashboard and they stay out: setup, and the host's
-deploys of itself, keep the list the host has. Only `--email` changes it:
+| | |
+| --- | --- |
+| A new host | `ci setup`: every member of the Cloudflare account, whatever their role, and you |
+| A teammate | [Add them to the account](https://developers.cloudflare.com/fundamentals/manage-members/manage/) |
+| Someone outside it | `ci setup --email them@example.com` |
+| Only people you name | `ci setup --no-members --email you@example.com` |
+| A host set up with a list of emails | keeps it, until `ci setup --members` |
 
 ```console
-$ ci setup --email you@example.com --email new@example.com
-Who may sign in to effect-ci is now: you@example.com, new@example.com; added new@example.com; removed old@example.com (a session they already have ends within 24 hours)
+$ ci setup --email them@example.com
+them@example.com can't sign in yet: that needs the One-time PIN login, which emails a code.
+Add it to this Cloudflare account? Its other Access applications that don't choose their logins will offer it too. [y/N] y
+Added the One-time PIN login, which emails a code, to this account.
+Who may sign in to effect-ci is now: every member of this Cloudflare account, them@example.com, you@example.com; added them@example.com
 ```
 
-A new Zero Trust account's only login is Cloudflare's own, for the account's members. Setup says
-who that leaves out:
+Setup asks the same before it adds the Cloudflare login, which members need. Without it, a new host is yours only.
 
-```console
-Not able to sign in yet: new@example.com. The only way to sign in to effect-ci is as a member of this Cloudflare account, and they aren't one.
-```
+`--email` names everyone outside the account: repeat it for each. Remove someone, there or in the
+Cloudflare dashboard, and they stay out: only these flags change the list. A session they already have ends within 24 hours.
 
-Setup writes only emails. If the Access application has any other rule, such as a domain
+If the Access application has any other rule, such as a domain
 or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
 To require a security key or other MFA, set it on the application, not on a policy: there it stays.
 
@@ -210,7 +215,8 @@ Remove it, then set the host up again with the settings you want (repositories s
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
-| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Everyone who may sign in (repeat it). On a host that exists only the flag changes it: see [who may sign in](#who-may-sign-in) |
+| `--members`, `--no-members` | | on for a new host | Every member of the Cloudflare account [may sign in](#who-may-sign-in) |
+| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
 | `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
