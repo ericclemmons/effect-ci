@@ -6,7 +6,7 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
@@ -572,6 +572,9 @@ export default CI.on({
 })\n`);
   return project;
 };
+/** What the push prints of the plan, without why these runs plan in a Container. */
+const printed = (outputs: Readonly<Record<string, unknown>>) =>
+  eventLines({ type: "step_completed", output: { kind: "value", data: outputs["project workflow"] } }).filter(line => !line.startsWith("planned in a Container"));
 const hostEvent = (name: string, ref: string) => CIInternal.eventFromName(name, { provider: "cloudflare", ref });
 
 // proofs ffc8599: the host ran the steps planned before the throw and called it passed. Main landed it with no deploy.
@@ -600,14 +603,43 @@ test("a sandbox plan with an error, or no steps, fails the run too", async () =>
 test("a gated deploy runs on a push to main, and not on a branch, in the merge queue or on a schedule", async () => {
   const project = gatedDeploy('deploy.pipe(CI.when(CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"))))');
   try {
-    for (const [name, ref, expected] of [["push", "refs/heads/main", ["deploy", "test"]], ["push", "refs/heads/feature", ["test"]],
-      ["merge_group", "refs/heads/effect-ci-queue/main/abc", ["test"]], ["schedule", "refs/heads/main", ["test"]]] as const) {
-      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent(name, ref) }),
+    for (const [name, ref, expected, lines] of [["push", "refs/heads/main", ["deploy", "test"], []], ["push", "refs/heads/feature", ["test"], ["deploy: skipped, only on main"]],
+      ["merge_group", "refs/heads/effect-ci-queue/main/abc", ["test"], ["deploy: skipped, only on Push and on main"]],
+      ["schedule", "refs/heads/main", ["test"], ["deploy: skipped, only on Push"]]] as const) {
+      const { commands, failure, outputs } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent(name, ref) }),
         undefined, undefined, undefined, { EFFECT_CI_EVENT: name, GITHUB_REF: ref });
       assert.equal(failure, undefined, String(failure));
       assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")).map(({ stepId }) => stepId).sort(), expected, `${name} ${ref}`);
+      // What the push prints of it.
+      assert.deepEqual(printed(outputs), lines);
     }
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("a project whose effect-ci isn't the host's is told so, and a failed plan names both", async () => {
+  for (const [version, throws] of [["0.1.5", false], ["0.1.9", false], ["0.1.5", true]] as const) {
+    const project = gatedDeploy(throws ? "(() => { throw new Error('half way') })()" : "deploy");
+    try {
+      const { failure, outputs } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined,
+        { containers: 20, event: hostEvent("push", "refs/heads/main"), versions: async () => ({ host: "0.1.9", project: version }) }));
+      const line = `This host runs effect-ci 0.1.9; the project installs ${version}.`;
+      if (throws) assert.ok(String(failure).includes(`half way\n${line}`), String(failure));
+      else assert.deepEqual(printed(outputs), version === "0.1.9" ? [] : [line]);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("the project's effect-ci is its lockfile's", () => {
+  const asks = (range: string) => JSON.stringify({ devDependencies: { "effect-ci": range } });
+  for (const [range, lock, version] of [
+    ["^0.1.0", "importers:\n  .:\n    devDependencies:\n      effect-ci:\n        specifier: ^0.1.0\n        version: 0.1.5(effect@4.0.0)\npackages:\n  effect-ci@0.1.5:\n    resolution: {}\nsnapshots:\n  effect-ci@0.1.5(effect@4.0.0):\n", "0.1.5"],
+    ["^0.1.0", '{ "packages": { "node_modules/effect-ci": {\n      "version": "0.1.6",\n', "0.1.6"],
+    ["^0.1.0", 'effect-ci@^0.1.0:\n  version "0.1.7"\n', "0.1.7"],
+    ["^0.1.0", '"effect-ci@npm:^0.1.0":\n  version: 0.1.7\n', "0.1.7"],
+    ["^0.1.0", '    "effect-ci": ["effect-ci@0.1.8", "", {}],\n', "0.1.8"],
+    ["0.1.4", "", "0.1.4"], ["^0.1.0", "", undefined], ["workspace:*", "", undefined],
+    ["^0.1.0", "  effect-ci@0.1.5:\n  effect-ci@0.1.6:\n", undefined],
+  ] as const) assert.equal(projectCliVersion(asks(range), lock), version, `${range} ${lock}`);
 });
 
 // Least privilege on the host: a secret reaches only the `effect-ci run` command of a check whose

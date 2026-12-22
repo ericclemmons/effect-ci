@@ -19,7 +19,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, deploy
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
-import { planEvent, workflowManifest } from "./plan-manifest.ts";
+import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
@@ -469,6 +469,14 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
     image, loader, artifacts, repo, revision: parameters.revision });
 };
 
+/** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
+const cliVersions = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const host = environment.EFFECT_CI_CLI_VERSION, repo = artifactsRepoName(environment, parameters.repository), artifacts = environment.ARTIFACTS;
+  if (!host || !repo || !artifacts || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
+  const project = await commitCliVersion({ artifacts, repo, revision: parameters.revision });
+  return project ? { host, project } : undefined;
+};
+
 /** The host's name and account, for a project step that deploys the host (.agents/ci.ts `deploy host`).
  * Plain variables, not secrets: a secret's value is scrubbed from all output, and a name like
  * `effect-ci` would scrub the CLI's own markers. */
@@ -561,6 +569,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => checkEnds.get(parameters)?.(end),
+        versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
   },
   {
