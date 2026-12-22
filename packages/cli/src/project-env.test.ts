@@ -63,3 +63,26 @@ export default CI.workflow("own " + process.env.CI, function* () { yield* CI.Wor
     }
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test("on a host, tools' telemetry is off in every command, unless the image or the step sets it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-telemetry-"))
+  try {
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, ".agents"), { recursive: true })
+    const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
+    const say = (who: string) => `echo "${who}: $DO_NOT_TRACK,$ALCHEMY_TELEMETRY_DISABLED"`
+    await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
+export default CI.workflow("x", function* () { const w = CI.Workspace.local(".")
+  yield* w.exec(${JSON.stringify(say("command"))}); yield* w.exec(${JSON.stringify(`export DO_NOT_TRACK=0; ${say("step")}`)}) })`)
+    const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
+    const { DO_NOT_TRACK: _track, ALCHEMY_TELEMETRY_DISABLED: _alchemy, ...inherited } = process.env
+    const run = (env: Readonly<Record<string, string>>) => {
+      const result = spawnSync(process.execPath, [bin, "run", "--force", "--format=text"], { cwd: root, env: { ...inherited, AI_AGENT: "", ...env }, encoding: "utf8" })
+      assert.equal(result.status, 0, result.stderr)
+      return ["command", "step"].map(who => new RegExp(`${who}: (\\d?,\\d?)`).exec(result.stdout + result.stderr)?.[1])
+    }
+    assert.deepEqual(run({ EFFECT_CI_HOST_WORKSPACE: "1" }), ["1,1", "0,1"])
+    assert.deepEqual(run({ EFFECT_CI_HOST_WORKSPACE: "1", DO_NOT_TRACK: "0" }), ["0,1", "0,1"], "the image's value")
+    assert.deepEqual(run({}), [",", "0,"], "a laptop's commands get the laptop's own")
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
