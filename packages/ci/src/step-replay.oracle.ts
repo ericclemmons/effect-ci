@@ -263,8 +263,7 @@ const owed = (h: ReplayHistory): Owed => {
       install: `b=${files.b}`, check: `a=${files.a} stamp=${stamp}`, recheck: `a=${files.a} stamp=${stamp}`,
       // What it found, never what it left there.
       format: `format=${files.format} formatted=${formatted}`,
-      // Build makes sure its cache's folder is there, so it looks at node_modules: the lockfile counts too.
-      build: `a=${files.a} opt=${files.opt} extra=${files.extra} lock=${files.lock}`, deploy: `dist=${files.a}`,
+      build: `a=${files.a} opt=${files.opt} extra=${files.extra}`, deploy: `dist=${files.a}`,
     }
     // A failed command is never cached, so a step that ran one (and tolerated it) never replays or records.
     const cacheable = (step: StepId) => step !== "install" && !(step === "check" && r.tolerate)
@@ -405,12 +404,13 @@ const states = (h: ReplayHistory, e: Owed): Array<string> => {
 /** Each step's commands, in order, for a log at `log`. */
 const COMMANDS = {
   install: (log: string) => [`mkdir -p node_modules/pkg && cp src/b.txt node_modules/pkg/b.txt && echo install >> '${log}'`],
-  // Like Vite, it also writes its own cache under node_modules: not an install. It makes two
+  // Like Vite, it also writes its own cache under node_modules: not an install. (`mkdir -p` would look at node_modules on macOS
+  // but not on Linux, and then the lockfile is an input.) It makes two
   // folders, one left empty, and a temporary file it deletes. No macOS system program such as tar:
   // the tracer can't see what one reads, so its step always runs there. The second command reads what the first wrote, an optional
   // file, and lists a folder that may be missing.
   build: (log: string) => [
-    `rm -rf dist/empty dist/gen dist/pkg && mkdir -p dist/empty dist/gen dist/pkg node_modules/.vite && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && cp src/a.txt dist/pkg/a.txt && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${log}'`,
+    `rm -rf dist/empty dist/gen dist/pkg && mkdir -p dist/empty dist/gen dist/pkg && { [ -d node_modules/.vite ] || mkdir node_modules/.vite; } && cat src/a.txt | tee dist/out.txt && cp dist/out.txt dist/gen/x && cp src/a.txt dist/pkg/a.txt && echo tmp > dist/tmp && rm dist/tmp && echo $$ > node_modules/.vite/stamp && echo build >> '${log}'`,
     `cat dist/out.txt >&2 && ls dist/gen > /dev/null && cat dist/gen/x dist/pkg/a.txt > /dev/null && (cat opt.txt > /dev/null 2>&1 || true) && (ls extra > /dev/null 2>&1 || true)`,
   ],
   // It also reads the tool cache build wrote, when there is one: an input, since it didn't write it.
@@ -769,7 +769,7 @@ oracleProperty({
       // Check reads build's cache under node_modules once it exists (the second run): a tool's cache,
       // not an installed dependency, so the lockfile is never its input.
       { name: "a lockfile edit beside a tool cache read replays", enters: ["deploy replayed", "lockfile edited beside a tool cache read"],
-        build: (): ReplayHistory => H({ edit: "lock", value: 1 }, { edit: "a", value: 1 }, {}, { edit: "lock", value: 2 }) },
+        build: (): ReplayHistory => H({ edit: "lock", value: 1 }, {}, { edit: "lock", value: 2 }) },
       { name: "an incomplete trace never records", enters: ["an incomplete trace never records"],
         build: (): ReplayHistory => H({ incomplete: true }, {}) },
       { name: "an incomplete run still replays a complete record", enters: ["deploy replayed", "an incomplete run still replays"],
@@ -822,7 +822,7 @@ oracleProperty({
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, replays: r.replays.map(line => line.replace(/^.* ⚡ cached$/, "undefined ⚡ cached")) } : r) } : o) },
     { name: "runs check after a lockfile edit", law: LAW, history: { constructed: "a lockfile edit beside a tool cache read replays" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
-        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 3 ? { ...r, executed: ["install", "check", ...r.executed.slice(1)] } : r) } : o) },
+        ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 2 ? { ...r, executed: ["install", "check", ...r.executed.slice(1)] } : r) } : o) },
     { name: "records an incomplete trace", law: LAW, history: { constructed: "an incomplete trace never records" },
       corrupt: trace => trace.map(o => o.checkpoint === "runs"
         ? { ...o, value: (o.value as Array<RunOwed>).map((r, i) => i === 1 ? { ...r, executed: ["install"], approvals: 1, secrets: 0 } : r) } : o) },
