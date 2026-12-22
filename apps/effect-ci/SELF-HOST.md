@@ -175,6 +175,7 @@ Who may sign in to effect-ci is now: you@example.com, new@example.com; added new
 
 Setup writes only emails. If the Access application has any other rule, such as a domain
 or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
+To require a security key or other MFA, set it on the application, not on a policy: there it stays.
 
 #### A host whose Worker was deleted
 

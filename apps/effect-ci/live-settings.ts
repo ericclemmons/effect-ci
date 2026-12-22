@@ -10,8 +10,8 @@ interface Binding { readonly name: string; readonly type: string; readonly text?
 interface Rule { readonly email?: { readonly email?: string }; readonly service_token?: { readonly token_id?: string } }
 /** Cloudflare's API answers in snake case, Alchemy's client in camel case. */
 interface PolicyDemands { readonly approval_required?: boolean | null; readonly approvalRequired?: boolean | null; readonly isolation_required?: boolean | null; readonly isolationRequired?: boolean | null
-  readonly purpose_justification_required?: boolean | null; readonly purposeJustificationRequired?: boolean | null; readonly session_duration?: string | null; readonly sessionDuration?: string | null }
-interface Policy extends PolicyDemands { readonly name?: string; readonly decision?: string; readonly include?: ReadonlyArray<Rule>; readonly exclude?: ReadonlyArray<unknown>; readonly require?: ReadonlyArray<unknown> }
+  readonly purpose_justification_required?: boolean | null; readonly purposeJustificationRequired?: boolean | null }
+interface Policy extends PolicyDemands { readonly mfa_config?: object | null; readonly mfaConfig?: object | null; readonly sessionDuration?: string | null; readonly name?: string; readonly decision?: string; readonly include?: ReadonlyArray<Rule>; readonly exclude?: ReadonlyArray<unknown>; readonly require?: ReadonlyArray<unknown> }
 export interface Application { readonly id?: string; readonly name?: string; readonly aud?: string; readonly policies?: ReadonlyArray<Policy> }
 
 /** Settings the Worker holds as plain text under the name setup reads them by. */
@@ -33,7 +33,8 @@ export interface LiveHost {
   /** The `CI.image`s it holds, of every repository on it. */
   readonly images: ReadonlyArray<LiveImage>
 }
-export type SignIn = { readonly emails: ReadonlyArray<string> } | { readonly unkept: string }
+/** `mfa`: naming who may sign in doesn't make it writable either. */
+export type SignIn = { readonly emails: ReadonlyArray<string> } | { readonly unkept: string; readonly mfa?: true }
 
 /** A deploy writes one policy of emails and one for the host's own service token. Access that says
  * anything else would be wider, or gone, after it. */
@@ -41,9 +42,12 @@ export const signIn = (application: Application | undefined): SignIn => {
   if (!application) return { unkept: "its Access application wasn't found" }
   const people = (application.policies ?? []).filter(policy => policy.decision === "allow"), others = (application.policies ?? []).filter(policy => policy.decision !== "allow")
   const emails = people.flatMap(policy => (policy.include ?? []).flatMap(rule => rule.email?.email ? [rule.email.email] : []))
+  // Alchemy can't write a policy's own MFA rules. It keeps the application's.
+  const mfa = (application.policies ?? []).find(policy => Object.values(policy.mfa_config ?? policy.mfaConfig ?? {}).some(value => value !== undefined && value !== null))
+  if (mfa) return { unkept: `its Access policy "${mfa.name}" has its own MFA settings`, mfa: true }
   const demands = (policy: Policy) => [
     ...(policy.approval_required || policy.approvalRequired ? ["requires approval"] : []), ...(policy.isolation_required || policy.isolationRequired ? ["requires an isolated browser"] : []),
-    ...(policy.purpose_justification_required || policy.purposeJustificationRequired ? ["asks for a reason"] : []), ...(policy.session_duration || policy.sessionDuration ? ["sets how long a session lasts"] : [])]
+    ...(policy.purpose_justification_required || policy.purposeJustificationRequired ? ["asks for a reason"] : [])]
   const demanding = (application.policies ?? []).find(policy => demands(policy).length)
   if (demanding) return { unkept: `its Access policy "${demanding.name}" ${demands(demanding).join(" and ")}` }
   const strange = [...people.filter(policy => policy.include?.some(rule => !rule.email?.email)), ...others.filter(policy => policy.decision !== "non_identity" || policy.include?.length !== 1 || !["service_token", "serviceToken"].some(rule => rule in policy.include![0]!)),
@@ -188,6 +192,8 @@ const emailList = (text: string | undefined) => (text ?? "").split(",").map(emai
  * (the host's own, for its next deploy of itself) is from before, and would let back in whoever was removed since. */
 export const keepOperators = (env: Env, name: string, access: SignIn | undefined): void => {
   const asked = emailList(env.EFFECT_CI_OPERATOR_EMAILS)
+  if (access && "unkept" in access && access.mfa) throw Error(`Can't keep who may sign in to ${name} as it is: ${access.unkept}, which a deploy would remove. Nothing was changed.\n` +
+    "Set them on the Access application instead, where they stay, and remove them from the policy: Cloudflare dashboard > Zero Trust > Access controls > Applications.")
   if (env.EFFECT_CI_OPERATORS_CHOSEN === "1") {
     if (!asked.length) throw Error("--email needs an address: it names everyone who may sign in. Nothing was changed.")
     return

@@ -26,7 +26,7 @@ import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts"
 
 import { hostSecrets } from "./host-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
-import { builtImageRef, deleteImage, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
+import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, landedDependencies, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
@@ -651,12 +651,10 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
       prune: async keep => {
         const stale = staleImages(await store.builtImages(), keep, Date.now());
         if (!stale.length) return [];
-        const credential = await registryCredential(hostRegistry(environment), await imageToken(environment, instanceId), ["push", "pull"]);
-        for (const image of stale) {
-          await deleteImage(image.ref, credential);
-          await store.forgetImage(image.name);
-        }
-        return stale.map(image => image.name);
+        const target = hostRegistry(environment);
+        const credential = await registryCredential(target, await imageToken(environment, instanceId), ["push", "pull"]);
+        const usedAt = new Map(stale.map(image => [image.name, image.usedAt]));
+        return deleteImages(target, [...usedAt.keys()], name => store.forgetImage(name, usedAt.get(name)!), credential);
       },
     } : undefined,
   };
@@ -756,8 +754,9 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
     try {
       const replaced = await store.replacedDependencyImages(Date.now() - day);
       if (!replaced.length) return;
-      const credential = await registryCredential(hostRegistry(environment), await imageToken(environment, instanceId), ["push", "pull"]);
-      for (const ref of replaced) { await deleteImage(ref, credential); await store.forgetDependencyImage(ref); }
+      const target = hostRegistry(environment);
+      const credential = await registryCredential(target, await imageToken(environment, instanceId), ["push", "pull"]);
+      await deleteImages(target, replaced, name => store.forgetDependencyImage(name), credential);
     } catch (error) { console.warn("[dependencies] cleanup failed", String(error)); }
   });
   return built;

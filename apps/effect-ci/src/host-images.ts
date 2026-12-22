@@ -229,14 +229,18 @@ const deleteTag = async (repository: string, tag: string, credential: RegistryCr
   if (!response.ok && response.status !== 404) throw Error(`Deleting ${managedRegistry}/${repository}:${tag} failed (${response.status})`)
 }
 
-/** Delete a pushed image from the registry: every tag of its digest. A missing one is already gone. */
-export const deleteImage = async (ref: string, credential: RegistryCredential, fetcher: typeof fetch = fetch) => {
-  const [repository, digest] = ref.slice(`${managedRegistry}/`.length).split("@") as [string, string]
-  for (const tag of await tagsOf(repository, credential, fetcher)) {
-    const head = await fetcher(`https://${managedRegistry}/v2/${repository}/manifests/${tag}`, {
-      method: "HEAD", signal: AbortSignal.timeout(15_000), headers: { authorization: basic(credential), accept: manifests } })
-    if (head.headers.get("docker-content-digest") === digest) await deleteTag(repository, tag, credential, fetcher)
+/** Delete images the host no longer needs, by their own tags: another repository's image can have the same
+ * digest. `forget` drops the host's record, or answers false when the image is in use again. The record goes
+ * first: a delete that then fails leaves an unused image, never a record of one that is gone. */
+export const deleteImages = async (target: Registry, names: ReadonlyArray<string>, forget: (name: string) => Promise<boolean>,
+  credential: RegistryCredential, fetcher: typeof fetch = fetch): Promise<ReadonlyArray<string>> => {
+  const deleted: string[] = []
+  for (const name of names) {
+    if (!await forget(name)) continue
+    await deleteTag(target.repository, name, credential, fetcher)
+    deleted.push(name)
   }
+  return deleted
 }
 
 /** A digest-pinned image in this account's managed registry: the only kind a
