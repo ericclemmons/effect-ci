@@ -9,7 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
-import type { Because } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import type { HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
@@ -667,7 +667,7 @@ export interface CheckEnd {
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
   /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
-  readonly because?: Because;
+  readonly because?: HostStep["because"];
   /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
   readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
 }
