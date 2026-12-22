@@ -187,6 +187,8 @@ export const setup = async (options: StorageOptions = {}) => {
   } }));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
+    const run = request.url!.match(/^\/runs\/([^/]+)\/events$/)?.[1];
+    if (run) return void response.writeHead(states.has(run) ? 200 : 404).end((options.told?.(run) ?? []).map(event => JSON.stringify(event)).join("\n"));
     const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
     if (approval && request.method === "POST") {
       const chunks: Buffer[] = [];

@@ -104,13 +104,16 @@ export interface TimelineRow {
 export interface Timeline {
   /** A run on this machine. */
   readonly local?: true
+  /** Some steps of it, from their first call. */
+  readonly only?: true
   /** Before it, in negative time. */
   readonly push?: { readonly hostOnly?: true; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
   readonly runs: ReadonlyArray<string>; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
 
 /** The call a Workflow step is, and whose. An unknown step keeps its own name. */
 const stepOf = (stepName: string, lines: ReadonlyMap<string, string>): Pick<TimelineRow, "lane" | "where" | "name"> => {
-  const plain = stepName.replace(/-\d+$/, "")
+  // In a project's own image its label comes first.
+  const plain = stepName.replace(/-\d+$/, "").replace(/^[^:["]+:(?=(?:command|file):\[|(?:slot|start|check|pause):")/, "")
   const laneOf = (job: string) => { const lane = JSON.parse(`"${job}"`) as string; return lane === "project workflow" ? "plan" : lane }
   const command = /^(command:\["((?:[^"\\]|\\.)*)",(\d+)\](?:#\d+)?):(.+)$/.exec(plain)
   if (command) {
@@ -216,6 +219,17 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
   return { push: { ...(push.hostOnly ? { hostOnly: true } : {}), totalMs: -began, uncoveredMs: total(pushGaps), rows: [...before, ...notCovered(pushGaps)].sort(inOrder) },
     runs: runs.map(run => run.id), totalMs, uncoveredMs, rows: [...rows.filter(row => row.runId === "push").sort(inOrder), ...rows.filter(row => row.runId !== "push")] }
 }
+/** The calls of these steps alone, from the first one, in the run where they took longest. */
+export const onlyOf = (timeline: Timeline, lanes: ReadonlySet<string>): Timeline => {
+  const own = timeline.rows.filter(row => lanes.has(row.lane) && !row.uncovered)
+  const spans = timeline.runs.map(runId => { const rows = own.filter(row => row.runId === runId); return { runId, rows, from: Math.min(...rows.map(row => row.startMs)), to: Math.max(...rows.map(row => row.endMs)) } }).filter(({ rows }) => rows.length)
+  if (!spans.length) return { ...(timeline.local ? { local: true } : {}), only: true, runs: [], totalMs: 0, uncoveredMs: 0, rows: [] }
+  const { runId, rows, from, to } = spans.reduce((a, b) => b.to - b.from > a.to - a.from ? b : a)
+  const gaps = gapsIn(rows.filter(row => !row.machine && !row.split), from, to)
+  const all = [...rows, ...gaps.map((gap): TimelineRow => ({ runId, lane: [...lanes][0]!, where: "workflow", name: "not covered", uncovered: true, ...gap }))].sort(inOrder)
+  return { ...(timeline.local ? { local: true } : {}), only: true, runs: [runId], totalMs: to - from, uncoveredMs: gaps.reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0),
+    rows: all.map(row => ({ ...row, startMs: row.startMs - from, endMs: row.endMs - from })) }
+}
 /** A split row first, then what is inside it. */
 const inOrder = (a: TimelineRow, b: TimelineRow) => a.startMs - b.startMs || Number(!!b.split) - Number(!!a.split) || a.endMs - b.endMs
 
@@ -223,7 +237,7 @@ const inOrder = (a: TimelineRow, b: TimelineRow) => a.startMs - b.startMs || Num
 const colours: Record<Where, number> = { mac: 214, network: 245, worker: 33, "step.do": 37, exec: 208, workflow: 245 }
 
 /** The push, then its runs, as a waterfall, a bar for each call. Those under `leastMs` are counted, not drawn. */
-export const renderTimeline = ({ local, push, runs, totalMs, uncoveredMs, rows }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
+export const renderTimeline = ({ local, only, push, runs, totalMs, uncoveredMs, rows }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
   const shown = [...push?.rows ?? [], ...rows].filter(row => row.endMs - row.startMs >= leastMs)
   const s = (ms: number) => `${(ms / 1000).toFixed(2)}`.padStart(7)
   const labelOf = (row: TimelineRow) => row.uncovered ? "" : row.where
@@ -242,12 +256,12 @@ export const renderTimeline = ({ local, push, runs, totalMs, uncoveredMs, rows }
       ...own.flatMap(({ lane, machine }) => machine ? [`machine of ${lane}: ${[`${machine.cpus} CPUs`, machine.model, `counted in ${machine.cpuMs} ms`, machine.location, machine.size, `started from ${machine.from}`].filter(Boolean).join(", ")}`] : [])]
   }
   const answering = rows.filter(row => row.runId === "push")
-  return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : local ? "0 = ci started." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
+  return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : only ? "0 = the first of these calls." : local ? "0 = ci started." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
     ...(push ? [...table("PUSH", push.rows, -push.totalMs, push.totalMs), `PUSH total: ${(push.totalMs / 1000).toFixed(2)} s, not covered: ${(push.uncoveredMs / 1000).toFixed(2)} s`,
       ...(push.hostOnly ? ["This is the host's part of the push. Git's own isn't measured when it runs a hook or a trace of yours."] : [])] : []),
     ...(answering.length ? table("CI, the host for the push itself", answering, 0, totalMs) : []),
     ...runs.flatMap(runId => table(`run ${runId}`, rows.filter(row => row.runId === runId), 0, totalMs)),
-    "", `CI total: ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s`].join("\n")
+    "", `${only ? "Total" : "CI total"}: ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s`].join("\n")
 }
 
 const pad = (value: string, width: number) => value.padEnd(width)

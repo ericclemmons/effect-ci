@@ -96,7 +96,7 @@ failed one `× <step>  <time>  failed`.
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
   `not-reusable` (`name`: why its last pass doesn't count), `always`, `forced`, `waits-for` (it didn't run),
-  `replaced` (a newer commit's run cancelled it), or `unknown`.
+  or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
 - `timeMs` is where the longest step's time went. On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
   sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered. `notes`: what the host said about the push.
@@ -586,6 +586,7 @@ the account and the most a project can get.
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
 | `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
+| `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |
 | `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |

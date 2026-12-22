@@ -390,19 +390,31 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   const passed = await ci("json"), said = JSON.parse(passed.output.slice(passed.output.indexOf("{")));
   assert.deepEqual([said.schemaVersion, said.ok, said.command, said.branch, said.run.where, said.containers, said.longest, said.reused], [2, true, "push", "feature", "host", 1, "test", ["lint"]], passed.output);
   assert.deepEqual(said.steps, [
-    { id: "test", status: "ran", durationMs: 8000, why: { reason: "unknown" }, timeMs: { machine: 2000, exec: 6000 } },
-    { id: "e2e", status: "ran", durationMs: 4000, why: { reason: "unknown" } },
+    { id: "test", status: "ran", durationMs: 8000, timeMs: { machine: 2000, exec: 6000 } },
+    { id: "e2e", status: "ran", durationMs: 4000 },
   ]);
   assert.ok(said.pushMs > 0 && said.ciMs >= 0 && said.more === `ci profile ${said.run.id} --format=json`);
   assert.equal(said.lines, undefined, "small: the run's output isn't in it");
+
+  // `ci profile` looks back at it, whole or one check of it, in the same shape.
+  const profile = async (...args: string[]) => (await run(work, [bin, "profile", ...args], { command: process.execPath, env })).output;
+  const whole = JSON.parse(await profile("--format=json"));
+  assert.deepEqual([whole.schemaVersion, whole.command, whole.run, whole.longest], [2, "profile", said.run, "test"]);
+  assert.deepEqual(whole.steps.map((step: { id: string; status: string }) => [step.id, step.status]), [["test", "ran"], ["e2e", "ran"], ["lint", "reused"]]);
+  const one = JSON.parse(await profile("test", "--format=json"));
+  assert.deepEqual([one.step, one.steps.length, one.steps[0].calls.map((call: { name: string }) => call.name)], ["test", 1, ["start", "command 1", "command 2", "check"]], JSON.stringify(one));
+  assert.match(await profile("e2e"), /^In seconds\. 0 = the first of these calls\.[^]* 2\.00 {2}e2e {2}workflow {2}waitForEvent: slot [^]*^Total: 4\.00 s, not covered: /m);
+  assert.match(await profile("lint"), new RegExp(`lint reused in ${said.run.id}: nothing it reads changed`));
+  assert.match(await profile(id, "test"), /^Total: 8\.00 s/m);
+  assert.equal(await profile("deploy"), "deploy hasn't run here yet: ci run deploy\n");
 
   failing = true;
   commit("broken");
   const red = await ci("json"), failure = JSON.parse(red.output.slice(red.output.indexOf("{\n")));
   assert.equal(red.status, 1, red.output);
   assert.deepEqual([failure.schemaVersion, failure.ok, failure.error.code], [2, false, "CI_WORKFLOW_FAILED"]);
-  assert.deepEqual(failure.steps.map((step: { id: string; status: string; why: object }) => [step.id, step.status, step.why]),
-    [["test", "failed", { reason: "unknown" }], ["e2e", "ran", { reason: "unknown" }], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
+  assert.deepEqual(failure.steps.map((step: { id: string; status: string; why?: object }) => [step.id, step.status, step.why]),
+    [["test", "failed", undefined], ["e2e", "ran", undefined], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
   assert.ok(failure.error.details.lines.some((line: string) => line.includes("src/a.test.ts:3 is wrong")), red.output);
 });
 

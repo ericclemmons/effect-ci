@@ -40,6 +40,13 @@ export default CI.on(["Push"], ship)\n`)
   const profile = ci("profile").stdout
   assert.match(profile, /^ci run · /); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
 
+  // One step: its calls and those of the steps it needed. Reused, it is the run that did the work. It has a commit's name too.
+  git("branch", "test")
+  const build = ci("profile", "build").stdout
+  assert.match(build, /^build · ci run · /); assert.match(build, / install +(mac|exec) /); assert.ok(!/ (ci|ship) +(mac|exec) /.test(build), build); assert.match(build, /^Total: 1\.\d\d s/m)
+  assert.match(ci("profile", "test").stdout, /^test reused from (r-\w+) · \d\.\d s then\ntest · ci run · .* · \1\n/)
+  assert.equal(ci("profile", "tell").stdout, "tell hasn't run here yet: ci run tell\n")
+
   write("src/bad", "")
   write("src/b.txt", "b2\n")
   const failed = ci("run")
@@ -61,6 +68,10 @@ export default CI.on(["Push"], ship)\n`)
   const whole = json("profile", small.run.id)
   assert.equal(whole.run.id, small.run.id); assert.ok(whole.steps.find((each: { id: string }) => each.id === "build").calls.some((call: { name: string }) => call.name.startsWith("$ sleep 1; ")))
   assert.deepEqual([json("run", "tell").steps.at(-1).why.reason, json("run", "tell", "--force").steps.at(-1).why.reason], ["not-reusable", "forced"])
+  const last = json("profile", "build"), again = json("profile", small.run.id, "build")
+  assert.deepEqual([last.step, ["ship", "lint", "test"].map(id => last.steps.some((each: { id: string }) => each.id === id)), last.run.id], ["build", [false, true, true], small.run.id])
+  assert.deepEqual(again.steps, last.steps)
+  assert.deepEqual(json("profile", "nothing"), { schemaVersion: 2, ok: true, command: "profile", step: "nothing", steps: [], more: "ci run nothing" })
   const kept = join(root, ".effect-ci/cache/node_modules/runs"), records = readdirSync(kept)
   assert.equal(records.length, 10)
   assert.ok(!records.some(name => readFileSync(join(kept, name), "utf8").includes("hunter2")))

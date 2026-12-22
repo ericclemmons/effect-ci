@@ -5,7 +5,7 @@ import type { HostStep } from "@effect-ci/app/run-steps"
 import { randomUUID } from "node:crypto"
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { Timeline, TimelineRow } from "./profile.ts"
+import type { Timeline, TimelineRow, Where } from "./profile.ts"
 
 /** Why a step ran. Undefined where nothing knows for certain. */
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
@@ -53,7 +53,9 @@ export interface EndedRun {
     readonly earlier?: true }
   readonly steps: ReadonlyArray<StepTime>
   /** Each call's step; none for what `ci` did for the whole run. */
-  readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number }>
+  readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number
+    /** On a host: where the time is spent. */
+    readonly where?: Where }>
 }
 
 /** One local run, kept for `ci profile`. */
@@ -63,6 +65,21 @@ export interface RunRecord extends EndedRun {
   readonly at: number
   /** What was asked for: `ci run build`. */
   readonly command: string
+  /** Steps that `ci.ts` exports under another name than their own. */
+  readonly names?: Readonly<Record<string, string>>
+}
+
+/** The step called `name`, by its own name or its export's. */
+export const stepNamed = (run: Pick<RunRecord, "steps" | "names">, name: string): StepTime | undefined => {
+  const of = (id: string | undefined) => run.steps.find(step => step.id === id)
+  return of(name) ?? of(Object.hasOwn(run.names ?? {}, name) ? run.names![name] : undefined)
+}
+
+/** This step and all it needed. */
+export const neededBy = (run: Pick<EndedRun, "steps">, id: string): ReadonlySet<string> => {
+  const found = new Set([id])
+  for (const each of found) for (const needed of run.steps.find(step => step.id === each)?.needs ?? []) found.add(needed)
+  return found
 }
 
 /** The checks of a push, from when the host had the code. */
@@ -119,7 +136,7 @@ export const followRun = (command: string, forced: boolean) => {
       statuses.set(event.stepId, step)
     },
     /** The run as it ended. Kept for the next one, and for `ci profile`. */
-    end: (root: string, plan: CI.WorkflowPlan, ok: boolean, waiting?: string, keep = true): RunRecord => {
+    end: (root: string, plan: CI.WorkflowPlan, ok: boolean, waiting?: string, keep = true, names: Readonly<Record<string, string>> = {}): RunRecord => {
       const earlier = localRuns(root), id = `r-${randomUUID().slice(0, 8)}`
       const status = (node: CI.PlanNode) => statuses.get(node.id)?.status ?? node.status
       const asks = (node: CI.PlanNode) => { const own = node.kind === "approval" ? node.approvals?.at(-1) : undefined; return own ? { title: own.title, ...(own.status === "rejected" ? { rejected: true as const } : {}) } : {} }
@@ -157,7 +174,8 @@ export const followRun = (command: string, forced: boolean) => {
         // A run that is no longer kept may have had it.
         return last || earlier.length >= kept ? {} : { why: { reason: "first-run" } }
       }
-      const run: RunRecord = { version: 1, id, at: Math.round(began), command, ok, totalMs: since(Date.now()), steps, calls: calls.map(call => ({ ...call, name: shown(call.name) })) }
+      const own = Object.entries(names).filter(([name, step]) => name !== step && steps.some(({ id }) => id === step))
+      const run: RunRecord = { version: 1, id, at: Math.round(began), command, ok, totalMs: since(Date.now()), steps, calls: calls.map(call => ({ ...call, name: shown(call.name) })), ...(own.length ? { names: Object.fromEntries(own) } : {}) }
       if (keep) try { keepRun(root, run) } catch { /* Only for people. */ }
       return run
     },
@@ -192,7 +210,7 @@ export const runJson = (run: EndedRun, detail = false) => {
   const reused = run.steps.filter(step => step.status === "reused")
   const steps = run.steps.filter(step => detail || step.status !== "reused").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, thenMs }) => ({
     id, ...(title === undefined ? {} : { title }), status, ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
-    ...(status === "reused" ? {} : { why: why ?? { reason: "unknown" as const } }), ...(tasks ? { tasks } : {}),
+    ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
     ...(id === longest?.id ? { timeMs: timeOf(run, longest) } : {}),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
