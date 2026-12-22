@@ -110,7 +110,8 @@ jobs:
         if: matrix.mode == 'execute' && inputs.cache
         env:
           CACHE_WORKFLOW: ${{ inputs.workflow }}
-          CACHE_NAMESPACE: ${{ inputs.cache-key }}
+          # Each group of a split run keeps its own cache; one key would keep only the first group's.
+          CACHE_NAMESPACE: ${{ inputs.cache-key }}${{ matrix.group && format(':{0}', matrix.group) || '' }}
           CACHE_EXTRA_INPUTS: ${{ hashFiles(inputs.cache-key-files) }}
           CACHE_PATHS: ${{ inputs.cache-path }}
         run: node scripts/github-cache.ts

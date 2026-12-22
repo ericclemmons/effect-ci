@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import test from "node:test";
 import * as Effect from "effect/Effect";
@@ -156,4 +157,20 @@ test("the recipe checks leave 4 of GitHub's 20 runners free for an npm publish",
   const beside = all.filter(([name, job]) => !job.needs && !first.has(name));
   const most = sum(beside) + Math.max(sum(second), sum(all.filter(([name]) => first.has(name))));
   assert.ok(most <= 16, `${most} jobs can run at once; lower a max-parallel in .github/workflows/e2e.yml`);
+});
+
+test("the GitHub baseline's jobs run every check of a pull request, each in exactly one job", async () => {
+  const { parse } = createRequire(new URL("../packages/ci/package.json", import.meta.url))("yaml") as { parse: (text: string) => unknown };
+  const baseline = parse(readFileSync(".github/workflows/transition-baseline.yml", "utf8")) as { jobs: { ci: { with: { matrix: string } } } };
+  const jobs = (JSON.parse(baseline.jobs.ci.with.matrix) as { include: Array<{ mode: string; actions?: string }> }).include
+    .filter(job => job.mode === "execute").map(job => JSON.parse(job.actions ?? "[]") as string[]);
+  // The whole plan as the GitHub job sees it: the CLI names each step's export (its target).
+  const { output } = spawnSync(process.execPath, ["packages/cli/src/effect-ci.ts", "--workflow", ".agents/ci.ts", "plan"], {
+    env: { ...process.env, EFFECT_CI_EVENT: "pull_request", EFFECT_CI_EVENT_FD: "3" }, stdio: ["ignore", "ignore", "inherit", "pipe"],
+  });
+  const planned = String(output[3]).split("\n").filter(Boolean).map(line => JSON.parse(line) as CI.RuntimeEvent)
+    .flatMap(event => event.type === "workflow.plan" ? event.plan.nodes : []);
+  const targets = planned.flatMap(node => node.target ?? []).sort();
+  assert.ok(targets.length > 0);
+  assert.deepEqual(jobs.flat().sort(), targets, "each check is in exactly one job of transition-baseline.yml");
 });

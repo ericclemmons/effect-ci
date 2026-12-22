@@ -25,12 +25,13 @@ const group = groupName && !process.env.DRY_RUN ? await (async () => {
     env: { ...process.env, EFFECT_CI_EVENT_FD: "3" },
     stdio: ["inherit", "ignore", "inherit", "pipe"],
   })
+  const exit = new Promise<number | null>((resolve, reject) => child.once("error", reject).once("exit", resolve))
   let whole: { workflowId: string; plan: WorkflowPlan } | undefined
   for await (const line of createInterface({ input: child.stdio[3] as Readable })) {
     const event = JSON.parse(line) as RuntimeEvent
     if (event.type === "workflow.plan") whole = { workflowId: event.workflowId, plan: event.plan }
   }
-  const code = await new Promise<number | null>((resolve, reject) => child.once("error", reject).once("exit", resolve))
+  const code = await exit
   if (code !== 0 || !whole) throw new Error(`Effect CI couldn't plan the whole workflow (exit ${code})`)
   const own = new Set(whole.plan.nodes.filter(node => node.target && actions.includes(node.target)).map(node => node.id))
   return { name: groupName, workflowId: whole.workflowId, plan: whole.plan, own }
