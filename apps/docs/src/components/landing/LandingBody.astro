@@ -44,51 +44,19 @@ const supersedeEffect = [
 // The one example on this page: install → lint + test (at once) → build → cf deploy, which
 // asks a human first on main. Every Effect CI terminal below is real output of this file
 // (a Vite+ app, run locally; `cf deploy` ran with --dry-run, its own output trimmed).
-const conditional = `import * as CI from "effect-ci"
-
-const lint = CI.step("lint", function* () {
-  const workspace = yield* CI.workspace
-  yield* workspace.exec("pnpm lint")
-})
-
-const test = CI.step("test", function* () {
-  const workspace = yield* CI.workspace
-  yield* workspace.exec("pnpm test")
-})
-
-const build = CI.step("build", function* () {
-  yield* CI.all([lint, test])
-  const workspace = yield* CI.workspace
-  return yield* workspace.exec("pnpm build")
-})
-
-export default CI.on({
-  Push: function* ({ branch }) {
-    const workspace = yield* build
-    if (branch === "main") {
-      const approval = yield* CI.Approval
-      yield* approval.request({ title: "Ship it?", summary: "Deploys dist/ to production." })
-      yield* workspace.exec("cf deploy")
-    }
-  },
-  MergeQueue: build,
-})`
+const asks = `if (branch === "main") {
+  const approval = yield* CI.Approval
+  yield* approval.request({
+    title: "Ship it?",
+    summary: "Deploys dist/ to production.",
+  })
+  yield* workspace.exec("cf deploy")
+}`
 // `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed (effect-ci
 // with CLI-2's step headers and footers, #719, approval lines from #735; `cf deploy` ran with --dry-run, output cut).
 const approvedRun = [
   { text: "$ ci run", at: 0 },
-  { text: "▸ install  $ pnpm install --frozen-lockfile", at: 313 },
-  { text: "✓ install", at: 360 },
-  { text: "▸ lint  $ pnpm lint", at: 481 },
-  { text: "▸ test  $ pnpm test", at: 483 },
-  { text: "  lint    │ $ vp lint src ○ cache miss: 'src/main.ts' modified, executing", at: 576 },
-  { text: "  test    │ $ vp test run ⚡ cached", at: 577 },
-  { text: "  test    │       Tests  2 passed (2)", at: 577 },
-  { text: "✓ test", at: 581 },
-  { text: "  lint    │ Found 0 warnings and 0 errors.", at: 696 },
   { text: "✓ lint", at: 721 },
-  { text: "▸ build  $ pnpm build", at: 815 },
-  { text: "  build   │ $ vp build ○ cache miss: 'src/main.ts' modified, executing", at: 900 },
   { text: "✓ build", at: 1051 },
   { text: "⏸ Approval requested: Ship it?", at: 1059 },
   { text: "  Deploys dist/ to production.", at: 1059 },
@@ -104,48 +72,6 @@ const setup = `      - uses: actions/checkout@v4
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile`
-// The same pipeline in GitHub Actions. Required reviewers on an environment are answered on
-// github.com ("Review deployments", then "Approve and deploy"); for private repositories
-// they need GitHub Enterprise: "If you are on a GitHub Free, GitHub Pro, or GitHub Team plan,
-// required reviewers are only available for public repositories."
-// https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers
-const typicalDeploy = `on:
-  push:
-    branches: [main]
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm lint
-  test:
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm test
-  build:
-    needs: [lint, test]
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist
-  deploy:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-${setup}
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist
-      - run: cf deploy`
-
 // The same app's scripts, and the GitHub workflow that runs them.
 const baselineYaml = `on: push
 jobs:
@@ -396,19 +322,12 @@ const eventRuns = [
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
   docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
-  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. Today's CI: illustration; required reviewers on private repos need Enterprise (GitHub docs)", href: "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers" }}
-    effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: approvedRun }}
-    github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
-      "$ git push origin main",
-      "▸ lint",
-      "▸ test",
-      "▸ build",
-      "⏸ deploy waits for a reviewer, on github.com:",
-      "  Review deployments → Approve and deploy",
-      "  (private repos: GitHub Enterprise only)",
-    ] }} />
+  <div class="split-proof">
+    <Code code={asks} lang="ts" meta='title=".agents/ci.ts"' />
+    <Terminal title="ci run on main" source={{ kind: "recorded", note: "Real ci run output, trimmed; cf deploy ran with --dry-run" }} lines={approvedRun} />
+  </div>
   {/* Draft: a picture of a real waiting run, no account id, email or address in it. */}
-  <Window title="a push links to the same question in Cloudflare's dashboard" light play={false} source={{ kind: "illustration", note: "Draft: a real waiting run's page goes here" }}>
+  <Window title="or in Cloudflare's dashboard, from the push's link" light play={false} source={{ kind: "illustration", note: "Draft: a real waiting run's page goes here" }}>
     <p class="picture">▒▒▒ a waiting run in Cloudflare's dashboard</p>
   </Window>
 </Section>

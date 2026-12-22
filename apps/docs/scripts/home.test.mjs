@@ -8,8 +8,13 @@ const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
 
 test("the homepage states no time or cost until a current run backs it (CLAIMS)", () => {
-  const text = homepage.slice(homepage.indexOf('class="landing"')).replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
-  assert.doesNotMatch(text, /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/)
+  // The one exception: the push that changes nothing, once recorded. Its time needs the
+  // release, commit and date it was measured on, in the window's source note.
+  const quick = homepage.match(/<section class="feature[^"]*" id="nothing-changed"[^]*?<\/section>/)?.[0] ?? ""
+  const time = /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/
+  if (time.test(quick.replace(/<[^>]+>/g, ""))) assert.match(quick, /title="[^"]*effect-ci \d+\.\d+\.\d+[^"]*\b[0-9a-f]{7}\b[^"]*\b20\d\d-\d\d-\d\d/, "a recorded time names its release, commit and date")
+  const text = homepage.slice(homepage.indexOf('class="landing"')).replace(quick, "").replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
+  assert.doesNotMatch(text, time)
   assert.doesNotMatch(homepage, /class="ts"/, "no timestamp gutters")
   for (const cut of ["reused-checks", "cost", "real-world", "run-replay", "case-study", "dogfood"]) assert.doesNotMatch(homepage, new RegExp(`id="${cut}"`), `${cut} was cut`)
   for (const page of ["effect-replay", "turbo-split-bench", "fanout-reuse-bench"]) assert.ok(!existsSync(resolve(output, "examples", page)), `${page} is not published`)
