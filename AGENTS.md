@@ -58,14 +58,23 @@ instead of prose that describes a feature, using tabs to save space. Keep every
 comparison apples-to-apples: the same commands and inputs on both sides, with
 real numbers and the real reason for each difference.
 
-## Effect validation
+## Effect lint
 
-Run `pnpm lint` for Effect's type-aware lint rules and language-server smoke
-tests; `pnpm check` includes them. Default Effect warnings and suggestions are errors. Use the
-patched `effect-typescript` SDK for Effect validation (and editing), alongside
-the existing TypeScript version. `pnpm prepare` sets it up for editing; validation
-also reapplies the patch before checking.
-See `scripts/README.md` for the supported versions and intentional API allowances.
+`pnpm lint` checks types and lints in one Oxlint pass: TypeScript's errors, every Effect rule as
+an error, and our own bans on `throw` and `try` (`oxlint.config.ts`). `pnpm check` includes it.
+Violations that were already there are counted per file and rule in `lint-baseline/`, one file per
+package. It fails only where a file's count goes up, so a pull request doesn't touch the baseline.
+Tests and fixtures get only the type check for now. Until `strict` is on in `scripts/lint.ts`, a rule that
+already has known violations only warns.
+
+- New code follows every rule: Schema instead of `JSON.parse`, tagged errors instead of
+  `throw`, `yield*` instead of `async`, Config instead of `process.env`.
+- Cleaned files up: `node scripts/lint.ts --lower` lowers their counts. Never raise one by hand.
+- Moved, split or renamed a file: `node scripts/lint.ts --move`.
+- A real edge that must stay plain (a Worker entry point, a script embedded in a Container):
+  `// oxlint-disable-next-line effecttsgo/<rule> -- <why>`.
+
+See `scripts/README.md` for the versions and the rules that are off.
 
 <!-- BEGIN @tanstack/oracles (template 4) -->
 

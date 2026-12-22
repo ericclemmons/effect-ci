@@ -105,12 +105,10 @@ With `CLOUDFLARE_API_TOKEN`, give the token the user permission API Tokens Write
 
 Rerun the same command to update the host: setup updates the resources it
 created before, in place. `--plan` lists the changes without deploying.
-`--adopt` takes over the resources of a host deployed by an older release that
-setup has no record of. Access applications are attached by their existing ID,
-preserving the audience. Existing receipt keys and the local service-token
-credentials are preserved. If that token's secret has been lost, restore the
-private env file or increment `EFFECT_CI_SERVICE_TOKEN_VERSION` to rotate it
-explicitly.
+Setup never takes over what it didn't make: when something else already has one
+of the host's names, it stops before any change and lists it. Its record is the
+only proof of what is the host's. Without it, setup and teardown stop and list
+what they see, for you to delete by hand.
 
 Setup records what it deployed under `~/.config/effect-ci/` and encrypts the
 secret values in that record with a key it generates on the first deployment
@@ -128,9 +126,8 @@ infrastructure engine. `cloudflare.config.ts` is only for the separate demo host
 
 [Reusable Cloudflare providers](../../packages/alchemy-cloudflare/README.md)
 
-The Access application allows your `cf` login's email, or the operator emails you
-pass (repeat `--email` to allow others: `ci setup --email you@example.com --email teammate@example.com`),
-and the service token. The Worker reads the authenticated identity from
+The Access application allows the members of your Cloudflare account, [the people you
+name](#who-may-sign-in) and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
 application closes the host rather than opening it.
@@ -142,7 +139,7 @@ Working on Effect CI itself? `pnpm run deploy` in `apps/effect-ci` of a clone
 deploys the same stack ([`alchemy.run.ts`](./alchemy.run.ts "source")) with the
 Worker built from source, so your changes and `EFFECT_CI_DOCKERFILE` apply. It
 uses the same `cf` login and state. Configure source deployments through the
-environment; the `--name` and `--email` flags above belong to `effect-ci setup`.
+environment; `--name` and the other flags belong to `ci setup`.
 For another host name, set `EFFECT_CI_WORKER_NAME` and pass the same name as `--stage`.
 
 ### Settings
@@ -165,22 +162,28 @@ For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFF
 
 #### Who may sign in
 
-Remove someone in the Cloudflare dashboard and they stay out: setup, and the host's
-deploys of itself, keep the list the host has. Only `--email` changes it:
+| | |
+| --- | --- |
+| A new host | `ci setup`: every member of the Cloudflare account, whatever their role, and you |
+| A teammate | [Add them to the account](https://developers.cloudflare.com/fundamentals/manage-members/manage/) |
+| Someone outside it | `ci setup --email them@example.com` |
+| Only people you name | `ci setup --no-members --email you@example.com` |
+| A host set up with a list of emails | keeps it, until `ci setup --members` |
 
 ```console
-$ ci setup --email you@example.com --email new@example.com
-Who may sign in to effect-ci is now: you@example.com, new@example.com; added new@example.com; removed old@example.com (a session they already have ends within 24 hours)
+$ ci setup --email them@example.com
+them@example.com can't sign in yet: that needs the One-time PIN login, which emails a code.
+Add it to this Cloudflare account? Its other Access applications that don't choose their logins will offer it too. [y/N] y
+Added the One-time PIN login, which emails a code, to this account.
+Who may sign in to effect-ci is now: every member of this Cloudflare account, them@example.com, you@example.com; added them@example.com
 ```
 
-A new Zero Trust account's only login is Cloudflare's own, for the account's members. Setup says
-who that leaves out:
+Setup asks the same before it adds the Cloudflare login, which members need. Without it, a new host is yours only.
 
-```console
-Not able to sign in yet: new@example.com. The only way to sign in to effect-ci is as a member of this Cloudflare account, and they aren't one.
-```
+`--email` names everyone outside the account: repeat it for each. Remove someone, there or in the
+Cloudflare dashboard, and they stay out: only these flags change the list. A session they already have ends within 24 hours.
 
-Setup writes only emails. If the Access application has any other rule, such as a domain
+If the Access application has any other rule, such as a domain
 or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
 To require a security key or other MFA, set it on the application, not on a policy: there it stays.
 
@@ -210,7 +213,8 @@ Remove it, then set the host up again with the settings you want (repositories s
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
 | | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
-| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | Everyone who may sign in (repeat it). On a host that exists only the flag changes it: see [who may sign in](#who-may-sign-in) |
+| `--members`, `--no-members` | | on for a new host | Every member of the Cloudflare account [may sign in](#who-may-sign-in) |
+| `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
 | `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
@@ -233,6 +237,7 @@ Only `--budget` changes it. Alone, it deploys nothing:
 
 ```console
 $ ci setup --budget 25
+Setting the budget restarts effect-ci: checks running now carry on, or start over.
 Budget: $25 a month (was $10 a month). At $20 pushes warn; at $25 new ones are refused.
 Used:   $1.35 since Dec 4, by this host's Containers (its own estimate, not Cloudflare's bill). Resets Jan 4.
 Change: ci setup --budget 50    (or: --budget off)
@@ -319,7 +324,7 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - steps that run in their own `CI.image`, for now
+  - a `CI.image` built from the repository's root, or whose directory changes with every commit
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
@@ -474,6 +479,10 @@ A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then.
 
+A check that a new branch never ran takes main's last pass, when the image, and every file and
+variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
+own passes never count for main or another branch.
+
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
 If the newer one passed first, the older one doesn't run: its run shows it as
@@ -572,7 +581,7 @@ a workstation logged in with `cf`:
 ```sh
 cd apps/effect-ci
 EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare CLOUDFLARE_ACCOUNT_ID=<account> \
-  EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes   # add --adopt the first time
+  EFFECT_CI_WORKER_NAME=<stage> pnpm exec alchemy deploy --stage <stage> --yes
 ```
 
 `EFFECT_CI_SELF_DEPLOY=1` implies `EFFECT_CI_DEPLOY_FROM_MAIN=1` (`setup --deploy-from-main`).
@@ -637,7 +646,8 @@ EFFECT_CI_SECRET_NPM_TOKEN="$(cat token.txt)" ci setup &&
 ```
 
 Your other secrets, who may sign in and the host's limits stay as they are. Setup
-also moves the host to your CLI's version. Reading the value from a file keeps it
+also moves the host to your CLI's version: if that changes it, every step runs
+again, not only those that use the secret. Reading the value from a file keeps it
 out of your shell history.
 
 The CLI keeps every host secret out of the commands it runs, except those after
@@ -656,7 +666,7 @@ an image Cloudflare manages: Node.js 24.20.0 on Debian trixie slim. Nothing is
 built or pushed, so setup needs no Docker.
 
 The first command in each fresh container installs, as root, what the image
-lacks: Git, curl and Python 3 (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
+lacks: Git, curl, Python 3, jq, ps, ssh, unzip, xz, zip, zstd and libatomic (apt), pnpm, Vite+, Mise (for `CI.Toolchain.node`
 and `CI.Toolchain.mise`) and the `effect-ci` CLI at the host's version (npm). Every project command then runs as `node` (uid
 1000). The host has no `sudo`: Cloudflare runs containers with `no_new_privs`,
 so nothing in a check can become root. Setup runs once: the host then snapshots the provisioned container,
@@ -713,6 +723,7 @@ locally too. A run starts only in an image built from its own commit's
 Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
 never rebuilt, and a branch can't choose the image `main` runs in. Give the
 Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
+The image needs Node.js, a `node` user, and either `apt-get` or Git, curl and Python 3: without them its checks fail.
 A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. When only a later step asks for it, the checks before that step run first, in the
@@ -811,7 +822,10 @@ Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push
 event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
-`<worker>.env` agent token file. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
+`<worker>.env` agent token file. Its Container images and snapshots go too:
+those of the container application in the record, and the images its runs built
+(`<worker>-ci-images`). Anything else with one of the host's names stays, and
+teardown lists it. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
 
 Teardown stops, and deletes nothing, when the host is there but its record isn't

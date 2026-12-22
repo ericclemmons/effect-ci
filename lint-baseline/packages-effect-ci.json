@@ -1,0 +1,14 @@
+{
+ "packages/effect-ci/build.ts": {
+  "async-function": 1,
+  "global-json": 1,
+  "no-throw": 1,
+  "node-builtin-import": 3
+ },
+ "packages/effect-ci/pack.ts": {
+  "global-console": 1,
+  "global-json": 2,
+  "no-try": 1,
+  "node-builtin-import": 3
+ }
+}

@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { forcedRun } from "./artifacts-push.ts";
+import { forcedRun, landedRunId } from "./artifacts-push.ts";
 import { commitChecks } from "./commit-checks.ts";
 import { run } from "./standalone-run.test-support.ts";
 
@@ -295,4 +295,79 @@ test("an older commit's deploy that a newer one beat shows as replaced, with the
   assert.deepEqual([checks.status, checks.replacedBy], ["replaced", ship.replacedBy]);
   // A command that ends the same way by itself failed.
   assert.equal(await push({ ...files, "app.txt": "4" }, { ...plain, exits: 130 }), "failed: asked 0, shipped 1");
+});
+
+/** One repository's main and branches: which checks ran, with what each read. */
+const branching = () => {
+  const { commit, artifacts } = repository(), landed: string[] = [], branches = new Map<string, BranchState>();
+  const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
+  const nodes = [{ id: "check-a", dependencies: [], after: [] }, { id: "check-b", dependencies: [], after: [], secrets: ["TOKEN"] }];
+  let runs = 0;
+  return async (name: string, files: Readonly<Record<string, string>>, { lands = name === "main", hand = false, fails = false, traced = true, asks = false, always = false, version = "1.2.3", names = [] as ReadonlyArray<string> } = {}) => {
+    const revision = commit(files), ran: string[] = [];
+    if (lands) landed.unshift(revision);
+    await run({ repository: url, revision, ref: `refs/heads/${name}` }, {
+      plan: () => JSON.stringify({ plan: { plan: { nodes: nodes.map(node => ({ ...node, ...(always ? { always } : {}) })) } }, targets: { checkA: "check-a", checkB: "check-b" } }),
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version },
+      store: { landed: async (_repo: string, branch: string, commit: string) => branch === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
+      object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
+      onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
+        if (!supersede) return;
+        const asking = asks && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails ? 1 : 0;
+        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
+          execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` : "" }; },
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) });
+      },
+    }, name === "main" && !hand ? landedRunId("app", "main", revision) : `branch-${++runs}`);
+    return ran.sort();
+  };
+};
+const tree = { "app.txt": "1", "readme.txt": "1" }, both = ["check-a", "check-b"];
+
+test("a new branch reuses what main's push passed, but never a step that is granted a secret, and gives main nothing", async () => {
+  const push = branching();
+  assert.deepEqual(await push("main", tree), both);
+  assert.deepEqual(await push("feature", { ...tree, "readme.txt": "2" }), ["check-b"]);
+  assert.deepEqual(await push("feature", { ...tree, "readme.txt": "3" }), [], "then its own passes count, as ever");
+  assert.deepEqual(await push("feature", { ...tree, "app.txt": "2" }), both);
+  assert.deepEqual(await push("other", { ...tree, "app.txt": "2" }), both, "one branch's pass never counts for another");
+  assert.deepEqual(await push("main", { ...tree, "app.txt": "2" }), both, "nor for main");
+});
+
+test("a new branch runs a check itself when main's pass may not be of the same thing", async t => {
+  type Options = Parameters<ReturnType<typeof branching>>[2];
+  for (const [name, onMain, files, onBranch] of [
+    ["the branch changed a file it read", {}, { ...tree, "app.txt": "2" }, {}],
+    ["another image or CLI", {}, tree, { version: "1.2.4" }],
+    ["main's commit never landed", { lands: false }, tree, {}],
+    ["main's run was started by hand", { hand: true }, tree, {}],
+    ["it failed on main", { fails: true }, tree, {}],
+    ["what it read on main isn't known", { traced: false }, tree, {}],
+    ["it read which branch it is on", { names: ["GITHUB_REF"] }, tree, {}],
+    ["it read which commit it is on", { names: ["EFFECT_CI_REVISION"] }, tree, {}],
+    ["it asks for an approval", { asks: true }, tree, { asks: true }],
+    ["a CI.always step", { always: true }, tree, { always: true }],
+  ] as ReadonlyArray<readonly [string, Options, typeof tree, Options]>) await t.test(name, async () => {
+    const push = branching();
+    await push("main", tree, onMain);
+    assert.deepEqual(await push("feature", files, onBranch), both);
+  });
+  await t.test("main's newest attempt failed", async () => {
+    const push = branching();
+    await push("main", tree);
+    await push("main", { ...tree, "app.txt": "2" }, { fails: true });
+    assert.deepEqual(await push("feature", tree), both);
+  });
+});
+
+test("a check named after something every object has runs, and passes, like any other", async () => {
+  const names = ["constructor", "toString"], ran: string[] = [];
+  const { failure, output } = await run({ repository: "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", revision: "a".repeat(40), ref: "refs/heads/main" }, {
+    plan: () => JSON.stringify({ plan: { plan: { nodes: names.map(id => ({ id, dependencies: [], after: [] })) } }, targets: Object.fromEntries(names.map(id => [id, id])) }),
+    environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme" }, onLaunch: async ({ stepId, command }) => { if (command.includes("# effect-ci run")) ran.push(stepId); },
+  }, "names");
+  assert.equal(failure, undefined, String(failure));
+  assert.deepEqual(ran.sort(), names);
+  assert.equal(commitChecks("run", { status: "complete", output }).status, "passed");
 });

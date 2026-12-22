@@ -65,6 +65,8 @@ const billingDay = async ({ token, accountId }: { readonly token: string; readon
 export const firstBudget = async (login: { readonly token: string; readonly accountId: string }, dollars: number | "off" = defaultBudget): Promise<string> =>
   JSON.stringify({ dollars, ...await billingDay(login) } satisfies Budget)
 
+const restarts = (host: string) => `Setting the budget restarts ${host}: checks running now carry on, or start over.`
+
 /** Reads the host's budget and what is used of it and, given `budget`, sets that first. */
 export const hostBudget = async (host: string, budget?: number | "off", options: { readonly plan?: boolean } = {}): Promise<HostBudget> => {
   const now = await ask(host)
@@ -84,6 +86,8 @@ export const hostBudget = async (host: string, budget?: number | "off", options:
   const was = now ? now.budget ?? "none" : undefined
   const value: Budget = { dollars: budget, ...await billingDay({ token, accountId }) }
   if (!options.plan) {
+    // A secret is a new version of the Worker, which restarts its Durable Objects.
+    console.error(restarts(host))
     const written = await api(`/workers/scripts/${host}/secrets`, { method: "PUT", body: JSON.stringify({ name: "EFFECT_CI_BUDGET", type: "secret_text", text: JSON.stringify(value) }) })
     if (!written.ok) throw Error(`The budget wasn't changed: Cloudflare API failed with HTTP ${written.status}`)
   }

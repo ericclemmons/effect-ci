@@ -28,15 +28,15 @@ const budgetLines = ["Budget: $10 a month. At $8 pushes warn; at $10 new ones ar
 
 /** `ci setup` with Cloudflare and the browser faked; returns what the person sees and which logins ran. */
 const setup = async (args: string[], deps: Partial<SetupDependencies> & { format?: "text" | "json" } = {}) => {
-  const budgets: unknown[] = [], lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = []
+  const budgets: unknown[] = [], lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = [], asks: boolean[] = []
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
-    deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
+    deploy: async (_source, { ask, ...flags }) => { asks.push(ask !== undefined); deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
     login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, pushUrl: () => `${url}/git/my-app.git`,
     budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
-  return { lines, logins, deploys, budgets }
+  return { lines, logins, deploys, budgets, asks }
 }
 
 test("setup names the host, its URL, the next commands and the GitHub Actions values", () => {
@@ -97,7 +97,7 @@ test("setup without a terminal, with --format=json or --plan never signs in", as
 
   const plan = await setup(["--plan"])
   assert.deepEqual(plan.logins, [])
-  assert.deepEqual(plan.deploys, [{ plan: true, adopt: false, budget: undefined }])
+  assert.deepEqual(plan.deploys, [{ plan: true, budget: undefined }])
   assert.deepEqual(plan.lines, ["Planned changes:", "  update Host"])
 })
 
@@ -120,7 +120,7 @@ test("setup sets a budget only with --budget, shows it every time, and says how 
   assert.deepEqual((await setup([])).budgets, [["effect-ci", undefined]])
   assert.deepEqual((await setup(["--plan"])).budgets, [])
   const both = await setup(["--max-runs", "5", "--budget", "75"])
-  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, adopt: false, budget: 75 }]])
+  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, budget: 75 }]])
   const lines = async (budget: Omit<HostBudget, "host" | "changed" | "change">) => (await setup([], { budget: async host => ({ host, ...budget, changed: false, change }) })).lines.slice(2, 6)
   assert.deepEqual((await lines(spending)).slice(0, 3), budgetLines)
   assert.deepEqual(await lines({ used: 3, since: spending.since, resets: Date.UTC(2027, 0, 1), calendar: true }), ["Budget: none.", budgetLines[1]!.replace("$1.35", "$3.00").replace("Jan 4", "Jan 1"),
@@ -215,4 +215,19 @@ test("setup in a terminal builds the project's image once signed in; its failure
   assert.ok(failed.lines.includes("Next:"))
   await setup([], { interactive: false, projectImage: async () => { built.push("headless") } })
   assert.deepEqual(built, [url])
+})
+
+test("--email, --members and --no-members say what setup may change; it asks only a person", async t => {
+  const before = { ...process.env }
+  t.after(() => { process.env = before })
+  const chosen = async (args: string[]) => {
+    for (const key of ["OPERATORS_CHOSEN", "OPERATOR_EMAILS", "MEMBERS"]) delete process.env[`EFFECT_CI_${key}`]
+    await setup(args)
+    return [process.env.EFFECT_CI_OPERATORS_CHOSEN, process.env.EFFECT_CI_OPERATOR_EMAILS, process.env.EFFECT_CI_MEMBERS]
+  }
+  assert.deepEqual(await chosen([]), [undefined, undefined, undefined])
+  assert.deepEqual(await chosen(["--members"]), ["members", undefined, "1"])
+  assert.deepEqual(await chosen(["--no-members", "--email", "a@example.invalid", "--email", "b@example.invalid"]), ["emails,members", "a@example.invalid,b@example.invalid", "0"])
+  await assert.rejects(setup(["--members", "--no-members"]), /not both/)
+  assert.deepEqual([(await setup([])).asks, (await setup([], { interactive: false })).asks, (await setup(["--format=json"])).asks], [[true], [false], [false]])
 })

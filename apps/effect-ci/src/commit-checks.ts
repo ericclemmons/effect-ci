@@ -27,7 +27,7 @@ export const markReplaced = <A>(output: A, by: Readonly<Record<string, string>>,
   const nodes = (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes;
   if (!nodes) return output;
   return { ...output, nodes: nodes.map(node => {
-    const commit = by[String(node.id)];
+    const id = String(node.id), commit = Object.hasOwn(by, id) ? by[id] : undefined;
     return commit ? { ...node, status: "skipped", replacedBy: { commit, run: runOf(commit) } } : node;
   }) };
 };

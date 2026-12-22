@@ -43,9 +43,10 @@ test("teardown in the host's account removes it", () => {
   assert.ok(changes.every(line => !line.includes("two")));
 });
 
-test("a name with nothing to it removes nothing, and says so; images by that name stay", () => {
-  for (const images of [undefined, 1]) {
-    const nothing = run({ op: "teardown", signedIn: 1, ...(images ? { images } : {}) });
-    assert.deepEqual([nothing.error, nothing.done!.removed, nothing.done!.plan, nothing.changes], [undefined, false, [], []]);
-  }
+test("a name with nothing to it removes nothing, and says so; images by that name are listed and stay", () => {
+  const nothing = run({ op: "teardown", signedIn: 1 });
+  assert.deepEqual([nothing.error, nothing.done!.removed, nothing.done!.plan, nothing.changes], [undefined, false, [], []]);
+  const images = run({ op: "teardown", signedIn: 1, images: 1 });
+  assert.match(images.error!, /Container images effect-ci-ci-images/);
+  assert.deepEqual(images.changes, []);
 });

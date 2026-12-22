@@ -1,0 +1,180 @@
+{
+ "packages/ci/src/approval-links.ts": {
+  "async-function": 4,
+  "global-date": 1,
+  "global-json": 2,
+  "no-try": 1
+ },
+ "packages/ci/src/command-diagnostics.ts": {
+  "global-json": 2,
+  "no-try": 1
+ },
+ "packages/ci/src/demand-order.ts": {
+  "service-not-as-class": 1,
+  "strict-effect-provide": 1
+ },
+ "packages/ci/src/directory-deployment.ts": {
+  "extends-native-error": 1,
+  "global-json": 7,
+  "global-json-in-effect": 6,
+  "no-throw": 26,
+  "no-try": 4,
+  "node-builtin-import": 3,
+  "prefer-schema-over-json": 6
+ },
+ "packages/ci/src/discord.ts": {
+  "async-function": 1,
+  "effect-try-without-catch": 1,
+  "global-fetch-in-effect": 1,
+  "global-json-in-effect": 1,
+  "no-throw": 1,
+  "prefer-schema-over-json": 1
+ },
+ "packages/ci/src/event-inputs.ts": {
+  "global-json": 1,
+  "node-builtin-import": 1,
+  "process-env": 1
+ },
+ "packages/ci/src/google-chat.ts": {
+  "async-function": 1,
+  "crypto-random-uuid-in-effect": 1,
+  "effect-try-without-catch": 1,
+  "global-fetch-in-effect": 1,
+  "global-json-in-effect": 1,
+  "no-throw": 1,
+  "prefer-schema-over-json": 1
+ },
+ "packages/ci/src/image-inputs.ts": {
+  "global-json": 1,
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ "packages/ci/src/index.ts": {
+  "any-unknown-in-error-context": 112,
+  "async-function": 4,
+  "crypto-random-uuid": 1,
+  "crypto-random-uuid-in-effect": 1,
+  "deterministic-keys": 8,
+  "effect-try-without-catch": 3,
+  "extends-native-error": 7,
+  "global-console-in-effect": 1,
+  "global-date": 8,
+  "global-date-in-effect": 16,
+  "global-json": 8,
+  "global-json-in-effect": 2,
+  "missed-pipeable-opportunity": 2,
+  "missing-concurrency-option": 2,
+  "no-throw": 23,
+  "no-try": 5,
+  "node-builtin-import": 4,
+  "prefer-schema-over-json": 2,
+  "process-env": 2,
+  "process-env-in-effect": 8,
+  "unsafe-effect-type-assertion": 2,
+  "yield-in-call-argument": 10
+ },
+ "packages/ci/src/input-evidence-match.ts": {
+  "global-json": 1
+ },
+ "packages/ci/src/input-evidence.ts": {
+  "global-json": 6,
+  "no-try": 7,
+  "node-builtin-import": 4,
+  "process-env": 2
+ },
+ "packages/ci/src/internal.ts": {
+  "any-unknown-in-error-context": 1,
+  "extends-native-error": 4,
+  "global-json": 1,
+  "no-throw": 2,
+  "node-builtin-import": 3,
+  "prefer-effect-number": 1
+ },
+ "packages/ci/src/notify.ts": {
+  "any-unknown-in-error-context": 3,
+  "async-function": 1,
+  "deterministic-keys": 2,
+  "effect-try-without-catch": 1,
+  "missing-concurrency-option": 1,
+  "prefer-schema-tagged-error": 1
+ },
+ "packages/ci/src/ntfy.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 1,
+  "effect-try-without-catch": 1,
+  "global-fetch-in-effect": 1,
+  "global-json-in-effect": 1,
+  "no-throw": 1,
+  "prefer-schema-over-json": 1
+ },
+ "packages/ci/src/observers.ts": {
+  "async-function": 2,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 2,
+  "no-try": 1
+ },
+ "packages/ci/src/paths.ts": {
+  "no-throw": 2
+ },
+ "packages/ci/src/slack-card.ts": {
+  "no-try": 1
+ },
+ "packages/ci/src/slack.ts": {
+  "any-unknown-in-error-context": 1,
+  "async-function": 2,
+  "effect-try-without-catch": 1,
+  "global-fetch": 1,
+  "global-json": 1,
+  "no-throw": 3
+ },
+ "packages/ci/src/source-changes.ts": {
+  "any-unknown-in-error-context": 5,
+  "global-json": 1,
+  "yield-in-call-argument": 1
+ },
+ "packages/ci/src/step-concurrency.ts": {
+  "any-unknown-in-error-context": 6,
+  "crypto-random-uuid-in-effect": 1,
+  "extends-native-error": 1,
+  "no-throw": 1
+ },
+ "packages/ci/src/step-render.ts": {
+  "oxlint": 1
+ },
+ "packages/ci/src/step-replay.ts": {
+  "global-json": 6,
+  "no-try": 3,
+  "node-builtin-import": 4
+ },
+ "packages/ci/src/supersede.ts": {
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ "packages/ci/src/task-cache.ts": {
+  "global-json": 1
+ },
+ "packages/ci/src/trace.ts": {
+  "global-date": 4,
+  "global-json": 7,
+  "no-try": 25,
+  "node-builtin-import": 4,
+  "prefer-effect-number": 1,
+  "process-env": 1
+ },
+ "packages/ci/src/turbo.ts": {
+  "any-unknown-in-error-context": 16,
+  "extends-native-error": 1,
+  "global-json": 4,
+  "global-json-in-effect": 1,
+  "missing-concurrency-option": 2,
+  "no-throw": 9,
+  "prefer-schema-over-json": 1
+ },
+ "packages/ci/src/vite-plus.ts": {
+  "global-json": 7,
+  "no-throw": 2,
+  "no-try": 2,
+  "node-builtin-import": 3
+ }
+}

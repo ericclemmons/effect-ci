@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { createInterface } from "node:readline/promises"
 import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
 import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
@@ -20,9 +21,16 @@ export const packagedSource = (from = fileURLToPath(import.meta.url)): HostSourc
   }
 }
 
+type Ask = (question: string) => Promise<boolean>
+
+const askInTerminal: Ask = async question => {
+  const terminal = createInterface({ input: process.stdin, output: process.stderr })
+  try { return /^y(es)?$/i.test((await terminal.question(`${question} [y/N] `)).trim()) } finally { terminal.close() }
+}
+
 export interface SetupDependencies {
-  readonly deploy?: (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined }) => Promise<unknown>
-  /** A person is at the terminal (and not CI): only then does setup sign in. */
+  readonly deploy?: (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => Promise<unknown>
+  /** A person is at the terminal (and not CI): only then does setup ask, or sign in. */
   readonly interactive?: boolean
   /** The existing Access session for the host, never prompting. */
   readonly accessToken?: (url: string) => string | undefined
@@ -60,12 +68,12 @@ const defaultLogin = (url: string, existingSession: boolean) =>
 export const runInfrastructure = async (args: readonly string[], options: { source: HostSource | undefined; format: "text" | "json" }, deps: SetupDependencies = {}) => {
   const log = deps.log ?? console.log
   const { values } = parseArgs({ args: [...args], options: {
-    name: { type: "string" }, email: { type: "string", multiple: true }, "instance-type": { type: "string" },
+    name: { type: "string" }, email: { type: "string", multiple: true }, members: { type: "boolean" }, "no-members": { type: "boolean" }, "instance-type": { type: "string" },
     "max-runs": { type: "string" }, budget: { type: "string" }, image: { type: "string" }, remove: { type: "boolean" }, plan: { type: "boolean" },
-    adopt: { type: "boolean" }, "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
+    "deploy-from-main": { type: "boolean" }, "no-deploy-from-main": { type: "boolean" }, "allow-older": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean", short: "h" },
   } })
   if (values.help) {
-    log(`ci setup [--name <worker>] [--email <address>] [--budget <dollars>] [--deploy-from-main] [--plan] [--adopt]
+    log(`ci setup [--name <worker>] [--email <address>] [--no-members] [--budget <dollars>] [--deploy-from-main] [--plan]
 Deploy or update your Effect CI host on Cloudflare: the Worker, Workflows,
 container and Access applications. No API tokens unless --deploy-from-main.
 
@@ -77,8 +85,11 @@ the host builds the project's image (tools and dependencies) now, so checks inst
 a setting you don't pass stays as it is.
 
 --name <worker>          Host name (default effect-ci)
---email <address>        Everyone who may sign in (repeatable). Default: whoever may
-                         now, and on a new host your cf login email
+--members                Let in every member of the Cloudflare account, whatever their role
+                         (on a new host: the default, with you)
+--no-members             Let in only people named by email
+--email <address>        Everyone else who may sign in (repeatable), such as contributors
+                         outside the account
 --instance-type <type>   Container size (default: back to the default size)
 --max-runs <n>           Concurrent runs
 --budget <dollars>       What this host's Containers may cost a month, or off. Pushes warn at 80%; at 100% new ones
@@ -89,7 +100,6 @@ a setting you don't pass stays as it is.
 --no-deploy-from-main    Turn that off and delete the two tokens
 --allow-older            Roll back: put this CLI's version on a host that runs a newer one
 --plan                   Show the changes without deploying
---adopt                  Adopt existing host resources
 --format=text|json       Output format
 
 Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardown.`)
@@ -100,7 +110,9 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   if (values["deploy-from-main"] && values["no-deploy-from-main"]) throw Error("Pass --deploy-from-main or --no-deploy-from-main, not both")
   if (!options.source) throw Error("No packaged host bundle; run deployment from apps/effect-ci or install effect-ci from npm")
   // An empty one, such as an unset variable, must not become a list of nobody or of someone else.
-  if (values.email?.some(email => !email.trim())) throw Error("--email needs an address: it names everyone who may sign in")
+  if (values.email?.some(email => !email.trim())) throw Error("--email needs an address: it names who may sign in")
+  if (values.members && values["no-members"]) throw Error("Pass --members or --no-members, not both")
+  const members = values.members ? "1" : values["no-members"] ? "0" : undefined
   const budget = values.budget === undefined ? undefined : parseBudget(values.budget)
   const hostBudget = deps.budget ?? (async (...args) => (await import("@effect-ci/app/budget")).hostBudget(...args))
   const json = (values.format ?? options.format) === "json"
@@ -111,13 +123,15 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     return log(`${budgetText(result)}\n${!result.changed ? "It already was: nothing" : values.plan ? "Planned: nothing" : "Nothing else"} was changed.`)
   }
   const settings = { EFFECT_CI_WORKER_NAME: values.name, EFFECT_CI_OPERATOR_EMAILS: values.email?.join(","),
-    EFFECT_CI_OPERATORS_CHOSEN: values.email ? "1" : undefined,
+    EFFECT_CI_MEMBERS: members,
+    EFFECT_CI_OPERATORS_CHOSEN: [...(values.email ? ["emails"] : []), ...(members ? ["members"] : [])].join(",") || undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
     EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined,
     EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
-  const result = await deploy(options.source, { plan: values.plan ?? false, adopt: values.adopt ?? false, budget }) as SetupResult
+  const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
+  const result = await deploy(options.source, { plan: values.plan ?? false, budget, ask: interactive && !json ? askInTerminal : undefined }) as SetupResult
   if (!("plan" in result)) await (deps.ready ?? waitForGit)(result.url)
   if ("plan" in result) return log(json ? JSON.stringify({ ok: true, command: "setup", ...result }) : setupText(result))
   // Apart from the deploy, which brings only a new host's.
@@ -128,7 +142,6 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     return undefined
   })
   if (json) return log(JSON.stringify({ ok: true, command: "setup", ...result, githubActions: githubActionsSettings(result), ...(spending ? { budget: spending } : {}) }))
-  const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
   const push = (deps.pushUrl ?? (host => pushUrl(process.cwd(), host)))(new URL(result.url).origin)
   const deployed = [...deployedText(result), ...(spending ? [budgetText(spending)] : [])]
   if (!interactive) return log([...deployed, "", ...nextText(result, false, push)].join("\n"))
@@ -213,6 +226,8 @@ export interface TeardownResult {
   /** Where the host's pushed repositories live; teardown keeps them. */
   readonly artifactsNamespace?: string
   readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
+  /** What has a name of the host's and isn't in its state: not deleted. */
+  readonly left?: ReadonlyArray<string>
 }
 
 /** `ci teardown`: list what setup created for the host; delete it only with --yes. */
@@ -261,5 +276,7 @@ export const teardownText = (result: TeardownResult): string => {
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
     "Kept: Workers your projects deployed.",
+    ...(result.left?.length ? ["Kept: these have a name of this host's, but aren't in its state. If they are left from an earlier host, delete them by hand:",
+      ...result.left.map(what => `  ${what}`)] : []),
     ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])].join("\n")
 }

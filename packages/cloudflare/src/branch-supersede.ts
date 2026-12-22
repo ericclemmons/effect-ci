@@ -427,6 +427,9 @@ export interface SupersedeOptions {
   readonly changes: (from: string, to: string) => Promise<Supersede.CommitChanges>
   /** Another branch's coordinator to predict from when this branch has no trace yet (the default branch). */
   readonly fallback?: BranchCoordinatorApi
+  /** A branch other than the default one: whether `run` is the default branch's own push run of `commit`,
+   * which landed there. Only such a pass counts for a check this branch never ran (`mainResult`). */
+  readonly mainRun?: (run: string, commit: string) => Promise<boolean>
   /** The default branch's own run of a commit its merge queue landed: the queue candidate's
    * coordinator. Its pass of exactly this commit is what landed it, so it counts here. */
   readonly landedFrom?: BranchCoordinatorApi
@@ -496,6 +499,7 @@ export const branchSupersede = (options: {
   readonly landings?: () => Promise<ReadonlyArray<string>>
   /** The commits the host landed on the default branch, newest first (`SupersedeOptions.landed`). */
   readonly landed?: SupersedeOptions["landed"]
+  readonly mainRun?: SupersedeOptions["mainRun"]
   readonly alive?: SupersedeOptions["alive"]
   readonly defaultBranch: string
   readonly changes: SupersedeOptions["changes"]
@@ -521,6 +525,7 @@ export const branchSupersede = (options: {
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
     ...(options.alive ? { alive: options.alive } : {}),
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
+    ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
     ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
       .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, queue.base, commit) })) } : {}),
@@ -760,9 +765,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-5": reads with Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-6": run with CI=true, and reads with Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-5", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-6", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -861,6 +866,18 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   return undefined
 }
 
+/** A branch's first look at a check it never ran: the default branch's last attempt at it. Its pass counts when
+ * it is a push run's of a landed commit, this commit changed nothing it read and this run is given the same variables. The default branch's records
+ * are only read. Never a check that is granted a secret: it can ship something, here to somewhere else. */
+const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
+  if (!options.mainRun || !options.fallback || Object.keys(check.variables ?? {}).length) return undefined
+  const proven = await options.fallback.latest(checkKey(options, check), check.run)
+  if (proven?.state !== "passed" || !proven.result || Object.values(proven.variables ?? {}).some(({ secret }) => secret)) return undefined
+  if (!await options.mainRun(ownRun(proven.run), proven.commit) || await changedVariable(options, proven, check) !== undefined) return undefined
+  if (Supersede.changedInput(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined) return undefined
+  return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`)
+}
+
 /**
  * The result of an earlier run's passed attempt of this check whose reads this commit didn't
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
@@ -871,7 +888,7 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck)
   const landed = await landedResult(options, check)
   if (landed) return landed
   const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
-  if (!earlier) return queuedResult(options, check)
+  if (!earlier) return await queuedResult(options, check) ?? await mainResult(options, check)
   if (earlier.state !== "passed" || !earlier.result) return undefined
   const since = await changedSince(options, earlier, check)
   if ("input" in since) return undefined
@@ -916,6 +933,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const earlier = fresh ? undefined : latest
   const queued = options.landings && !earlier && !fresh ? await queuedResult(options, check) : undefined
   if (queued) return queued
+  const main = options.mainRun && !earlier && !fresh ? await mainResult(options, check) : undefined
+  if (main) return main
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
     const changes = await options.changes(earlier.commit, check.commit)
     if (earlier.state === "passed") {

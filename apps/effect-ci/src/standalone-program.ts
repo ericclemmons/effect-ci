@@ -101,9 +101,13 @@ for (const path of Object.values(next.bin)) fs.chmodSync(join(to, path), 0o755)'
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
-  "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then " +
+  // The second list is what ubuntu-latest has, the slim image lacks, and many projects use (14 MB): pnpm 11
+  // can't start without libatomic. An image without apt keeps what it has.
+  "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",
+  "if command -v apt-get >/dev/null; then for t in jq ps ssh unzip xz zip zstd; do command -v $t >/dev/null || m=1; done; ldconfig -p | grep -q 'libatomic\\.so\\.1' || m=1; fi",
+  "if [ -n \"$m\" ]; then " +
     "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install --yes -qq --no-install-recommends " +
-    "bash ca-certificates curl git python3 >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
+    "bash ca-certificates curl git python3 jq libatomic1 openssh-client procps unzip xz-utils zip zstd >/dev/null && rm -rf /var/lib/apt/lists/*; fi",
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
@@ -363,6 +367,7 @@ fs.writeFileSync(out, JSON.stringify({ ...(untraced ? { untraced } : {}), script
 export const projectInstall = (install: string) => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
+  "export CI=true",
   traceInstall,
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
@@ -466,6 +471,9 @@ export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ r
 export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string>; readonly replaced: Replaced }
 /** Checks a run left to a commit that landed later and passed them first, each with that commit. */
 export type Replaced = Readonly<Record<string, string>>
+/** The commit that replaced `stepId`. A step may be called `constructor`, which every object has. */
+export const replacedCommit = (replaced: Replaced | undefined, stepId: string): string | undefined =>
+  replaced && Object.hasOwn(replaced, stepId) ? replaced[stepId] : undefined;
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
 /** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
@@ -831,7 +839,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     let action = checks.get(check.stepId);
     if (action) return action;
     const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
-      const already = options.alreadyReplaced?.[check.stepId];
+      const already = replacedCommit(options.alreadyReplaced, check.stepId);
       if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
         const previous = all.get(before);
@@ -892,7 +900,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planning = (yield* CI.executionMode) === "plan";
       yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)).pipe(Effect.tap(exit => Effect.sync(() => {
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
-        if (planning || options.alreadyReplaced?.[check.stepId]) return;
+        if (planning || replacedCommit(options.alreadyReplaced, check.stepId)) return;
         // An optional check that failed ends with no value.
         const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } | undefined : undefined;
         const { result, ...what } = seen.get(check.stepId) ?? {};
@@ -902,7 +910,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
       const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, any>;
       const replaced: Replaced = Object.fromEntries(checks.flatMap((check, index) => results[index]?.replaced ? [[check.stepId, results[index].replaced]] : []));
-      if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !(stepId in replaced)), replaced);
+      if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !replacedCommit(replaced, stepId)), replaced);
       options.onReplaced?.(replaced);
     }),
   };

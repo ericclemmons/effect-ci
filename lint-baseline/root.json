@@ -1,0 +1,142 @@
+{
+ ".agents/ci.ts": {
+  "any-unknown-in-error-context": 36,
+  "global-fetch-in-effect": 1
+ },
+ ".agents/ci/app-cd.ts": {
+  "any-unknown-in-error-context": 5
+ },
+ ".github/actions/cloudflare-auth/client.mjs": {
+  "async-function": 2,
+  "extends-native-error": 1,
+  "global-json": 2,
+  "no-throw": 10
+ },
+ ".github/actions/cloudflare-auth/index.mjs": {
+  "global-console": 4,
+  "global-json": 1,
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ ".github/actions/cloudflare-auth/post.mjs": {
+  "global-console": 2,
+  "no-try": 1
+ },
+ "scripts/assert-cloudflare-parallel.mjs": {
+  "global-console": 1,
+  "global-json": 4,
+  "node-builtin-import": 2
+ },
+ "scripts/assert-parallel-recipe-reports.mjs": {
+  "global-console": 1,
+  "global-json": 2,
+  "node-builtin-import": 2
+ },
+ "scripts/assert-task-cache-hit.ts": {
+  "global-json": 3,
+  "no-throw": 2,
+  "process-env": 1
+ },
+ "scripts/case-study-pairs.ts": {
+  "async-function": 2,
+  "global-console": 1,
+  "global-date": 2,
+  "global-fetch": 1,
+  "global-json": 3,
+  "no-try": 1,
+  "node-builtin-import": 1,
+  "prefer-effect-number": 1,
+  "typescript(TS2550)": 1,
+  "typescript(TS7006)": 1
+ },
+ "scripts/check-example-plans.ts": {
+  "no-throw": 1,
+  "no-try": 1,
+  "node-builtin-import": 3
+ },
+ "scripts/check.ts": {
+  "async-function": 1,
+  "global-date": 2,
+  "new-promise": 1,
+  "no-try": 1,
+  "node-builtin-import": 1,
+  "process-env": 1
+ },
+ "scripts/codemods/public-api-cleanup.mjs": {
+  "global-console": 1,
+  "no-try": 1,
+  "node-builtin-import": 2
+ },
+ "scripts/github-cache.ts": {
+  "global-json": 2,
+  "no-throw": 2,
+  "node-builtin-import": 3,
+  "process-env": 8
+ },
+ "scripts/lint.ts": {
+  "global-console": 8,
+  "global-json": 3,
+  "node-builtin-import": 3,
+  "prefer-effect-number": 1
+ },
+ "scripts/local-workflow.ts": {
+  "async-function": 1,
+  "global-console": 3,
+  "global-date": 2,
+  "global-fetch": 1,
+  "global-json": 4,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 1,
+  "process-env": 1
+ },
+ "scripts/machine-slots.ts": {
+  "async-function": 1,
+  "no-try": 3,
+  "node-builtin-import": 3,
+  "process-env": 1
+ },
+ "scripts/oracle-shard.ts": {
+  "no-throw": 2,
+  "prefer-effect-number": 1,
+  "process-env": 3,
+  "typescript(TS2307)": 1,
+  "typescript(TS7006)": 1
+ },
+ "scripts/oracles.ts": {
+  "async-function": 1,
+  "global-date": 2,
+  "global-json": 1,
+  "new-promise": 1,
+  "no-throw": 2,
+  "no-try": 1,
+  "node-builtin-import": 3
+ },
+ "scripts/test-part/node-test.ts": {
+  "no-throw": 1,
+  "process-env": 2
+ },
+ "scripts/test-part/register.ts": {
+  "process-env": 1
+ },
+ "scripts/test-weigh.ts": {
+  "global-json": 3,
+  "node-builtin-import": 1,
+  "typescript(TS2550)": 1,
+  "typescript(TS7006)": 2
+ },
+ "scripts/test.ts": {
+  "async-function": 3,
+  "global-console": 3,
+  "global-date": 4,
+  "global-json": 1,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 2,
+  "no-try": 2,
+  "node-builtin-import": 2,
+  "prefer-effect-number": 2,
+  "process-env": 1
+ }
+}

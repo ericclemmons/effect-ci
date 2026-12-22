@@ -1,0 +1,5 @@
+{
+ "packages/flue-cloudflare-config/src/index.ts": {
+  "no-throw": 2
+ }
+}

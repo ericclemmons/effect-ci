@@ -124,7 +124,8 @@ test("the self-host provisions the managed image as root, then runs project comm
   assert.equal(options.image, "cloudflare/debian-trixie");
   assert.equal(options.user, "node");
   assert.match(options.readyCommand, /process\.getuid\(\)!==1000/);
-  for (const tool of ["git", "pnpm", "vp", "mise"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
+  for (const tool of ["git", "curl", "python3", "jq", "libatomic1", "openssh-client", "procps", "unzip", "xz-utils", "zip", "zstd"]) assert.match(options.setupCommand, new RegExp(`apt-get install.* ${tool} `));
+  for (const tool of ["pnpm", "vp", "mise"]) assert.match(options.setupCommand, new RegExp(`command -v ${tool}|bin/${tool}`));
   assert.match(selfHostContainerOptions().setupCommand, /command -v effect-ci/);
   // No sudo: containers run with no_new_privs, so it could never work.
   assert.doesNotMatch(options.setupCommand, /sudo/);

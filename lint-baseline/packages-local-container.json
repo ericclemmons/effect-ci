@@ -1,0 +1,18 @@
+{
+ "packages/local-container/src/index.ts": {
+  "async-function": 5,
+  "extends-native-error": 1,
+  "new-promise": 1,
+  "no-throw": 9,
+  "node-builtin-import": 4
+ },
+ "packages/local-container/src/snapshots.ts": {
+  "async-function": 1,
+  "extends-native-error": 1,
+  "global-json": 1,
+  "new-promise": 2,
+  "no-throw": 8,
+  "no-try": 1,
+  "node-builtin-import": 4
+ }
+}
