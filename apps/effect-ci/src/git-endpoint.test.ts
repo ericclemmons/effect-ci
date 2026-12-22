@@ -27,29 +27,28 @@ const file = (name: string, n: number) => ({ name, mode: "100644", hash: blob(n)
 // the packs the host writes (its rebases) are unpacked into the fake's objects.
 // A run fails when its commit's files include broken.txt.
 const host = () => {
-  const trees = new Map<string, ReadonlyArray<{ name: string; mode: string; hash: string }>>([
-    [hash("f", 0), [file("README.md", 0)]],
-    [hash("f", 1), [file("README.md", 0), file("branch.txt", 1)]],
-    [hash("f", 2), [file("README.md", 0), file("fresh.txt", 2)]],
-    [hash("f", 3), [file("README.md", 0), file("broken.txt", 3)]],
-    [hash("f", 4), [file("stray.txt", 4)]],
-    [hash("f", 5), [file("README.md", 0), file("other.txt", 5)]],
-  ]);
+  const trees = new Map<string, ReadonlyArray<ReturnType<typeof file>>>();
+  /** Files at the root only: a tree's ID is the hash of its entries, which the rebase checks. */
+  const tree = (...entries: ReadonlyArray<ReturnType<typeof file>>) => {
+    const body = Buffer.concat([...entries].sort((a, b) => a.name < b.name ? -1 : 1).flatMap(entry => [Buffer.from(`${entry.mode} ${entry.name}\0`), Buffer.from(entry.hash, "hex")]));
+    const id = createHash("sha1").update(`tree ${body.length}\0`).update(body).digest("hex");
+    trees.set(id, entries);
+    return id;
+  };
+  const readme = file("README.md", 0);
   const commits = new Map<string, { parents: string[]; treeHash: string; message: string }>([
-    [base, { parents: [], treeHash: hash("f", 0), message: "base" }], [branchTip, { parents: [base], treeHash: hash("f", 1), message: "branch" }],
-    [squash, { parents: [base], treeHash: hash("f", 1), message: "squash" }], [fresh, { parents: [base], treeHash: hash("f", 2), message: "fresh" }],
-    [broken, { parents: [base], treeHash: hash("f", 3), message: "broken" }], [stray, { parents: [], treeHash: hash("f", 4), message: "stray" }],
-    [other, { parents: [base], treeHash: hash("f", 5), message: "other" }],
+    [base, { parents: [], treeHash: tree(readme), message: "base" }], [branchTip, { parents: [base], treeHash: tree(readme, file("branch.txt", 1)), message: "branch" }],
+    [squash, { parents: [base], treeHash: tree(readme, file("branch.txt", 1)), message: "squash" }], [fresh, { parents: [base], treeHash: tree(readme, file("fresh.txt", 2)), message: "fresh" }],
+    [broken, { parents: [base], treeHash: tree(readme, file("broken.txt", 3)), message: "broken" }], [stray, { parents: [], treeHash: tree(file("stray.txt", 4)), message: "stray" }],
+    [other, { parents: [base], treeHash: tree(readme, file("other.txt", 5)), message: "other" }],
   ]);
   /** A commit on `parent` that adds files, or replaces README.md. */
   const commit = (parent: string, files: Record<string, number>, message = Object.keys(files).join(" ")) => {
     const n = commits.size + 100;
-    const tree = hash("f", n);
     const entries = new Map(trees.get(commits.get(parent)!.treeHash)!.map(entry => [entry.name, entry]));
     for (const [name, blobN] of Object.entries(files)) entries.set(name, file(name, blobN));
-    trees.set(tree, [...entries.values()]);
     const id = hash("c", n);
-    commits.set(id, { parents: [parent], treeHash: tree, message });
+    commits.set(id, { parents: [parent], treeHash: tree(...entries.values()), message });
     return id;
   };
   const filesAt = (revision: string) => trees.get(commits.get(revision)!.treeHash)!.map(entry => entry.name);

@@ -45,9 +45,7 @@
  * assignments) on PATH; a shell builtin or a program found only at run time is
  * keyed by its name. A program's version is its file's hash, so a program
  * whose launcher stays the same while what it loads changes keeps its record.
- * An upgrade of a traceable program does not invalidate its step's record,
- * since a program outside the checkout is not an input (whole-step law). The
- * tracer refusing to start inside another trace (nothing ran) is not generated.
+ * The tracer refusing to start inside another trace (nothing ran) is not generated.
  */
 import { differs, oracleProperty, pass, type Observation } from "@tanstack/oracles"
 import * as Effect from "effect/Effect"
@@ -152,7 +150,7 @@ const owed = (h: UntraceableHistory): Owed => {
   // Untraceability belongs to the command, its program and the tracer, never to keyed variables.
   const known = new Set<string>()
   // Each command is its own step body, so each keeps its own record, keyed also by the keyed
-  // variables. The tool in the checkout is one of its step's inputs, and so is the Vite+ a command
+  // variables. The tool, in the checkout or on PATH, is one of its step's inputs, and so is the Vite+ a command
   // starts, vendored or installed: it reads its own package.json.
   const recorded: Record<string, string> = {}
   // The driver rewrites the tool only when its version changes; each write is a new size or time.
@@ -163,7 +161,7 @@ const owed = (h: UntraceableHistory): Owed => {
     if (r.tool !== version) (version = r.tool, written++)
     const runs0 = runs.length
     const step = `${r.kind} account=${r.account} platform=${r.platform}`
-    const input = r.kind === "local" ? `${r.input} tool=${r.tool}` : startsTool(r.kind) ? `${r.input}` : `${r.input} vp=${r.vp}`
+    const input = r.kind === "local" || startsTool(r.kind) ? `${r.input} tool=${r.tool}` : `${r.input} vp=${r.vp}`
     // A deep script starts npm, the same program whatever the tool; it breaks with Vite+ 1.8.
     const identity = r.kind === "deep4" ? `deep4 ${r.tracer}` : `${r.kind} ${r.tool} ${r.tracer}`
     const breaksNow = r.kind === "deep4" ? r.vp === 0 : breaks(r.tool)
@@ -406,7 +404,7 @@ oracleProperty({
   law: {
     statement: "For every sequence of local runs (a command the workflow runs with `{ trace: false }`; a command that visibly starts a cached Vite+ task, `vp run` or `vpr` without --no-cache, itself or through the package script it runs, with the project's Vite+ at 1.9 or earlier or at 1.10 or later; a command that starts such a task without showing it; a command that sets variables before its program or starts it by path; edits to the file the command reads; upgrades of the program the command starts, one version breaking under the tracer and another not; upgrades of the tracer; a changed CLOUDFLARE_*/VITE_*/NODE_ENV variable; --force), the command executes exactly once in each run that doesn't replay its step. On macOS and Linux, a command that visibly starts a cached Vite+ task with Vite+ 1.9 or earlier (for a vp started by path, relative to the command's directory, that package's version; otherwise the project's) is known untraceable before it runs, and so is a command the workflow runs with `{ trace: false }`, on every run: it runs untraced, never fails because of the tracer, the run says `not cached (untraceable)`, and its step never records; with Vite+ 1.10 or later it is traced. Any other command runs untraced, and the run says `not cached (untraceable)`, exactly when an earlier run found this command untraceable with the same resolved program (path and binary hash) and the same tracer (binary hash); a forced run honors that too. Otherwise it runs traced; when the trace breaks, that attempt's result stands and is never retried in the same run, the run says `not cached (untraceable)`, and the command is remembered as untraceable under that program and tracer. A run that executed the command untraced never records its step. Detection reads up to 3 levels of package scripts: the one the command runs and the ones that one runs; a cached Vite+ task deeper than that is found only after it breaks once. Within one process, a program's file is read for its hash only when its size or modification time changed since it was last hashed.",
     authority: "Decision by Eric Clemmons (GitHub ericclemmons), 2026-12-17, via the effect-ci Manager: \"detect known untraceability before execution and run once untraced. If tracing fails partway, preserve that attempt's result; never retry automatically. Show `not cached (untraceable)`. Key the record by resolved program and version or binary hash, and tracer identity/version, so either upgrade triggers a fresh tracing check. Calibrate exactly one execution per run and upgrade rechecking.\" Same day: \"since nested effect-ci and Vite+ cached-task cases are known untraceable, add pre-execution detection for them so the first run does not fail … If reliable detection isn't possible for a case, prove it with a runnable probe and report it as a limit.\" Probe: an effect-ci started inside a traced command traces and replays (it runs its own commands uncached), so it is not untraceable; a cold cached `vp run` under the tracer fails with os error 22 with Vite+ 1.8.0 on macOS, and on Linux in GitHub Actions (effect-ci#613's 'test and build tutorial' check: `pnpm build` → `pnpm typecheck` → `vp lint`, 2026-12-17). Whole-step law (step-replay.oracle.ts): a step replays only from a pass whose every command was traced. Decisions by Eric Clemmons via the effect-ci Manager, 2026-12-18: \"Script depth: no law change. Make the code match the law's 'up to 3' literally and pin it.\" \"binaryHash memo: … declare a work bound on a driver-counted hash read.\"",
-    limits: "Detection reads the command text and the package scripts it runs, up to 3 levels; a program that starts a cached Vite+ task without showing it (a shell script, a Node file) is found only after it breaks once. A Vite+ version that can't be read counts as 1.9 or earlier. A Linux run is the reported platform under the macOS tracer: it observes effect-ci's detection, not Linux's tracer. The program is the command's first word (after variable assignments): the first file of that name on PATH (folders skipped); a builtin or a program not on PATH is keyed by the command alone. Its version is its file's hash, not what that file loads, so a program rewritten with the same size and modification time within one process keeps its record. An upgrade of a traceable program does not invalidate its step's record. The tracer refusing to start inside another trace is not generated. One platform's tracer.",
+    limits: "Detection reads the command text and the package scripts it runs, up to 3 levels; a program that starts a cached Vite+ task without showing it (a shell script, a Node file) is found only after it breaks once. A Vite+ version that can't be read counts as 1.9 or earlier. A Linux run is the reported platform under the macOS tracer: it observes effect-ci's detection, not Linux's tracer. The program is the command's first word (after variable assignments): the first file of that name on PATH (folders skipped); a builtin or a program not on PATH is keyed by the command alone. Its version is its file's hash, not what that file loads, so a program rewritten with the same size and modification time within one process keeps its record. The tracer refusing to start inside another trace is not generated. One platform's tracer.",
   },
   owns: ["src/trace.ts#untraceableKey", "src/index.ts#traceRun", "src/vite-plus.ts#knownUntraceable"],
   timeout: 600_000,
@@ -466,6 +464,8 @@ oracleProperty({
         build: (): UntraceableHistory => H({}, { input: 1 }, { kind: "prefixed" }, { tool: 1 }) },
       { name: "a fixed tool is traced and replays", enters: ["trace breaks and is remembered", "upgrade to a traceable tool caches", "replay from a traced pass"],
         build: (): UntraceableHistory => H({}, { tool: 2 }, { tool: 2 }) },
+      { name: "a changed tool runs a recorded step again", enters: ["trace breaks and is remembered"],
+        build: (): UntraceableHistory => H({ tool: 2 }, {}) },
     ],
   },
   model: h => owed(h),
