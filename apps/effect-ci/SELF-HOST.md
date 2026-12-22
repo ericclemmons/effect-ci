@@ -367,6 +367,11 @@ reaches `approval.request(…)` prints the request and its approval URL on the
 push; `effect-ci push` asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
 
+A new repository protects your project's default branch, whichever branch you push
+first. `effect-ci push` asks `origin` for it, else takes your `main` or `master`.
+Plain `git push` protects `main`, or `master` when that is what you push. The push
+says which. It can't be changed later: push to a new repository name instead.
+
 Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
 
@@ -517,7 +522,7 @@ equivalent dependencies.
 
 ## Deploy from main with short-lived credentials
 
-Each run on `main` gets its own Cloudflare token for `cf deploy`. The token
+Each run on the default branch gets its own Cloudflare token for `cf deploy`. The token
 lasts 30 minutes, can only write Workers in this account, and is revoked when
 the run ends. Runs on other branches get no token. You never copy a token.
 
@@ -566,7 +571,7 @@ redacted.
 
 | Variable (at setup) | Default | Meaning |
 | --- | --- | --- |
-| `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
+| `EFFECT_CI_DEPLOY_REFS` | each repository's default branch | Space-separated refs whose runs get a token, of those the host lands on |
 | `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
 The workflow code itself can read the token with `CI.secret`. Only list a

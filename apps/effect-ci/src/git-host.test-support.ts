@@ -10,7 +10,7 @@
 //   `done`, pack and all; Git then reads the leftover NAK where the next round's
 //   shallow list belongs (`fatal: git fetch-pack: expected shallow list`).
 import { execFileSync, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
@@ -102,9 +102,9 @@ export const storage = async (root: string, options: StorageOptions = {}) => {
 };
 
 /** A bare repository in `root` that takes pushes over http-backend. */
-export const bareRepository = (root: string, name: string) => {
+export const bareRepository = (root: string, name: string, branch = "main") => {
   const path = join(root, `${name}.git`);
-  execFileSync("git", ["init", "--quiet", "--bare", "-b", "main", path]);
+  execFileSync("git", ["init", "--quiet", "--bare", "-b", branch, path]);
   git(path, "config", "http.receivepack", "true");
   // What Artifacts (and GitHub) allow: wants by reachable sha, and partial clones.
   git(path, "config", "uploadpack.allowReachableSHA1InWant", "true");
@@ -147,11 +147,16 @@ export const setup = async (options: StorageOptions = {}) => {
     },
   } as unknown as Workflow<never>;
   const ARTIFACTS = {
-    create: async (name: string) => { bareRepository(bare, name); return {}; },
+    create: async (name: string, options: { setDefaultBranch?: string } = {}) => {
+      // As Artifacts: a second creation is refused, and changes nothing.
+      if (existsSync(repoPath(name))) throw Object.assign(Error(`${name} already exists`), { code: "ALREADY_EXISTS" });
+      bareRepository(bare, name, options.setDefaultBranch);
+      return {};
+    },
     get: async (name: string) => {
       const path = repoPath(name);
       return {
-        info: async () => { git(path, "rev-parse", "--git-dir"); return { remote: repositoryUrl(name), defaultBranch: "main" }; },
+        info: async () => { if (!existsSync(path)) throw Object.assign(Error(`${name} not found`), { code: "NOT_FOUND" }); return { remote: repositoryUrl(name), defaultBranch: git(path, "symbolic-ref", "--short", "HEAD") }; },
         log: async ({ ref }: { ref: string }) => { try { return [{ hash: git(path, "rev-parse", "--verify", `${ref}^{commit}`) }]; } catch { return []; } },
         ...gitReader(path),
         createToken: async () => ({ plaintext: "token" }),
