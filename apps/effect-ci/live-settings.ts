@@ -19,6 +19,8 @@ const plain = ["EFFECT_CI_INSTANCE_TYPE", "EFFECT_CI_RUN_CONTAINERS", "EFFECT_CI
   "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_STATE_STORE"]
 
 export interface LiveHost {
+  /** The account has a Worker of the host's name, whether or not it still says it is a host. */
+  readonly worker: boolean
   /** The variables setup reads. */
   readonly settings: Readonly<Record<string, string>>
   /** The effect-ci version that deployed it. */
@@ -91,7 +93,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     }
     // Something of the host is left, but not who could sign in: never guess.
     const access: SignIn | undefined = named ? signIn(named) : later.length || damaged ? { unkept: "its Access application wasn't found" } : undefined
-    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
+    return { worker: !!worker, settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
   const images = await liveImages(parseImageList(text("EFFECT_CI_IMAGES")), name, get)
@@ -110,7 +112,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     ...(deploysItself ? { EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" } : {}),
   }).filter((entry): entry is [string, string] => entry[1] !== undefined))
   // A host deployed before EFFECT_CI_HOST_VERSION names only the CLI its checks run.
-  return { settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION") ?? "",
+  return { worker: true, settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION") ?? "",
     access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)), images }
 }
 
