@@ -452,6 +452,9 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
   return {
     commit, landed, artifacts,
+    /** Why each check of `revision` ran, in any of the host's runs. */
+    because: async (revision: string) => Object.fromEntries((await Promise.all([...branches.values()].map(async one => [...(await one.storage.list<any>({ prefix: "attempt:" })).values()]))).flat()
+      .filter(attempt => attempt.commit === revision && !attempt.reused).map(({ step, because }) => [JSON.parse(step)[1], because])),
     push: async (name: string, revision: string, options?: Options) => {
       const before = created.length;
       await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, after: revision } }, environment, workflow, store as never);
@@ -717,6 +720,25 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await queue(first, none), both);
     await land(first, none);
     assert.deepEqual(await queue(commit({ ...files, ...change }), none), both);
+  });
+  await t.test("a check that runs again says which input changed, never that the image did", async () => {
+    const { commit, queue, land, ready, because } = project(), first = commit(files), run = async (change: object, options: object = {}) => {
+      const next = commit({ ...files, ...change });
+      assert.deepEqual(await queue(next, { ...none, ...options }), both);
+      const { "check-a": a, "check-b": b } = await because(next);
+      assert.equal(a, b);
+      return a;
+    };
+    await queue(first, none);
+    await land(first, none);
+    assert.deepEqual(await because(first), { "check-a": undefined, "check-b": undefined }, "nothing ran before it");
+    await ready(first);
+    assert.equal(await run({ "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# changed\n` }), "pnpm-lock.yaml changed");
+    assert.equal(await run({ ".node-version": "26" }), ".node-version changed");
+    assert.equal(await run({ "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) }), "package.json changed");
+    assert.equal(await run({ "yarn.lock": "" }), "what its dependencies are installed from changed");
+    assert.equal(await run({ "app.txt": "2" }), "app.txt changed");
+    assert.equal(await run({}, { version: "1.2.4" }), "the host's base image, its setup or its Effect CI version changed");
   });
   await t.test("another CLI, --force, and CI.always run", async () => {
     const { commit, queue, land, ready } = project(), first = commit(files), next = () => commit({ ...files, "readme.txt": "2" });

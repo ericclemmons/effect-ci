@@ -453,7 +453,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
   using artifacts = await host.ARTIFACTS.get(repo);
   const { defaultBranch } = await artifacts.info();
-  const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
+  const queue = parameters.trigger === "remote" ? parameters.queue : undefined, dependencies = runDependencies(parameters);
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
@@ -465,6 +465,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     landed: async () => await runIndex(exports).landings?.(repo, defaultBranch || "main") ?? [],
     mainRun: async (run, commit) => run === landedRunId(repo, defaultBranch || "main", commit) && !!await runIndex(exports).landed?.(repo, defaultBranch || "main", commit),
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
+    ...(dependencies?.key ? { installed: { key: dependencies.key, inputs: dependencies.inputs ?? [] } } : {}),
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
   });
 };
@@ -964,8 +965,8 @@ export class EffectCIWorkflow extends RunWorkflow {
       // Before any Container starts: they start from the project's dependency image when it has one.
       const choose = (name: string, base?: IdentifiedImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
         async () => {
-          const { key, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
-          return { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
+          const { key, inputs, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
+          return { ...(key ? { key, inputs } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
         }).catch((): DependencyChoice => { console.warn("[dependencies]", { revision: event.payload.revision, reason: tooSlow }); return { reason: tooSlow }; });
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;

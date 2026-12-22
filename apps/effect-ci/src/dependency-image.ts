@@ -517,6 +517,8 @@ export interface DependencyImage {
 export interface DependencyChoice {
   /** What an install of this commit's dependencies depends on, with an image or without one. */
   readonly key?: string;
+  /** The files `key` is made from, to name the one that changed. */
+  readonly inputs?: ReadonlyArray<string>;
   readonly imageRef?: string;
   readonly reason?: string;
   /** The CI.image the run needs: what a check starts from when its dependency image doesn't start. */
@@ -541,15 +543,16 @@ export const chooseDependencies = async (options: {
     timer = setTimeout(() => resolve({ reason: tooSlow }), options.limit);
   })]).finally(() => clearTimeout(timer));
   if ("reason" in dependencies) return { reason: dependencies.reason };
+  const { key, inputs } = dependencies;
   const [name, current, landed] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current(), options.landed()]);
   // The same dependencies, with a CLI that has others: used while a landed run builds the one with this host's.
-  if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
+  if (current?.image?.key === dependencies.key) return { key, inputs, imageRef: current.image.ref,
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
   const failed = current?.failed && `build failed: ${current.failed.why} (run ${current.failed.run})`;
   // The key even without an image: a pass from an install counts in the image that holds the same install.
-  if (current?.failed?.name === name) return { key: dependencies.key, reason: `the image ${failed}`, ...build };
-  return { key: dependencies.key, reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
+  if (current?.failed?.name === name) return { key, inputs, reason: `the image ${failed}`, ...build };
+  return { key, inputs, reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
 
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */
