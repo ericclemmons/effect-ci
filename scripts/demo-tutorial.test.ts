@@ -115,7 +115,7 @@ test("outside the monorepo: shared TS changes publish once, failed build keeps t
   run("git", ["commit", "-m", "Shared module change"]);
   const shared = parsed();
   assert.ok(hasPublish(shared));
-  assert.ok(shared.plan.nodes.flatMap((node: any) => node.commands).some((command: any) => command.command === "pnpm lint"));
+  assert.equal(shared.steps.find((step: any) => step.id === "lint")?.status, "ran");
   assert.equal(readFileSync(join(root, "src/app.ts"), "utf8"), appSource);
   const second = readFileSync(pointer, "utf8");
   assert.notEqual(second, first);
