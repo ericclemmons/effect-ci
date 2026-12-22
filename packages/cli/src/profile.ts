@@ -252,7 +252,7 @@ export const renderTimeline = ({ local, only, push, runs, totalMs, uncoveredMs, 
         const start = Math.min(scale(row.startMs), width - 1)
         return `${s(row.startMs)} ${s(row.endMs - row.startMs)}  ${row.lane.padEnd(lanes)}  ${paint(row, labelOf(row).padEnd(8))}  ${nameOf(row).padEnd(names)}  ${" ".repeat(start)}${paint(row, (row.uncovered || row.split ? "░" : "█").repeat(Math.max(1, scale(row.endMs) - start)))}`
       }),
-      ...(small.length ? [`not drawn, each under ${leastMs / 1000} s: ${[covered.length && `${covered.length} calls`, gaps && `${gaps} gaps`].filter(Boolean).join(", ")}`] : []),
+      ...(small.length ? [`not drawn, each under ${leastMs / 1000} s: ${[covered.length && `${covered.length} call${covered.length === 1 ? "" : "s"}`, gaps && `${gaps} gap${gaps === 1 ? "" : "s"}`].filter(Boolean).join(", ")}`] : []),
       ...own.flatMap(({ lane, machine }) => machine ? [`machine of ${lane}: ${[`${machine.cpus} CPUs`, machine.model, `counted in ${machine.cpuMs} ms`, machine.location, machine.size, `started from ${machine.from}`].filter(Boolean).join(", ")}`] : [])]
   }
   const answering = rows.filter(row => row.runId === "push")
