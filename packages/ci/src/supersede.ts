@@ -103,6 +103,8 @@ export interface TracedPaths {
 export const changedInput = (record: TracedPaths | undefined, changes: CommitChanges): string | undefined => {
   if (changes.unknown) return "an unreadable diff"
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
+  // It ran a program the tracer can't see into (see trace.ts): that may have read anything, the commit too.
+  if ("the checkout" in record.files && changes.from !== changes.to) return "the checkout"
   const tree = changes.files.size > 0
   for (const [question, answer] of Object.entries(record.answers ?? {}))
     if (changes.answers?.[question as keyof GitAnswers] !== answer) return `.git, asked for ${question}`

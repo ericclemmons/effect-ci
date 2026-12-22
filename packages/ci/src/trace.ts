@@ -12,7 +12,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
   copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { homedir, release, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
@@ -429,6 +429,7 @@ const recordPath = (root: string, path: string) => path.startsWith(".git/") ? gi
 
 export const fileDigest = (root: string, path: string): string | null => {
   if (isIndex(path)) return indexDigest(root)
+  if (path === wholeCheckout) return checkoutDigest(root)
   const at = recordPath(root, path)
   try {
     const stat = statSync(at)
@@ -605,7 +606,8 @@ const changedGit = (root: string, trace: RawTrace): string | undefined => {
 /** Why a finished run can't be cached, or undefined when it can. `install`: its command, when no secret was given to it. */
 export const uncacheable = (root: string, trace: RawTrace, before?: Before, install?: string): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
-  if (trace.incomplete) return trace.incomplete
+  const hidden = hiddenProgram(trace)
+  if (trace.incomplete && (hidden === undefined || !before)) return trace.incomplete
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
   const written = trace.writes.map(path => inside(root, path) ?? "")
   const cache = notInstalls(written)
@@ -615,7 +617,91 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before, inst
   if (git) return git
   // The tracer doesn't see a removal, and a replay wouldn't repeat it.
   if (before) for (const path of before.files.keys()) if (before.tracked.has(path) && !isPresent(join(root, path))) return `it removes '${path}'`
+  if (hidden !== undefined && before) {
+    const changed = checkoutState(root, before)
+    if ("changed" in changed) return `${trace.incomplete}, and '${changed.changed}' changed while it ran`
+  }
   return undefined
+}
+
+/** The program that kept a trace from telling everything, when that is all that is missing from it. */
+const hiddenProgram = (trace: RawTrace): string | undefined => trace.incomplete?.match(/^it ran (.+), whose reads macOS hides$/)?.[1]
+
+/**
+ * The input of a command that ran a program the tracer can't see into: everything it may have read. That is every
+ * file and folder of the checkout, also those Git ignores, the installed packages, Git's commit, branches and index, and
+ * the tools on PATH. It is recorded only when the run left all of it as it found it, so what the program wrote needs no
+ * record either: the next run is the same run again.
+ */
+export const wholeCheckout = "the checkout"
+/** What Turborepo and Effect CI keep for themselves: logs, a summary of each run, and results named by what they were made
+ * from. As a tool's cache in `node_modules`, it is no input, unless Git tracks it. */
+const toolState = /(^|\/)(\.turbo|\.effect-ci)(\/|$)/
+/** Its digest now or, given what was there `before` a run, the first thing that changed since. */
+const checkoutState = (root: string, before?: Before): { readonly digest: string } | { readonly changed: string } => {
+  const hash = createHash("sha256"), { found, folders, installed } = projectFiles(root), staged = stagedTree(root)
+  const tracked = new Set(staged ? stagedPaths(staged) : found)
+  const input = (path: string) => !toolState.test(path) || tracked.has(path)
+  const add = (...values: ReadonlyArray<unknown>) => hash.update(`${JSON.stringify(values)}\n`)
+  const since = (stat: Stats) => before !== undefined && stat.ctimeMs > before.at
+  for (const path of [...found].filter(input).sort()) {
+    const at = join(root, path), stat = lstatSync(at, { throwIfNoEntry: false })
+    if (!stat) return { changed: path }
+    const large = stat.size > 64 * 1024 * 1024
+    const digest = large ? `${stat.ino} ${stat.size} ${stat.mode} ${stat.mtimeMs} ${stat.ctimeMs}` : remembered(root, path)
+    // One Git tracks may have been changed and put back while the command read it.
+    if (before && ((large || before.tracked.has(path)) && since(stat) || (!large && before.files.get(path) !== digest))) return { changed: path }
+    add(path, digest, stat.isSymbolicLink() ? readlinkSync(at) : "")
+  }
+  for (const path of [...folders].filter(input).sort()) {
+    if (before && !before.folders.has(path)) return { changed: path }
+    add(path)
+  }
+  if (before) for (const path of [...before.files.keys(), ...before.folders]) if (input(path) && !isPresent(join(root, path))) return { changed: path }
+  // By their times: any write changes one, and there are too many to read.
+  const packages = (folder: string): string | undefined => {
+    for (const entry of readdirSync(join(root, folder), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
+      const path = `${folder}/${entry.name}`, stat = lstatSync(join(root, path), { throwIfNoEntry: false })
+      if (notInstalledFile(path)) continue
+      // A tool may keep a file of its own in `node_modules` for a moment.
+      if (!stat || (since(stat) && !(stat.isDirectory() && entry.name === "node_modules"))) return path
+      if (stat.isDirectory()) {
+        add(path, stat.mode)
+        const changed = packages(path)
+        if (changed !== undefined) return changed
+      } else add(path, stat.ino, stat.size, stat.mode, stat.mtimeMs, stat.ctimeMs)
+    }
+    return undefined
+  }
+  for (const folder of installed.sort()) {
+    const changed = packages(folder)
+    if (changed !== undefined) return { changed }
+  }
+  const git = gitPaths(root)
+  const refs = (name: string): ReadonlyArray<string> => {
+    try { return readdirSync(git.path(name), { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? refs(`${name}/${entry.name}`) : [`${name}/${entry.name}`]).sort() } catch { return [] }
+  }
+  for (const name of [".git", ".git/common"].flatMap(folder => [...["HEAD", "MERGE_HEAD", "config", "config.worktree", "packed-refs", "shallow"].map(file => `${folder}/${file}`), ...refs(`${folder}/refs`), ...refs(`${folder}/info`)])) {
+    const stat = statSync(git.path(name), { throwIfNoEntry: false })
+    if (stat && since(stat)) return { changed: name }
+    add(name, fileDigest(root, name))
+  }
+  const index = staged && sha256(staged)
+  if (before && index !== before.index) return { changed: ".git/index" }
+  add(index, release(), programIdentity("node", root, process.env), programIdentity("npm", root, process.env))
+  // The programs, not their times: rbenv writes its own anew for every shell.
+  for (const folder of new Set((process.env.PATH ?? "").split(":").map(folder => resolve(root, folder)))) try {
+    add(realpathSync(folder))
+    for (const name of readdirSync(folder).sort()) {
+      const at = join(folder, name), stat = lstatSync(at, { throwIfNoEntry: false })
+      add(name, stat?.isSymbolicLink() ? [readlinkSync(at), existsSync(at) && realpathSync(at)] : stat?.isFile() ? stat.size : "")
+    }
+  } catch { /* No such folder. */ }
+  return { digest: hash.digest("hex") }
+}
+const checkoutDigest = (root: string): string => {
+  const state = checkoutState(root)
+  return "digest" in state ? state.digest : `changing ${randomUUID()}`
 }
 
 /** What was in the checkout just before a command ran (see `beforeRun`). */
@@ -634,13 +720,14 @@ export interface Before {
 
 /** Every file and folder of the checkout, without installed dependencies, Git's and Effect CI's own state. */
 const projectFiles = (root: string) => {
-  const found = new Set<string>(), folders = new Set<string>()
+  const found = new Set<string>(), folders = new Set<string>(), installed: Array<string> = []
   const visit = (folder: string) => {
     let entries
     try { entries = readdirSync(join(root, folder), { withFileTypes: true }) } catch { return }
     for (const entry of entries) {
-      if (entry.name === "node_modules" || entry.name === ".git") continue
       const path = folder ? `${folder}/${entry.name}` : entry.name
+      if (entry.name === "node_modules" && entry.isDirectory()) installed.push(path)
+      if (entry.name === "node_modules" || entry.name === ".git") continue
       if (path === ".effect-ci/cache") continue
       if (entry.isDirectory()) {
         folders.add(path)
@@ -649,7 +736,7 @@ const projectFiles = (root: string) => {
     }
   }
   visit("")
-  return { found, folders }
+  return { found, folders, installed }
 }
 
 /**
@@ -969,7 +1056,10 @@ const throughOwnLinks = (root: string, trace: RawTrace, before: Before): RawTrac
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
 export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, secrets: SecretWrites, bound: boolean, held: Held = new Map()): TraceRecord | undefined => {
-  if (uncacheable(root, trace, before, bound ? undefined : command)) {
+  const hidden = hiddenProgram(trace)
+  // What it may have copied from a file that holds a secret, nothing tells.
+  const secretAround = hidden !== undefined && (bound || held.size > 0 || [...secrets.values].some(value => value.length >= 4))
+  if (secretAround || uncacheable(root, trace, before, bound ? undefined : command)) {
     if (bound) unseenWrites(secrets, root, before.at)
     // It may have copied one.
     else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
@@ -988,11 +1078,18 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   for (const path of inputs.dirs) if (!own(path)) dirs[path] = listing(root, path)
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
   // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.
-  const read = Object.keys(files).length > 0 || Object.keys(dirs).length > 0
+  const read = hidden !== undefined || Object.keys(files).length > 0 || Object.keys(dirs).length > 0
   // npm's downloads say nothing about an install: the lockfile names each one by its hash.
   const downloads = `${join(npmCacheFolder(), "_cacache")}/`, download = (path: string) => made.size > 0 && `${path}/`.startsWith(downloads)
   for (const path of inputs.outside) if (!download(path)) files[path] = fileDigest(root, path)
   for (const path of inputs.outsideDirs) if (!download(path)) dirs[path] = listing(root, path)
+  if (hidden !== undefined) {
+    if (isAbsolute(hidden)) files[hidden] ??= fileDigest(root, hidden)
+    files[wholeCheckout] = checkoutDigest(root)
+    // The rest of the command may read what the program kept, such as Turborepo's summary of this very run.
+    for (const path of Object.keys(files)) if (toolState.test(path) && !before.tracked.has(path)) delete files[path]
+    for (const path of Object.keys(dirs)) if (toolState.test(path) && !before.tracked.has(path)) delete dirs[path]
+  }
   // What a command given a secret wrote may hold it, and so may what a later command makes of that.
   const marked = new Set<string>(), clean = new Set<string>()
   const mark = (path: string, why: string) => {
