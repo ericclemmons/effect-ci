@@ -2,11 +2,13 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { builtinModules } from "node:module"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { buildSync } from "esbuild"
 import { fileURLToPath } from "node:url"
+import { pack } from "./pack.ts"
 
 const root = fileURLToPath(new URL(".", import.meta.url))
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
@@ -46,6 +48,21 @@ test("dist inlines workspace packages and keeps npm dependencies external", () =
       const name = specifier!.startsWith("@") ? specifier!.split("/").slice(0, 2).join("/") : specifier!.split("/")[0]!
       assert.ok(allowed.has(name), `${file} imports undeclared ${specifier}`)
     }
+  }
+})
+
+// The host names a project's image after package.json's list (dependencyImageName): were the published one another,
+// a project would keep an image with the old packages, and each of its checks would install the CLI again.
+test("npm gets the dependencies package.json lists", () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-package-"))
+  // dist is built already.
+  process.env.pnpm_config_ignore_scripts = "true"
+  try {
+    const published = JSON.parse(execFileSync("tar", ["-xzOf", pack(directory), "package/package.json"], { encoding: "utf8" }))
+    assert.deepEqual([published.dependencies, published.optionalDependencies], [manifest.dependencies, manifest.optionalDependencies])
+  } finally {
+    delete process.env.pnpm_config_ignore_scripts
+    rmSync(directory, { recursive: true, force: true })
   }
 })
 
