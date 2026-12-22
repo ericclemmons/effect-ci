@@ -584,7 +584,7 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
           if (done) return
         }
       })), Effect.as(undefined), Effect.catch(error => Effect.succeed(heldByUpload(error)
-        ? `R2 didn't delete the bucket ${host}-cache: an upload that never finished holds it, and R2 drops that within a day. Run teardown again then, for the bucket and what is left with it.` : error instanceof Error ? error.message : String(error))))
+        ? `R2 didn't delete the bucket ${host}-cache: an upload that never finished holds it, and R2 drops that within two days. Run teardown again then, for the bucket and what is left with it.` : error instanceof Error ? error.message : String(error))))
       // Listed again: an image still building when teardown started was pushed after the first listing.
       const deleted = yield* Effect.result(Effect.tryPromise({ try: async () => {
         if (destroyed === undefined) await deleteContainers(login, applicationIds(unrecorded))

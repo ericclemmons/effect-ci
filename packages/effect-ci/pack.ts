@@ -24,7 +24,7 @@ const standIns: Readonly<Record<string, ReadonlyArray<string>>> = {
   sharp: ["default"],
 }
 /** Alchemy's one use of the AWS SDK (160 MB in every project): deleting a bucket, it ends unfinished uploads by R2's S3 API.
- * Without it teardown says that such an upload holds the bucket, and the bucket's own rule ends it within a day. */
+ * Without it teardown says that such an upload holds the bucket, and the bucket's own rule ends it within two days. */
 const awsSdk = "@distilled.cloud/aws"
 const usesAwsSdk = ["lib/R2/internal/MultipartUploads.js", "src/R2/internal/MultipartUploads.ts"]
 const withoutAwsSdk = `import * as Effect from "effect/Effect"
