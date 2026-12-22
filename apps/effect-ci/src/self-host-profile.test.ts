@@ -480,6 +480,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
   stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {},
   stdout: (stepId: string) => string = () => "") => {
   let runCheckouts = 0;
+  const asked: string[] = [];
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
   const cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
@@ -501,6 +502,8 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
       onAttempt: attempt => { outputs = attempt.outputs; },
       output: "silent",
       ci: true,
+      // Someone who says yes to everything, except to "No?".
+      approval: { request: ({ title }) => Effect.sync(() => { asked.push(title); return { decision: title === "No?" ? "rejected" as const : "approved" as const }; }) },
       source: { checkout: Effect.sync(() => { runCheckouts++; return CI.Workspace.local(project); }) },
       workspaceFileSystem: {
         readFile: (workspace, path, stepId) =>
@@ -531,7 +534,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     });
   } catch (error) { failure = error; }
   finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
-  return { commands, failure, outputs, runCheckouts };
+  return { commands, failure, outputs, runCheckouts, asked };
 };
 
 /** A temporary copy of examples/supersede-by-inputs: check-a reads a/, check-b reads b/. */
@@ -926,7 +929,7 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   const planned = (exported: Readonly<Record<string, string>> = targets) => plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, exported) } } });
   assert.deepEqual(planned(), [
     { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
-    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [], followed: true },
     // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
     { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
     { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
@@ -1142,6 +1145,28 @@ export default CI.workflow("ci", function* () { yield* tests; yield* deploy })
     assert.deepEqual(checks.map(({ stepId, secrets }) => [stepId, secrets]), [["unit tests", []], ["it's live", ["LP_TOKEN"]]]);
     assert.ok(checks[0]!.ended <= checks[1]!.started);
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("an approval nobody exported is asked in a Container without the deploy's secret, and a no stops the deploy", async () => {
+  const approve = (title: string) => `CI.approval({ title: "${title}" })`;
+  for (const [name, body] of [
+    ["a step", (title: string) => `const approve = CI.step("approve", function* () { yield* ${approve(title)} })\nexport default CI.workflow("ci", function* () { yield* approve; yield* deploy })`],
+    ["the workflow's own", (title: string) => `export default CI.workflow("ci", function* () { yield* ${approve(title)}; yield* deploy })`],
+  ] as const) for (const title of ["Ship it?", "No?"]) {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-"));
+    try {
+      mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
+      writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const deploy = CI.step("deploy", function* () { yield* CI.env("LP_TOKEN"); const source = yield* CI.Source; yield* (yield* source.checkout()).exec("echo shipped") })
+${body(title)}
+`);
+      const { commands, failure, asked } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+      const where = `${name}, ${title}`, ran = commands.filter(({ command }) => command.includes("$r run"));
+      assert.deepEqual(asked, [title], where);
+      assert.equal(failure === undefined, title !== "No?", `${where}: ${failure}`);
+      assert.deepEqual([...new Set(ran.filter(({ secrets }) => secrets.length).map(({ stepId }) => stepId))], title === "No?" ? [] : ["deploy"], where);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
 });
 
 // A step runs when one use of it holds: all the gates around that use, and what uses it runs.
