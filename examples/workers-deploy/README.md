@@ -40,9 +40,10 @@ The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
 [`package.json`](./package.json#json=scripts "source {5-6}")
 
-The name in `package.json` is also the Worker's name, so it's in its address. Put
-that address in `smoke`, with your own `workers.dev` subdomain. `smoke` retries,
-because a new address can take a few seconds to answer.
+The one thing to edit by hand is the address in `smoke`: replace `your-subdomain`
+with your `workers.dev` subdomain. It starts with the `name` in `package.json`,
+which is also the Worker's name, so rename both together. `smoke` retries, because
+a new address can take a few seconds to answer.
 
 ## Define the steps
 
