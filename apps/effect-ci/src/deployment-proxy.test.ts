@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { realpath } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 
 test("default upstream fetch works in actual Workerd, with host authentication and streamed request body", async () => {
@@ -62,6 +68,74 @@ test("outbound proxy adds host-only account and registry authentication, never r
   for (const url of ["https://api.cloudflare.com/client/v4/accounts/other/workers/scripts", "http://api.cloudflare.com/client/v4/accounts/account/workers/scripts", "https://attacker.invalid/", "https://api.cloudflare.com/client/v4/user/tokens"])
     assert.equal((await send(url)).status, 403);
   assert.equal(calls.length, 2);
+});
+
+test("only the placeholder becomes the run's token: a key of the command's own stays, and no key stays no key", async () => {
+  const sent: Array<string | null> = [];
+  const proxy = new DeploymentProxy("account", "private", async request => {
+    sent.push(request.headers.get("authorization"));
+    return new Response("ok");
+  });
+  const send = (path: string, authorization?: string) => proxy.fetch(new Request(`https://api.cloudflare.com/client/v4/accounts/${path}`,
+    { method: "POST", ...(authorization ? { headers: { authorization } } : {}) }));
+  await send("account/workers/scripts/app", `Bearer ${deploymentToken}`);
+  await send("account/workers/assets/upload?base64=true", "Bearer upload-key");
+  await send("account/workers/scripts/app", `Bearer ${deploymentToken}-and-more`);
+  await send("account/workers/scripts/app");
+  assert.deepEqual(sent, ["Bearer private", "Bearer upload-key", `Bearer ${deploymentToken}-and-more`, null]);
+  assert.equal((await send("other/workers/assets/upload?base64=true", "Bearer upload-key")).status, 403);
+  assert.equal(sent.length, 4);
+});
+
+test("cf deploys a site with page files through the proxy, twice, and never sees the run's token", { timeout: 60_000 }, async t => {
+  const requests: string[] = [], refused: string[] = [];
+  let uploaded = false;
+  const cloudflare = async (request: Request) => {
+    const path = new URL(request.url).pathname.replace("/client/v4/accounts/account/workers", ""), key = request.headers.get("authorization");
+    const ok = (result: unknown, status = 200) => Response.json({ success: true, errors: [], messages: [], result }, { status });
+    requests.push(`${request.method} ${path}`);
+    // Like Cloudflare: page files are taken only with the upload's own key, everything else only with the token.
+    if (key !== (path.startsWith("/assets/upload") ? "Bearer upload-key" : "Bearer run-token")) {
+      refused.push(`${request.method} ${path}`);
+      return new Response("Unauthorized", { status: 401 });
+    }
+    if (path.endsWith("/assets-upload-session")) {
+      const { manifest } = await request.json() as { manifest: Record<string, { hash: string }> };
+      // A second deploy of the same files has nothing to upload: the session answers with the completion key.
+      return ok(uploaded ? { jwt: "completion-key", buckets: [] } : { jwt: "upload-key", buckets: [Object.values(manifest).map(file => file.hash)] });
+    }
+    if (path.startsWith("/assets/upload")) { uploaded = true; return ok({ jwt: "completion-key" }, 201); }
+    if (path === "/subdomain") return ok({ subdomain: "example" });
+    if (path.endsWith("/deployments")) return ok({ deployments: [] });
+    if (path.startsWith("/services/")) return Response.json({ success: false, errors: [{ code: 10090, message: "not found" }], result: null }, { status: 404 });
+    if (request.method === "PUT") assert.match(await request.text(), /completion-key/);
+    return ok({ id: "app", enabled: true, previews_enabled: false, subdomain: { enabled: true, previews_enabled: false }, deployment_id: "1", startup_time_ms: 1 });
+  };
+  const proxy = new DeploymentProxy("account", "run-token", cloudflare);
+  const server = createServer(async (incoming, outgoing) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of incoming) chunks.push(chunk as Buffer);
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(incoming.headers)) if (typeof value === "string") headers.set(name, value);
+    const response = await proxy.fetch(new Request(new URL(incoming.url!, "https://api.cloudflare.com"),
+      { method: incoming.method!, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }));
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+    outgoing.end(Buffer.from(await response.arrayBuffer()));
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  const directory = await mkdtemp(join(tmpdir(), "effect-ci-deploy-proxy-"));
+  t.after(async () => { server.close(); await rm(directory, { recursive: true, force: true }); });
+  await mkdir(join(directory, "app/public"), { recursive: true });
+  await writeFile(join(directory, "app/public/index.html"), "<h1>Hello</h1>");
+  const deploy = () => new Promise<string>((done, fail) => execFile(fileURLToPath(new URL("../node_modules/.bin/cf", import.meta.url)), ["deploy", "public"], {
+    cwd: join(directory, "app"), encoding: "utf8", env: { PATH: process.env.PATH, HOME: directory, CI: "true", CLOUDFLARE_ACCOUNT_ID: "account",
+      CLOUDFLARE_API_TOKEN: deploymentToken, CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/client/v4` },
+  }, (error, stdout, stderr) => error ? fail(new Error(`${stdout}${stderr}\nrefused: ${refused.join(", ")}\n${requests.join("\n")}`)) : done(stdout + stderr)));
+  const output = await deploy() + await deploy();
+  assert.deepEqual(refused, []);
+  assert.equal(requests.filter(request => request.startsWith("POST /assets/upload")).length, 1, requests.join("\n"));
+  assert.equal(requests.filter(request => request.startsWith("PUT /scripts/app")).length, 2, requests.join("\n"));
+  assert.doesNotMatch(output, /run-token/);
 });
 
 test("proxy does not follow redirects or expose transport error credentials", async () => {
