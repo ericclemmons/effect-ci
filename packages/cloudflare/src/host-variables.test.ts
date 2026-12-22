@@ -8,7 +8,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { BranchState, installTracePath, reusedResult, runSuperseded, sealedVariables, type SupersedeRun } from "./branch-supersede.ts"
+import { BranchState, installTracePath, reusedResult, runSuperseded, sealedVariables, traceLimit, type SupersedeRun } from "./branch-supersede.ts"
 
 const bin = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
@@ -105,4 +105,52 @@ export default CI.workflow("w", function* () { yield* check })\n`)
   const logged = (await state.timeline()).join("\n")
   assert.match(logged, /changed 'GITHUB_REF'/)
   assert.doesNotMatch(logged, /[0-9a-f]{64}|private-branch-value/)
+})
+
+// Live on 2026-12-22: reading back what a check and its install read took the Object over its 128 MB, at every check's end.
+test("a check that read too many files to compare passes with its own exit code, is never read back, and counts for no other commit", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-large-trace-"))), tracer = join(root, "tracer")
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  assert.equal(spawnSync("git", ["init", "-q", root]).status, 0)
+  // $SIZE bytes of paths.
+  writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; code=$?\n${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ exitCode: +process.argv[2], incomplete: null, reads: ["${root}/" + "a".repeat(+process.env.SIZE)], readDirs: [], writes: [] }))' "$out" $code; exit $code\n`, { mode: 0o755 })
+  let ran = 0, crash = false, died = false
+  const state = new BranchState(storage().api)
+  /** Every run is of a commit of its own, and no commit changes a file. */
+  const run = (name: string, size: number, command: string) => runSuperseded({
+    coordinator: Object.assign(state, { watch: async () => {}, unwatch: async () => {} }), branch: "main", protected: true, environment: "image", tracer,
+    changes: async (from, to) => Supersede.changesOf(from, to, []), subscribe: async () => async () => {},
+  }, { stepId: "check", command, root, cwd: root, run: name, commit: name,
+    execute: async text => {
+      ran++
+      const result = spawnSync("sh", ["-c", text.replaceAll(installTracePath, join(root, "no-install"))], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, SIZE: String(size) } as unknown as NodeJS.ProcessEnv })
+      return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr }
+    },
+    readFile: async path => {
+      if (crash) { died = true; await new Promise(() => {}) }
+      const file = join(root, path), text = existsSync(file) ? readFileSync(file, "utf8") : undefined
+      assert.ok((text ?? "").length < traceLimit, "read back")
+      return text
+    },
+    interrupt: async () => {} })
+  assert.deepEqual(await run("r1", traceLimit, "echo ok"), { exitCode: 0, stdout: "ok\n", stderr: "" })
+  assert.equal((await run("r2", traceLimit, "echo ok")).exitCode, 0)
+  assert.equal(ran, 2, "its pass counts for no other commit")
+  assert.equal((await run("r3", traceLimit, "exit 7")).exitCode, 7)
+  assert.match((await state.timeline()).join("\n"), /passed untraced: it and its install read too many files to compare/)
+  rmSync(join(root, ".effect-ci"), { recursive: true })
+  await run("r4", 100, "echo small")
+  ran = 0
+  await run("r5", 100, "echo small")
+  assert.equal(ran, 0, "a small one's pass does")
+
+  // The host dies between the command's end and what it read: the pass is this run's alone.
+  crash = true
+  void run("r6", 100, "echo crash")
+  while (!died) await new Promise(resolve => setTimeout(resolve, 10))
+  crash = false
+  await state.ended("r6")
+  ran = 0
+  assert.equal((await run("r7", 100, "echo crash")).stdout, "crash\n")
+  assert.equal(ran, 1, "another run runs it")
 })

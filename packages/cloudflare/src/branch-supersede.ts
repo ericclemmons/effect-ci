@@ -598,6 +598,9 @@ const describeLinks = (root: string) => String.raw`( cd ${quote(root)} || exit 1
   String.raw`case $f in *"$odd"*) echo /X; continue;; esac; t=$(readlink "./$f") || { echo /X; continue; }; case $t in *"$nl"*) echo /X; continue;; esac; ` +
   String.raw`printf '%s\n' "/L$f" "/T$t"; case $t in /*) t=$(readlink -f "./$f") && printf '%s\n' "/T$t";; esac; done; true )`
 
+/** The most bytes a check's trace, and what its install read, may have: above it the check counts for no other commit. */
+export const traceLimit = 2 * 1024 * 1024
+
 /** Writes the state of the checkout for `checkoutBefore`; without its last line it isn't whole. */
 const describeCheckout = (root: string, path: string) =>
   `mkdir -p .effect-ci/cache; { [ -s ${installTracePath} ] && cat ${installTracePath} || echo null; ` +
@@ -1022,7 +1025,9 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       // A link the check made counts like one that was there.
       `code=$?; { ${describeLinks(check.root)} && echo //; } >> ${quote(beforePath)} 2>/dev/null; (exit $code); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
-    `else /bin/sh -c ${quote(check.command)}; fi`)
+    `else /bin/sh -c ${quote(check.command)}; fi` +
+    // The Object that reads these has 128 MB, for all the checks it shares it with.
+    `; status=$?; [ "$(cat .effect-ci/cache/supersede-* 2>/dev/null | wc -c)" -le ${traceLimit} ] || ${leave("it and its install read too many files to compare")}exit $status`)
   let current = check.commit
   let finished = false
   /** A new branch head: the check keeps running for it, or it is superseded. */
