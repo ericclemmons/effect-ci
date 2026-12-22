@@ -11,8 +11,8 @@ import Terminal from "./Terminal.astro"
 import Window from "./Window.astro"
 import Graph from "./Graph.astro"
 import Ide from "./Ide.astro"
-import Approvals from "./Approvals.astro"
 import MergeQueue from "./MergeQueue.astro"
+import RunView from "./RunView.astro"
 import AgentLoop from "./AgentLoop.astro"
 import CloudflareHub from "./CloudflareHub.astro"
 import Flywheel from "./Flywheel.astro"
@@ -163,13 +163,6 @@ const baselineScripts = `{
     "build": "vp build"
   }
 }`
-// The same workflow, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
-const withLayer = (importLine: string, layer: string) =>
-  conditional.replace(`import * as CI from "effect-ci"`, `import * as CI from "effect-ci"\n${importLine}`).replace(/\}\)$/, `}).pipe(CI.provide(${layer}))`)
-const approvalLayers = {
-  slack: withLayer(`import * as Slack from "effect-ci/slack"`, `Slack.layer({ channel: "#deploys" })`),
-  phone: withLayer(`import * as Ntfy from "effect-ci/ntfy"`, `Ntfy.layer({ topic: "my-app-deploys" })`),
-}
 // A Turborepo with no .agents/ci.ts (examples/turbo-ci's packages, root scripts calling
 // turbo): `ci list` and `ci run build check`, run locally. build and check share
 // checkout and install, then run at once.
@@ -250,21 +243,12 @@ const turboLines = [
     [3033, "  check   │  Tasks:    4 successful, 4 total"], [3049, "✓ check"],
   ] as const).map(([at, text]) => ({ text, at: at + off })),
 ]
-// How to split: one step per shard; each step gets its own Container on the host.
-const shardCode = `import * as CI from "effect-ci"
-
-const shards = [1, 2, 3, 4].map(n => CI.step(\`test \${n}/4\`, function* () {
-  const workspace = yield* CI.workspace
-  yield* workspace.exec(\`pnpm vitest run --shard=\${n}/4\`)
-}))
-
-export default CI.on(["Push", "MergeQueue"], CI.all(shards))`
 // The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
 const matrix = [
   { name: "Reuse", href: "#speed", typical: "Cache keys and concurrency groups, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
-  { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
+  { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: answer in the terminal or Cloudflare's dashboard" },
   { name: "Protected main", href: "#green-main", typical: "Branch protection, required checks, a merge queue to set up", effect: "On by default: main moves only when checks pass; branches can fail" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
 ]
@@ -323,6 +307,26 @@ const eventRuns = [
 
 <h2 class="chapter" id="speed"><span>01</span> Reuse <em>Don't start over.</em></h2>
 
+<Section id="nothing-changed" wide kicker="git push" title="Nothing your checks read changed? Nothing runs."
+  docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
+  <Terminal title="two pushes to main" labels="always" source={{ kind: "illustration", note: "Draft: the host's push messages; commits and times come from a recorded run" }} panes={[
+    { label: "README.md changed: no check, no Container", lines: [
+      "$ git commit -am \"docs: Say how it deploys\"",
+      "$ git push",
+      { text: "remote: effect-ci: ✓ ▒▒▒: checks passed, nothing they read changed (▒▒▒)", mark: true },
+      "remote: effect-ci: ✓ main → ▒▒▒ (▒▒▒)",
+    ] },
+    { label: "src/port.ts changed: the checks that read it", tone: "github", lines: [
+      "$ git commit -am \"feat: Change the port\"",
+      "$ git push",
+      "remote: effect-ci: checking ▒▒▒ on main (▒▒▒)",
+      "remote: effect-ci: ✓ lint: passed",
+      "remote: effect-ci: ✓ build: passed",
+      "remote: effect-ci: ✓ main → ▒▒▒ (▒▒▒)",
+    ] },
+  ]} />
+</Section>
+
 <Section id="supersede" wide kicker="Supersede" title="A new commit doesn't have to restart every check."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
   <ul class="explain" slot="pitch">
@@ -330,11 +334,6 @@ const eventRuns = [
     <li><b>↺</b>Effect CI restarts test and keeps lint's pass: here, lint didn't read <code>test/</code>.</li>
   </ul>
   <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Local ci run -v" }} lines={supersedeEffect} />
-</Section>
-
-<Section id="parallel-tests" wide kicker="Split checks" title="Split tests into shards. Each gets its own Container."
-  docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
-  <Code code={shardCode} lang="ts" meta='title=".agents/ci.ts"' />
 </Section>
 
 <h2 class="chapter" id="events"><span>02</span> Events <em>A loop, not a line.</em></h2>
@@ -356,7 +355,7 @@ const eventRuns = [
   <Terminal title="one ci.ts, four events" source={{ kind: "recorded", note: "Local ci run of examples/event-routing; the slack_reaction event has no handler, so nothing runs", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }} lines={eventRuns} />
 </Section>
 
-<h2 class="chapter" id="plan"><span>03</span> Plan <em>See it before you push.</em></h2>
+<h2 class="chapter" id="plan"><span>03</span> Plan <em>See it before you push. And after.</em></h2>
 
 <Section id="planning" kicker="ci plan" title="See every step and condition before anything runs."
   docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
@@ -388,6 +387,11 @@ const eventRuns = [
   ]} />
 </Section>
 
+<Section id="waterfall" wide kicker="After the push" title="See why it took that long, or why it failed."
+  docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
+  <RunView />
+</Section>
+
 <h2 class="chapter" id="approvals"><span>04</span> Approvals <em>A human in the loop, built in.</em></h2>
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
@@ -403,11 +407,10 @@ const eventRuns = [
       "  Review deployments → Approve and deploy",
       "  (private repos: GitHub Enterprise only)",
     ] }} />
-</Section>
-
-<Section id="swappable-layers" wide kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack."
-  docs={{ label: "CI.Notifier layers", href: "/packages/ci/notifier/" }}>
-  <Approvals code={approvalLayers} />
+  {/* Draft: a picture of a real waiting run, no account id, email or address in it. */}
+  <Window title="a push links to the same question in Cloudflare's dashboard" light play={false} source={{ kind: "illustration", note: "Draft: a real waiting run's page goes here" }}>
+    <p class="picture">▒▒▒ a waiting run in Cloudflare's dashboard</p>
+  </Window>
 </Section>
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
@@ -504,36 +507,17 @@ const eventRuns = [
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <ul class="explain" slot="pitch">
     <li><b>⇢</b> Each push is checked on top of the ones ahead, all at once. Always on.</li>
+    <li><b>✓</b> Only what the host checked counts. A pass on your laptop <a href="/apps/effect-ci/self-host/#the-host-reuses-its-own-passes">is never signed</a>.</li>
   </ul>
   <MergeQueue />
 </Section>
 
-<Section id="trusted-checks" kicker="Trusted checks" title="`main` trusts only what the host checked."
-  docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
-  <ul class="explain" slot="pitch">
-    <li><b>▸</b> Your laptop can run lint too. Laptop runs are never signed.</li>
-    <li><b>✓</b> The host checks your branch itself. It signs receipts only for passes in the merge queue.</li>
-    <li><b>⇢</b> A pass on another commit of your branch never counts for <code>main</code>: the queue checks the commit that lands.</li>
-  </ul>
-  <Terminal title="laptop, branch, then main" source={{ kind: "illustration", note: "Receipts are host-only (check-receipts.ts)" }} lines={[
-    "$ ci run lint",
-    "$ vp lint src",
-    "",
-    "$ git push origin my-branch",
-    "remote: effect-ci: ✓ my-branch 4f4e1e6: checks passed",
-    "",
-    "$ git push origin main",
-    "remote: effect-ci: ✓ main 4f4e1e6: checks passed",
-    "remote: effect-ci: ✓ main → 4f4e1e6",
-  ]} />
-</Section>
-
-<Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check, and only the commands after it."
+<Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check. Deploy credentials never enter the container."
   docs={{ label: "The test that proves it", href: lpTest }}>
   <ul class="explain" slot="pitch">
-    <li><b>▸</b> On the host, a secret reaches only the check that declares it, and only its <code>effect-ci run</code>. Never installs, plans or other checks.</li>
-    <li><b>↓</b> Inside that run, <code>CI.env</code> hands it only to the commands after it in its own step.</li>
-    <li><b>✓</b> Deploy credentials, and secrets with listed hosts, never enter a container.</li>
+    <li><b>▸</b> Only the check that declares a secret gets it, for the commands after <code>CI.env</code>. Installs, plans and other checks never do.</li>
+    <li><b>✓</b> Deploy credentials and secrets <a href="/examples/secret-outbound/">with listed hosts</a> are placeholders inside. That's all a compromised step, as in <a href="https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066">CVE-2025-30066</a>, can dump of them.</li>
+    <li><b>○</b> No <code>pull_request_target</code>, no anonymous trigger: every push needs a Cloudflare Access token.</li>
   </ul>
   <div class="split-proof">
     <Code code={lpCode} lang="ts" meta='title=".agents/ci.ts"' />
@@ -549,21 +533,6 @@ const eventRuns = [
       </ul>
     </Window>
   </div>
-</Section>
-
-<Section id="scoped-secrets" kicker="Secrets" title="Deploy credentials never enter the container."
-  docs={{ label: "Secrets through the outbound proxy", href: "/examples/secret-outbound/" }}>
-  <ul class="explain" slot="pitch">
-    <li><b>▸</b> A secret with listed hosts is a placeholder in the step. The host's proxy swaps in the real value only on HTTPS to those hosts.</li>
-    <li><b>✓</b> Cloudflare deploy credentials never reach a step. Only a commit the host landed deploys.</li>
-    <li><b>✗</b> A compromised step that dumps secrets, as in <a href="https://www.cisa.gov/news-events/alerts/2025/03/18/supply-chain-compromise-third-party-github-action-cve-2025-30066">CVE-2025-30066</a> and <a href="https://nx.dev/blog/s1ngularity-postmortem">s1ngularity</a>, gets placeholders for these two kinds: deploy credentials and secrets with listed hosts.</li>
-    <li><b>○</b> No <code>pull_request_target</code>: there's no anonymous trigger. Every push needs a Cloudflare Access token.</li>
-  </ul>
-  <Terminal title="inside a step: deploy and listed-host secrets" source={{ kind: "illustration", note: "Values from host-deploy-credentials.test.ts (#671, #673). Covers only these two kinds; a check's own CI.env secret is its real value in that check's commands", href: "https://github.com/ericclemmons/effect-ci/pull/673" }} lines={[
-    "$ cat /proc/*/environ | tr '\\0' '\\n' | grep -E '^(CLOUDFLARE_API_TOKEN|GITHUB_TOKEN)='",
-    "GITHUB_TOKEN=effect-ci-secret-GITHUB_TOKEN",
-    "CLOUDFLARE_API_TOKEN=effect-ci-outbound-proxy",
-  ]} />
 </Section>
 
 <h2 class="chapter" id="zero-config-chapter"><span>06</span> Zero config <em>package.json, Vite+, Turborepo, caching.</em></h2>
@@ -642,6 +611,9 @@ const eventRuns = [
 <Section id="self-host" wide kicker="Self-hosted" title="One host on your Cloudflare account. Every piece is a Cloudflare product."
   docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
   <CloudflareHub />
+  <ul class="explain">
+    <li><b>⏸</b> A monthly budget for Containers, on by default. Once it's used, new pushes are refused: <code>ci setup --budget</code> changes it.</li>
+  </ul>
 </Section>
 
 </div>
@@ -674,6 +646,8 @@ const eventRuns = [
   .row small { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .row small em { font-style: normal; font-size: .74rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); }
   @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .row.head { display: none; } }
+  .picture { margin: 1.2rem; padding: 3rem 1.5rem; border: 1px dashed var(--nb-border-strong, var(--nb-border)); border-radius: 10px; color: var(--nb-muted-foreground); font-size: .82rem; text-align: center; }
+  .explain a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
   .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: #f38020; font-weight: 700; }
