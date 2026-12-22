@@ -350,8 +350,7 @@ remote: effect-ci: ✓ main 149f63d: checks passed
 
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
-main's do. The squashed commit is a new one, so the branch's passes don't count for it: only checks
-main already passed for the same inputs do. It refuses uncommitted changes. A branch you haven't pushed goes up
+main's do. Checks the branch already passed with the very same files don't run again. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console
@@ -378,6 +377,8 @@ remote: effect-ci: ✓ 7c1f0aa: checks passed, nothing they read changed (<secon
 remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
 remote: effect-ci: ✓ 7c1f0aa on main: checks passed, nothing they read changed (<seconds>)
 ```
+
+One that passed on its branch says that instead: `already passed on <branch>`.
 
 Once main moves, the push follows main's own run: deploys happen there, and their
 [approvals](#approvals) ask there. A branch run that is still going then keeps
