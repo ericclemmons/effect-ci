@@ -592,7 +592,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
-    return by ?? { mustRun: await Promise.all(refused.map(askedKey)) };
+    return by ?? { mustRun: { at: started, checks: await Promise.all(refused.map(askedKey)) } };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
 };
 Branch.answered = answered as unknown as NonNullable<typeof Branch.answered>;
@@ -626,7 +626,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       first = undefined;
       return early ?? planner(...asked);
     });
-    const { mustRun } = parameters as { readonly mustRun?: ReadonlyArray<string> };
+    const mustRun = remote?.mustRun;
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
         const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
@@ -656,8 +656,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         },
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
-          // The push that started this run asked already. In a CI.image it is another question.
-          if (mustRun?.length && !GitHubCloudflare.runImage(parameters) && mustRun.includes(await askedKey(check))) return false;
+          // The push that started this run just asked. In a CI.image it is another question, and a check that waited for
+          // others asks again: an earlier commit's run may have passed it since.
+          if (mustRun && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
           const started = Date.now(), calls = new Cloudflare.SpanLog();
           const earlier = await (await reuseQuestion(environment as unknown as Environment, exports, parameters, instanceId, calls))?.ask(check);
           console.info("[phase] reuse question", { revision: parameters.revision, check: check.stepId, reused: !!earlier, ms: Date.now() - started, calls: callLines(calls.take(), started) });

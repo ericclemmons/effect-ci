@@ -418,7 +418,7 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
 
 /** The checks a push already asked about, that no earlier pass answers: the run it starts asks about the others only. */
 export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
-const mustRun = (earlier: MustRun | undefined): MustRun => earlier?.mustRun?.length ? { mustRun: earlier.mustRun } : {};
+const mustRun = (earlier: MustRun | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
 export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | MustRun | undefined>;
 
