@@ -110,8 +110,8 @@ test("a rewritten file that was there before the step and is gone now runs the s
 
 test("an input edited while the step runs doesn't stand for the old result", { skip }, () => {
   // The edit lands after the step read the file, as a person's save would (not one of its own writes).
-  using at = project([node("console.log('saw '+f.readFileSync('in.txt','utf8'));while(!f.existsSync('go'));") ], { "in.txt": "one" })
-  const editor = spawnSync("sh", ["-c", `(sleep 4; printf two > in.txt; sleep 0.2; touch go) >/dev/null 2>&1 &`], { cwd: at.root })
+  using at = project([node("console.log('saw '+f.readFileSync('in.txt','utf8'));f.writeFileSync('seen','');while(!f.existsSync('go'));") ], { "in.txt": "one" })
+  const editor = spawnSync("sh", ["-c", `(until [ -e seen ]; do sleep 0.1; done; sleep 0.2; printf two > in.txt; sleep 0.2; touch go) >/dev/null 2>&1 &`], { cwd: at.root })
   assert.equal(editor.status, 0)
   assert.match(at.run().output, /saw one/)
   const second = at.run()
@@ -295,10 +295,27 @@ test("a file a step removes stays removed: a tracked one ends its reuse, its own
   tracked.write("gone.txt", "x")
   assert.equal(tracked.run().reused, false)
   assert.equal(tracked.exists("gone.txt"), false)
-  using own = project(["cat in.txt > tmp.txt", "rm tmp.txt && cat in.txt"], { "in.txt": "in\n" })
-  own.run()
-  assert.equal(own.run().reused, true)
+  using own = project(["cat in.txt > tmp.txt", "cat tmp.txt && rm tmp.txt && cat in.txt"], { "in.txt": "in\n" })
+  const first = own.run().output
+  assert.equal(own.run().reused, true, first)
   assert.equal(own.exists("tmp.txt"), false)
   own.write("tmp.txt", "mine")
   assert.equal(own.run().reused, false)
+})
+
+test("a file an install script generated into node_modules is an input; the package manager's notes are not", { skip }, () => {
+  using at = project(["node check.mjs"], { "check.mjs": "import { fields } from './node_modules/.client/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)" })
+  mkdirSync(join(at.root, "node_modules/.client"), { recursive: true })
+  at.write("node_modules/.client/index.js", "export const fields = 'id email'\n")
+  at.write("node_modules/.modules.yaml", "prunedAt: monday\n")
+  at.run()
+  // A new install of the same files, and a tool's cache.
+  at.write("node_modules/.modules.yaml", "prunedAt: tuesday\n")
+  mkdirSync(join(at.root, "node_modules/.vite"))
+  assert.equal(at.run().reused, true)
+  // The schema changed, and the install generated the client again.
+  at.write("node_modules/.client/index.js", "export const fields = 'id name'\n")
+  const { reused, output } = at.run()
+  assert.equal(reused, false)
+  assert.match(output, /id name/)
 })
