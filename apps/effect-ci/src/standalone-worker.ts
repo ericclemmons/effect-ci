@@ -439,6 +439,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     alive: async run => !await runEnded(effectCIWorkflow({ exports }) as unknown as Parameters<typeof runEnded>[0], run.replace(/:.*$/, "")),
     landed: async () => await runIndex(exports).landings?.(repo, defaultBranch || "main") ?? [],
+    mainRun: async (run, commit) => run === landedRunId(repo, defaultBranch || "main", commit) && !!await runIndex(exports).landed?.(repo, defaultBranch || "main", commit),
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
   });
