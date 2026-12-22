@@ -4,6 +4,7 @@
  * image also holds. Never on top of what an earlier commit installed.
  */
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -103,7 +104,11 @@ export const recordInstall = (root: string, workspace: string, command: string):
   const files = committed(root)
   const known = checkReadsOf(root, root, { exitCode: 0, incomplete: null, followed: true, reads: [], readDirs: [], writes: [] }, { untracked: [], install: trace })
   const settings = (at: string) => JSON.stringify([readFileSync(join(at, "config"), "utf8"), existsSync(join(at, "hooks")) ? readdirSync(join(at, "hooks")).sort() : []])
+  checkDownloads(join(root, downloads, "cache"))
+  const modules = join(root, "node_modules/.modules.yaml")
   const never = !/^p?npm /.test(command) ? "only pnpm's and npm's are proven to be the same"
+    // pnpm's `enableGlobalVirtualStore`.
+    : existsSync(modules) && /"?virtualStoreDir"?: *"?[^"\n]*\/links"?/.test(readFileSync(modules, "utf8")) ? "its packages are inside pnpm's store"
     : !known ? trace.untraced ?? "what it read isn't known"
     : git(root, "status", "--porcelain", "--untracked-files=no") ? "it changes a file the project committed"
     // Such as Husky's: a checkout doesn't have them.
@@ -116,6 +121,23 @@ export const recordInstall = (root: string, workspace: string, command: string):
   for (const folder of [...folders(Object.keys(files))].sort((a, b) => b.length - a.length)) try { rmdirSync(join(root, folder)) } catch { /* It holds something the install made. */ }
   limitHardLinks(root, maximumHardLinks)
   return never ? `no other commit can use this install: ${never}. They install from its downloads` : "commits that change nothing this install read use it"
+}
+
+/** An install script that edits a package edits its download too, where the two are one file. pnpm compares times to notice
+ * that, and a layer keeps only whole seconds. So each file of its store is checked against its name, its SHA-512, and one
+ * that differs goes: pnpm downloads it again. Its ready-made packages (`links`), and Bun's downloads, have no such name:
+ * none stay. */
+export const checkDownloads = (cache: string): void => {
+  rmSync(join(cache, "bun"), { recursive: true, force: true })
+  const store = join(cache, "pnpm")
+  for (const version of existsSync(store) ? readdirSync(store) : []) {
+    rmSync(join(store, version, "links"), { recursive: true, force: true })
+    const files = join(store, version, "files")
+    for (const folder of existsSync(files) ? readdirSync(files) : []) if (/^[0-9a-f]{2}$/.test(folder)) for (const name of readdirSync(join(files, folder))) {
+      const hash = /^([0-9a-f]{126})(-exec)?$/.exec(name)?.[1], path = join(files, folder, name)
+      if (hash && createHash("sha512").update(readFileSync(path)).digest("hex") !== folder + hash) rmSync(path)
+    }
+  }
 }
 
 /** A package manager links each installed file to its download. Too many for one layer: the downloads go first, then every file is its own. */

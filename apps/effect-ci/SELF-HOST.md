@@ -358,9 +358,10 @@ install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES
 - **Pin a version if the exact one matters to you**, such as `24.20.0` in `.node-version`. With a range, or none, the image
   and an install can have different ones, and a pass counts for both.
 - **Only landed commits build images**, only your repository's runs start from them, and the build gets no secrets.
-- **These use only the image's downloads, and install in each check:** Yarn's and Bun's installs, and one that asks Git for the
+- **These use only the image's downloads, and install in each check:** Yarn's install, and one that asks Git for the
   commit, changes Git's settings (Husky) or changes a committed file
-- **These have no image, and install in each check:**
+- **These have no image, or get nothing from it, and install in each check:**
+  - Bun's install
   - a project in a subdirectory, or without a lockfile
   - an install that needs a credential, or changes a file that was already there outside the checkout (such as `~/.profile`)
   - a `CI.image` that changes with every commit, such as `COPY .` beside your app's source

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedI
 import { lockedInstall } from "@effect-ci/ci";
 import { packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { traceBinary } from "@effect-ci/ci/trace";
-import { limitHardLinks } from "../../../packages/cloudflare/src/image-install.ts";
+import { checkDownloads, limitHardLinks } from "../../../packages/cloudflare/src/image-install.ts";
 import { useImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
 import { imageNeeds, projectInstall, standaloneSetup } from "./standalone-program.ts";
 
@@ -275,10 +276,25 @@ test("what an install made outside the checkout goes with it, one that changes w
     // Its own install, and nothing of the image's: not even in the home folder.
     const other = check({ "p.js": "require('fs').writeFileSync('ran.txt', 'other')" });
     assert.match(other.output, /installing here: p\.js changed/); assert.deepEqual([other.browser, other.pnpm, other.ran], [false, true, "other"], "a package manager's version stays");
+    // Another checkout in the same Container starts clean.
+    check({}); assert.equal(shell(useImageInstall).status, 3); execFileSync("git", ["clean", "-ffdxq"], { cwd: checkout });
+    assert.equal(existsSync(join(home, ".cache/browser")), false);
+    assert.match(shell(projectInstall("npm ci")).output, /installing here/);
     const mode = check({}, { MODE: "test" });
     assert.match(mode.output, /installing here: other variables than for its image: MODE/); assert.equal(mode.ran, "undefinedtest");
     assert.match(check({}, {}, "npm ci --no-audit").output, /installing here: its image has another install/);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a download an install script edited isn't kept, nor any Bun can't check", () => {
+  const cache = mkdtempSync(join(tmpdir(), "effect-ci-store-"));
+  try {
+    const hash = createHash("sha512").update("good").digest("hex"), other = createHash("sha512").update("other").digest("hex");
+    const at = (hash: string) => `pnpm/v11/files/${hash.slice(0, 2)}/${hash.slice(2)}`;
+    write(cache, { [at(hash)]: "good", [`${at(hash)}-exec`]: "edited", [at(other)]: "edited", "bun/a": "a", "npm/a": "a", "pnpm/v11/index.db": "x", "pnpm/v11/links/a/index.js": "a" });
+    checkDownloads(cache);
+    assert.deepEqual([at(hash), `${at(hash)}-exec`, at(other), "bun/a", "npm/a", "pnpm/v11/index.db", "pnpm/v11/links"].map(path => existsSync(join(cache, path))), [true, false, false, false, true, true, false]);
+  } finally { rmSync(cache, { recursive: true, force: true }); }
 });
 
 test("too many hard links for one layer: the downloads go, then each installed file is its own", () => {

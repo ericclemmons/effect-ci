@@ -27,8 +27,9 @@ export const keptInstallName = ".effect-ci-kept-install"
 /** The variables an install had, written by the host's install step. */
 export const installVariablesName = ".effect-ci-install-variables"
 const ownInstall = (task: string) => `node "$(dirname "$(readlink -f "$(command -v effect-ci)")")/image-install-main.js" ${task}`
-/** `sh -c useImageInstall sh <checkout> <cache path>...`: exits 3 in a Container whose image holds no install. */
-export const useImageInstall = `[ -f /workspace/${imageInstallName} ] || exit 3; ${ownInstall('use "$@"')}`
+/** `sh -c useImageInstall sh <checkout> <cache path>...`: exits 3 in a Container whose image holds no install, or gave it to
+ * an earlier checkout: what that kept goes, as this one starts clean. */
+export const useImageInstall = `k=/workspace/${keptInstallName}; [ -f /workspace/${imageInstallName} ] || { [ ! -f $k ] || xargs -0 rm -rf -- < $k.outside; rm -f $k $k.*; exit 3; }; ${ownInstall('use "$@"')}`
 /** In the image's build, before its install and followed by `<checkout>`; then after it, by `<checkout> <the install's command>`. */
 export const beforeImageInstall = ownInstall("before"), recordImageInstall = ownInstall("record")
 
