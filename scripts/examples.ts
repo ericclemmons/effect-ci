@@ -2,7 +2,10 @@
 // commit after it has to reuse every check. The host's program, the CLI, the tracer and the reuse decision are the
 // real ones; each Container is a fresh clone in a folder of its own. No Docker, no Cloudflare, no login.
 //
-//   node scripts/examples.ts [name...] [--out <folder>] [-v]
+//   node scripts/examples.ts [name...] [--against <commit or saved run>] [--out <folder>] [-v]
+//
+// `--against <commit>` runs that commit's examples too, with this checkout's effect-ci, and shows both side by side.
+// To compare two versions of effect-ci, save a run on one with `--out` and give its file on the other.
 import { execFile, execFileSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -21,7 +24,7 @@ import { approvedResult, BranchState, branchSupersede, reusedResult, runSupersed
 /** One more run, on main, for what else the example promises. */
 interface Then {
   readonly what: string
-  /** A commit that changes this file first. */
+  /** A commit that changes this file, or the first in this folder with that text. */
   readonly edit?: readonly [file: string, from: string, to: string]
   /** The answer to its approvals. */
   readonly no?: true
@@ -46,13 +49,13 @@ const examples: Readonly<Record<string, Example>> = {
   "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"] }] },
   "approval-split": { asks: 2, then: [{ what: "a no stops the deploy", edit: ["README.md", "", "\n"], no: true, fails: true, neverPrints: "echo cf deploy" }] },
-  "rollback-compensation": { then: [{ what: "a failed deploy is rolled back", edit: [".agents/ci/actions.ts", "echo deploy", "exit 1"], fails: true, prints: "echo rollback" }] },
+  "rollback-compensation": { then: [{ what: "a failed deploy is rolled back", edit: [".agents", "echo deploy", "exit 1"], fails: true, prints: "echo rollback" }] },
   "secure-secrets": { secrets: { GITHUB_TOKEN: "made-up-for-this-run" } },
 }
 
 interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly wrong: ReadonlyArray<string> }
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, verbose: { type: "boolean", short: "v" } } })
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, verbose: { type: "boolean", short: "v" } } })
 if (!values.verbose) console.info = () => {}
 const repository = fileURLToPath(new URL("..", import.meta.url)), cli = join(repository, "packages/cli/src/hosted.ts"), root = "/workspace/repository"
 const tracer = traceBinary()
@@ -88,10 +91,10 @@ const storage = () => {
 
 const newBranch = () => Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
 
-const runExample = async (name: string, example: Example): Promise<ReadonlyArray<Round>> => {
+const runExample = async (name: string, example: Example, folder = join(repository, "examples")): Promise<ReadonlyArray<Round>> => {
   const origin = temporary(), secrets = example.secrets ?? {}
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=examples", "-c", "user.email=examples@example.invalid", ...args], { cwd: origin, encoding: "utf8", env: clean }).trim()
-  cpSync(join(repository, "examples", name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
+  cpSync(join(folder, name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
   if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n")
   // Its lockfile is this repository's, or left to its user: a project of its own has one.
   const manifest = join(origin, "package.json")
@@ -194,8 +197,10 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   await add("empty, main", "main", { reuses: true })
   for (const { what, edit, ...expected } of example.then ?? []) {
     if (edit) {
-      const [file, from, to] = edit, text = readFileSync(join(origin, file), "utf8")
-      if (!text.includes(from)) throw new Error(`${file} has no ${JSON.stringify(from)}`)
+      const [path, from, to] = edit
+      const file = git("ls-files", path).split("\n").find((each) => readFileSync(join(origin, each), "utf8").includes(from))
+      if (file === undefined) throw new Error(`${path} has no ${JSON.stringify(from)}`)
+      const text = readFileSync(join(origin, file), "utf8")
       writeFileSync(join(origin, file), from ? text.replace(from, () => to) : text + to)
       git("commit", "-qam", what)
     }
@@ -205,24 +210,65 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   return rounds
 }
 
+interface Result { readonly name: string; readonly passed: boolean; readonly rounds: ReadonlyArray<Round> }
+interface Saved { readonly commit: string; readonly examples: ReadonlyArray<Result> }
 const columns = ["first, queue", "first, main", "empty, queue", "empty, main"]
-const results: Array<{ readonly name: string; readonly passed: boolean; readonly rounds: ReadonlyArray<Round> }> = []
-console.log(`| Example | Result | ${columns.join(" | ")} |\n|---|---|${columns.map(() => "---").join("|")}|`)
-try {
-  for (const name of positionals.length ? positionals : Object.keys(examples)) {
-    const rounds = await runExample(name, examples[name]!).catch((error: unknown): ReadonlyArray<Round> => [{ name: "setup", seconds: 0, ran: [], reused: [], asked: 0, wrong: [String(error).split("\n")[0]!] }])
-    const wrong = rounds.flatMap(({ name, wrong }) => wrong.map((text) => `${name}: ${text}`))
-    results.push({ name, passed: !wrong.length, rounds })
-    console.log(`| ${name} | ${wrong.length ? `FAILED: ${wrong.join("; ")}` : ["passed", ...rounds.slice(columns.length).map((round) => round.name)].join("; ")} | ${columns.map((column) => rounds.find((round) => round.name === column)).map((round) => round ? `${round.seconds.toFixed(1)} s` : "—").join(" | ")} |`)
-    for (const path of temporaries.splice(1)) rmSync(path, { recursive: true, force: true })
+const names = positionals.length ? positionals : Object.keys(examples)
+const secondsOf = (round: Round | undefined) => round ? `${round.seconds.toFixed(1)} s` : "—"
+const wrongOf = ({ rounds }: Result) => rounds.flatMap(({ name, wrong }) => wrong.map((text) => `${name}: ${text}`))
+const resultOf = (result: Result) => result.passed ? ["passed", ...result.rounds.slice(columns.length).map(({ name }) => name)].join("; ") : `FAILED: ${wrongOf(result).join("; ")}`
+
+const runAll = async (folder?: string): Promise<ReadonlyArray<Result>> => {
+  const results: Array<Result> = []
+  for (const name of names) {
+    if (folder && !existsSync(join(folder, name))) continue
+    const rounds = await runExample(name, examples[name]!, folder).catch((error: unknown): ReadonlyArray<Round> => [{ name: "setup", seconds: 0, ran: [], reused: [], asked: 0, wrong: [String(error).split("\n")[0]!] }])
+    const result = { name, passed: rounds.every(({ wrong }) => !wrong.length), rounds }
+    results.push(result)
+    console.log(`| ${name} | ${resultOf(result)} | ${columns.map((column) => secondsOf(rounds.find((round) => round.name === column))).join(" | ")} |`)
+    for (const path of temporaries.splice(kept)) rmSync(path, { recursive: true, force: true })
   }
+  return results
+}
+const table = (title: string) => console.log(`\n${title}\n\n| Example | Result | ${columns.join(" | ")} |\n|---|---|${columns.map(() => "---").join("|")}|`)
+const inRepository = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: repository, encoding: "utf8" }).trim()
+const commit = inRepository("rev-parse", "HEAD"), changed = inRepository("status", "--porcelain") !== ""
+const here = `${commit.slice(0, 8)}${changed ? " with changes" : ""}`
+
+/** What each example ran and reused in each round, before and after. */
+const compare = (title: string, before: ReadonlyArray<Result>, after: ReadonlyArray<Result>) => {
+  console.log(`\n| Example | | ${title} | ${here} |\n|---|---|---|---|`)
+  const did = (round: Round | undefined) => round ? `${secondsOf(round)}; ran ${round.ran.join(", ") || "nothing"}${round.reused.length ? `; reused ${round.reused.join(", ")}` : ""}${round.asked ? `; asked ${round.asked}` : ""}` : "—"
+  for (const { name } of after) {
+    const [old, now] = [before, after].map((results) => results.find((result) => result.name === name))
+    console.log(`| ${name} | result | ${old ? resultOf(old) : "—"} | ${now ? resultOf(now) : "—"} |`)
+    for (const column of columns) console.log(`| | ${column} | ${[old, now].map((result) => did(result?.rounds.find((round) => round.name === column))).join(" | ")} |`)
+  }
+}
+
+let kept = temporaries.length, before: ReadonlyArray<Result> | undefined, against = "", results: ReadonlyArray<Result> = []
+try {
+  if (values.against && existsSync(values.against)) {
+    const saved = JSON.parse(readFileSync(values.against, "utf8")) as Saved
+    before = saved.examples; against = saved.commit.slice(0, 8)
+  } else if (values.against) {
+    against = inRepository("rev-parse", `${values.against}^{commit}`).slice(0, 8)
+    const folder = temporary(), archive = join(folder, "examples.tar"), there = names.filter((name) => inRepository("ls-tree", against, `examples/${name}`))
+    kept = temporaries.length
+    execFileSync("git", ["archive", "--output", archive, against, ...there.map((name) => `examples/${name}`)], { cwd: repository })
+    execFileSync("tar", ["-xf", archive, "-C", folder])
+    table(`The examples of ${against}`)
+    before = await runAll(join(folder, "examples"))
+  }
+  table(`The examples of ${here}`)
+  results = await runAll()
+  if (before) compare(against, before, results)
 } finally { for (const path of temporaries) rmSync(path, { recursive: true, force: true }) }
 
 if (values.out) {
-  const git = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: repository, encoding: "utf8" }).trim()
-  const commit = git("rev-parse", "HEAD"), date = new Date().toISOString(), file = join(values.out, `${date.slice(0, 16).replaceAll(":", "")}-${commit.slice(0, 8)}.json`)
+  const date = new Date().toISOString(), file = join(values.out, `${date.slice(0, 16).replaceAll(":", "")}-${commit.slice(0, 8)}.json`)
   mkdirSync(values.out, { recursive: true })
-  writeFileSync(file, `${JSON.stringify({ commit, changed: git("status", "--porcelain") !== "", date, node: process.version, examples: results }, undefined, 2)}\n`)
+  writeFileSync(file, `${JSON.stringify({ commit, changed, date, node: process.version, examples: results }, undefined, 2)}\n`)
   console.log(`\n${file}`)
 }
 process.exitCode = results.every(({ passed }) => passed) ? 0 : 1
