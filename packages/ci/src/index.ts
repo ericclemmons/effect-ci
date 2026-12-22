@@ -127,7 +127,7 @@ interface StepAttemptReplay {
 }
 
 /** Where this run's secrets may be on disk; `interpret` gives each run its own. */
-const SecretWrites = Context.Reference<Trace.SecretWrites>("@effect-ci/SecretWrites", { defaultValue: Trace.secretWrites })
+const SecretWrites = Context.Reference<Trace.SecretWrites>("@effect-ci/SecretWrites", { defaultValue: () => Trace.secretWrites() })
 
 const StepEnvironment = Context.Reference<{
   stepId: string
@@ -842,7 +842,7 @@ export class Workspace {
       }
       // A command the tracer doesn't see: its step can't be replayed.
       if (own?.replay) own.replay.uncached = true
-      if (bindings) (yield* SecretWrites).unseen = true
+      if (bindings) Trace.unseenWrites(yield* SecretWrites, Trace.cacheRoot(workspace.cwd))
       return yield* runtime.execute(stepId, workspace, command, direct)
     })
   }
@@ -1114,7 +1114,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
     const known = knownUntraceable(cwd, command)
     if (known || Trace.foundUntraceable(root, untraceable)) {
-      if (bindings) (yield* SecretWrites).unseen = true
+      if (bindings) Trace.unseenWrites(yield* SecretWrites, root)
       yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
@@ -1233,7 +1233,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const before = Trace.beforeRun(root)
     // The tracer didn't start, so nothing ran yet: this is the command's one execution.
     const untraced = (note: Effect.Effect<void>) => note.pipe(
-      Effect.tap(() => Effect.sync(() => { if (bindings) secretWrites.unseen = true })),
+      Effect.tap(() => Effect.sync(() => { if (bindings) Trace.unseenWrites(secretWrites, root, before.at) })),
       Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
       Effect.map(result => ({ result, retried: true })))
     // The command ran traced and broke partway: its result stands, and the next run with this
@@ -1245,7 +1245,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
-        if (bindings) secretWrites.unseen = true
+        if (bindings) Trace.unseenWrites(secretWrites, root, before.at)
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
@@ -1854,8 +1854,14 @@ const encodeStepValue = (root: string, value: unknown): StepReplay.StoredValue |
   try {
     const json: unknown = JSON.parse(JSON.stringify(value))
     // A value that holds a secret is never stored, so the step runs again.
+    // Each string by itself too: JSON writes a newline or a quote in one otherwise.
     const text = JSON.stringify(value) ?? ""
-    return isDeepStrictEqual(json, value) && scrubSecrets(text) === text ? { kind: "json", json } : undefined
+    let secret = scrubSecrets(text) !== text
+    JSON.stringify(value, (key, item: unknown) => {
+      if (scrubSecrets(key) !== key || (typeof item === "string" && scrubSecrets(item) !== item)) secret = true
+      return item
+    })
+    return isDeepStrictEqual(json, value) && !secret ? { kind: "json", json } : undefined
   } catch {
     return undefined
   }
@@ -3351,6 +3357,7 @@ const interpret = <A>(
       }),
     }
     for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)
+    const secretWrites = Trace.secretWrites(markedSecrets.values)
     const result = yield* runtime.root(workflowDefinition.effect.pipe(
       // `Effect.validate` lets concurrent actions finish and fails with every error.
       // A failure shared by several branches is one failure.
@@ -3368,7 +3375,8 @@ const interpret = <A>(
       Effect.provideService(WorkflowEvent, event),
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
-      Effect.provideService(SecretWrites, Trace.secretWrites()),
+      Effect.provideService(SecretWrites, secretWrites),
+      Effect.ensuring(Effect.sync(() => Trace.endWrites(secretWrites))),
       Effect.exit,
     )
 
