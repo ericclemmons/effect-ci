@@ -34,7 +34,7 @@ export class SecretWorkspaceContainer extends Cloudflare.WorkspaceContainer {
     const outbound = (this.ctx.exports as unknown as {
       SecretOutbound: (options: { props: { vaultId: string } }) => Fetcher
     }).SecretOutbound({ props: { vaultId: this.ctx.id.toString() } })
-    await this.ctx.container!.interceptOutboundHttp("credential.ci", outbound)
+    await this.ctx.container!.interceptOutboundHttp("credential.test", outbound)
   }
 }
 

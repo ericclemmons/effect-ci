@@ -1,4 +1,4 @@
-// Local Cloudflare runtime for the same host that intercepts credential.ci.
+// Local Cloudflare runtime for the same host that intercepts credential.test.
 export {
   CredentialVault,
   SecretOutbound,
