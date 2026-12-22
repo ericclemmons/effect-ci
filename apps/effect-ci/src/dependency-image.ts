@@ -293,7 +293,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   if (manager === "pnpm" && ([".pnpmfile.cjs", ".pnpmfile.mjs", ".pnpmfile.js"].some(has) || [settings, ...texts.map(({ npmrc }) => npmrc ?? "")].some(text => /pnpmfile/i.test(text))))
     return { reason: "its pnpmfile can change what an install does" };
   // Its install script reads the project's schema and writes its client into node_modules.
-  if (/(?:^|["'/\s])@prisma\/client(?:@|["'])/m.test(locked)) return { reason: "Prisma generates its client from the project's schema when it is installed" };
+  // Only when it is installed: Better Auth and Drizzle name it as an optional peer, in every lockfile that has them.
+  if ((manager === "pnpm" ? /^ {2}["']?\/?@prisma\/client[@/]/m : /"(?:[^"\n]*\/)?node_modules\/@prisma\/client"\s*:|"name"\s*:\s*"@prisma\/client"/).test(locked)) return { reason: "Prisma generates its client from the project's schema when it is installed" };
   // Settings that make an install write, or run, something an image doesn't hold. pnpm reads them from any of these.
   const options = [settings, ...texts.map(({ npmrc }) => npmrc ?? ""), JSON.stringify((JSON.parse(texts.find(({ path }) => path === ".")?.manifest ?? "{}") as { pnpm?: unknown }).pnpm ?? {})].join("\n");
   if (/ignore-?scripts/i.test(options)) return { reason: "its settings say which install scripts run (ignore-scripts)" };

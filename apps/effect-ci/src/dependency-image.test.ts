@@ -121,6 +121,14 @@ test("a project whose install needs a credential, or another package manager, is
     [edit("package.json", manifest => { manifest.packageManager = "pnpm@9.15.0"; }), /before version 10/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
   await built(allows("allowBuilds:\n  # a comment\n  esbuild: true\n  '@swc/core@1.2.3': true\n  puppeteer: false\ncatalog:\n  x: 1\n"));
+  // Better Auth and Drizzle name Prisma as an optional peer: only one that is installed counts.
+  await built({ ...project(), "pnpm-lock.yaml": `${lock()}\n  better-auth@1.7.30:\n    resolution: {integrity: sha512-x}\n    peerDependencies:\n      '@prisma/client': ^7.0.0\n    peerDependenciesMeta:\n      '@prisma/client':\n        optional: true\n` });
+  const npmLocked = (packages: object) => keyOf({ "package.json": "{}", "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...packages } }, null, 2) });
+  assert.ok("key" in await npmLocked({ "node_modules/better-auth": { version: "1.7.30", peerDependencies: { "@prisma/client": "^7.0.0" }, peerDependenciesMeta: { "@prisma/client": { optional: true } } } }));
+  for (const installed of [{ "node_modules/@prisma/client": { version: "7.0.0" } }, { "node_modules/a/node_modules/@prisma/client": { version: "7.0.0" } }, { "node_modules/db": { name: "@prisma/client", version: "7.0.0" } }]) {
+    const result = await npmLocked(installed);
+    assert.match("reason" in result ? result.reason : `baked ${JSON.stringify(installed)}`, /Prisma/);
+  }
   // nx's script is known by version: the older ones run the project's own plugins.
   const nx = (...versions: ReadonlyArray<string>) => ({ ...allows("allowBuilds:\n  nx: true\n"), "pnpm-lock.yaml": `${lock()}\n${versions.map(version => `  nx@${version}:\n    resolution: {integrity: sha512-x}\n`).join("\n")}` });
   for (const version of ["21.3.8", "23.2.1", "24.1.1"]) await built(nx(version));
