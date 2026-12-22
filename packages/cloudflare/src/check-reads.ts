@@ -25,7 +25,7 @@ export interface InstallTrace {
   readonly scripts: ReadonlyArray<Pick<RawTrace, "reads" | "readDirs" | "writes"> & { readonly cwd: string
     /** It ran on a branch, so its Git's HEAD named no commit: a script that asked for the commit read the branch. */
     readonly branch?: true }>
-  /** Workspace packages linked into node_modules: the link, and the folder it leads to. Its scripts' paths are real ones (`RawTrace.followed`). */
+  /** Workspace packages linked into node_modules, and every other link it made to the project's own files: the link, and where it leads. Its scripts' paths are real ones (`RawTrace.followed`). */
   readonly links: Readonly<Record<string, string>>
 }
 

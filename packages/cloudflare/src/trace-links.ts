@@ -30,13 +30,15 @@ const why = () => {
     known.push([path.join(root, name), target.toString()])
   }
   const { links = {} } = JSON.parse(fs.existsSync(installFile) && fs.readFileSync(installFile, "utf8") || "{}")
+  const now = linkFollower(fs)
   for (const [name, to] of Object.entries(links)) {
-    let now
-    try { now = path.relative(root, fs.realpathSync(path.join(root, name))) } catch {}
-    if (now !== to) return "it changed the link '" + name + "'"
+    if (!lstat(path.join(root, name))?.isSymbolicLink() || path.relative(root, now(path.join(root, name)).path) !== to) return "it changed the link '" + name + "'"
     known.push([path.join(root, name), path.join(root, to)])
   }
-  follow = linkFollower(fs, trace, known)
+  // What the same check made here before it stopped to ask for an approval was there for it too.
+  const earlier = fs.readdirSync(path.dirname(file)).filter(name => /^supersede-.*\.json$/.test(name) && name !== path.basename(file)).map(name => JSON.parse(fs.readFileSync(path.join(path.dirname(file), name), "utf8")))
+  const all = field => [...earlier, trace].flatMap(trace => trace[field] ?? [])
+  follow = linkFollower(fs, { links: all("links"), moves: all("moves") }, known)
   const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map(), below = (read, at) => "it read '" + (read.startsWith(root + "/") ? path.relative(root, read) : read) + "' below " + at
   if (trace.links) {
     // What was below these isn't named by the move: everything in the checkout, or a process's own folder.
