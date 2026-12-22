@@ -1244,7 +1244,7 @@ const supersedeByInputs = <A, E, R>(options: {
         if (branch.protected) {
           yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, the protected branch: never cancelled, keeps running for ${Supersede.short(startedOn)}`)
         } else {
-          const input = Supersede.changedInput(prediction, Supersede.commitChanges(root, current, head))
+          const input = Supersede.changedSince(root, prediction, current, head)
           if (input !== undefined) return { head, input }
           yield* Effect.logInfo(`${command}: ${Supersede.short(head)} landed on ${branch.name}, inputs unchanged: keeps running for ${Supersede.short(head)}`)
         }
@@ -1269,7 +1269,7 @@ const supersedeByInputs = <A, E, R>(options: {
     if (current === startedOn) return raced.done.result
     // Commits landed while it ran: check its real reads against everything they changed.
     const reads = yield* raced.done.reads
-    const input = Supersede.changedInput(reads, Supersede.commitChanges(root, startedOn, current))
+    const input = Supersede.changedSince(root, reads, startedOn, current)
     if (input === undefined) {
       yield* Effect.logInfo(`${command}: passed on ${Supersede.short(startedOn)}, counts for ${Supersede.short(current)}: inputs unchanged`)
       return raced.done.result
