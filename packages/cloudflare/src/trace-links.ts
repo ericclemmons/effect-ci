@@ -1,12 +1,15 @@
 import { linkFollower } from "@effect-ci/ci/trace"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
-export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}`
+export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}
+// Everything in a folder that was moved may have been read or listed where it went.
+const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => follow(from).paths.map(path => path + "/**"))`
 
 /**
  * Runs in a check's Container once its trace is written, passed or not (a stop for an approval ends in a failure), and rewrites it: every path as the real file or folder it
  * led to, and each link on the way as a read of its own. `followed` says it did. Links are looked at after
- * the run, so one the run changed or removed leaves its reads unknown (`incomplete`).
+ * the run, and where the check's own links led is in its trace: a read below one is a read everywhere it may have led.
+ * What stays unknown leaves the trace `incomplete`.
  */
 const program = String.raw`
 import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"
@@ -14,32 +17,42 @@ ${"${follower}"}
 const [file, root, installFile] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
 const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean)
 const lstat = at => { try { return fs.lstatSync(at, { throwIfNoEntry: false }) } catch (error) { if (error.code !== "ENOTDIR") throw error } }
-const follow = linkFollower(fs)
+let follow
 const why = () => {
   // A replay wouldn't remove it. Moved elsewhere, it may have been read there.
   const [removed] = git("ls-files", "-d", "-z")
   if (removed) return "it removed '" + removed + "', which Git tracks"
+  const known = []
   for (const entry of git("ls-tree", "-r", "-z", "--full-tree", "HEAD")) if (entry.startsWith("120000 ")) {
     const tab = entry.indexOf("\t"), hash = entry.slice(0, tab).split(" ")[2], name = entry.slice(tab + 1)
     const target = lstat(path.join(root, name))?.isSymbolicLink() ? fs.readlinkSync(path.join(root, name), "buffer") : undefined
     if (!target || createHash(hash.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== hash) return "the link '" + name + "' isn't as the commit has it"
+    known.push([path.join(root, name), target.toString()])
   }
   const { links = {} } = JSON.parse(fs.existsSync(installFile) && fs.readFileSync(installFile, "utf8") || "{}")
   for (const [name, to] of Object.entries(links)) {
     let now
     try { now = path.relative(root, fs.realpathSync(path.join(root, name))) } catch {}
     if (now !== to) return "it changed the link '" + name + "'"
+    known.push([path.join(root, name), path.join(root, to)])
   }
-  const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map()
+  follow = linkFollower(fs, trace, known)
+  const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map(), below = (read, at) => "it read '" + (read.startsWith(root + "/") ? path.relative(root, read) : read) + "' below " + at
+  if (trace.links) {
+    // What was below these isn't named by the move: everything in the checkout, or a process's own folder.
+    const odd = trace.moves.map(([from]) => path.resolve(from)).find(from => (root + "/").startsWith(from + "/") || (fs.realpathSync(root) + "/").startsWith(from + "/") || /^\/(proc|dev)\//.test(from))
+    return odd && "it moved '" + odd + "'"
+  }
+  // An older tracer: nothing says what a path that is gone was.
   // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
   const folders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
   for (const name of trace.writes) if (!folders.has(name)) made.delete(follow(path.resolve(name)).path)
   for (const read of [...trace.reads, ...trace.readDirs]) {
     const name = path.resolve(read)
     if (written.has(name)) continue
-    for (let at = path.dirname(name); at.length > root.length && at.startsWith(root + "/"); at = path.dirname(at)) if (written.has(at)) {
+    for (let at = path.dirname(name); at !== path.dirname(at); at = path.dirname(at)) if (written.has(at)) {
       if (!gone.has(at)) gone.set(at, !lstat(at) && !made.has(at))
-      if (gone.get(at)) return "it read '" + path.relative(root, name) + "' below what it made and removed: a link, or a folder"
+      if (gone.get(at)) return below(name, "what it made and removed: a link, or a folder")
     }
   }
 }
@@ -49,13 +62,13 @@ if (!trace.incomplete) try {
   else {
     const real = fs.realpathSync(root), links = new Set()
     const named = name => name === real ? root : name.startsWith(real + "/") ? root + name.slice(real.length) : name
-    const all = list => [...new Set(list.map(name => {
-      if (/^\/(proc|sys|dev)(\/|$)/.test(name) || !name.startsWith("/")) return name
+    const all = (list, paths) => [...new Set(list.flatMap(name => {
+      if (/^\/(proc|sys|dev)(\/|$)/.test(name) || !name.startsWith("/")) return [name]
       const led = follow(name)
       for (const link of led.through) links.add(named(link))
-      return named(led.path)
+      return paths ? led.paths.map(named) : [named(led.path)]
     }))]
-    const reads = all(trace.reads), readDirs = all(trace.readDirs), writes = all(trace.writes)
+    const reads = all(trace.reads, true), readDirs = [...all(trace.readDirs, true), ...movedFolders(trace, follow).map(named)], writes = all(trace.writes)
     Object.assign(trace, { reads: [...new Set([...reads, ...links])], readDirs, writes, followed: true })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
