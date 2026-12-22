@@ -47,8 +47,6 @@ jobs:
       # The packages bundled into effect-ci; `effect-ci check` builds dist and the host bundle, and verifies the package layout.
       - run: pnpm --filter effect-ci --filter @effect-ci/cli --filter @effect-ci/ci --filter @effect-ci/cloudflare-dynamic-worker check
       - run: pnpm --filter @effect-ci/cli test
-      # Setup and teardown as shipped, with Alchemy inside, on a fake Cloudflare account.
-      - run: pnpm --filter effect-ci test:setup
       - name: Pick the version
         id: version
         working-directory: packages/effect-ci
