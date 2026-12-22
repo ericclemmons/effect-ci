@@ -140,7 +140,7 @@ test("rebase: a folder or commit Artifacts doesn't have stops it, whichever side
   ]);
 });
 
-test("rebase: a listing that came back short once never takes files off main", async t => {
+test("rebase: a listing that came back short is read again, and one that stays short stops it", async t => {
   const { dir, commit, close } = repository();
   t.after(close);
   const base = commit("base", { "tests/a.test.ts": "a", "tests/b.test.ts": "b" });
@@ -148,14 +148,15 @@ test("rebase: a listing that came back short once never takes files off main", a
   git(dir, ["checkout", "--quiet", "-b", "agent", base]);
   const after = commit("agent", { "tests/a.test.ts": "a2" });
   const real = gitReader(dir), theirs = git(dir, ["rev-parse", `${after}:tests`]);
-  let short = true;
-  const result = await rebase({ ...real, readTree: async hash => {
-    const entries = await real.readTree(hash);
-    if (hash !== theirs || !short) return entries;
-    short = false;
-    return entries!.filter(entry => entry.name !== "b.test.ts");
-  } }, ours, base, after);
-  assert.deepEqual(result, { kind: "unreadable", what: "tests/b.test.ts" });
+  const good = await rebase(real, ours, base, after);
+  for (const times of [1, 3]) {
+    let left = times;
+    const result = await rebase({ ...real, readTree: async hash => {
+      const entries = await real.readTree(hash);
+      return hash === theirs && left-- > 0 ? entries!.filter(entry => entry.name !== "a.test.ts") : entries;
+    } }, ours, base, after);
+    if (times === 1) assert.deepEqual(result, good); else assert.deepEqual(result, { kind: "unreadable", what: "tests/" });
+  }
 });
 
 test("rebase: a change main took over, then undone by the same push, is undone on main too, as git rebase does", async t => {
