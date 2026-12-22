@@ -13,12 +13,14 @@ The `effect-ci` npm package ships prebuilt binaries in `packages/effect-ci/trace
 cargo build --release
 cp target/release/effect-ci-trace ../effect-ci/trace/darwin-arm64/ && strip ../effect-ci/trace/darwin-arm64/effect-ci-trace && codesign -s - -f ../effect-ci/trace/darwin-arm64/effect-ci-trace
 
-# linux-x64 (in Docker)
-docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/src/target/linux-amd64 rust:1.100.1 sh -c 'cargo build --release && strip target/linux-amd64/release/effect-ci-trace'
+# linux-x64, in Docker on Debian 11: a program built against a newer glibc doesn't start on an older one
+docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/src/target/linux-amd64 buildpack-deps:bullseye sh -c 'curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 && . $HOME/.cargo/env && cargo build --release --locked && strip target/linux-amd64/release/effect-ci-trace'
 cp target/linux-amd64/release/effect-ci-trace ../effect-ci/trace/linux-x64/
 
 # linux-arm64, for Docker on an Apple silicon Mac (not shipped; point EFFECT_CI_TRACE at it)
 docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e CARGO_TARGET_DIR=/src/target/linux-arm64 rust:1.100.1 sh -c 'cargo build --release && strip target/linux-arm64/release/effect-ci-trace'
 ```
+
+`.github/workflows/tracer.yml` runs the shipped linux-x64 one in Debian 11, 12 and 13, and Alpine, where it can't start and commands run without it.
 
 Set `EFFECT_CI_TRACE` to use a different binary.
