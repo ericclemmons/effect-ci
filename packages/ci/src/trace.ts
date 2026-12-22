@@ -185,8 +185,8 @@ export const packagesFolder = (path: string): string => {
 /** The one install that starts over every time, so it's worth skipping: every other manager sees by itself that nothing changed. */
 const startsOver = /^\s*npm (ci|clean-install)( --[\w.:/@=-]+)*\s*$/
 
-const installedBy = (root: string): string => sha256(JSON.stringify([...["node", "npm"].map(name => programIdentity(name, root, process.env)),
-  Object.entries(process.env).filter(([name]) => /^npm_config_/i.test(name)).map(([name, value]) => [name, keyed(value ?? "")]).sort()]))
+const installedBy = (root: string, env: NodeJS.ProcessEnv = process.env): string => sha256(JSON.stringify([...["node", "npm"].map(name => programIdentity(name, root, env)),
+  Object.entries(env).filter(([name]) => /^npm_config_/i.test(name)).map(([name, value]) => [name, keyed(value ?? "")]).sort()]))
 
 /**
  * An installed folder by each entry's name, size, mode, inode and times: any write changes one of them. A dot entry that
