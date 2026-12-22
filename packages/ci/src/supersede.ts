@@ -14,6 +14,7 @@
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
 import { namesCommit } from "./git-inputs.ts"
+import { neverListed } from "./input-evidence-match.ts"
 
 export { namesCommit }
 
@@ -100,6 +101,7 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
   if (changes.unknown) return "an unreadable diff"
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
   const tree = changes.files.size > 0
+  for (const path of changes.files) if (neverListed(path)) return path
   // The path itself, or one above it that isn't just a folder: a link that came, went or leads elsewhere
   // changes everything below it, and what a check looked for there in vain may be there now.
   const changed = (path: string): boolean => {

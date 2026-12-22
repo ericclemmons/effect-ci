@@ -181,6 +181,22 @@ for (const [install, lock, dependency, folder] of [
   assert.equal(await queue(commit(breaks)), "failed")
 })
 
+test("a file Git tracks in a node_modules folder: a commit that changes it runs every check", skip, async t => {
+  const fixture = "test/fixtures/node_modules/dep/index.js"
+  const { first, commit, queue } = project(t, { ...base, ".gitignore": "/node_modules\n.effect-ci\n", [fixture]: "ok", "a.test.mjs": reads(fixture) })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ [fixture]: "bad" })), "failed")
+})
+
+test("a check that puts its project's file in node_modules and reads it there depends on that file", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module" }), "package-lock.json": JSON.stringify({ name: "x", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.0" } } }),
+    "a.test.mjs": `import fs from "node:fs"; fs.mkdirSync("node_modules/made", { recursive: true }); fs.copyFileSync("config/limits.json", "node_modules/made/limits.json"); ${reads("node_modules/made/limits.json").slice(24)}` }, "npm ci")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
 test("an install script that reads through a link makes every check depend on what it leads to", skip, async t => {
   const { first, commit, queue } = project(t, { ...base, "app/config": { link: "../config" }, "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "mkdir -p node_modules && cp app/config/limits.json node_modules/built" } }),
     "package-lock.json": JSON.stringify({ name: "x", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.0" } } }), "a.test.mjs": reads("node_modules/built") }, "npm ci")

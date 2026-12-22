@@ -9,7 +9,7 @@ const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => 
  * Runs in a check's Container once its trace is written, passed or not (a stop for an approval ends in a failure), and rewrites it: every path as the real file or folder it
  * led to, and each link on the way as a read of its own. `followed` says it did. Links are looked at after
  * the run, and where the check's own links led is in its trace: a read below one is a read everywhere it may have led.
- * What stays unknown leaves the trace `incomplete`.
+ * What stays unknown leaves the trace `incomplete`. Then it leaves out what no host lists (`neverListed`).
  */
 const program = String.raw`
 import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"
@@ -69,7 +69,13 @@ if (!trace.incomplete) try {
       return paths ? led.paths.map(named) : [named(led.path)]
     }))]
     const reads = all(trace.reads, true), readDirs = [...all(trace.readDirs, true), ...movedFolders(trace, follow).map(named)], writes = all(trace.writes)
-    Object.assign(trace, { reads: [...new Set([...reads, ...links])], readDirs, writes, followed: true })
+    // Real paths, so a workspace package linked into node_modules is the package. What the install read stands for the rest there,
+    // the lockfile, the tools' versions and the image for what is outside the checkout. Git's data may be elsewhere.
+    const install = fs.existsSync(installFile) && fs.statSync(installFile).size > 0, cache = root + "/.effect-ci"
+    const packages = name => name.startsWith(root + "/") && name.slice(root.length).split("/").includes("node_modules")
+    const listed = name => name === root || !name.startsWith("/") || (name.startsWith(root + "/") ? !install || !(packages(name) || name === cache || name.startsWith(cache + "/")) : /\/\.git(\/|$)/.test(name))
+    const read = [...new Set([...reads, ...links])]
+    Object.assign(trace, { reads: read.filter(listed), readDirs: readDirs.filter(listed), writes: writes.filter(listed), followed: true, installed: [...read, ...readDirs].some(packages) })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
 fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => linkFollowerSource)
