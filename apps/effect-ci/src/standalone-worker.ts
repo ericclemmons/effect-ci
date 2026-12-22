@@ -575,7 +575,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
     containerSlots: (_environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
-      acquire: async stepId => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId),
+      acquire: async (stepId, turn) => hostSteps.has(stepId) || containerBudget(exports).acquire(instanceId, stepId, turn),
+      release: stepId => containerBudget(exports).release(instanceId, stepId),
       eventType: containerSlotEventType,
     },
     remoteGitHubCheckout: true,
