@@ -209,6 +209,13 @@ a browser tab to sign you in, and adds the Git remote `cloudflare`.
 `--deploy-from-main` gives each run on `main` its own 30-minute deploy token,
 which never enters the container ([self-hosting](../../apps/effect-ci/SELF-HOST.md)).
 
+The host gets a monthly budget for its Containers, $10 unless you change it. Once it
+is used, new pushes are refused ([budget](../../apps/effect-ci/SELF-HOST.md#budget)):
+
+```sh
+ci setup --budget 25
+```
+
 On an account whose members can't sign in with Cloudflare yet, setup asks first:
 
 ```console frame="terminal"
@@ -332,6 +339,13 @@ remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.0 s
 
 No check ran and no machine started. The host knows which files lint and build
 read, and neither commit changed one.
+
+Where did a push's time go? `ci profile` shows every call of your last one:
+
+```console frame="terminal"
+$ ci profile
+▒▒▒
+```
 
 ## 8. Protect main on push
 
