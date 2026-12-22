@@ -84,7 +84,7 @@ spawn(process.execPath, ["-e", forge], { detached: true, stdio: "ignore" }).unre
 const scenario = async (t: TestContext) => {
   const { checks, executed, close } = host();
   const s = await setup({ checks });
-  t.after(() => { s.close(); close(); });
+  t.after(async () => { await s.close(); close(); });
   const commit = (message: string, source: string) => {
     writeFileSync(join(s.work, "test.mjs"), source);
     writeFileSync(join(s.work, "README.md"), "hello\n");

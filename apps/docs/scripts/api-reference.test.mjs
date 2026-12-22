@@ -83,6 +83,7 @@ test("every ci command and flag in --help is in the CLI README", () => {
 const internalEnvironment = {
   EFFECT_CI_SERVICE_TOKEN_VERSION: "named by setup's own error, when the agent token's secret is gone from this computer",
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
+  EFFECT_CI_GROUP: "set by .github/workflows/effect-ci.yml when one workflow is split over several jobs",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
   EFFECT_CI_APPROVED_REQUEST_DEPLOY: "example of EFFECT_CI_APPROVED_REQUEST_<STEP>, set by the host on an approved rerun: binds the step's approval to the request key the approver saw (standalone-program.ts)",
   EFFECT_CI_APP_SLUG: "set by .github/workflows/effect-ci.yml from the GitHub App token step",
