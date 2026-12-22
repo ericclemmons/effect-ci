@@ -240,13 +240,13 @@ Remove it, then set the host up again with the settings you want (repositories s
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default, `default` goes back to it. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
-| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot; one waiting for an approval holds none |
+| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot, main's first; one waiting for an approval holds none |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
 | `--members`, `--no-members` | | on for a new host | Every member of the Cloudflare account [may sign in](#who-may-sign-in) |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
 | `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
-| | `EFFECT_CI_DEPENDENCY_IMAGES` | off | `1`: checks start from an image with the project's [dependencies](#dependencies) |
+| | `EFFECT_CI_DEPENDENCY_IMAGES` | on | `0`: each check installs, instead of starting from an image with the project's [dependencies](#dependencies) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
@@ -336,35 +336,35 @@ the plan.
 
 ### Dependencies
 
-Each check installs. With `EFFECT_CI_DEPENDENCY_IMAGES=1` at setup, the host builds an image with your
-project's `node_modules`, and checks start from it (`0` turns it off again). It is off because a check
-that starts from the image is not yet faster than one that installs.
+Checks start from an image that holds your project's own install, scripts and all, which the host builds. When nothing that
+install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES=0` at setup turns it off, `1` on again.
 
+- **When something it read did change** (a lockfile, a `package.json`, a file your `postinstall` reads), the check deletes what
+  the image installed, also outside the checkout, and installs afresh, from the downloads in the same image. Other
+  variables than the image's build had do the same.
+- **An install doesn't know which run it is for.** `EFFECT_CI_*`, `GITHUB_*` and `CLOUDFLARE_*` are hidden from it. Your
+  steps read them with `CI.env`.
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.
-- **After that:** a landed commit with a new lockfile builds the next image the same way.
-- **To build it now:** run `effect-ci setup` in your project. It builds from the last landed commit
-  and needs no Docker on your machine.
+- **After that:** a landed commit that changes the lockfile or a tool file at the repository's root (`package.json`, `.npmrc`,
+  `pnpm-workspace.yaml`, `patches/`, `.node-version`…) builds the next image the same way. The old one serves until then.
+- **To build it now:** run `effect-ci setup` in your project. It starts the build from the last landed
+  commit, doesn't wait for it, and needs no Docker on your machine.
 
-- **What makes a new image:** the lockfile, a workspace manifest, `.npmrc`, pnpm settings, patches,
-  `file:` dependencies, a workspace package's programs, or an Effect CI version with other dependencies. The build sees only
-  these files.
-- **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
-  its own checkout.
 - **Each check says which it did:** `dependencies: from the project's image, no install`, or
   `dependencies: installing here:` and why.
-- **Only landed commits build images**, and the build gets no secrets. A branch that changes the
-  lockfile installs until it lands.
-- **These install in each check:**
+- **A pass counts in both:** one from an install counts in the image, and the other way round, while what the install
+  depends on is the same.
+- **Pin a version if the exact one matters to you**, such as `24.20.0` in `.node-version`. With a range, or none, the image
+  and an install can have different ones, and a pass counts for both.
+- **Only landed commits build images**, only your repository's runs start from them, and the build gets no secrets.
+- **These use only the image's downloads, and install in each check:** Yarn's install, and one that asks Git for the
+  commit, changes Git's settings (Husky) or changes a committed file
+- **These have no image, or get nothing from it, and install in each check:**
+  - Bun's install
+  - a project in a subdirectory, or without a lockfile
+  - an install that needs a credential, or changes a file that was already there outside the checkout (such as `~/.profile`)
   - a `CI.image` that changes with every commit, such as `COPY .` beside your app's source
-  - Yarn and Bun projects, and projects in a subdirectory
-  - an `.npmrc` that needs a credential
-  - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
-  - a dependency with an install script the host doesn't know (Puppeteer, Cypress): it may read your
-    own files. esbuild, sharp and others that don't are fine
-  - pnpm before version 10
-  - `ignore-scripts`, a lockfile per package, or dependencies outside `node_modules`
-  - npm workspace programs that aren't committed as executable, and symbolic links to install files
   - hosts with their own workspace image, or without a Containers token
 
 `effect-ci teardown` deletes the images.

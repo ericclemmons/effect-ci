@@ -27,11 +27,11 @@ const storage = () => {
 };
 const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", main = "refs/heads/main";
 type Started = { readonly id: string; readonly params: { readonly revision: string } };
-type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean };
+type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean };
 
 /** One host. `test` reads app.txt; `ship`, granted a secret, only runs on main and makes the commit's app.txt live;
- * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. */
-const host = ({ always = false, names = [], asks = false }: Options = {}) => {
+ * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. */
+const host = ({ always = false, names = [], asks = false, shared = false }: Options = {}) => {
   const commits = new Map<string, Files>(), trees = new Map<string, ReadonlyArray<object>>(), store = new Host({ storage: storage() }, {});
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: url }), log: async () => [],
     readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: [] }; },
@@ -50,8 +50,8 @@ const host = ({ always = false, names = [], asks = false }: Options = {}) => {
   const index = Object.fromEntries(["runFor", "setRunFor", "landed", "setLanded", "landings", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing", "answeredBy", "setAnswered", "setPendingMerge", "takePendingMerge"]
     .map(name => [name, store[name].bind(store)])) as unknown as Required<RunIndex> & { endPlan(repo: string, ref: string, run: string): Promise<void>; keptPlan(repo: string, ref: string): Promise<{ readonly commit: string } | undefined>; keepPlan(repo: string, ref: string, plan: object): Promise<void> };
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one" };
-  const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}) },
-    { id: "ship", target: "ship", dependencies: [], after: ["test"], secrets: ["TOKEN"], ...skipped }, { id: "smoke", target: "smoke", dependencies: [], after: ["ship"], ...skipped }]) });
+  const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}) }, ...(shared ? [] : [
+    { id: "ship", target: "ship", dependencies: [], after: ["test"], secrets: ["TOKEN"], ...skipped }, { id: "smoke", target: "smoke", dependencies: [], after: ["ship"], ...skipped }])]) });
   const live: string[] = [], name = crypto.randomUUID();
   /** What `ship` of a commit waits for before it ends. */
   const holds = new Map<string, { readonly reached: () => void; readonly until: Promise<void> }>();
@@ -181,6 +181,15 @@ test("a check of main that must run, or a commit main can't be sure of, starts m
   });
 });
 
+test("a commit with other source has nothing left to run on main only when the queue ran that very commit", async () => {
+  const { commit, push, land, execute } = host({ shared: true });
+  assert.deepEqual(await push(commit()), [["test"], []]);
+  assert.deepEqual(await push(commit({ "app.txt": "v2" })), [["test"], "answered"]);
+  const made = await land(commit({ "app.txt": "v3" }));
+  assert.ok(made, "the queue never ran it, and main's last pass is of other source");
+  assert.deepEqual(await execute(made), ["test"]);
+});
+
 test("main is answered by its last run started, once it is green and every other run there ended", async t => {
   await t.test("an older run didn't start yet, and ends after it", async () => {
     const { commit, push, queue, land, execute } = host(), first = commit(), two = { "app.txt": "v2" };
@@ -233,12 +242,12 @@ test("the queue takes what an earlier commit of the same branch passed, when no 
     assert.equal(await branch(readme), "answered");
     assert.deepEqual(await queue(readme), ["test"]);
   });
-  await t.test("not from another branch, or a run started by hand", async () => {
+  await t.test("not from a run started by hand", async () => {
     const { commit, branch, queue, byHand } = host(), change = { "app.txt": "v2" };
     await branch(commit(change), "other");
     const mine = commit(change);
     await branch(mine);
-    assert.deepEqual(await queue(commit(change)), ["test"], "never pushed to a branch itself");
+    assert.deepEqual(await queue(commit(change)), [], "a squash of that branch: the same files");
     const hand = commit({ "app.txt": "v3" }), next = commit({ "app.txt": "v3" });
     await byHand(hand, { ref: "refs/heads/feature" });
     await branch(next);

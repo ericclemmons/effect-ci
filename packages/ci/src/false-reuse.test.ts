@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -338,6 +338,43 @@ test("a program macOS hides from the tracer is never reused, and says why", { sk
   const second = at.run()
   assert.equal(second.reused, false)
   assert.match(second.output, /x2/)
+})
+
+test("a start of a hidden program that fails doesn't vouch for the next one", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
+  const grep = `const s=require('child_process').spawnSync,run=cwd=>s('/usr/bin/grep',['x','other.txt'],{cwd,stdio:'inherit'})`
+  // Its folder isn't there.
+  using at = project([`node -e "${grep};run('/nope');run('.')"`], { "other.txt": "x1\n" })
+  assert.match(at.run().output, /not cached: it ran \/usr\/bin\/grep, whose reads macOS hides/)
+  at.write("other.txt", "x2\n")
+  assert.match(at.run().output, /x2/)
+  // One that never starts reads nothing.
+  using never = project([`cat other.txt && node -e "${grep};run('/nope')"`], { "other.txt": "x1\n" })
+  never.run()
+  const again = never.run()
+  assert.equal(again.reused, true, again.output)
+})
+
+/** A small program of someone else's, to sign: pnpm keeps it for the workspace. */
+const esbuild = fileURLToPath(new URL(`../../../node_modules/.pnpm/node_modules/@esbuild/${process.platform}-${process.arch}/bin/esbuild`, import.meta.url))
+
+test("a program macOS keeps the tracer out of is never reused, and says why: it is known from the run, not from its name", { skip: skip || (process.platform !== "darwin" && "macOS only") || (!existsSync(esbuild) && "no esbuild here") }, () => {
+  const signed = (...options: string[]) => {
+    const at = project(["./tool in.js"], { "in.js": "one()\n" })
+    copyFileSync(esbuild, join(at.root, "tool"))
+    execFileSync("codesign", ["--force", "--sign", "-", ...options, join(at.root, "tool")], { stdio: "ignore" })
+    return at
+  }
+  {
+    using at = signed()
+    assert.doesNotMatch(at.run().output, /macOS hides/)
+  }
+  // As Turborepo's is.
+  using at = signed("--options", "runtime")
+  assert.match(at.run().output, /not cached: it ran \S+\/tool, whose reads macOS hides/)
+  at.write("in.js", "two()\n")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /two\(\)/)
 })
 
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {

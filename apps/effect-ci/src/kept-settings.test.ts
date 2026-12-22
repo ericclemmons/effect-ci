@@ -4,7 +4,7 @@ import { refuseOlder } from "../live-settings.ts";
 import { signIn } from "../sign-in.ts";
 import { setup } from "./kept-settings.fixture.ts";
 
-const chosen = { EFFECT_CI_INSTANCE_TYPE: "standard-4", EFFECT_CI_MAX_RUNS: "5", EFFECT_CI_RUN_CONTAINERS: "7", EFFECT_CI_MAX_CONTAINERS: "40", EFFECT_CI_DEPENDENCY_IMAGES: "1",
+const chosen = { EFFECT_CI_INSTANCE_TYPE: "standard-4", EFFECT_CI_MAX_RUNS: "5", EFFECT_CI_RUN_CONTAINERS: "7", EFFECT_CI_MAX_CONTAINERS: "40", EFFECT_CI_DEPENDENCY_IMAGES: "0",
   EFFECT_CI_DEPLOY_REFS: "refs/heads/release", EFFECT_CI_PROJECT_ROOT: "examples/tutorial", EFFECT_CI_ARTIFACTS_NAMESPACE: "code", EFFECT_CI_OPERATOR_EMAILS: "a@example.invalid,b@example.invalid",
   EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/${"0".repeat(32)}/tools@sha256:${"a".repeat(64)}`, EFFECT_CI_DEPLOY_FROM_MAIN: "1" };
 /** The host an earlier setup left, then changed on Cloudflare. */
@@ -23,9 +23,9 @@ test("setup again with no flags changes no setting; a flag changes only its own"
   assert.deepEqual((await setup({ EFFECT_CI_MAX_RUNS: "9" }, again.live)).settings, { ...first.settings, maxRuns: 9 });
   const { EFFECT_CI_INSTANCE_TYPE: _, ...others } = first.settings;
   assert.deepEqual((await setup({ EFFECT_CI_INSTANCE_TYPE: "default" }, first.live)).settings, others);
-  const { EFFECT_CI_DEPENDENCY_IMAGES: on, ...without } = first.settings;
-  assert.equal(on, "1");
-  assert.deepEqual((await setup({ EFFECT_CI_DEPENDENCY_IMAGES: "0" }, first.live)).settings, without);
+  const { EFFECT_CI_DEPENDENCY_IMAGES: off, ...without } = first.settings;
+  assert.equal(off, "0");
+  assert.deepEqual((await setup({ EFFECT_CI_DEPENDENCY_IMAGES: "1" }, first.live)).settings, without);
 });
 
 test("a host set up when only main could deploy lets each repository's default branch deploy after an update; a ref someone chose stays", async () => {

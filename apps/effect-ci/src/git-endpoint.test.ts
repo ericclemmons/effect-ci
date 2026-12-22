@@ -3,8 +3,8 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex, type Answered } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
-import { memoryQueues, settleRun, type BranchQueue } from "./merge-queue.ts";
+import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
+import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 
@@ -112,6 +112,7 @@ const host = () => {
     const lines = commands.lines.map(line => new TextDecoder().decode(line).split("\0")[0]!.trim());
     // Live Artifacts answers a push that asked for `quiet` with an empty body: no report at all.
     if (commands.lines[0] && new TextDecoder().decode(commands.lines[0]).split("\0")[1]?.split(" ").includes("quiet")) return new Response("");
+    if (lines.some(line => line.split(" ")[1] === zero)) await deletes;
     const answers = lines.map(line => {
       const [before, after, ref] = line.split(" ") as [string, string, string];
       if ((refs.get(ref) ?? zero) !== before) return `ng ${ref} stale ref`;
@@ -151,7 +152,10 @@ const host = () => {
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
 
   /** `git push` through the host: one ref update, side-band on. Returns what Git prints and its report. */
-  let answered: Answered | undefined, pollMs = 5;
+  /** What storage waits for before it deletes a ref, and what the queue left for after the answer. */
+  let deletes: Promise<void> = Promise.resolve(), leaves = false;
+  const left: Promise<unknown>[] = [];
+  let answered: Answered | undefined, pollMs = 5, prepare: GitHost["prepare"];
   let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
   const push = (ref: string, before: string, after: string, onLine?: (line: string) => void) => pushAll([[ref, before, after]], "quiet", onLine);
   const pushAll = async (updates: ReadonlyArray<readonly [ref: string, before: string, after: string]>, capability: "quiet" | "atomic", onLine?: (line: string) => void) => {
@@ -159,7 +163,7 @@ const host = () => {
       pkt(`${before} ${after} ${ref}${n ? "" : `\0 report-status side-band-64k ${capability} object-format=sha1 agent=git/2.50`}\n`)), new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
-      events: (id, cursor) => events(id, cursor), queue, pollMs, containerWaitMs: 100, ...(answered ? { answered } : {}),
+      events: (id, cursor) => events(id, cursor), queue, pollMs, containerWaitMs: 100, ...(answered ? { answered } : {}), ...(prepare ? { prepare } : {}),
     });
     let bytes = new Uint8Array();
     const reader = response.body!.getReader();
@@ -178,7 +182,7 @@ const host = () => {
     const report = readPkts(reportBytes).lines.map(line => new TextDecoder().decode(line).trimEnd());
     return { progress, report };
   };
-  const queue = memoryQueues({ environment, workflow, index, answered: async pushed => answered?.(pushed), runUrl: id => `https://host.invalid/runs/${id}` });
+  const queue = memoryQueues({ environment, workflow, index, get later() { return leaves ? (work: Promise<unknown>) => { left.push(work); } : undefined; }, answered: async pushed => answered?.(pushed), runUrl: id => `https://host.invalid/runs/${id}` });
   const dispatch = async (after: string) => {
     const before = refs.get("refs/heads/main")!;
     refs.set("refs/heads/main", after);
@@ -191,7 +195,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, prepareWith: (next: GitHost["prepare"]) => { prepare = next; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -311,7 +315,27 @@ test("ten agents push at once: all land in the order they queued, a broken one i
   assert.deepEqual(history(), ["agent 9", "agent 8", "agent 7", "agent 6", "agent 5", "agent 3", "agent 2", "agent 1", "agent 0", "base"]);
   // The ones stacked on the broken commit were rebuilt without it.
   assert.ok(results[5]!.progress.filter(line => line.includes("rebased")).length >= 2, results[5]!.progress.join("\n"));
+  // And told so, once, by the name its own output gave that commit.
+  const failed = /(\w{7}) did not pass/.exec(results[4]!.progress.join("\n"))![1];
+  for (const [n, result] of results.entries())
+    assert.deepEqual(result.progress.filter(line => line.includes("did not land")),
+      n > 4 && n < 8 ? [`effect-ci: ${failed} ahead did not land; checking ${agents[n]!.slice(0, 7)} again without it`] : [], result.progress.join("\n"));
   assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
+});
+
+test("a push on top of a commit that fails ahead of it is not told it is checked without that commit", async t => {
+  const { commit, push, holdRuns, release, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const broken = commit(base, { "broken.txt": 1 }, "broken"), top = commit(broken, { "top.txt": 2 }, "top");
+  const first = push("refs/heads/main", base, broken);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = push("refs/heads/main", base, top);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [, { progress }] = await Promise.all([first, second]);
+  const [a, b] = [broken.slice(0, 7), top.slice(0, 7)];
+  assert.ok(progress.includes(`effect-ci: ${a} ahead did not land; ${b} contains it: checking ${b} again`), progress.join("\n"));
 });
 
 test("a run waiting for approval at the front: pushes behind it hear why they wait, and a re-push joins its entry", async t => {
@@ -443,6 +467,86 @@ test("non-fast-forward pushes and deleting main are refused before anything runs
   assert.deepEqual(created, []);
 });
 
+test("the host gets ready while storage takes the push: for main, the commit's queue; a preparation that fails or never ends changes nothing", async t => {
+  const { push, prepareWith, refs, commit, restore } = host();
+  t.after(restore);
+  const asked: unknown[] = [], own = `refs/effect-ci/queue/main/${fresh}`;
+  prepareWith(async (repo, _repository, landing) => { asked.push([repo, landing, refs.has(own)]); throw Error("the Object restarted"); });
+  assert.deepEqual((await push("refs/heads/main", base, fresh)).report, ["unpack ok", "ok refs/heads/main"]);
+  assert.deepEqual(asked, [["walkthrough", { branch: "main", commit: fresh }, false]], "before the commit is stored");
+  const branch: unknown[] = [];
+  prepareWith((_repo, _repository, landing) => { branch.push(landing); return new Promise(() => {}); });
+  assert.deepEqual((await push("refs/heads/feature", zero, commit(fresh, { "a.txt": 2 }, "a"))).report, ["unpack ok", "ok refs/heads/feature"]);
+  await push("refs/heads/feature", fresh, zero);
+  assert.deepEqual(branch, [undefined], "a branch has no queue, and deleting one starts nothing");
+});
+
+test("a queue that wakes for a push loads its entries once, in turn, and saves nothing", async t => {
+  const { environment, workflow, restore } = host();
+  t.after(restore);
+  const saves: QueueState[] = [];
+  let loads = 0;
+  const queue = new BranchQueue({ environment, workflow, repo: "walkthrough", branch: "main" },
+    { load: async () => { loads++; await new Promise(resolve => setTimeout(resolve, 20)); return { entries: [], done: [] }; }, save: async state => { saves.push(structuredClone(state)); } });
+  await queue.wake();
+  assert.deepEqual([loads, saves.length], [1, 0]);
+  const woken = queue.wake(), { id } = await queue.enqueue({ before: base, after: fresh });
+  await Promise.all([woken, queue.wake()]);
+  assert.equal(loads, 1);
+  assert.equal((await queue.poll(id, 0)).lines[0], "queued for main: first in line");
+});
+
+test("a commit that landed is answered before the queue's own ref of it is gone", async t => {
+  const { push, answerWith, refs, left, leave, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
+  let go!: () => void;
+  leave(new Promise(resolve => { go = resolve; }));
+  const { report } = await push("refs/heads/main", base, fresh);
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  const own = `refs/effect-ci/queue/main/${fresh}`;
+  assert.ok(refs.has(own));
+  go();
+  await Promise.all(left);
+  assert.ok(!refs.has(own));
+});
+
+test("every token the queue makes to land a commit is revoked, each on a handle that is still open, also after the answer", async t => {
+  const { push, answerWith, environment, left, leave, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
+  const storage = environment.ARTIFACTS as unknown as { get: (repo: string) => Promise<object> }, get = storage.get.bind(storage);
+  const live = new Set<string>();
+  let made = 0, open = 0;
+  storage.get = async repo => {
+    let usable = true;
+    open++;
+    const wait = async () => { await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(usable, "used after it closed"); };
+    return { ...await get(repo),
+      createToken: async () => { await wait(); const plaintext = `token-${made++}`; live.add(plaintext); return { plaintext }; },
+      revokeToken: async (token: string) => { await wait(); return live.delete(token); },
+      [Symbol.dispose]() { usable = false; open--; } };
+  };
+  leave(Promise.resolve());
+  await push("refs/heads/main", base, fresh);
+  await Promise.all(left);
+  assert.ok(made > 1);
+  assert.deepEqual([...live], [], "none left alive");
+  assert.equal(open, 0, "every handle closed");
+});
+
+test("a commit that failed is answered only once the queue's own ref of it is gone: pushed again, it gets a new one", async t => {
+  const { push, commit, refs, left, leave, restore } = host();
+  t.after(restore);
+  leave(new Promise(resolve => setTimeout(resolve, 100)));
+  const broken = commit(base, { "broken.txt": 9 }, "broken");
+  const { report } = await push("refs/heads/main", base, broken);
+  assert.match(report.join("\n"), /checks failed/);
+  assert.ok(![...refs.keys()].some(ref => ref.startsWith("refs/effect-ci/queue/")));
+  assert.equal(left.length, 0);
+});
+
 test("git push of a branch moves the branch at once and streams its run", async t => {
   const { refs, created, push, restore } = host();
   t.after(restore);
@@ -472,8 +576,17 @@ test("a commit for main that no check would run for lands in the push, with no r
   assert.equal(refs.get("refs/heads/main"), fresh);
   assert.deepEqual(progress.filter(line => line.includes("✓")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
     "effect-ci: ✓ 3333333: checks passed, nothing they read changed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
-    `effect-ci: ✓ 3333333 on main: nothing to run, same as ${base.slice(0, 7)} (N s): https://host.invalid/runs/main-run`]);
+    "effect-ci: ✓ 3333333 on main: checks passed, nothing they read changed (N s)"]);
   assert.deepEqual(created, []);
+});
+
+test("a commit its queue run checked, with nothing left for main, says so and names no other commit", async t => {
+  const { created, push, answerWith, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => queue ? undefined : { run: "main-run", commit: base });
+  const { progress } = await push("refs/heads/main", base, fresh);
+  assert.equal(created.length, 1);
+  assert.deepEqual(progress.filter(line => line.includes("on main: ")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), ["effect-ci: ✓ 3333333 on main: already checked in the queue (N s)"]);
 });
 
 test("a push straight to Artifacts' main is taken back, then lands when its run passes", async t => {
@@ -575,13 +688,15 @@ test("a step's output drops pnpm's progress chatter, keeping what it said", () =
 // never goes quiet, so the queue heard the failure first and stopped the push's follower before it
 // read the run's error.
 test("git push to main of a commit that fails while its run streams: Git hears what failed before 'not updated'", async t => {
-  const { push, release, holdRuns, setEvents, restore } = host();
+  const { push, queue, release, holdRuns, setEvents, pollEvery, restore } = host();
   t.after(restore);
-  let n = 0;
+  pollEvery(50); // Long enough that events every millisecond never look quiet.
+  let n = 0, ended = false;
   setEvents(async () => new Response(new ReadableStream<Uint8Array>({
     start(controller) {
       const timer = setInterval(() => {
-        try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: ++n, type: "step_started", stepName: "busy" })}\n`)); }
+        if (ended) clearInterval(timer);
+        try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: ++n, ...(ended ? { type: "workflow_errored" } : { type: "step_started", stepName: "busy" }) })}\n`)); }
         catch { clearInterval(timer); }
       }, 1);
     },
@@ -591,6 +706,9 @@ test("git push to main of a commit that fails while its run streams: Git hears w
   const pushed = push("refs/heads/main", base, broken);
   await new Promise(resolve => setTimeout(resolve, 50));
   release();
+  // The queue looks up the run's state, and knows before the run's own events say it.
+  while (await (queue("walkthrough", "main") as BranchQueue).pending()) await new Promise(resolve => setTimeout(resolve, 5));
+  setTimeout(() => { ended = true; }, 100);
   const { progress } = await pushed;
   const refused = progress.findIndex(line => line.includes("was not updated"));
   assert.ok(refused > 0 && progress.slice(0, refused).some(line => line.includes("✖ queue race: broken on purpose")), progress.join("\n"));

@@ -19,7 +19,7 @@ export interface ArtifactsEnvironment {
  * Another commit never borrows its run, even with the same files: a workflow's steps can depend on anything
  * (the ref, the event, the date). A branch's commit starts none when every check would be reused (kept-plan.ts). */
 export interface RunIndex {
-  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run) or `pushedBranchKey(commit)`. */
+  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run), `pushedBranchKey(commit)` or `pushedTreeKey(tree)`. */
   runFor(repo: string, key: string): Promise<string | undefined>;
   setRunFor(repo: string, key: string, instanceId: string): Promise<void>;
   /** Gated branches: each move the host itself made (`before` → `after`), so that move's own pushed
@@ -109,17 +109,37 @@ export const pushedRuns = async (index: RunIndex, repo: string, revision: string
   return branch ? { branch, runs: [artifactsRunId(repo, revision), ...(again ? [again] : [])] } : undefined;
 };
 
+/** The run index key of the last commit with these files whose branch push the host ran. */
+const pushedTreeKey = (tree: string) => `tree/${tree}`;
+/** `revision`'s files, as Artifacts names them: never as a push, the CLI or a Container says. */
+const treeOf = async (environment: ArtifactsEnvironment, repo: string, revision: string) => {
+  using artifacts = await environment.ARTIFACTS!.get(repo);
+  return (await artifacts.readCommit(revision))?.treeHash;
+};
+/** The host started a run for a push of `revision` to a branch, not the default one. Best effort: without it the queue runs a squash of it again. */
+const pushedTree = async (index: RunIndex | undefined, repo: string, revision: string, asked: Promise<string | undefined>) => {
+  const tree = await asked;
+  if (tree) await index?.setRunFor(repo, pushedTreeKey(tree), revision).catch(() => undefined);
+};
+/** `pushedRuns` of a commit in the queue, or, when it was never pushed to a branch (`ci merge` squashes one into a new commit), of the last one
+ * with the very same files that was. This only finds a commit: its passes are held to the same rules (`pushedResult`). */
+export const pushedRunsLike = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string) => {
+  const own = await pushedRuns(index, repo, revision);
+  if (own) return own;
+  const tree = await treeOf(environment, repo, revision), like = tree && await index.runFor(repo, pushedTreeKey(tree));
+  return like ? await pushedRuns(index, repo, like) : undefined;
+};
+
+/** Keeps the Worker alive for work that nobody waits for (`ctx.waitUntil`). */
+export type Later = (work: Promise<unknown>) => void;
+
 /** The repository's remote and the commit at `ref`, read through the binding.
- * `log` is asked for the full ref, then the branch name. */
-const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
+ * `log` is asked for the full ref and the branch name: the full ref's answer counts first. */
+export const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
   using artifacts = await binding.get(repo);
-  const { remote, defaultBranch } = await artifacts.info();
-  let head: string | undefined;
-  for (const candidate of [ref, ref.replace(/^refs\/heads\//, "")]) {
-    head = await artifacts.log({ ref: candidate, limit: 1 }).then(commits => commits[0]?.hash, () => undefined);
-    if (head) break;
-  }
-  return { remote, head, defaultBranch };
+  const [{ remote, defaultBranch }, ...heads] = await Promise.all([artifacts.info(), ...[...new Set([ref, ref.replace(/^refs\/heads\//, "")])].map(ref =>
+    artifacts.log({ ref, limit: 1 }).then(commits => commits[0]?.hash, () => undefined))]);
+  return { remote, head: heads.find(Boolean), defaultBranch };
 };
 
 /** The commit `branch` is at in Artifacts, or all zeros when it does not exist yet. */
@@ -224,16 +244,14 @@ const packCache = (packs: (name: string) => PackStub): GitPackCache => ({
   has: key => packs(key).has(),
 });
 
-/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline). */
-const firstParents = async (artifacts: ArtifactsRepo, revision: string): Promise<string[]> => {
-  const ancestors: string[] = [];
-  for (let hash = revision; ancestors.length < 20;) {
+/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline), each read only when it is asked for. */
+export async function* firstParents(artifacts: Pick<ArtifactsRepo, "readCommit">, revision: string): AsyncGenerator<string> {
+  for (let hash = revision, back = 0; back < 20; back++) {
     const parent = (await artifacts.readCommit(hash).catch(() => null))?.parents[0];
-    if (!parent) break;
-    ancestors.push(hash = parent);
+    if (!parent) return;
+    yield hash = parent;
   }
-  return ancestors;
-};
+}
 
 /** A started run's commit, filled into the GitPackStore now, before its Workflow even starts its
  * plan's Container: the checks' checkouts read it (~0.5 s) instead of Artifacts (3.2-4.5 s cold).
@@ -243,7 +261,7 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
   withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
     const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
     const cache = packCache(packs);
-    const baseline = await checkoutBaseline(repository, revision, await firstParents(artifacts, revision), cache);
+    const baseline = await checkoutBaseline(repository, revision, firstParents(artifacts, revision), cache);
     console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
     await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
   });
@@ -257,7 +275,7 @@ const pinBase = (repository: string, repo: string, revision: string) =>
       unpin: key => packs(key).unpin(unpinnedBase),
       swap: (base, commit) => packs(`${base}:main-base`).swapBase(commit),
       current: base => packs(`${base}:main-base`).base(),
-    }, fetch, await firstParents(artifacts, revision));
+    }, fetch, firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
@@ -298,8 +316,11 @@ export async function dispatchArtifactsPush(
   if (earlier) return { skipped: `no check would run: ${earlier} answers it` };
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
+  // Asked while the run starts: the push waits for nothing more.
+  const tree = treeOf(environment, event.source.repoName, event.payload.after).catch(() => undefined);
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
+  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
   return { instanceId: result.instanceId, started: result.started };
 }
 
@@ -408,16 +429,18 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
     await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
     return { instanceId: earlier.run, started: false, answered: true };
   }
+  const tree = treeOf(environment, repo, revision).catch(() => undefined);
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
+  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
   return "retry" in result ? undefined : result;
 };
 
 /** The run of a commit waiting in `branch`'s merge queue: a `MergeQueue` event on its queue
  * ref, so steps for `branch` (deploys) and its deploy credentials wait until it lands. */
 export const startQueueRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
-  index: RunIndex | undefined, repo: string, branch: string, revision: string, answered?: Answered) => {
+  index: RunIndex | undefined, repo: string, branch: string, revision: string, answered?: Answered, known?: { readonly remote: string }) => {
   const binding = environment.ARTIFACTS!;
-  const [at, existing] = await Promise.all([repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
+  const [at, existing] = await Promise.all([known ?? repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref: queueRef(branch, revision), revision, queue: { base: branch } });
   if (earlier) return { instanceId: earlier.run, started: false, answered: true };
   const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
@@ -428,9 +451,9 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
  * from the queue run's receipts; what only runs on the branch (deploy) runs now. None when an earlier one
  * answers it (`answered`): never for a commit that landed before. */
 export const startLandedRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined,
-  repo: string, branch: string, revision: string, answered?: Answered) => {
+  repo: string, branch: string, revision: string, answered?: Answered, known?: { readonly remote: string }) => {
   const id = landedRunId(repo, branch, revision), ref = `refs/heads/${branch}`;
-  const { remote } = await repositoryAt(environment.ARTIFACTS!, repo, ref);
+  const { remote } = known ?? await repositoryAt(environment.ARTIFACTS!, repo, ref);
   const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision };
   const earlier = await answered?.({ repository: remote, ref, revision });
   if (earlier) {
@@ -481,8 +504,8 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
  * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
-  branch: string, base: string, revision: string): Promise<"ok" | "moved" | string> => {
-  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision);
+  branch: string, base: string, revision: string, later?: Later): Promise<"ok" | "moved" | string> => {
+  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, later);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
@@ -508,19 +531,24 @@ export const dropRef = async (environment: ArtifactsEnvironment, repo: string, r
   finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
 };
 
-/** Move `branch` as the host, remembering the move so its own pushed event passes through. */
+/** Move `branch` as the host, remembering the move so its own pushed event passes through.
+ * `later`: the token is revoked after the answer, on a handle that closes only then. */
 const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, branch: string,
-  before: string, after: string): Promise<"ok" | string> => {
-  using artifacts = await environment.ARTIFACTS!.get(repo);
-  const { remote } = await artifacts.info();
-  const write = await artifacts.createToken("write", 120);
+  before: string, after: string, later?: Later): Promise<"ok" | string> => {
+  const artifacts = await environment.ARTIFACTS!.get(repo);
+  const minted = artifacts.createToken("write", 120);
+  // Recorded before the branch can move.
+  const recorded = Promise.resolve(index?.recordHostMove?.(repo, branch, before, after));
+  const forget = () => index?.forgetHostMove?.(repo, branch, before, after).catch(() => undefined);
   try {
-    await index?.recordHostMove?.(repo, branch, before, after);
+    const [{ remote }, write] = await Promise.all([artifacts.info(), minted, recorded])
+      .catch(async (error: unknown) => { await recorded.catch(() => undefined); await forget(); throw error; });
     const moved = await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
-    if (moved !== "ok") await index?.forgetHostMove?.(repo, branch, before, after).catch(() => undefined);
+    if (moved !== "ok") await forget();
     return moved;
   } finally {
-    await artifacts.revokeToken(write.plaintext).catch(() => false);
+    const revoked = minted.then(write => artifacts.revokeToken(write.plaintext)).catch(() => false).finally(() => { artifacts[Symbol.dispose]?.(); });
+    if (later) later(revoked); else await revoked;
   }
 };
 

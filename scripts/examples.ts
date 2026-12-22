@@ -11,7 +11,7 @@
 // It exits 1 when something is wrong that wasn't there; without it, when anything is wrong.
 // A run saved with `--out` can be compared with too: give its file.
 import { execFile, execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
@@ -52,7 +52,9 @@ interface Example {
 
 const examples: Readonly<Record<string, Example>> = {
   "zero-config": { names: ["lint", "test", "build"] },
-  "vite-react-cloudflare": { names: ["lint", "build"] },
+  "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "export const changed = true\n"], checks: ["build", "lint"] }] },
+  "turborepo-cache": {},
+  "turbo-ci": { then: [{ what: "one source change reruns the check", edit: ["app/packages/core/src/index.ts", "", "export const changed = true\n"], checks: ["Turbo CI"] }] },
   "node-npm": {},
   "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"] }] },
@@ -80,7 +82,8 @@ mkdirSync(bin)
 symlinkSync(process.execPath, join(bin, "node"))
 for (const tool of ["npm", "npx", "pnpm"]) {
   const found = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter)].map((folder) => join(folder, tool)).find((path) => existsSync(path))
-  if (found) symlinkSync(realpathSync(found), join(bin, tool))
+  // A script that runs it where it lies: a shim (pnpm on a GitHub runner) finds its files next to itself.
+  if (found) { writeFileSync(join(bin, tool), `#!/bin/sh\nexec '${found}' "$@"\n`); chmodSync(join(bin, tool), 0o755) }
 }
 const clean = { HOME: home, PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter), TMPDIR: tmpdir(), CI: "true",
   // A host runs its own CLI, not the one the project installs.
@@ -171,7 +174,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
     }
     const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start()).get(stepId)!
-    const ran = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
+    const ran = new Set<string>(), /** Those that ran up to a question answered before. */ approved = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
     let asked = 0, failure: unknown
     const check = (stepId: string, command: string) => ({ root, cwd: root, commit: revision, run: `${on} ${revision}`, stepId, command })
     const program = standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
@@ -179,7 +182,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       planInIsolate: async (goals, workflowPath, image, failed) => await sandbox.plan({ folder: origin, run: { ref, revision, ...queue }, goals, workflowPath, cwd: root, image, failed }) as { readonly refused: string },
       event: CIInternal.eventFromName(event.EFFECT_CI_EVENT!, { provider: "cloudflare", ref }),
       reuse: async ({ stepId, command }) => { const pass = !!await reusedResult(options, check(stepId, command)); if (pass) reused.push(stepId); return pass },
-      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameCommit }) => !!await approvedResult(options, { ...check(stepId, command), asked, sameCommit }) } : {}),
+      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameFiles, later }) => { const pass = !!await approvedResult(options, { ...check(stepId, command), asked, sameFiles, later: later?.map((each) => check(each.stepId, each.command)) }); if (pass) approved.add(stepId); return pass } } : {}),
     })
     const started = Date.now()
     try {
@@ -213,7 +216,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       ...(failure && !fails ? [`failed: ${(failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.slice(0, 160)}`] : []),
       ...(!failure && fails ? ["passed, and should have failed"] : []),
       ...(!failure && !ran.size && !always.size && !reused.length ? ["ran nothing"] : []),
-      ...(reuses && names.length ? [`not reused: ${names.join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []),
+      ...(reuses && names.some((step) => !approved.has(step)) ? [`not reused: ${names.filter((step) => !approved.has(step)).join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []),
       ...(checks && names.join() !== [...checks].sort().join() ? [`ran ${names.join(", ") || "nothing"}, not ${checks.join(", ")}`] : []),
       ...(!any && !reuses && on === "main" && !no && !checks && !fails && asked !== (example.asks ?? 0) ? [`asked ${asked} times, not ${example.asks ?? 0}`] : []),
       ...(prints && !output.includes(prints) ? [`never printed ${prints}`] : []),
