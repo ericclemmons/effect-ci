@@ -434,6 +434,11 @@ export const hostIdentity = (environment: Pick<Environment, "EFFECT_CI_HOST_NAME
   ...(environment.EFFECT_CI_DEPLOY_ACCOUNT_ID ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: environment.EFFECT_CI_DEPLOY_ACCOUNT_ID } : {}),
 });
 
+const repositoryOnHost = (environment: Environment, repository: string) => {
+  const name = environment.ARTIFACTS && artifactsRepoName(environment, repository);
+  return name ? { EFFECT_CI_HOST_REPOSITORY: name } : {};
+};
+
 /** The event the run's project sees (deploy-credentials.ts's runEnvironment), as a CI event. */
 const projectEvent = (parameters: GitHubCloudflare.WorkflowParameters): { readonly event?: CI.Event } => {
   if (parameters.trigger !== "remote") return {};
@@ -559,6 +564,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
         // Where this host is (not secret): a deploy step in the project deploys the host itself.
         ...hostIdentity(environment as unknown as Environment),
+        // Whose images that deploy may remove (workflow-images.ts placeImages).
+        ...repositoryOnHost(environment as unknown as Environment, parameters.repository),
         ...((environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: (environment as unknown as Environment).EFFECT_CI_CLI_PACKAGE! } : {}) }
       : {},
   },

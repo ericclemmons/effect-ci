@@ -2,6 +2,8 @@
 // whole host each time, so a setting this one doesn't name keeps the host's value, not the default.
 // Read from Cloudflare, not the deploy's state: any computer, and the host's own deploy, sees the same.
 
+import { parseImageList, type LiveImage } from "./workflow-images.ts"
+
 type Env = Record<string, string | undefined>
 type Login = { readonly token: string; readonly accountId: string }
 interface Binding { readonly name: string; readonly type: string; readonly text?: string }
@@ -25,6 +27,8 @@ export interface LiveHost {
   readonly access: SignIn | undefined
   /** Its Access application, where only this found it: renamed, with its Worker gone. */
   readonly applicationId?: string
+  /** The `CI.image`s it holds, of every repository on it. */
+  readonly images: ReadonlyArray<LiveImage>
 }
 export type SignIn = { readonly emails: ReadonlyArray<string> } | { readonly unkept: string }
 
@@ -86,9 +90,10 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     }
     // Something of the host is left, but not who could sign in: never guess.
     const access: SignIn | undefined = named ? signIn(named) : later.length || damaged ? { unkept: "its Access application wasn't found" } : undefined
-    return { settings: {}, version: undefined, access, ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
+    return { settings: {}, version: undefined, access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
+  const images = await liveImages(parseImageList(text("EFFECT_CI_IMAGES")), name, get)
   if (!versions?.length && !env.EFFECT_CI_MAX_RUNS) console.error(`${name}'s limit on concurrent runs couldn't be found: without --max-runs, it goes back to 20.`)
   const fromMain = bindings.has("CLOUDFLARE_TOKEN_ISSUER")
   // Only a host that deploys itself has this one, and its state is in the account's State Store.
@@ -105,7 +110,21 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
   }).filter((entry): entry is [string, string] => entry[1] !== undefined))
   // A host deployed before EFFECT_CI_HOST_VERSION names only the CLI its checks run.
   return { settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION"),
-    access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)) }
+    access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)), images }
+}
+
+/** `listed` with what each one starts from: only the live version says that. */
+const liveImages = async (listed: ReadonlyArray<Omit<LiveImage, "ref">>, name: string, get: <T>(path: string) => Promise<T | undefined>): Promise<ReadonlyArray<LiveImage>> => {
+  if (!listed.length) return []
+  // Newest first.
+  const deployments = await get<{ deployments?: ReadonlyArray<{ versions?: ReadonlyArray<{ version_id: string; percentage: number }> }> }>(`/workers/scripts/${name}/deployments`)
+  const [live] = [...deployments?.deployments?.[0]?.versions ?? []].sort((a, b) => b.percentage - a.percentage)
+  const version = live && await get<{ resources?: { script_runtime?: { containers?: ReadonlyArray<{ images?: Record<string, string> }> } } }>(`/workers/scripts/${name}/versions/${live.version_id}`)
+  const containers = version?.resources?.script_runtime?.containers
+  // Never go on without them: the deploy would drop every image another repository has here.
+  if (!containers) throw Error(`Could not read ${name}'s images, so nothing was changed: Cloudflare didn't list the live version's containers`)
+  const refs = Object.assign({}, ...containers.map(container => container.images)) as Record<string, string>
+  return listed.flatMap(image => refs[image.id] ? [{ ...image, ref: refs[image.id]! }] : [])
 }
 
 const release = (version: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number)

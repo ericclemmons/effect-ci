@@ -28,7 +28,7 @@ https://effect-ci.<subdomain>.workers.dev/cdn-cgi/access/cli?…
 Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
 
 Next:
-  git push https://effect-ci.<subdomain>.workers.dev/git/<repo>.git main    # or: ci push
+  git push https://effect-ci.<subdomain>.workers.dev/git/my-app.git main    # or: ci push
 
 GitHub Actions (examples/github-actions-bridge), in your repository:
   EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev
@@ -649,6 +649,13 @@ stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. When only a later step asks for it, the checks before that step run first, in the
 host's image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
+
+Repositories that share a host keep their own images. One goes when its repository lands a
+commit without it, or at `ci teardown`. `ci setup` removes none, and lists those it kept:
+
+```console
+Kept on effect-ci, though this repository doesn't declare them: image-8df00dd04e81 (my-app)
+```
 
 A host deploy (Docker required) builds every `CI.image` named in the project's
 `.agents/` source files. When a run needs an image the host lacks, such as a pull
