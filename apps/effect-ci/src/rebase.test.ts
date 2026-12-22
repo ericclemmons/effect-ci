@@ -113,3 +113,62 @@ test("rebase: a commit main already has is left out, as git rebase does", async 
   const kept = await rebase(gitReader(dir), z, base, empty);
   assert.equal(kept.kind === "rebased" && kept.head !== z, true, "an empty commit pushed on purpose lands");
 });
+
+test("rebase: a folder or commit Artifacts doesn't have stops it, whichever side it is on; one that was only late doesn't", async t => {
+  const { dir, commit, close } = repository();
+  t.after(close);
+  const base = commit("base", { "README.md": "hi", "tests/a.test.ts": "a", "tests/b.test.ts": "b", "src/a.ts": "a" });
+  const middle = commit("main moved", { "src/a.ts": "a2" }), ours = commit("main moved again", { "tests/new.test.ts": "new" });
+  git(dir, ["checkout", "--quiet", "-b", "agent", base]);
+  const after = commit("agent", { "tests/a.test.ts": "a2" });
+  const real = gitReader(dir), at = (name: string) => git(dir, ["rev-parse", name]);
+  const good = await rebase(real, ours, base, after);
+  assert.ok(good.kind === "rebased");
+  const sides: ReadonlyArray<readonly [string, string]> = [["tests/", `${ours}:tests`], ["tests/", `${base}:tests`], ["tests/", `${after}:tests`],
+    ["the root folder", `${ours}^{tree}`], ["the root folder", `${base}^{tree}`], ["the root folder", `${after}^{tree}`]];
+  await Promise.all([
+    ...sides.flatMap(([what, name]) => [null, []].map(async answer => assert.deepEqual(
+      await rebase({ ...real, readTree: async hash => hash === at(name) ? answer : real.readTree(hash) }, ours, base, after), { kind: "unreadable", what }, name))),
+    ...[ours, middle, base, after].map(async missing => assert.deepEqual(
+      await rebase({ ...real, readCommit: async hash => hash === missing ? null : real.readCommit(hash) }, ours, base, after),
+      { kind: "unreadable", what: `commit ${missing.slice(0, 7)}` })),
+    ...sides.map(async ([, name]) => {
+      let late = 2;
+      const result = await rebase({ ...real, readTree: async hash => hash === at(name) && late-- > 0 ? null : real.readTree(hash) }, ours, base, after);
+      assert.equal(result.kind === "rebased" && result.head, good.head, name);
+    }),
+  ]);
+});
+
+test("rebase: a listing that came back short once never takes files off main", async t => {
+  const { dir, commit, close } = repository();
+  t.after(close);
+  const base = commit("base", { "tests/a.test.ts": "a", "tests/b.test.ts": "b" });
+  const ours = commit("main moved", { "tests/new.test.ts": "new" });
+  git(dir, ["checkout", "--quiet", "-b", "agent", base]);
+  const after = commit("agent", { "tests/a.test.ts": "a2" });
+  const real = gitReader(dir), theirs = git(dir, ["rev-parse", `${after}:tests`]);
+  let short = true;
+  const result = await rebase({ ...real, readTree: async hash => {
+    const entries = await real.readTree(hash);
+    if (hash !== theirs || !short) return entries;
+    short = false;
+    return entries!.filter(entry => entry.name !== "b.test.ts");
+  } }, ours, base, after);
+  assert.deepEqual(result, { kind: "unreadable", what: "tests/b.test.ts" });
+});
+
+test("rebase: a change main took over, then undone by the same push, is undone on main too, as git rebase does", async t => {
+  const { dir, commit, close } = repository();
+  t.after(close);
+  const base = commit("base", { "a.txt": "a", "b.txt": "b" });
+  const ours = commit("main's own", { "a.txt": "a2", "b.txt": "b2" });
+  git(dir, ["checkout", "--quiet", "-b", "agent", base]);
+  commit("change", { "a.txt": "a2" });
+  const after = commit("undo", { "a.txt": "a" });
+  const result = await rebase(gitReader(dir), ours, base, after);
+  assert.ok(result.kind === "rebased", JSON.stringify(result));
+  git(dir, ["unpack-objects", "-q"], await writePack(result.objects.values()));
+  git(dir, ["rebase", "--quiet", "--onto", ours, base, "agent"]);
+  assert.equal(git(dir, ["rev-parse", `${result.head}^{tree}`]), git(dir, ["rev-parse", "agent^{tree}"]));
+});

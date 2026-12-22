@@ -54,6 +54,22 @@ const edit = (path: string, change: (manifest: any) => void) => {
   return { ...files, [path]: JSON.stringify(manifest) };
 };
 
+test("a folder or file Artifacts doesn't have gives no key, never the key of a commit without it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-dependencies-"));
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).toString().trim();
+  try {
+    for (const [path, content] of Object.entries({ ...project(), ".npmrc": "strict-peer-dependencies=true\n" })) { mkdirSync(join(root, dirname(path)), { recursive: true }); writeFileSync(join(root, path), content); }
+    git("init", "-q"); git("add", "-A"); git("commit", "-qm", "c");
+    const source = gitSource(root);
+    assert.ok("key" in await dependencyKey(source, "HEAD", "1.0.0"));
+    await Promise.all(["", "patches", "packages", ".npmrc", "pnpm-workspace.yaml", "pnpm-lock.yaml"].map(async path => {
+      const missing = git("rev-parse", `HEAD:${path}`);
+      const result = await dependencyKey({ ...source, readTree: async hash => hash === missing ? null : source.readTree(hash), readBlob: async hash => hash === missing ? null : source.readBlob(hash) }, "HEAD", "1.0.0");
+      assert.match("reason" in result ? result.reason : JSON.stringify(result), /^the host couldn't read /, path);
+    }));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("the key changes with everything that shapes an install, and with nothing else", async () => {
   const { key } = await built(project());
   const same = {

@@ -13,7 +13,8 @@ import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
-import type { MergeQueue } from "./merge-queue.ts";
+import { unreadable, type MergeQueue } from "./merge-queue.ts";
+import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
 
@@ -473,9 +474,11 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
     using artifacts = await context.environment.ARTIFACTS.get(repo);
-    if (!await descends(artifacts, update.after, update.before)) {
+    const refused = await descends(artifacts, update.after, update.before).then(on => on ? undefined : `not a fast-forward of ${branch}`,
+      error => { if (error instanceof MissingObject) return unreadable(branch, error.what); throw error; });
+    if (refused) {
       await dropCandidate(context.environment, repo, branch, update.after);
-      return `not a fast-forward of ${branch}`;
+      return refused;
     }
   }
   const queue = context.queue(repo, branch);

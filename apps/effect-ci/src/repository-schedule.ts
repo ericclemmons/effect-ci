@@ -2,6 +2,7 @@ import * as Cron from "effect/Cron";
 import * as Result from "effect/Result";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
+import { MissingObject, readEntries, readObject } from "./read-object.ts";
 import { hostRunId, refusedByBudget, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 
 // A repository's `.agents/ci.ts` may `export const schedule = "0 3 * * *"`. On a
@@ -22,19 +23,20 @@ export const nextTick = (cron: string, now: number): number =>
 
 type Reader = Pick<ArtifactsRepo, "readCommit" | "readTree" | "readBlob">;
 
-/** `<root>/.agents/ci.ts` at `revision`, or undefined when there is none. Bounded to 256 KiB. */
+/** `<root>/.agents/ci.ts` at `revision`, or undefined when there is none. Bounded to 256 KiB.
+ * Throws MissingObject when Artifacts lacks part of the way there. */
 export const readWorkflowSource = async (repo: Reader, revision: string, root: string): Promise<string | undefined> => {
-  const commit = await repo.readCommit(revision);
-  if (!commit) return undefined;
+  const commit = await readObject(`commit ${revision.slice(0, 7)}`, () => repo.readCommit(revision));
+  const entries = (hash: string) => readEntries("a folder on the way to .agents/ci.ts", hash, tree => repo.readTree(tree));
   let tree = commit.treeHash;
   const path = [...root.split("/").filter(part => part && part !== "."), ".agents"];
   for (const name of path) {
-    const entry = (await repo.readTree(tree))?.find(item => item.name === name && item.type === "tree");
+    const entry = (await entries(tree)).find(item => item.name === name && item.type === "tree");
     if (!entry) return undefined;
     tree = entry.hash;
   }
-  const file = (await repo.readTree(tree))?.find(item => item.name === "ci.ts" && (item.type === "blob" || item.type === "exec"));
-  const blob = file && await repo.readBlob(file.hash);
+  const file = (await entries(tree)).find(item => item.name === "ci.ts" && (item.type === "blob" || item.type === "exec"));
+  const blob = file && await readObject(".agents/ci.ts", () => repo.readBlob(file.hash));
   if (!blob || blob.size > 256 * 1024) return undefined;
   return new TextDecoder().decode(await blob.arrayBuffer());
 };
@@ -87,7 +89,10 @@ export const armRepositorySchedule = async (
   using artifacts = await environment.ARTIFACTS.get(push.repo);
   const { defaultBranch } = await artifacts.info();
   if (push.ref !== `refs/heads/${defaultBranch}`) return { skipped: "not the default branch" };
-  const source = await readWorkflowSource(artifacts, push.after, environment.EFFECT_CI_PROJECT_ROOT ?? ".");
+  let source: string | undefined;
+  try { source = await readWorkflowSource(artifacts, push.after, environment.EFFECT_CI_PROJECT_ROOT ?? "."); }
+  // Not read is not gone: the schedule stays as it was.
+  catch (error) { if (error instanceof MissingObject) return { skipped: `the host couldn't read ${error.what}: the schedule stays as it was` }; throw error; }
   const cron = source === undefined ? undefined : scheduleExport(source);
   const next = await alarm(push.repo, defaultBranch).set(push.repo, cron);
   return { ...(cron ? { cron } : {}), ...(next ? { next } : {}) };
