@@ -121,6 +121,13 @@ test("a project whose install needs a credential, or another package manager, is
     [edit("package.json", manifest => { manifest.packageManager = "pnpm@9.15.0"; }), /before version 10/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
   await built(allows("allowBuilds:\n  # a comment\n  esbuild: true\n  '@swc/core@1.2.3': true\n  puppeteer: false\ncatalog:\n  x: 1\n"));
+  // nx's script is known by version: the older ones run the project's own plugins.
+  const nx = (...versions: ReadonlyArray<string>) => ({ ...allows("allowBuilds:\n  nx: true\n"), "pnpm-lock.yaml": `${lock()}\n${versions.map(version => `  nx@${version}:\n    resolution: {integrity: sha512-x}\n`).join("\n")}` });
+  for (const version of ["21.3.8", "23.2.1", "24.1.1"]) await built(nx(version));
+  for (const versions of [["20.8.4"], ["21.3.7"], ["24.1.2"], ["23.2.1-beta.0"], ["https://example.com/nx.tgz"], ["23.2.1", "19.8.4"]]) {
+    const result = await keyOf(nx(...versions));
+    assert.match("reason" in result ? result.reason : `baked ${versions}`, /nx's install script/);
+  }
   const { "packages/app/package.json": _manifest, ...unreadable } = project();
   const behindLink = await keyOf(unreadable);
   assert.match("reason" in behindLink ? behindLink.reason : "baked", /package.json isn't readable/);
@@ -129,10 +136,12 @@ test("a project whose install needs a credential, or another package manager, is
   const { "pnpm-lock.yaml": _, ...rest } = project();
   const npm = { ...rest, "package-lock.json": JSON.stringify({ packages: { "": {}, "packages/app": {} } }), "packages/app/cli.js": "#!/usr/bin/env node\n",
     "packages/app/package.json": JSON.stringify({ name: "app", bin: "./cli.js" }) };
-  const locks = (path: string) => keyOf({ ...npm, "packages/app/package.json": JSON.stringify({ name: "app" }),
-    "package-lock.json": JSON.stringify({ packages: { "": { hasInstallScript: true }, "packages/app": {}, [path]: { hasInstallScript: true } } }) });
+  const locks = (path: string, version?: string) => keyOf({ ...npm, "packages/app/package.json": JSON.stringify({ name: "app" }),
+    "package-lock.json": JSON.stringify({ packages: { "": { hasInstallScript: true }, "packages/app": {}, [path]: { hasInstallScript: true, version } } }) });
   assert.deepEqual(await locks("node_modules/puppeteer"), { reason: "puppeteer's install script may read the project's own files" });
   assert.ok("key" in await locks("packages/app/node_modules/@swc/core"));
+  assert.ok("key" in await locks("node_modules/nx", "23.2.1"));
+  assert.deepEqual(await locks("node_modules/nx", "20.8.4"), { reason: "nx's install script may read the project's own files" });
   const program = await keyOf(npm);
   assert.match("reason" in program ? program.reason : "baked", /isn't committed as executable/);
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });
