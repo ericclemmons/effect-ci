@@ -8,7 +8,7 @@ short-lived Cloudflare token of their own.
 
 ```sh
 cf auth login
-pnpx effect-ci@latest setup
+npx -y effect-ci@latest setup
 ```
 
 That deploys the host from npm: no clone, no build, no Docker. In a terminal it
@@ -16,7 +16,7 @@ then signs you in (`effect-ci login`), unless your Access session for that host 
 still valid. A browser tab opens; if none does, open the link setup prints:
 
 ```console
-$ pnpx effect-ci@latest setup
+$ npx -y effect-ci@latest setup
 Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev
 Agent token: ~/.config/effect-ci/effect-ci.env
 Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…
@@ -45,16 +45,12 @@ prints `ci login <url>` as the next step, and `--format=json` adds a
 printed. Then push from your app:
 
 ```sh
-pnpx effect-ci push        # in your app
+npx -y effect-ci@latest push        # in your app
 ```
 
-pnpm skips releases younger than a day, so setup can deploy an older release.
-For the newest one, put the exemption before the package:
-`pnpx --config.minimum-release-age-exclude=effect-ci effect-ci@latest setup`.
-pnpm 12 ignores the camelCase `--config.minimumReleaseAgeExclude`. `pnpx` also
-reuses the copy it downloaded for `effect-ci@latest` for up to a day; name the
-version (`effect-ci@0.1.35`) to skip that copy. In a project that already
-installs `effect-ci`, run `pnpm effect-ci setup` to deploy that release instead.
+With pnpm, run `pnpx --config.minimum-release-age=0 effect-ci@latest setup`: pnpm
+otherwise skips releases under a day old and deploys an older one. In a project that
+already installs `effect-ci`, `pnpm effect-ci setup` deploys that release instead.
 
 The host is one Worker with one container application. Each push runs your
 project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
@@ -65,12 +61,12 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 - A Cloudflare account on the Workers Paid plan (Containers).
 - Zero Trust: setup creates the account's Zero Trust organization if it has none,
   and leaves an existing one as it is.
-- Node 24.11+, pnpm and Git. No Docker: runs use the Cloudflare-managed
+- Node 24.11+ and Git. No Docker: runs use the Cloudflare-managed
   `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf):
 
   ```sh
-  pnpm add -g cf@rc
+  npm install --global cf
   cf auth login
   ```
 
@@ -78,8 +74,8 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 
 ```sh
 cf auth login
-pnpx effect-ci@latest setup                         # Worker effect-ci
-pnpx effect-ci@latest setup --name effect-ci-team   # another host
+npx -y effect-ci@latest setup                         # Worker effect-ci
+npx -y effect-ci@latest setup --name effect-ci-team   # another host
 ```
 
 Setup uses your `cf` login: no API token to create, nothing else to configure.
@@ -97,7 +93,7 @@ user API tokens. `cf auth login` asks for that scope
 setup then stops before deploying anything:
 
 ```console
-$ pnpx effect-ci@latest setup --deploy-from-main
+$ npx -y effect-ci@latest setup --deploy-from-main
 Setup creates the host's API tokens, and your cf login can't (it lacks the user-api-tokens.write scope). Log in again with cf's default scopes, which include it, then rerun setup:
   cf auth login --force
 ```
@@ -131,7 +127,7 @@ infrastructure engine. `cloudflare.config.ts` is only for the separate demo host
 [Reusable Cloudflare providers](../../packages/alchemy-cloudflare/README.md)
 
 The Access application allows your `cf` login's email, or the operator emails you
-pass (repeat `--email` to allow others: `pnpx effect-ci@latest setup --email you@example.com --email teammate@example.com`),
+pass (repeat `--email` to allow others: `npx -y effect-ci@latest setup --email you@example.com --email teammate@example.com`),
 and the service token. The Worker reads the authenticated identity from
 [`ctx.access`](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess)
 and refuses every request Access did not authenticate, so deleting the Access
@@ -149,17 +145,17 @@ For another host name, set `EFFECT_CI_WORKER_NAME` and pass the same name as `--
 
 ### Settings
 
-All settings are optional. Flags win over the environment. `pnpx effect-ci@latest setup --help`
+All settings are optional. Flags win over the environment. `npx -y effect-ci@latest setup --help`
 lists them. A setting you don't pass keeps the host's current value, on a rerun and
 when the host [deploys itself](#deploy-from-main-with-short-lived-credentials); a new host gets the default.
 
 An older version never replaces a newer host by accident:
 
 ```console
-$ pnpx effect-ci@latest setup
+$ npx -y effect-ci@latest setup
 Host effect-ci runs version 0.1.200, and this CLI is the older 0.1.95. Nothing was changed.
 Run this instead, with the same flags:
-  pnpx effect-ci@0.1.200 setup
+  npx -y effect-ci@0.1.200 setup
 To roll back on purpose, add --allow-older.
 ```
 
@@ -171,7 +167,7 @@ Remove someone in the Cloudflare dashboard and they stay out: setup, and the hos
 deploys of itself, keep the list the host has. Only `--email` changes it:
 
 ```console
-$ pnpx effect-ci@latest setup --email you@example.com --email new@example.com
+$ npx -y effect-ci@latest setup --email you@example.com --email new@example.com
 Who may sign in to effect-ci becomes: you@example.com, new@example.com; added new@example.com; removed old@example.com
 ```
 
@@ -183,7 +179,7 @@ setup and deploys stop and change nothing until you undo it or pass `--email`.
 Its settings went with the Worker, so setup stops instead of starting over with defaults:
 
 ```console
-$ pnpx effect-ci@latest setup
+$ npx -y effect-ci@latest setup
 Host effect-ci's Worker is gone, and its settings with it. Nothing was changed.
 What remains:
   workflow effect-ci
@@ -287,17 +283,17 @@ start from it:
 ## Push a project
 
 ```sh
-pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+npx -y effect-ci@latest login https://effect-ci.<subdomain>.workers.dev
 cd ~/my-app
-pnpx effect-ci push
+npx -y effect-ci@latest push
 ```
 
 If the project's `.agents/ci.ts` imports `effect-ci`, add it as a dev
-dependency (`pnpm add -D effect-ci@latest`) before you push, so lint and
+dependency (`npm install -D effect-ci`) before you push, so lint and
 type-checking on the host can resolve it.
-Once it is installed, a global or `pnpx` effect-ci runs that project's copy
+Once it is installed, a global or `npx` effect-ci runs that project's copy
 (`effect-ci --version -v` says which; `--no-local` opts out). Setup always runs
-the CLI you invoked, so keep running it as `pnpx effect-ci@latest setup`.
+the CLI you invoked, so keep running it as `npx -y effect-ci@latest setup`.
 
 Open the host's URL in a browser (signed in through Access) for its version,
 status and these next steps; `Accept: application/json` gets the same as JSON.
@@ -315,7 +311,7 @@ Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
 
 ```sh
-pnpx effect-ci login https://effect-ci.<subdomain>.workers.dev
+npx -y effect-ci@latest login https://effect-ci.<subdomain>.workers.dev
 git clone https://effect-ci.<subdomain>.workers.dev/git/my-app.git
 git push origin main
 ```
@@ -365,7 +361,7 @@ show as diagrams in the file view.
 Use the service token instead of a browser login:
 
 ```sh
-pnpx effect-ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
+npx -y effect-ci@latest --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 With `--format=json`, a run waiting for approval writes the request and its
@@ -378,7 +374,7 @@ same variables once the helper is installed:
 
 ```sh
 set -a; . ~/.config/effect-ci/<worker>.env; set +a
-pnpx effect-ci login                  # service token: no browser; installs the helper
+npx -y effect-ci@latest login                  # service token: no browser; installs the helper
 git push origin my-branch             # the helper trades the service token for an Access JWT
 ```
 
@@ -456,7 +452,7 @@ Each run on `main` gets its own Cloudflare token for `cf deploy`. The token
 lasts 30 minutes, can only write Workers in this account, and is revoked when
 the run ends. Runs on other branches get no token. You never copy a token.
 
-1. Run `pnpx effect-ci@latest setup --deploy-from-main`. Setup creates the token
+1. Run `npx -y effect-ci@latest setup --deploy-from-main`. Setup creates the token
    issuer, a user API token named `effect-ci <host> issuer` that may create API
    tokens, with your `cf` login. It keeps the issuer value in its encrypted record
    and reuses it on redeploy; there is no implicit rotation. Pass the flag on every
@@ -617,7 +613,7 @@ RUN apt-get update \
 Push it to your account's registry, then point setup at its digest:
 
 ```sh
-pnpx effect-ci@latest setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
+npx -y effect-ci@latest setup --image registry.cloudflare.com/<account>/<repo>@sha256:<digest>
 ```
 
 Or, from a clone, let the repository deployment build it (Docker required) and push it:
@@ -702,7 +698,7 @@ so the host never redeploys itself. Building needs the [token issuer](#deploy-fr
 
 ```console
 ✗ This run needs image image-3f9c2a1b7e40 built from .agents/ci/Dockerfile, which the host doesn't have.
-  To build it in the run, rerun `pnpx effect-ci@latest setup --deploy-from-main` to give the host its token issuer,
+  To build it in the run, rerun `npx -y effect-ci@latest setup --deploy-from-main` to give the host its token issuer,
   then retry: `effect-ci push`. Or deploy the host from a commit with this Dockerfile: each host deploy builds every CI.image.
 ```
 
@@ -730,9 +726,9 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 ## Remove the host
 
 ```sh
-pnpx effect-ci@latest teardown                 # lists what setup created; deletes nothing
-pnpx effect-ci@latest teardown --yes           # deletes it
-pnpx effect-ci@latest teardown --name effect-ci-team --yes
+npx -y effect-ci@latest teardown                 # lists what setup created; deletes nothing
+npx -y effect-ci@latest teardown --yes           # deletes it
+npx -y effect-ci@latest teardown --name effect-ci-team --yes
 ```
 
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the

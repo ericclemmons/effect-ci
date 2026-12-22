@@ -84,12 +84,12 @@ exported, say) runs the whole workflow in the planning Container, as one action.
 ### Push without GitHub
 
 The `standalone` host (the default profile) is one Worker. [SELF-HOST.md](./SELF-HOST.md)
-deploys it from npm and locks it behind Cloudflare Access with `pnpx effect-ci@latest setup`; then push
+deploys it from npm and locks it behind Cloudflare Access with `npx -y effect-ci@latest setup`; then push
 any project to [Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/)
 instead of GitHub:
 
 ```sh
-pnpx effect-ci push
+npx -y effect-ci@latest push
 ```
 
 The host is the Git remote: `/git/<repo>.git` serves Git's smart HTTP behind

@@ -27,11 +27,16 @@
 Node 24.11+ or 26+ and Git:
 
 ```sh
-pnpm add --global effect-ci cf --config.minimum-release-age=0
+npm install --global effect-ci cf
 ```
 
-`--config.minimum-release-age=0`: pnpm otherwise skips releases under a day old, and Effect CI
-releases several times a day. Run it again to update.
+Run it again to update. With pnpm:
+
+```sh
+pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
+```
+
+`cf` needs `workerd`'s install script, and pnpm otherwise skips releases under a day old.
 
 `ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs
 the project's copy. `cf` is the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/),
@@ -46,7 +51,7 @@ ci list           # package.json scripts and Vite+ tasks become actions
 ci run build
 ```
 
-To write a workflow, add the SDK (`pnpm add -D effect-ci`) and default-export a
+To write a workflow, add the SDK (`npm install -D effect-ci`) and default-export a
 `CI.on({ Push, MergeQueue })` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
 live anywhere, such as `.agents/ci/actions.ts`.
 

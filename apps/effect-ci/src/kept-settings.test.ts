@@ -65,7 +65,7 @@ test("an older version never replaces a newer host, from setup or from a landing
   assert.equal(host.settings.EFFECT_CI_HOST_VERSION, "0.1.200", host.stderr);
   const older = setup({ SETUP_VERSION: "0.1.95" }, host.live);
   assert.notEqual(older.status, 0);
-  assert.match(older.stderr, /Host effect-ci runs version 0\.1\.200, and this CLI is the older 0\.1\.95\. Nothing was changed\.\nRun this instead, with the same flags:\n {2}pnpx effect-ci@0\.1\.200 setup\nTo roll back on purpose, add --allow-older\./);
+  assert.match(older.stderr, /Host effect-ci runs version 0\.1\.200, and this CLI is the older 0\.1\.95\. Nothing was changed\.\nRun this instead, with the same flags:\n {2}npx -y effect-ci@0\.1\.200 setup\nTo roll back on purpose, add --allow-older\./);
   assert.equal(setup({ SETUP_VERSION: "0.1.95", EFFECT_CI_ALLOW_OLDER: "1" }, host.live).settings.EFFECT_CI_HOST_VERSION, "0.1.95");
 
   const refused = (live: string, own: string) => { try { refuseOlder({}, "effect-ci", live, own, "prebuilt"); return false; } catch { return true; } };
@@ -77,7 +77,7 @@ test("an older version never replaces a newer host, from setup or from a landing
   const newer = setup({ SETUP_VERSION: "99.0.0" });
   const behind = setup(landing, newer.live);
   assert.notEqual(behind.status, 0);
-  assert.match(behind.stderr, /runs version 99\.0\.0, and this commit is the older [\d.]+\. Nothing was changed\.\nDeploy a commit that has 99\.0\.0 or later, or run:\n {2}pnpx effect-ci@99\.0\.0 setup\n/);
+  assert.match(behind.stderr, /runs version 99\.0\.0, and this commit is the older [\d.]+\. Nothing was changed\.\nDeploy a commit that has 99\.0\.0 or later, or run:\n {2}npx -y effect-ci@99\.0\.0 setup\n/);
   assert.equal(setup({ ...landing, EFFECT_CI_ALLOW_OLDER: "1" }, newer.live).status, 0);
 });
 

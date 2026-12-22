@@ -42,7 +42,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // The page leads with the agent demo (push, failure, fix, land), then trying it locally.
   const top = landing.slice(0, landing.indexOf('id="feature-matrix"'))
   assert.ok(top.indexOf("Effect Days") < top.indexOf('id="push-errors"'), "the banner comes before the demo")
-  assert.match(top, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →[^]*?id="try-it"[^]*?no server[^]*?pnpm add --global effect-ci cf[^]*?ci list[^]*?ci run build/i, "agent demo, then try it locally")
+  assert.match(top, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →[^]*?id="try-it"[^]*?no server[^]*?npm install --global effect-ci[^]*?ci list[^]*?ci run build/i, "agent demo, then try it locally")
   // The feature matrix ranks what typical CI leaves to you; every row links to its proof.
   const matrix = landing.slice(landing.indexOf('id="feature-matrix"'), landing.indexOf('id="speed"'))
   const rows = [...matrix.matchAll(/<a class="row"[^>]*href="#([^"]+)"/g)].map(([, id]) => id)
