@@ -469,27 +469,34 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
   type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
+  let said: ReadonlyArray<{ check: string; because?: object }> = [];
   /** Runs what the host started last: which checks ran. */
   const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
-    const { failure } = await run({ ...params, ...(force ? { force } : {}) }, {
+    const { failure, ends } = await run({ ...params, ...(force ? { force } : {}) }, {
       plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store,
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => { no?.(); return no ? "rejected" : "approved"; },
       onCommand: (_container, command) => { if (command.includes(CIInternal.undoVariable)) ran.push("undo"); },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? CIInternal.checkExit.own : 0;
-        return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
+        // As the Container's Object does: the reason goes with the result.
+        let because: object | undefined;
+        const result = await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {}, because: why => { because = why; },
           execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${no ? `${CIInternal.approvalUndoMarker}["undo"]\n` : ""}` : "" }; },
           readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/${reads}`], readDirs: [], writes: [] }) });
+        return { ...result, ...(because ? { because } : {}) };
       },
     }, id);
     ended.set(id, failure ? "errored" : "complete");
+    said = Object.values(ends).map(end => end as { check: string; because?: object });
     return ran.sort();
   };
   return {
     commit, landed, artifacts,
+    /** What the last run's ends say of why its checks ran. */
+    said: () => Object.fromEntries(said.map(({ check, because }) => [check, because])),
     /** The checks that asked for one of the host's Containers since the last time. */
     slots: () => slots.splice(0).sort(),
     /** Why the checks of `revision` ran that say so, in any of the host's runs. */
@@ -833,11 +840,12 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await queue(commit({ ...files, ...change }), none), both);
   });
   await t.test("a check that runs again says which input changed, never that the image did", async () => {
-    const { commit, queue, land, ready, because } = project(), first = commit(files), run = async (change: object, options: object = {}) => {
+    const { commit, queue, land, ready, because, said } = project(), first = commit(files), run = async (change: object, options: object = {}) => {
       const next = commit({ ...files, ...change });
       assert.deepEqual(await queue(next, { ...none, ...options }), both);
       const { "check-a": a, "check-b": b } = await because(next);
       assert.deepEqual(a, b);
+      assert.deepEqual(said(), { "check-a": a, "check-b": b }, "what a push and ci profile show");
       return a;
     };
     await queue(first, none);

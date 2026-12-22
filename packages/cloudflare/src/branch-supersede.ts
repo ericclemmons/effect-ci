@@ -623,6 +623,8 @@ export interface SupersededCommand {
   readonly container?: string
   /** Stops everything running in the check's Container. */
   readonly interrupt: (reason: string) => Promise<void>
+  /** It runs, and this is why. */
+  readonly because?: (why: Because) => void
 }
 
 /** The most bytes the host reads back to know what a check and its install read: above it the check counts for no other commit. */
@@ -1014,6 +1016,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
+  if (because) check.because?.(because)
   await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
   if (inTurn) {
     await turn(options, check, id, say)

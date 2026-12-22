@@ -114,9 +114,9 @@ test("agent JSON reports the steps that passed beside the failure, with secrets 
     assert.equal(output.error.details.output.stderr, "[redacted]\n")
     // One response: what passed, and what failed.
     assert.equal(output.workflow, "passed-then-failed")
-    assert.deepEqual(output.steps, { passed: ["checkout", "lint"], failed: ["test"], skipped: [], notRun: [] })
-    assert.deepEqual(output.plan.nodes.map((node: { id: string; status: string }) => `${node.id}:${node.status}`),
-      ["checkout:complete", "lint:complete", "test:failed"])
+    assert.deepEqual(output.steps.map((step: { id: string; status: string }) => `${step.id}:${step.status}`),
+      ["checkout:ran", "lint:ran", "test:failed"])
+    assert.match(output.more, /^ci profile r-\w+ --format=json$/)
     assert.doesNotMatch(result.stdout, /fixture-secret-value/)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

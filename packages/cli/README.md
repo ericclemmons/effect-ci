@@ -49,19 +49,61 @@ $ ci run lint build
 ✓ build
 ✓ lint
 
-CI execution summary: port-app/lint+build
-Environment: development
+✓ passed in 2.1 s                                               ran 3 · reused 1
 
-✓ checkout
-✓ install depends on checkout
-✓ build depends on install
-✓ lint depends on install
+  ⚡ 1 reused  checkout
+  install   0.1 s               ██  always runs: checks installed packages
+  lint      0.4 s                          ██████████  src/port.ts changed
+  build     0.9 s        src/port.ts changed  ███████████████████████  ← longest
+
+ci profile · every call
 ```
+
+It ends with what ran, when, and why, when there is room: `src/port.ts changed`. A run that had nothing to do says so in one line,
+`✓ nothing they read changed · 0.5 s`. [`ci profile`](#reference) shows every call.
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
 until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
-failed one `× <step>  <time>  failed`. `--format=json` keeps each step's
-`durationMs` in its plan node.
+failed one `× <step>  <time>  failed`.
+
+<details>
+<summary>What an agent gets: <code>ci run --format=json</code></summary>
+
+```json
+{
+  "schemaVersion": 2,
+  "ok": true,
+  "command": "run",
+  "workflow": "my-app",
+  "run": { "id": "r-89147173", "where": "local" },
+  "ciMs": 3873,
+  "longest": "build",
+  "reused": ["install", "lint"],
+  "steps": [
+    { "id": "test", "status": "ran", "durationMs": 963,
+      "why": { "reason": "inputs-changed", "files": ["src/b.ts"], "fileCount": 1 },
+      "timeMs": { "exec": 951, "notCovered": 12 } },
+    { "id": "build", "status": "ran", "durationMs": 1448,
+      "why": { "reason": "dependency-ran", "step": "test" },
+      "timeMs": { "exec": 1426, "notCovered": 22 } }
+  ],
+  "more": "ci profile r-89147173 --format=json"
+}
+```
+
+- `status`: `ran`, `failed`, `cancelled`, `skipped`, or `waiting` for an approval. Reused steps are only named.
+- `why.reason` is what the reuse decision found first:
+  `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
+  `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
+  `not-reusable` (`name`: why its last pass doesn't count), `always` (`name`: what for, where effect-ci runs it itself), `forced`, `waits-for` (it didn't run),
+  or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
+- `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
+- `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
+  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push.
+- A failed run has `error`, with the command, its exit code and the end of its output.
+- `more` prints the same with every call and its time.
+
+</details>
 
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+
 traces the files a script reads, so the next run can replay unchanged scripts
@@ -72,15 +114,17 @@ $ ci run lint build
   lint    │ $ vp lint src ⚡ cached
   build   │ $ vp build ⚡ cached
 …
-✓ lint ⚡ reused depends on install
-✓ build ⚡ reused depends on install
+✓ passed in 1.3 s                                               ran 1 · reused 3
+
+  ⚡ 3 reused  checkout, build, lint
+  install  0.1 s             ███  always runs: checks installed packages
 ```
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
 Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
 
 A script that starts several Vite+ tasks says how many of them were reused:
-`✓ ready ⚡ 1 of 2 Vite+ tasks reused`.
+`1 of 2 tasks reused`.
 
 `--force` runs everything again.
 
@@ -119,12 +163,10 @@ A script that starts several Vite+ tasks says how many of them were reused:
 $ ci run lint
 $ vp lint ⚡ cached
 …
-CI execution summary: walkthrough/lint
-Environment: development
+✓ passed in 1.1 s                                               ran 1 · reused 2
 
-✓ checkout
-✓ install depends on checkout
-✓ lint depends on install
+  ⚡ 2 reused  checkout, lint
+  install  0.1 s             ███  always runs: checks installed packages
 ```
 
 A run without a name runs your workflow's default export. A project without a
@@ -447,8 +489,9 @@ Agents get the same in JSON, with the steps that passed before it stopped:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ok": false,
+  "command": "run",
   "error": {
     "code": "CI_APPROVAL_UNAVAILABLE",
     "message": "deploy waits for approval: Ship it?\n  Lint and build passed.\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step",
@@ -459,13 +502,11 @@ Agents get the same in JSON, with the steps that passed before it stopped:
     }
   },
   "workflow": "notifications",
-  "steps": { "passed": ["lint", "build"], "failed": ["deploy"], "skipped": [], "notRun": [] },
-  "plan": { "workflowId": "notifications", "nodes": [ … ] }
+  "reused": ["lint", "build"],
+  "steps": [{ "id": "deploy", "status": "waiting", … }],
+  …
 }
 ```
-
-Every failed run's JSON has `steps` and `plan`, so a failed command reports what
-passed before it too.
 
 A workflow with notifiers also gets signed one-tap links while it waits: the
 terminal or the first link to answer wins. Set `EFFECT_CI_APPROVAL_URL` to a
@@ -547,7 +588,8 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, your last push from this checkout, with all its runs. A run is its id or the URL `ci push` prints. |
+| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
+| `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |
 | `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |

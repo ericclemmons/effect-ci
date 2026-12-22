@@ -58,6 +58,12 @@ export interface StorageOptions {
   readonly artifacts?: boolean;
   /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
   readonly holdMs?: number;
+  /** The host times its calls, as standalone-worker.ts does. */
+  readonly calls?: boolean;
+  /** What a run's Workflow says it did, before how it ended. */
+  readonly told?: (id: string) => ReadonlyArray<object>;
+  /** The password a Git request needs. Default: none is asked. */
+  readonly signIn?: string;
   /** Runs a run's checks for real: whether they passed. Default: red when a text file says "broken". */
   readonly checks?: (run: { readonly id: string; readonly params: RunParameters; readonly storage: string }) => Promise<boolean>;
 }
@@ -176,12 +182,15 @@ export const setup = async (options: StorageOptions = {}) => {
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
   const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+    if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
     if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed",
       stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
         path: `runs/${id}/approvals/deploy-request` } } })}\n`));
   } }));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
+    const run = request.url!.match(/^\/runs\/([^/]+)\/events$/)?.[1];
+    if (run) return void response.writeHead(states.has(run) ? 200 : 404).end((options.told?.(run) ?? []).map(event => JSON.stringify(event)).join("\n"));
     const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
     if (approval && request.method === "POST") {
       const chunks: Buffer[] = [];
@@ -194,9 +203,18 @@ export const setup = async (options: StorageOptions = {}) => {
     const body = request.method === "POST" ? new ReadableStream<Uint8Array>({
       async start(controller) { for await (const chunk of request) controller.enqueue(new Uint8Array(chunk as Buffer)); controller.close(); },
     }) : undefined;
+    const received = Date.now(), spans: Array<{ name: string; where: "worker"; start: number; end: number }> = [];
+    if (options.signIn && request.headers.authorization !== `Basic ${Buffer.from(`ci:${options.signIn}`).toString("base64")}`) {
+      request.resume();
+      return void response.writeHead(401, { "www-authenticate": 'Basic realm="effect-ci"' }).end();
+    }
+    const calls = options.calls ? { calls: {
+      time: async <A>(where: string, name: string, work: () => Promise<A>) => { const start = Date.now(); try { return await work(); } finally { spans.push({ name, where: where as "worker", start, end: Date.now() }); } },
+      log: () => ({ received, answered: Date.now(), calls: spans.splice(0) }),
+    } } : {};
     const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      environment, workflow, queue, pollMs: 20,
+      ...calls, environment, workflow, queue, pollMs: 20,
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();
