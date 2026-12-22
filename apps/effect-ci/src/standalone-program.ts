@@ -95,12 +95,23 @@ for (const name of fs.readdirSync(from)) fs.renameSync(join(from, name), join(to
 for (const path of Object.values(next.bin)) fs.chmodSync(join(to, path), 0o755)' "$t/package" "$d" && ` +
   `[ "$(effect-ci --version 2>/dev/null)" = '${version}' ]; r=$?; [ -z "\${t:-}" ] || rm -rf "$t"; [ $r = 0 ]; }`;
 
+/** Ends the setup of an image no check can run in, with what it lacks in one line, before a command fails on it. */
+export const imageNeeds = [
+  "l=; need() { l=\"$l${l:+, }$1\"; }",
+  "command -v node >/dev/null && command -v npm >/dev/null || need 'Node.js with npm'",
+  "id node >/dev/null 2>&1 || need 'a user named node'",
+  "command -v apt-get >/dev/null || for t in git curl python3; do command -v $t >/dev/null || need $t; done",
+  "[ \"$(id -u)\" = 0 ] || [ -w /workspace ] || need 'root as its last USER'",
+  "[ -z \"$l\" ] || { echo \"this image can't run checks: it lacks $l. Start its Dockerfile FROM node:24-trixie-slim and end it as root, or add what it lacks.\" >&2; exit 1; }",
+].join("\n");
+
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
  * published CLI at this host's version: the same `effect-ci run`. */
 export const standaloneSetup = (cliVersion: string) => [
   "set -eu",
+  imageNeeds,
   // The second list is what ubuntu-latest has, the slim image lacks, and many projects use (14 MB): pnpm 11
   // can't start without libatomic. An image without apt keeps what it has.
   "m=; for t in git curl python3; do command -v $t >/dev/null || m=1; done",

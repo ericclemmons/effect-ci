@@ -723,7 +723,8 @@ locally too. A run starts only in an image built from its own commit's
 Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
 never rebuilt, and a branch can't choose the image `main` runs in. Give the
 Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
-The image needs Node.js, a `node` user, and either `apt-get` or Git, curl and Python 3: without them its checks fail.
+The image needs Node.js, a `node` user, `root` as its last `USER`, and either `apt-get` or Git, curl and Python 3.
+Without them its checks fail, and say what it lacks.
 A run starts in the host's image; `CI.image`
 stops it at once and the host runs the workflow again, from a fresh checkout,
 in the named image. When only a later step asks for it, the checks before that step run first, in the
