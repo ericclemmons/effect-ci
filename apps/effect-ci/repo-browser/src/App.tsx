@@ -3,6 +3,7 @@ import { Text } from "@cloudflare/kumo";
 import { useEffect, useState } from "react";
 // Installed with `kumo add Artifacts` from @cloudflare/kumo 2.22.0.
 import { Artifacts, formatLocation, parseLocation, type ArtifactsLocation } from "./components/kumo/artifacts/artifacts";
+import { ARTIFACTS_DEFAULT_LABELS, LabelsContext } from "./components/kumo/artifacts/artifacts-labels";
 import { ArtifactsSlotsContext } from "./components/kumo/artifacts/artifacts-slots";
 import { FilePreviews, previews } from "./components/kumo/artifacts/artifacts-previews";
 import { effectCISlots } from "./checks";
@@ -15,6 +16,9 @@ const namespace = document.querySelector<HTMLMetaElement>('meta[name="effect-ci-
 /** /runs/<id>: the host serves this page for a browser opening a run. */
 const runPath = /^\/runs\/([^/]+)$/.exec(window.location.pathname)?.[1];
 const run = runPath && decodeURIComponent(runPath);
+// The time beside a repository is its default branch's last landing (repo-browser.ts). Without one the host doesn't
+// know of a push, which is not "No pushes yet": a branch may have some.
+const labels = { ...ARTIFACTS_DEFAULT_LABELS, pushed: (ago: string) => `Landed ${ago}`, noPushes: "" };
 const allPreviews = [...previews, mermaidPreview];
 
 const href = (location: ArtifactsLocation | null) => {
@@ -58,9 +62,11 @@ export function App() {
         ) : (
           <ArtifactsProvider baseUrl="/api/artifacts" namespace={namespace}>
             <ArtifactsSlotsContext.Provider value={effectCISlots}>
-              <FilePreviews.Provider value={allPreviews}>
-                <Repos />
-              </FilePreviews.Provider>
+              <LabelsContext.Provider value={labels}>
+                <FilePreviews.Provider value={allPreviews}>
+                  <Repos />
+                </FilePreviews.Provider>
+              </LabelsContext.Provider>
             </ArtifactsSlotsContext.Provider>
           </ArtifactsProvider>
         )}

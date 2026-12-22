@@ -58,6 +58,7 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
       index: timedCalls(this.#calls, "host", this.#exports.Host.getByName("host")) as unknown as RunIndex,
       ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls) } : {}),
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
+      later: work => this.ctx.waitUntil(work),
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.
       pollTickMs: 15_000,
     }, {

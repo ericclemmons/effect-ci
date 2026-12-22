@@ -66,7 +66,7 @@ export const hostRepository = (cwd: string, host: string): string | undefined =>
 }
 
 /** `ci setup` in a project: the host builds its image (tools and dependencies) from the commit it landed
- * last, and this follows the build. The push that asks for it holds an empty commit: no source leaves
+ * last, in the background. The push that asks for it holds an empty commit: no source leaves
  * this machine. The image is a shortcut: without it each check installs, so nothing here fails setup. */
 export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (line: string) => void,
   push: typeof gitPush = gitPush): Promise<void> => {
@@ -76,7 +76,7 @@ export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (l
   const empty = tree && git(root, "-c", "user.name=effect-ci", "-c", "user.email=effect-ci@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "ci setup")
   if (!empty) return log("Git couldn't ask the host for the project's image. The next commit that lands builds it.")
   const target = projectRemote(root, hostOrigin)
-  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies. Ctrl-C doesn't stop a build.`)
+  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies.`)
   const result = await pushUntilFound(() => push(root, target, [`${empty}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
   if (result.status !== 0) log("The host couldn't be asked for the image. The next commit that lands builds it; until then each check installs.")
 }
