@@ -17,7 +17,7 @@ import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
-import { taskCacheNamespace } from "./task-cache.ts";
+import { taskCacheGrant } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -175,13 +175,19 @@ const landedEventRun = async (environment: Environment, exports: unknown, parame
 export const reuseNamespaces = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) =>
   reuseNamespacesOf(parameters, await defaultRef(environment, parameters), await hostLandedRun(environment, exports, parameters));
 
-/** Vite+'s remote cache at cache.ci, for this run alone: its checks share what they build, and a
- * task's result counts only in the image it ran in (taskCacheNamespace, TaskCacheOutbound). */
-const taskCacheEnvironment = (environment: Environment, instanceId: string, parameters: GitHubCloudflare.WorkflowParameters): Record<string, string> => {
+/** Vite+'s remote cache at cache.ci: what this command may read and write there (taskCacheGrant,
+ * TaskCacheOutbound). A task's result counts only in the image it ran in. */
+const taskCacheEnvironment = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters,
+  run: { readonly instanceId: string; readonly exports: unknown; readonly secrets: ReadonlyArray<string>; readonly command: string }): Promise<Record<string, string>> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   if (!environment.TASK_CACHE || !repo) return {};
-  const own = `${taskCacheNamespace(repo, instanceId)}@${imageContents(parameters)}`;
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: own, EFFECT_CI_CACHE_READS: own };
+  const queue = parameters.trigger === "remote" ? parameters.queue : undefined, main = await defaultRef(environment, parameters);
+  const base = queue?.base ?? main?.replace(/^refs\/heads\//, "");
+  const { writes, reads } = taskCacheGrant(repo, run.instanceId, { ref: parameters.ref, revision: parameters.revision, queue, main,
+    landings: base === undefined ? [] : await runIndex(run.exports).landings?.(repo, base).catch(() => []) ?? [],
+    alone: run.secrets.length > 0 || run.command.includes(CIInternal.approvedRequestPrefix) || run.command.includes(CIInternal.alwaysCheckMarker) });
+  const within = (namespaces: ReadonlyArray<string>) => namespaces.map(namespace => `${namespace}@${imageContents(parameters)}`).join(" ");
+  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: within(writes), EFFECT_CI_CACHE_READS: within(reads) };
 };
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
@@ -609,7 +615,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
-        ...taskCacheEnvironment(environment as unknown as Environment, run.instanceId, parameters),
+        ...await taskCacheEnvironment(environment as unknown as Environment, parameters, run),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},
   },

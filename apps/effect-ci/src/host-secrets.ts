@@ -50,17 +50,17 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 }
 
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
- * prefix per run (task-cache.ts taskCacheNamespace). `write` and `reads` are the
- * host's per-command grant (WorkspaceContainer.configureOutbound): the run's own. */
-export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string> }> {
+ * prefix per namespace. `writes` and `reads` are the host's per-command grant
+ * (task-cache.ts taskCacheGrant, WorkspaceContainer.configureOutbound). */
+export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly writes?: ReadonlyArray<string>; readonly reads?: ReadonlyArray<string> }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
-    const { write, reads = [] } = this.ctx.props;
+    const { writes = [], reads = [] } = this.ctx.props;
     return taskCacheRequest(request, new URL(request.url).pathname, namespacedStore({
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
       put: async (name, bytes) => { await bucket.put(name, bytes); },
-    }, write, reads), write !== undefined);
+    }, writes, reads), writes.length > 0);
   }
 }
 
@@ -159,7 +159,7 @@ export class WorkspaceContainer extends Base {
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
       exports.TaskCacheOutbound({ props: {
-        ...(environment?.VP_REMOTE_CACHE === "read-write" && environment.EFFECT_CI_CACHE_WRITE ? { write: environment.EFFECT_CI_CACHE_WRITE } : {}),
+        writes: environment?.VP_REMOTE_CACHE === "read-write" ? environment.EFFECT_CI_CACHE_WRITE?.split(" ").filter(Boolean) ?? [] : [],
         reads: environment?.EFFECT_CI_CACHE_READS?.split(" ").filter(Boolean) ?? [] } }));
     const deploy = (await this.withheldDeployCredentials(environment, exports.DeployOutbound!)) ?? environment;
     const secrets = (await this.withheldSecrets(deploy, exports.SecretOutbound!)) ?? deploy;

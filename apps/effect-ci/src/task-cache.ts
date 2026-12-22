@@ -1,11 +1,10 @@
 // A Vite+ remote task cache the host serves (`vp run` with VP_REMOTE_CACHE_URL), over any
-// object store: R2 in a deployed host. Only the host's own runs write, each into its own
-// branch's namespace (namespacedStore); a run reads its own and the default branch's. The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
+// object store: R2 in a deployed host. Only the host's own runs use it, each through the namespaces
+// it was granted (taskCacheGrant). The protocol is Vite+'s (vite-plus-remote-cache-cloudflare docs/README.md,
 // "Protocol"): keys, values and blobs are opaque, and a hit is only a candidate the client
 // checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
 
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
-import type { ReuseNamespaces } from "./check-receipts.ts";
 
 /** The object store: R2's `get`/`put`, reduced to bytes. */
 export interface TaskCacheStore {
@@ -13,25 +12,73 @@ export interface TaskCacheStore {
   readonly put: (name: string, bytes: Uint8Array) => Promise<void>
 }
 
-/** The one namespace a run of `repo` reads and writes: its own (`run`, its instance). A task's result
- * never counts in another run: an older one would replay a deploy that a revert must run again. */
+/** The namespace of one run of `repo` (`run`, its instance): its checks share what they build. */
 export const taskCacheNamespace = (repo: string, run: string): string => sharedDigest("task-cache", repo, run);
 
-/** A task cache store seen through namespaces: reads from the first of `reads` that has the
- * name, writes into `write` only. */
-export const namespacedStore = (store: TaskCacheStore, write: string | undefined, reads: ReadonlyArray<string>): TaskCacheStore => {
-  const prefix = (namespace: string) => `ns/${encodeURIComponent(namespace)}/`;
+/** How many landings back a task's result is looked for: one read each. */
+const landingsLimit = 20;
+
+/** The namespaces a command may use. Every one writes its own run's. */
+export interface TaskCacheGrant { readonly writes: ReadonlyArray<string>; readonly reads: ReadonlyArray<string> }
+
+/**
+ * Which other runs' task results a command of `run` may use, and which runs may use its own.
+ *
+ * - A merge-queue run writes under its own commit. Others read that only once the host landed the
+ *   commit (`landings`, newest first), so a refused or waiting commit's results reach no other run.
+ * - A branch's run writes under its branch, and reads that and the landed commits'.
+ * - Any other run (the default branch's, a tag's, an event's), and a command that may act outside its
+ *   checkout (`alone`: given a secret or an approval), has its own run's only. An older result would
+ *   replay a deploy that a revert must run again.
+ *
+ * A run's own Container can forge what it stores: a branch fools only itself, and a commit others
+ * only once it landed, as its code could anyway.
+ */
+export const taskCacheGrant = (repo: string, run: string, { ref, revision, queue, main, landings, alone }: {
+  readonly ref?: string | undefined; readonly revision: string; readonly queue?: { readonly base: string } | undefined;
+  /** The default branch's ref. */
+  readonly main: string | undefined; readonly landings: ReadonlyArray<string>; readonly alone: boolean }): TaskCacheGrant => {
+  const own = taskCacheNamespace(repo, run), base = queue?.base ?? main?.replace(/^refs\/heads\//, "");
+  const branch = !queue && ref?.startsWith("refs/heads/") && ref !== main ? ref : undefined;
+  if (alone || base === undefined || !(queue || branch)) return { writes: [own], reads: [own] };
+  const queued = (commit: string) => sharedDigest("task-cache", repo, "queue", base, commit);
+  const landed = landings.filter(commit => commit !== revision).slice(0, landingsLimit).map(queued);
+  if (!branch) return { writes: [own, queued(revision)], reads: [own, ...landed] };
+  const shared = sharedDigest("task-cache", repo, "branch", branch);
+  return { writes: [own, shared], reads: [own, shared, ...landed] };
+};
+
+/** A task cache store seen through namespaces. */
+export interface NamespacedStore {
+  /** What each readable namespace has under `name`, in the order they were granted. */
+  readonly all: (name: string) => Promise<ReadonlyArray<Uint8Array>>
+  /** The first of them. */
+  readonly first: (name: string) => Promise<Uint8Array | undefined>
+  /** Writes `name` in each writable namespace, from what that namespace alone had: another's results
+   * never move into it. */
+  readonly update: (name: string, make: (previous: Uint8Array | undefined) => Uint8Array) => Promise<void>
+}
+export const namespacedStore = (store: TaskCacheStore, write: string | ReadonlyArray<string> | undefined, reads: ReadonlyArray<string>): NamespacedStore => {
+  const at = (namespace: string, name: string) => `ns/${encodeURIComponent(namespace)}/${name}`;
+  const writes = write === undefined ? [] : [write].flat();
+  const all = async (name: string, from = reads) => (await Promise.all(from.map(namespace => store.get(at(namespace, name))))).filter(bytes => bytes !== undefined);
   return {
-    get: async name => {
-      for (const namespace of reads) { const bytes = await store.get(prefix(namespace) + name); if (bytes) return bytes; }
-      return undefined;
+    all: name => all(name),
+    // Those it writes hold the same bytes, up to 64 MB: one of them at a time.
+    first: async name => {
+      for (const namespace of reads.filter(namespace => writes.includes(namespace))) { const bytes = await store.get(at(namespace, name)); if (bytes) return bytes; }
+      return (await all(name, reads.filter(namespace => !writes.includes(namespace))))[0];
     },
-    put: async (name, bytes) => { if (write !== undefined) await store.put(prefix(write) + name, bytes); },
+    update: async (name, make) => {
+      for (const namespace of writes) await store.put(at(namespace, name), make(await store.get(at(namespace, name))));
+    },
   };
 };
 
 /** Entries a key keeps, newest first: the client uses the first whose inputs match. */
 const entriesPerKey = 8
+/** Entries one answer holds, from every namespace. */
+const entriesPerAnswer = 24
 const blobLimit = 64 * 1024 * 1024
 
 type Cbor = Uint8Array | string | null | number | ReadonlyArray<Cbor> | { readonly [key: string]: Cbor }
@@ -162,19 +209,19 @@ interface Entry { readonly value: Uint8Array; readonly blob_id: string | null }
  * Serve one Vite+ remote cache request at `path` (`/fetch`, `/blob/<id>`, `/store`). `write`
  * is the host's decision for this caller: only its own trusted runs may store.
  */
-export const taskCacheRequest = async (request: Request, path: string, store: TaskCacheStore, write: boolean): Promise<Response> => {
+export const taskCacheRequest = async (request: Request, path: string, store: NamespacedStore, write: boolean): Promise<Response> => {
   try {
     if (request.method === "POST" && path === "/fetch") {
       const body = decodeCbor(new Uint8Array(await request.arrayBuffer())) as Record<string, Cbor>
       const key = bytesOf(body.key, "key"), secondary = bytesOf(body.secondary_key, "secondary_key")
-      const stored = await store.get(`entries/${await hex(key)}`)
-      if (stored) return response(200, encodeCbor({ kind: "exact", entries: decodeCbor(stored) as ReadonlyArray<Cbor> }))
-      const fallback = await store.get(`secondary/${await hex(secondary)}`)
+      const stored = (await store.all(`entries/${await hex(key)}`)).flatMap(bytes => decodeCbor(bytes) as unknown as ReadonlyArray<Entry>)
+      if (stored.length) return response(200, encodeCbor({ kind: "exact", entries: stored.slice(0, entriesPerAnswer) as unknown as Cbor }))
+      const fallback = await store.first(`secondary/${await hex(secondary)}`)
       return fallback ? response(200, encodeCbor({ kind: "fallback", key: fallback })) : response(404, "Not found")
     }
     const blob = /^\/blob\/([0-9a-f-]{36})$/.exec(path)
     if (request.method === "GET" && blob) {
-      const bytes = await store.get(`blob/${blob[1]}`)
+      const bytes = await store.first(`blob/${blob[1]}`)
       return bytes ? new Response(bytes as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } }) : response(404, "Not found")
     }
     if (request.method === "POST" && path === "/store") {
@@ -190,13 +237,11 @@ export const taskCacheRequest = async (request: Request, path: string, store: Ta
       if (part) {
         if (part.length > blobLimit) return response(413, "Blob too large")
         blobId = crypto.randomUUID()
-        await store.put(`blob/${blobId}`, part)
+        await store.update(`blob/${blobId}`, () => part)
       }
-      const name = `entries/${await hex(key)}`
-      const previous = await store.get(name)
-      const entries = [{ value, blob_id: blobId }, ...(previous ? decodeCbor(previous) as unknown as ReadonlyArray<Entry> : [])].slice(0, entriesPerKey)
-      await store.put(name, encodeCbor(entries as unknown as Cbor))
-      await store.put(`secondary/${await hex(secondary)}`, key)
+      await store.update(`entries/${await hex(key)}`, previous => encodeCbor([{ value, blob_id: blobId },
+        ...(previous ? decodeCbor(previous) as unknown as ReadonlyArray<Entry> : [])].slice(0, entriesPerKey) as unknown as Cbor))
+      await store.update(`secondary/${await hex(secondary)}`, () => key)
       return response(200, encodeCbor({ blob_id: blobId }))
     }
     return response(404, "Not found")

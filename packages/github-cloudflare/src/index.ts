@@ -165,7 +165,8 @@ export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.
   readonly commandEnvironment?: (environment: Environment, parameters: WorkflowParameters,
     run: { readonly instanceId: string; readonly stepId: string; readonly exports: unknown;
       /** The host's secrets this command is granted, by name: give it no other. */
-      readonly secrets: ReadonlyArray<string> }) => Promise<Record<string, string>>
+      readonly secrets: ReadonlyArray<string>;
+      readonly command: string }) => Promise<Record<string, string>>
   /** Host policy chooses outbound channels per run, without removing approval credentials. */
   readonly notificationChannels?: (environment: Environment, parameters: WorkflowParameters) => NotificationChannels
   /** Additional host-only destinations; credentials stay in provider closures. */
@@ -311,7 +312,7 @@ export const workflowEntrypoint = <A>(
       ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload } } : {}),
       ...(slots ? { containerSlots: slots } : {}),
       binding,
-      ...(options.commandEnvironment ? { commandEnvironment: (stepId: string, secrets: ReadonlyArray<string>) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId, exports: this.ctx.exports, secrets }) } : {}),
+      ...(options.commandEnvironment ? { commandEnvironment: (stepId: string, secrets: ReadonlyArray<string>, command: string) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId, exports: this.ctx.exports, secrets, command }) } : {}),
       cache: cache ?? { key: "task-cache", keyFiles: [] },
       ...(options.container ? { container: typeof options.container === "function" ? options.container(this.env, event.payload) : options.container } : {}),
       repository: event.payload.repository,

@@ -1614,7 +1614,7 @@ export type WorkspaceSnapshots = "every-action" | "when-needed"
 export interface RunnerOptions {
   /** The host's environment for one command of `stepId`: the host gives it only the secrets
    * it is `secrets` (the names the command was granted, CommandExecutionRequest.secrets). */
-  readonly commandEnvironment?: (stepId: string, secrets: ReadonlyArray<string>) => Promise<Record<string, string>>
+  readonly commandEnvironment?: (stepId: string, secrets: ReadonlyArray<string>, command: string) => Promise<Record<string, string>>
   /** Host-enrolled command-only compute: persist identity/results outside the
    * Workflow connection and poll using short read-only native checkpoints. */
   readonly durableCommands?: boolean
@@ -2107,7 +2107,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
               const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
               await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
-                const environment = await options.commandEnvironment?.(stepId, secrets)
+                const environment = await options.commandEnvironment?.(stepId, secrets, text)
                 // Sealed here, from the same host environment as the command's own.
                 const variables = sup && await sealedVariables(sup, secrets)
                 const target = await containerFor(stepId, workspace)
@@ -2157,7 +2157,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             if (result.stderr) onOutput("stderr", result.stderr)
             return result
           }
-          const environment = await options.commandEnvironment?.(stepId, secrets)
+          const environment = await options.commandEnvironment?.(stepId, secrets, given)
           const run = (text: string) => container.execute(
             text, workspace.cwd, stepId,
             input,

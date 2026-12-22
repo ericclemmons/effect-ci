@@ -89,7 +89,7 @@ const internalEnvironment = {
   EFFECT_CI_FIRST_BUDGET: "set on a new host's Worker by its first deploy, and kept: its budget until ci setup --budget writes another (apps/effect-ci/budget.ts)",
   EFFECT_CI_BUDGET: "Worker secret ci setup --budget writes: the host's monthly budget (apps/effect-ci/budget.ts)",
   EFFECT_CI_CACHE_READS: "set by the host per command: the task cache namespaces its cache.ci grant reads (standalone-worker.ts)",
-  EFFECT_CI_CACHE_WRITE: "set by the host per command: the task cache namespace its cache.ci grant writes (standalone-worker.ts)",
+  EFFECT_CI_CACHE_WRITE: "set by the host per command: the task cache namespaces its cache.ci grant writes (standalone-worker.ts)",
   EFFECT_CI_CONTAINERS_TOKEN: "set by infrastructure.ts prepareDeployment to \"off\" when the cf login may not create the account's Containers token; the stack then skips it",
   EFFECT_CI_EOF: "heredoc delimiter in host commands, not a variable",
   EFFECT_CI_PLAN: "heredoc delimiter in the host's plan command, not a variable",

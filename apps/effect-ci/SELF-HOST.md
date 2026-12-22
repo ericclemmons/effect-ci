@@ -469,11 +469,28 @@ A receipt counts for one commit: its merge-queue run writes it, and the default
 branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
 the CLI that reports it, so a branch could forge it; the queue runs every check.
-The Vite+ remote task cache is one run's own: its checks share what they build.
+Receipts never cross commits, so a rollback deploys. Land A, land B, then revert to
+A's files: an older receipt would match again, skip the deploy and leave B live.
 
-Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
-files: an older receipt or cached result would match again, skip the deploy and
-leave B live.
+Vite+ tasks can be restored from an earlier push, in a step that runs them with
+`trace: false`:
+
+```ts
+yield* workspace.exec("vp run -r build", { trace: false });
+```
+
+The host traces every other check, and Vite+ uses no cache inside a trace. In exchange,
+a check with `trace: false` always starts a container: the host can't tell what it read.
+
+| Run | Restores tasks from |
+|---|---|
+| Merge queue | the last 20 commits that landed |
+| Branch | its own earlier runs, and those commits |
+| Default branch, tag or event; any check given a secret or an approval | its own run |
+
+> [!WARNING]
+> On a branch or in the queue, a task that acts outside the checkout (a webhook, say) with no
+> secret and no approval can be restored instead of run. Give that task `cache: false`.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
@@ -808,7 +825,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Each run reads and writes only its own. Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
+| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Each run gets the ones listed under [task reuse](#the-host-reuses-its-own-passes). Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 
