@@ -110,11 +110,11 @@ test("setup without a terminal, with --format=json or --plan never signs in", as
 
 test("setup --budget alone changes only the budget", async () => {
   const raised = await setup(["--budget", "25"])
-  assert.deepEqual([raised.deploys, raised.logins, raised.budgets], [[], [], [["effect-ci", 25, { plan: false }]]])
+  assert.deepEqual([raised.deploys, raised.logins, raised.budgets], [[], [], [["effect-ci", 25, { plan: false, project: { name: "effect-ci", ...mine } }]]])
   assert.deepEqual(raised.lines, ["Budget: $25 a month (was $10 a month). At $20 pushes warn; at $25 new ones are refused.", budgetLines[1],
     "Change: ci setup --name effect-ci --budget 50    (or: --budget off)", "Nothing else was changed."])
   const off = await setup(["--name", "team", "--budget", "off", "--plan"])
-  assert.deepEqual([off.deploys, off.budgets], [[], [["team", "off", { plan: true }]]])
+  assert.deepEqual([off.deploys, off.budgets], [[], [["team", "off", { plan: true, project: { name: "team", ...mine } }]]])
   assert.deepEqual([off.lines[0], ...off.lines.slice(-2)], ["Budget: off (was $10 a month).", "Change: ci setup --name team --budget 25", "Planned: nothing was changed."])
   const same = await setup(["--budget", "10"], { budget: async host => ({ host, ...spending, changed: false, change }) })
   assert.equal(same.lines.at(-1), "It already was: nothing was changed.")
@@ -170,7 +170,7 @@ test("teardown lists what setup created and deletes it only with --yes", async (
     await runTeardown(args, { source, format: "text" }, {
       destroy: async (_source, { confirm }) => {
         calls.push({ confirm, name: process.env.EFFECT_CI_WORKER_NAME })
-        return { host: "scratch", removed: confirm, plan: [{ action: "delete", resource: "Host" }, { action: "delete", resource: "Access" }] }
+        return { host: "scratch", projects: [], removed: confirm, plan: [{ action: "delete", resource: "Host" }, { action: "delete", resource: "Access" }] }
       },
       removeHelpers: host => [`credential.https://${host}.me.workers.dev.helper`],
       log: line => lines.push(...line.split("\n")),
@@ -279,5 +279,5 @@ test("teardown says Removed only when nothing is left; otherwise what is, what i
     ["Host scratch is not all gone. Still in the account:", "  3 Container snapshots: storing them costs money", "It stopped: R2 refused", "Go on with it:", "  ci teardown --name scratch --yes"])
   assert.match(teardownText({ host: "scratch", removed: false, deleted: true, plan, left }), /Delete by hand what you know is the host's\./)
   assert.match(teardownText({ host: "scratch", removed: false, plan: [], left }), /^Nothing recorded for host scratch [^]*\n {2}3 Container snapshots: /)
-  assert.match(teardownText({ host: "scratch", removed: false, plan, left }), /^Host scratch would remove:\n[^]*and stay:\n {2}3 Container snapshots: /)
+  assert.match(teardownText({ host: "scratch", removed: false, projects: [], plan, left }), /^Host scratch would remove:\n[^]*and stay:\n {2}3 Container snapshots: /)
 })

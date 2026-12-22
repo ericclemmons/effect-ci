@@ -551,9 +551,9 @@ const parseInvocation = (
 const help = (workflowId: string): string => `Effect CI: ${workflowId}
 
 Usage:
-  ci setup [--name <worker>]    Deploy or update your Effect CI host on Cloudflare (after cf auth login)
+  ci setup [--name <host>]      Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   ci setup --plan               Preview infrastructure changes
-  ci teardown [--name <worker>] List what setup created; --yes deletes it
+  ci teardown [--name <host>]   List what setup created; --yes deletes it
   ci login [url]                Sign in to your Effect CI host (Cloudflare Access) and remember it
   ci git-credential get         Git's credential helper for the host (ci login installs it)
   ci push [--to <git remote>]   Push HEAD to Cloudflare Artifacts and follow its CI run

@@ -117,12 +117,12 @@ test("versions compare as releases do, prereleases included", () => {
 
 test("a host deployed from source is replaced only by a later release, and is never told to run its own number", () => {
   const said = refusal("0.1.199+470d4fc7", "0.1.199")!;
-  assert.match(said, /runs version 0\.1\.199 with later commits, up to 470d4fc7, and this CLI is the older 0\.1\.199\. Nothing was changed\.\n.*\n {2}npm i -g effect-ci && ci setup    # needs a release after 0\.1\.199\n/);
+  assert.match(said, /runs version 0\.1\.199 with later commits, up to 470d4fc7, and this CLI is the older 0\.1\.199\. Nothing was changed\.\n.*\n {2}npm i -g effect-ci && ci setup --name effect-ci    # needs a release after 0\.1\.199\n/);
   assert.equal(refusal("0.1.199+470d4fc7", "0.1.200"), undefined);
   // The next commits on main have the same number.
   assert.equal(refusal("0.1.199+470d4fc7", "0.1.199+6db4f126", "source"), undefined);
   assert.equal(refusal("0.1.199", "0.1.199+470d4fc7", "source"), undefined);
-  assert.match(refusal("0.1.200+470d4fc7", "0.1.199+6db4f126", "source")!, /this commit is the older 0\.1\.199\. .*\n.*\n {2}npm i -g effect-ci && ci setup    # needs a release after 0\.1\.200/);
+  assert.match(refusal("0.1.200+470d4fc7", "0.1.199+6db4f126", "source")!, /this commit is the older 0\.1\.199\. .*\n.*\n {2}npm i -g effect-ci && ci setup --name effect-ci    # needs a release after 0\.1\.200/);
   // A real deploy from this checkout records its commit.
   const host = setup({ CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare", EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "a@example.invalid" });
   const [number, commit] = host.settings.EFFECT_CI_HOST_VERSION.split("+");
@@ -168,7 +168,7 @@ test("access setup can't write the same again stops it; a renamed application or
   const domain = changed(live, host => host.applications[1].policies[0].include.push({ email_domain: { domain: "example.invalid" } }));
   const stopped = setup({}, domain);
   assert.notEqual(stopped.status, 0);
-  assert.match(stopped.stderr, /Can't keep who may sign in to effect-ci as it is: its Access policy "operators" has rules other than emails and this account's members\. Nothing was changed\.[^]*ci setup --email <address>/);
+  assert.match(stopped.stderr, /Can't keep who may sign in to effect-ci as it is: its Access policy "operators" has rules other than emails and this account's members\. Nothing was changed\.[^]*ci setup --name effect-ci --email <address>/);
   assert.deepEqual(setup({ EFFECT_CI_OPERATOR_EMAILS: a, EFFECT_CI_OPERATORS_CHOSEN: "emails" }, domain).settings.operators, [a]);
 
   const access = (change: (policies: any[]) => void) => { const { applications } = structuredClone(live) as any; change(applications[1].policies); return signIn(applications[1], "0".repeat(32)); };
