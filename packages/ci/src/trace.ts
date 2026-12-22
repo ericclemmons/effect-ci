@@ -16,6 +16,9 @@ import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
+import { linkFollower } from "./links.ts"
+
+export { linkFollower }
 
 /** What `effect-ci-trace` writes. */
 export interface RawTrace {
@@ -26,6 +29,8 @@ export interface RawTrace {
   readonly readDirs: ReadonlyArray<string>
   /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
+  /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
+  readonly followed?: boolean
 }
 
 /** A stored run. Paths are relative to the cache root. */

@@ -1,0 +1,63 @@
+import { linkFollower } from "@effect-ci/ci/trace"
+
+/** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
+export const linkFollowerSource = `const __name = value => value; const linkFollower = ${String(linkFollower)}`
+
+/**
+ * Runs in a check's Container once its trace is written, and rewrites it: every path as the real file or folder it
+ * led to, and each link on the way as a read of its own. `followed` says it did. Links are looked at after
+ * the run, so one the run changed or removed leaves its reads unknown (`incomplete`).
+ */
+const program = String.raw`
+import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"
+${"${follower}"}
+const [file, root, installFile] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
+const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean)
+const lstat = at => fs.lstatSync(at, { throwIfNoEntry: false })
+const why = () => {
+  // A replay wouldn't remove it. Moved elsewhere, it may have been read there.
+  const [removed] = git("ls-files", "-d", "-z")
+  if (removed) return "it removed '" + removed + "', which Git tracks"
+  for (const entry of git("ls-tree", "-r", "-z", "--full-tree", "HEAD")) if (entry.startsWith("120000 ")) {
+    const tab = entry.indexOf("\t"), hash = entry.slice(0, tab).split(" ")[2], name = entry.slice(tab + 1)
+    const target = lstat(path.join(root, name))?.isSymbolicLink() ? fs.readlinkSync(path.join(root, name), "buffer") : undefined
+    if (!target || createHash(hash.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== hash) return "the link '" + name + "' isn't as the commit has it"
+  }
+  const { links = {} } = JSON.parse(fs.existsSync(installFile) && fs.readFileSync(installFile, "utf8") || "{}")
+  for (const [name, to] of Object.entries(links)) {
+    let now
+    try { now = path.relative(root, fs.realpathSync(path.join(root, name))) } catch {}
+    if (now !== to) return "it changed the link '" + name + "'"
+  }
+  const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map()
+  for (const read of [...trace.reads, ...trace.readDirs]) {
+    const name = path.resolve(read)
+    if (written.has(name)) continue
+    for (let at = path.dirname(name); at.length > root.length && at.startsWith(root + "/"); at = path.dirname(at)) if (written.has(at)) {
+      if (!gone.has(at)) gone.set(at, !lstat(at))
+      if (gone.get(at)) return "it read '" + path.relative(root, name) + "' below what it made and removed: a link, or a folder"
+    }
+  }
+}
+if (trace.exitCode === 0 && !trace.incomplete) try {
+  const reason = why()
+  if (reason) trace.incomplete = reason
+  else {
+    const follow = linkFollower(fs), real = fs.realpathSync(root), links = new Set()
+    const named = name => name === real ? root : name.startsWith(real + "/") ? root + name.slice(real.length) : name
+    const all = list => [...new Set(list.map(name => {
+      if (/^\/(proc|sys|dev)(\/|$)/.test(name) || !name.startsWith("/")) return name
+      const led = follow(name)
+      for (const link of led.through) links.add(named(link))
+      return named(led.path)
+    }))]
+    const reads = all(trace.reads), readDirs = all(trace.readDirs), writes = all(trace.writes)
+    Object.assign(trace, { reads: [...new Set([...reads, ...links])], readDirs, writes, followed: true })
+  }
+} catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
+fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => linkFollowerSource)
+
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
+/** Follows the links in `trace`, whatever the check's own result was. */
+export const followTrace = (trace: string, root: string, install: string): string =>
+  `node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} >&2 <<'EFFECT_CI_LINKS'\n${program}\nEFFECT_CI_LINKS\n`

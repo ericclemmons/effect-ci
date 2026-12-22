@@ -5,6 +5,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -325,23 +326,22 @@ const describeInstall = ["cat > $t/describe.mjs <<'DESCRIBE_END'",
 const [folder, out] = process.argv.slice(2), read = file => { try { return fs.readFileSync(file, "utf8") } catch { return undefined } }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
 // A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
-// A script may look for what isn't there: the nearest folder that is there says where it looked.
-const folders = new Map(), real = folder => {
-  if (!folders.has(folder)) { let at = folder; try { at = fs.realpathSync(folder) } catch { if (path.dirname(folder) !== folder) at = path.join(real(path.dirname(folder)), path.basename(folder)) } folders.set(folder, at) }
-  return folders.get(folder)
-}
-const inside = list => [...new Set(list.filter(file => file.startsWith(root + "/") || file === root).map(file => {
-  if (!file.includes("/node_modules/")) return file
-  const at = path.join(real(path.dirname(file)), path.basename(file))
-  return (at.startsWith(root + "/") ? at : file).replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")
-}))]
+${linkFollowerSource}
+const follow = linkFollower(fs), own = file => file === root || file.startsWith(root + "/")
+// Every path as the real one it led to, and each link on the way.
+const led = list => { const links = [], real = []
+  for (const file of list) if (/^\\/(proc|sys|dev)(\\/|$)/.test(file)) continue; else { const at = follow(file); real.push(at.path); links.push(...at.through) }
+  return { real, links } }
+const inside = list => [...new Set(list.filter(own).map(file => file.replace(/^(.*?\\/node_modules\\/).+/, "$1.installed")))]
 let untraced = read(folder + "/untraced")?.trim()
 const scripts = [], links = {}
 for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   const text = read(folder + "/" + name + "/trace.json"), trace = text && JSON.parse(text)
   if (fs.existsSync(folder + "/" + name + "/running")) untraced ??= "an install script left a process running"
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside(trace.reads), readDirs: inside(trace.readDirs), writes: inside(trace.writes),
+  let reads, readDirs, writes
+  try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map(led) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside(readDirs.real), writes: inside(writes.real),
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"

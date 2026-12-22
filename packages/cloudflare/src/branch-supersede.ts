@@ -22,6 +22,7 @@ import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
 
 export interface CheckResult {
@@ -398,7 +399,7 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
               const path = `${prefix}${name}`
               const [oldTree, newTree] = [old?.type === "tree", current?.type === "tree"]
               // A folder on both sides didn't change itself. One that appeared or went did: a check may have looked for it.
-              if (!oldTree || !newTree) paths.push([!old ? "A" : !current ? "D" : old.type === current.type && old.mode === current.mode ? "M" : "T", path])
+              if (!oldTree || !newTree) paths.push([!old ? "A" : !current ? "D" : old.type === current.type && old.mode === current.mode ? "M" : "T", path, ...(!old && newTree || !current && oldTree ? ["folder"] as const : [])])
               if (oldTree || newTree) await walk(oldTree ? old!.hash : undefined, newTree ? current!.hash : undefined, `${path}/`)
             }
           }
@@ -570,7 +571,7 @@ export interface InstallTrace {
   readonly scripts: ReadonlyArray<Pick<RawTrace, "reads" | "readDirs" | "writes"> & { readonly cwd: string
     /** It ran on a branch, so its Git's HEAD named no commit: a script that asked for the commit read the branch. */
     readonly branch?: true }>
-  /** Workspace packages linked into node_modules: the link, and the folder it leads to. */
+  /** Workspace packages linked into node_modules: the link, and the folder it leads to. Its scripts' paths are real ones (`RawTrace.followed`). */
   readonly links: Readonly<Record<string, string>>
 }
 
@@ -637,33 +638,19 @@ const unexplained = (root: string, trace: Pick<RawTrace, "reads" | "readDirs">, 
   return trace.reads.map(relative).find(path => unknown(path, false)) ?? trace.readDirs.map(relative).find(path => unknown(path, true))
 }
 
-/** Paths under a workspace package's link in node_modules, as the package's own. */
-const followLinks = (root: string, links: InstallTrace["links"]) => {
-  const at = new Map(Object.entries(links).map(([link, folder]) => [`${root}/${link}`, `${root}/${folder}`]))
-  const follow = (path: string): string => {
-    if (path.includes("/node_modules/")) for (let end = path.length; end > root.length; end = path.lastIndexOf("/", end - 1)) {
-      const folder = at.get(path.slice(0, end))
-      if (folder !== undefined) return follow(folder + path.slice(end))
-    }
-    return path
-  }
-  return <T extends Pick<RawTrace, "reads" | "readDirs" | "writes">>(trace: T): T =>
-    at.size ? { ...trace, reads: trace.reads.map(follow), readDirs: trace.readDirs.map(follow), writes: trace.writes.map(follow) } : trace
-}
-
 /** What a check read, or why that isn't known. */
 const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefore): CheckReads | string => {
   if (raw.exitCode !== 0 || raw.incomplete) return raw.incomplete ?? "it failed"
-  const follow = followLinks(root, before.install?.links ?? {})
-  const trace = follow(raw), { install } = before
+  const trace = raw, { install } = before
   if (install?.untraced) return install.untraced
   const lost = before.earlier?.find(trace => trace.incomplete)
   if (lost) return lost.incomplete!
+  if (![raw, ...before.earlier ?? []].every(trace => trace.followed)) return "where the links it read through lead isn't known"
   const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
   if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
   // An install script may write anything, anywhere: every check depends on all that the install read. So does
   // a check on what ran in its checkout before it.
-  const all = [...[trace, ...(before.earlier ?? []).map(follow)].map(trace => tracedInputs(root, cwd, trace)), ...(install?.scripts ?? []).map(script => ({ ...script, ...follow(script) })).map(script => {
+  const all = [...[trace, ...before.earlier ?? []].map(trace => tracedInputs(root, cwd, trace)), ...(install?.scripts ?? []).map(script => {
     const read = tracedInputs(root, script.cwd, script)
     return script.branch ? { ...read, files: read.files.filter(path => path !== ".git/HEAD") } : read
   })]
@@ -765,9 +752,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-6": run with CI=true, and reads with Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-7": run with CI=true, and reads with the real paths its links led to, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-6", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-7", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -1007,7 +994,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const traced = report + marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath)}(exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi`)
   let current = check.commit
