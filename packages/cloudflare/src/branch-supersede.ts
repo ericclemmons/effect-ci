@@ -803,10 +803,10 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
   const was = before.installed, now = options.installed
   const updated: Because | undefined = before.version && options.version && before.version !== options.version
     ? { reason: "setting-changed", name: "effect-ci", from: before.version, to: options.version } : undefined
-  // It had none, or ran before the host kept it: not known.
-  if (now && !was) return updated
-  if (was?.key !== now?.key) {
-    const files = was && now ? Object.keys({ ...now.made, ...was.made }).filter(path => was.made[path] !== now.made[path]).slice(0, 3) : []
+  // Only one of the two has it: the host couldn't read it in time, or didn't keep it yet. Not known.
+  if (!was !== !now) return updated
+  if (was && now && was.key !== now.key) {
+    const files = Object.keys({ ...now.made, ...was.made }).filter(path => was.made[path] !== now.made[path]).slice(0, 3)
     return files.length ? { reason: "inputs-changed", files } : updated ?? { reason: "setting-changed", name: "dependency inputs" }
   }
   const [, environment, , command] = JSON.parse(before.key) as ReadonlyArray<string>
@@ -823,7 +823,9 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */
 const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: CheckAttempt, result: CheckResult, why: string, reused = false): Promise<CheckResult> => {
   const id = `${check.run}\n${proven.key}`
-  await options.coordinator.start({ ...proven, ...(reused ? { reused } : {}), id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
+  // Why that one ran is no reason of this run's.
+  const { because: _because, ...pass } = proven
+  await options.coordinator.start({ ...pass, ...(reused ? { reused } : {}), id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
   await options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) })
   await checkLog(options, check)(why)
   return result
