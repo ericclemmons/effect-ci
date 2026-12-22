@@ -9,6 +9,7 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { buildFailure } from "./check-failure.ts";
 import { dependencySlot, type Dependencies } from "./dependency-image.ts";
 import { committedImage } from "./image-source.ts";
 import { run } from "./standalone-run.test-support.ts";
@@ -20,7 +21,8 @@ import { buildContext, deployedContent } from "../workflow-images.ts";
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
   ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as unknown as { readonly Host: new (ctx: object, env: object) =>
-  { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void> } };
+  { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void>;
+    readonly failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => Promise<void>; readonly dependencyImage: (slot: string) => Promise<object | undefined> } };
 const account = "0db135ec469e2f216fcea26426f29755";
 type Files = Readonly<Record<string, string | { readonly link: string }>>;
 
@@ -77,8 +79,9 @@ const host = (t: TestContext) => {
       baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
     },
     setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
-    dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
+    dependencyImage: async (slot: string) => ({ ...await hosted.dependencyImage(slot), ...(baked.has(slot) ? { image: baked.get(slot) } : {}) }),
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
+    failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => hosted.failDependencyImage(slot, failed),
     dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
@@ -109,13 +112,13 @@ const host = (t: TestContext) => {
   const platform = (name: string) => ({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
     ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } });
   /** A run the host created itself, with the parameters it created it with: every command, by its Container. */
-  const runCreated = async ({ id, params }: { id: string; params: object }) => {
+  const runCreated = async ({ id, params }: { id: string; params: object }, fails = false) => {
     const commands: string[] = [];
     const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, onCommand: (_, command) => {
       commands.push(command);
       const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
       if (tag) registry.set(tag, digest(tag));
-    } }, id);
+    }, ...(fails ? { onLaunch: async ({ command }) => /^docker build /m.test(command) ? { exitCode: 1, stdout: "", stderr: buildOutput } : undefined } : {}) }, id);
     return { ...result, commands };
   };
   /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
@@ -362,6 +365,46 @@ test("a run that carries a build the host doesn't recognize fails, and starts no
     assert.match(String(failure), /doesn't recognize|run of its own/, what);
     assert.deepEqual([commands, started], [[], []], what);
   }
+});
+
+/** What `docker build --progress=plain` prints when a command in it fails. */
+const buildOutput = `#9 [2/3] RUN <<'DEPENDENCIES_INSTALL'
+#9 41.20 ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9
+#9 ERROR: process "/bin/sh -c <<'DEPENDENCIES_INSTALL'" did not complete successfully: exit code: 1
+------
+ > [2/3] RUN <<'DEPENDENCIES_INSTALL':
+------
+ERROR: failed to build: failed to solve: process "/bin/sh -c <<'DEPENDENCIES_INSTALL'" did not complete successfully: exit code: 1
+`;
+
+test("why a build failed is one line that says so, without a login or a character an environment can't hold", () => {
+  const why = (...lines: ReadonlyArray<string>) => buildFailure(Error(`Command failed (1): docker build\n${lines.map(line => `#9 1.20 ${line}`).join("\n")}\nERROR: failed to build: exit code: 1`));
+  assert.equal(why("npm error code E404", "npm error 404 Not Found - GET https://registry.example/left", "npm error 404", "npm error A complete log of this run can be found in: /x.log"), "npm error 404 Not Found - GET https://registry.example/left");
+  assert.equal(why("  × resolve dependencies", "  ╰─▶ no version", "      matches left@9"), "no version matches left@9");
+  assert.equal(why("  ╰─▶ no answer from https://bob:t0k", "      3n@h.example/a.tgz"), "no answer from https://…");
+  assert.equal(why("Error: no https://bob:p@ss@h.example/@scope/a.tgz?token=t0k3n here"), "Error: no https://…@h.example/@scope/a.tgz?… here");
+  assert.doesNotMatch(why(`Error: https://${"t0k3n".repeat(80)}@h.example/a.tgz`), /t0k3n/, "cut before its @");
+  assert.equal(why("Error: bad \0byte\u0007"), "Error: bad byte");
+});
+
+test("a build that failed isn't one nobody used: the next landing with other dependencies still builds", async t => {
+  const { repo, push, created, baked, runCreated } = host(t), { commit } = repo("app");
+  let reason: string | undefined;
+  t.mock.method(console, "info", (label: string, data?: { reason?: string }) => { if (label === "[dependencies]") reason = data?.reason; });
+  const land = (n: number) => push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {}, [`node_modules/a${n}`]: {} } }) }), undefined);
+  for (let n = 1; n <= 4; n++) {
+    await land(n);
+    if (n === 1) assert.equal(reason, "no image has these dependencies yet; this run started its build");
+    else assert.equal(reason, `no image has these dependencies yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
+    assert.equal(created.length, n, `landing ${n} starts a build`);
+    baked.clear();
+    assert.ok((await runCreated(created[n - 1]!, true)).failure, "its run fails");
+  }
+  // These two are built, and no run starts from them.
+  for (let n = 5; n <= 6; n++) await land(n);
+  assert.equal(created.length, 6);
+  await land(7);
+  assert.equal(created.length, 6, "after two nobody used, none");
 });
 
 test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {
