@@ -5,7 +5,6 @@ import { join } from "node:path"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { initializeJavaScriptProject } from "./index.ts"
 
 const fixture = (body: (root: string) => void) => {
   const root = mkdtempSync(join(tmpdir(), "ci-bootstrap-"))
@@ -19,25 +18,23 @@ const fixture = (body: (root: string) => void) => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 }
 
-test("explicit named run creates one empty marker and actually executes the inferred check", () => fixture(root => {
+test("a named run executes the script, again and again, and adds no file to the project", () => fixture(root => {
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
-  const result = spawnSync(process.execPath, [bin, "run", "lint", "--format=text"], {
-    cwd: root, encoding: "utf8", timeout: 30_000,
-  })
-  assert.equal(result.status, 0, result.stderr)
-  assert.equal(readFileSync(join(root, ".agents/ci.ts"), "utf8"), "")
-  assert.equal(readFileSync(join(root, "checked.txt"), "utf8"), "ok")
-  assert.equal(initializeJavaScriptProject(["run"], root), undefined)
+  for (const _ of [1, 2]) {
+    const result = spawnSync(process.execPath, [bin, "run", "lint", "--format=text"], {
+      cwd: root, encoding: "utf8", timeout: 30_000,
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(readFileSync(join(root, "checked.txt"), "utf8"), "ok")
+    // A file of ours would be linted, and would have to be committed before `ci merge`.
+    assert.equal(existsSync(join(root, ".agents")), false)
+  }
+  const unknown = spawnSync(process.execPath, [bin, "run", "unknown", "--format=text"], { cwd: root, encoding: "utf8" })
+  assert.equal(unknown.status, 2, unknown.stderr)
+  assert.match(unknown.stderr, /Unknown target/)
   const listed = spawnSync(process.execPath, [bin, "list", "--format=json"], { cwd: root, encoding: "utf8" })
   assert.equal(listed.status, 0, listed.stderr)
   assert.deepEqual(JSON.parse(listed.stdout).targets, ["lint"])
-}))
-
-test("plan, list and explicit paths never initialize", () => fixture(root => {
-  for (const args of [["plan"], ["list"], ["run", "--workflow", "missing.ts"]]) {
-    assert.equal(initializeJavaScriptProject(args, root), undefined)
-    assert.equal(existsSync(join(root, ".agents")), false)
-  }
 }))
 
 test("an OIDC-enrolled project lists, plans and runs working-tree edits here", () => fixture(root => {
@@ -103,30 +100,6 @@ test("explicit marker-free directory works for GitHub runners without generating
   assert.equal(JSON.parse(run.stdout).ok, true)
   assert.equal(readFileSync(join(root, "checked.txt"), "utf8"), "ok")
   assert.equal(existsSync(join(root, ".agents")), false)
-}))
-
-test("unknown targets and packages with no actions fail before writing", () => fixture(root => {
-  assert.throws(() => initializeJavaScriptProject(["run", "unknown"], root), /Unknown target/)
-  assert.equal(existsSync(join(root, ".agents")), false)
-  writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: {} }))
-  assert.throws(() => initializeJavaScriptProject(["run", "start"], root), /no package.json scripts/)
-  assert.equal(existsSync(join(root, ".agents")), false)
-}))
-
-test("an existing workflow wins and is never overwritten", () => fixture(root => {
-  mkdirSync(join(root, ".agents"), { recursive: true })
-  writeFileSync(join(root, ".agents/ci.ts"), "existing workflow")
-  assert.equal(initializeJavaScriptProject(["run"], root), undefined)
-  assert.equal(readFileSync(join(root, ".agents/ci.ts"), "utf8"), "existing workflow")
-}))
-
-test("symlinked configuration directories cannot redirect initialization", () => fixture(root => {
-  const outside = mkdtempSync(join(tmpdir(), "ci-bootstrap-outside-"))
-  try {
-    symlinkSync(outside, join(root, ".agents"))
-    assert.throws(() => initializeJavaScriptProject(["run", "lint"], root), /ordinary project-owned/)
-    assert.equal(existsSync(join(outside, "ci.ts")), false)
-  } finally { rmSync(outside, { recursive: true, force: true }) }
 }))
 
 test("Vite+ config tasks and arbitrary scripts are actions without executing them during discovery", () => fixture(root => {

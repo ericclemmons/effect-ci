@@ -34,11 +34,11 @@ export interface EventSpec { readonly name: string; readonly ref?: string; reado
 
 /** The host plans as its Container did: the host workspace, the run's own event (CI.on plans its
  * handler for it; none is an unnamed push, as a plain run), the checkout directory. */
-const planOf = async (workflow: CI.Workflow<unknown>, cwd: string, event: EventSpec | undefined): Promise<{ readonly plan: CI.WorkflowPlan; readonly error?: unknown }> => {
+const planOf = async (workflow: CI.Workflow<unknown>, cwd: string, event: EventSpec | undefined, down?: ReadonlyArray<CIInternal.FailedCheck>): Promise<{ readonly plan: CI.WorkflowPlan; readonly error?: unknown }> => {
   // A workflow that fails still planned what it reached: the CLI reports that plan with its error.
   let failed: CI.WorkflowPlan | undefined;
   try {
-    return { plan: (await Effect.runPromise(Effect.provideService(CI.run(workflow, {
+    return { plan: (await Effect.runPromise(CI.run(workflow, {
       mode: "plan", output: "silent", ci: true, env: "development",
       onEvent: seen => { if (seen.type === "workflow.plan") failed = seen.plan; },
       event: event
@@ -46,20 +46,21 @@ const planOf = async (workflow: CI.Workflow<unknown>, cwd: string, event: EventS
         : CIInternal.eventFromName("push", { unnamed: true, provider: "cloudflare" }),
       source: { checkout: Effect.succeed(CI.Workspace.local(cwd)) },
       // A plan is its result: nothing reads its log lines, and formatting them took longer than planning.
-    }), MinimumLogLevel, "None"))).plan };
+    }).pipe(Effect.provideService(MinimumLogLevel, "None"), Effect.provideService(CIInternal.ChecksAsked, down)))).plan };
   } catch (error) {
     if (!failed) throw error;
     return { plan: failed, error };
   }
 };
 
-export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string, event?: EventSpec) => {
+/** `failed`: the checks that failed, for what comes next. */
+export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string, event?: EventSpec, failed: ReadonlyArray<CIInternal.FailedCheck> = []) => {
   const workflow = module.default;
   if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
   const targets = runTargets(module);
   CIInternal.nameSteps(module);
   const steps = new Map<string, CIInternal.AskedStep>(), whole = selected(workflow as CI.Workflow<unknown>, targets, goals);
-  const { plan, error } = await planOf(CI.workflow(whole.id, Effect.provideService(whole.effect, CIInternal.StepsAsked, steps)), cwd, event);
+  const { plan, error } = await planOf(CI.workflow(whole.id, whole.effect.pipe(Effect.provideService(CIInternal.StepsAsked, steps))), cwd, event, failed);
   // Another CI.image is an answer: the host runs again in it (host-images.ts). Any other failure isn't a plan.
   const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
   if (message !== undefined && !message.includes("CI_IMAGE_REQUIRED:")) throw error;

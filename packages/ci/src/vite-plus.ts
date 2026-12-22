@@ -85,6 +85,16 @@ const replayed = new RegExp(`${ansi}◉${ansi} ${ansi}cache hit, replaying${ansi
 /** Vite+ marks a replayed command `◉ cache hit, replaying`; Effect CI prints `⚡ cached`. */
 export const presentCacheHits = (text: string): string => text.replace(replayed, "⚡ cached")
 
+/** How many tasks Vite+ replayed in this output, by the same mark. */
+export const cacheHits = (text: string): number => text.match(replayed)?.length ?? 0
+
+/** How many tasks a run plan would run, and could reuse: `echo` and the like aren't tasks. */
+export const cachedTasks = (body: string): number => {
+  const count = (tasks: RunPlan["plan"]): number => Object.values(tasks).flatMap(({ steps }) => steps)
+    .reduce((sum, step) => sum + (step.plan ? count(step.plan) : step.cache ? 1 : 0), 0)
+  return count(parseRunPlan(body).plan)
+}
+
 /**
  * Turns a Vite+ run plan into log lines: each step's cache status and every change at Info,
  * and, from a `-vv` plan, the inputs and outputs of the cached run at Debug.

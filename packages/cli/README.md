@@ -72,10 +72,15 @@ $ ci run lint build
   lint    │ $ vp lint src ⚡ cached
   build   │ $ vp build ⚡ cached
 …
+✓ lint ⚡ reused depends on install
+✓ build ⚡ reused depends on install
 ```
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
 Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
+
+A script that starts several Vite+ tasks says how many of them were reused:
+`✓ ready ⚡ 1 of 2 Vite+ tasks reused`.
 
 `--force` runs everything again.
 
@@ -130,8 +135,8 @@ $ ci run
 Error [CI_STEP_REQUIRED]: Choose a step: ci run <step>. Use ci list to see available steps.
 ```
 
-The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow
-when you need your own steps, order or conditions: see
+Add a workflow in `.agents/ci.ts` when you need your own steps, order or
+conditions: see
 [CI.on](../ci/WORKFLOW.md).
 
 ## Plan without running
@@ -506,7 +511,7 @@ the account and the most a project can get.
 | Command | Does |
 | --- | --- |
 | `ci list` | List the actions you can run. |
-| `ci run [actions…]` | Run the workflow, or the named actions, here. `--step <id>` runs one step by its id, exported or not. `--force` skips caches. `--log=grouped` prints one step at a time instead of prefixing each line with its step. `-v` logs step details; `-vv` adds debug. |
+| `ci run [actions…]` | Run the workflow, or the named actions, here. `--step <id>` runs one step by its id, exported or not; with `--needs <id>` it fails when that step does. `--force` skips caches. `--log=grouped` prints one step at a time instead of prefixing each line with its step. `-v` logs step details; `-vv` adds debug. |
 | `ci plan [actions…]` | Print the graph without running it. `--format=text\|json\|mermaid\|dot`. |
 | `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
