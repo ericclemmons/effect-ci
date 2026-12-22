@@ -443,6 +443,9 @@ const chooseNode = (folder: string) => [
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
 ].join("\n");
 
+/** For a project with nothing to install: `projectInstall` still gives it the Node.js it names. */
+const noInstall = ":";
+
 /** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
  * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
  * image whose build saw just what its key covers can be known to hold the same result. */
@@ -467,11 +470,11 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   `    ${dropInstalled}`,
   "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
   "fi",
-  "echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2",
+  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",
-  "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
+  ...(install === noInstall ? [] : ["echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2"]),
   ")"].join("\n");
 
 /** Whether the repository's lockfile has the project in `folder` (exit 0). If it doesn't, the root's install did nothing for the
@@ -773,7 +776,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
-    const own = packageJson === undefined ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
+    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(workspace));
+    if (nothing && root === ".") return yield* workspace.exec(projectInstall(noInstall), { [CIInternal.uncached]: true });
+    const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
     if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);
     if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), shown);
     // A subdirectory without its own lockfile installs from the repository root's

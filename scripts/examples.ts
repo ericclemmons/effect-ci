@@ -103,9 +103,9 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=examples", "-c", "user.email=examples@example.invalid", ...args], { cwd: origin, encoding: "utf8", env: clean }).trim()
   cpSync(join(repository, "examples", name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
   if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n")
-  // Its lockfile is this repository's, or left to its user: a project of its own has one.
+  // Its lockfile is this repository's, or left to its user: a project of its own has one, unless it has no dependencies.
   const manifest = join(origin, "package.json")
-  if (existsSync(manifest) && !["package-lock.json", "pnpm-lock.yaml"].some((file) => existsSync(join(origin, file)))) {
+  if (existsSync(manifest) && /"(\w+D|d)ependencies"|"workspaces"/.test(readFileSync(manifest, "utf8")) && !["package-lock.json", "pnpm-lock.yaml"].some((file) => existsSync(join(origin, file)))) {
     const text = readFileSync(manifest, "utf8")
     if (text.includes("workspace:")) writeFileSync(manifest, JSON.stringify({ ...JSON.parse(text), dependencies: {}, devDependencies: {} }, undefined, 2))
     execFileSync(existsSync(join(origin, "pnpm-workspace.yaml")) ? "pnpm install --lockfile-only" : "npm install --package-lock-only", { cwd: origin, env: clean, shell: true, stdio: "pipe" })
