@@ -737,7 +737,8 @@ export const loadProgram = async (
     }
   }
 
-  if (!CIInternal.isWorkflow(module.default))
+  // Only what is surely wrong: a workflow made by another copy of the SDK isn't known here.
+  if (!module.default || CIInternal.isStep(module.default))
     throw new CliFailure("CI_WORKFLOW_INVALID", ExitCode.usage, CIInternal.notAWorkflow(selected.path, module))
 
   // CI.on has no name: a default export is the project's, a named export its export name.

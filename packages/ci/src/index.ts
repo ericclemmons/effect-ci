@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
-import { captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
+import { cameFrom, captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Fiber from "effect/Fiber"
@@ -929,15 +929,37 @@ const lookedFor = (found: boolean) => Effect.gen(function* () {
 })
 
 /** Refuses a workspace the step captured from outside: the plan wouldn't know the step needs what made it. */
-const ownWorkspace = (runtime: RuntimeShape, stepId: string, workspace: Workspace, use: string): Effect.Effect<void> =>
-  stepId === "$workflow" || !captured(runtime, stepId, workspace) ? Effect.void : Effect.die(new WorkflowPlanError(
-    `${stepId} uses a workspace it never asked for. Yield it inside the step:
+const ownWorkspace = (runtime: RuntimeShape, stepId: string, workspace: Workspace, use: string): Effect.Effect<void> => {
+  if (stepId === "$workflow" || !captured(runtime, stepId, workspace)) return Effect.void
+  const { giver, given } = cameFrom(runtime, workspace), made = giver === undefined ? undefined : runtime.definitions.get(giver)
+  const folder = relative(given.cwd, workspace.cwd)
+  const refuse = (why: string, code: string) => Effect.die(new WorkflowPlanError(`${stepId} uses a workspace it never asked for${why}:
 
   CI.step(${JSON.stringify(stepId)}, function* () {
-    const workspace = yield* CI.workspace
-    yield* workspace.${use.length > 100 ? `${use.slice(0, 100)}…` : use}
+    const workspace = yield* ${code}
+    yield* workspace.${folder ? `directory(${JSON.stringify(folder)}).` : ""}${use.length > 100 ? `${use.slice(0, 100)}…` : use}
   })
+
+A function that makes this step takes no workspace: () => CI.step(${JSON.stringify(stepId)}, …)
 `))
+  if (giver === undefined) return refuse(". Yield it inside the step", "CI.workspace")
+  if (!made) return refuse(". Restore it inside the step", giver)
+  const name = exportNames.get(made) ?? variableName(giver)
+  return made.command
+    ? refuse(`. ${JSON.stringify(giver)} ran in it before: make that a step, and yield it inside this one`, name)
+    : refuse(`. It came from the step ${JSON.stringify(giver)}: yield that step inside this one`, name)
+}
+/** What a step's constant is probably called: `buildDocs` for "build docs". */
+const variableName = (id: string): string => {
+  const name = id.replace(/[^A-Za-z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? "")
+  return /^[A-Za-z]/.test(name) ? name : `step${name}`
+}
+/** A step that only checked out: `CI.workspace` does what it did. */
+const onlyChecksOut = (runtime: RuntimeShape, definition: StepDefinition): boolean => {
+  const node = runtime.nodes.get(definition.id)
+  return definition === actionDefinitions.get(workspace as object) || (!definition.command && !!node && !node.commands.length && !node.artifacts.length &&
+    ![...runtime.edges].some((edge) => edge.startsWith(`${definition.id}->`)))
+}
 
 /** A directory a step runs commands in. `yield* CI.workspace` gives this run's installed checkout. */
 export class Workspace {
@@ -1149,7 +1171,7 @@ export class WorkspaceCheckpoint {
       const stepId = yield* CurrentStep
 
       const restored = yield* runtime.restore(stepId, checkpoint)
-      madeWorkspace(runtime, stepId, restored)
+      madeWorkspace(runtime, stepId, restored, "CI.Artifact.restore(…)")
       return restored
     })
   }
@@ -1758,7 +1780,9 @@ const comparedSource = (run: RuntimeShape, stepId: string, source: WorkflowSourc
 }
 
 const givenCheckout = (run: RuntimeShape, stepId: string, source: WorkflowSource): WorkflowSource["checkout"] => options =>
-  Effect.tap(source.checkout(options), workspace => Effect.sync(() => madeWorkspace(run, stepId, workspace)))
+  Effect.tap(source.checkout(options), workspace => Effect.map(Effect.serviceOption(CurrentStep),
+    // The step that checks out, whoever yielded the source.
+    step => madeWorkspace(run, step._tag === "Some" ? step.value : stepId, workspace)))
 
 const compared = (comparison?: SourceComparison) => comparison ? `, ${JSON.stringify(comparison)}` : ""
 
@@ -2139,7 +2163,7 @@ const runStep = <A>(
     if (replay?.touched && value instanceof Workspace && installs)
       for (const file of ["package.json", ...Object.values(lockfileNames).flat()]) yield* readByCode(value, file, undefined)
     runtime.receive(parent, id, value)
-    if (value instanceof Workspace) giveWorkspace(runtime, parent, value)
+    if (value instanceof Workspace) giveWorkspace(runtime, parent, value, onlyChecksOut(runtime, definition) ? undefined : id)
     else if (typeof value === "object" && value !== null || typeof value === "function") giveObject(runtime, parent)
     if (runtime.mode === "plan" && parent === "$workflow" && !(value instanceof Workspace) &&
       (value === undefined ? mayReturn(definition) && [...usedBy(runtime, id)].some((each) => runtime.guess.absent.has(each)) : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given.add(id)
