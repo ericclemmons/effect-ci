@@ -358,9 +358,11 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     // A push that also moves the default branch ends once it decided (ci merge): a branch run
     // pushed with it, which may wait days for an approval, is no longer followed then.
     const decided = new AbortController();
+    let checked = gated.some(update => !results.get(update.ref));
     // Pushed branches: start each commit's run and stream it; the branch already moved.
     const runBranch = (update: RefUpdate) => {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
+      checked = true;
       tasks.push((async () => {
         const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after, context.answered);
         queued();
@@ -415,6 +417,8 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       }
     }
     await Promise.all(tasks);
+    // From where the code is stored: the push before it is Git's and the network's.
+    if (checked) progress(`CI ${((Date.now() - stored) / 1000).toFixed(1)} s · ci profile`);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 

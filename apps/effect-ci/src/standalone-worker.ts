@@ -926,7 +926,8 @@ export class EffectCIWorkflow extends RunWorkflow {
     }
   }
 
-  override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
+  override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, steps: WorkflowStep) {
+    const step = Cloudflare.spanSteps(steps, { "ci.run": event.instanceId, "ci.commit": event.payload.revision });
     let passed = false, main: string | undefined;
     try {
       // The project's workflow may ask for its own image (CI.image), like `runs-on`:

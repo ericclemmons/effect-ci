@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderTimeline, timelineOf } from "../../../packages/cli/src/profile.ts";
+import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { makeCommandStepExecutor } from "../../../packages/cloudflare/src/command-step.ts";
 
 // Exercise the actual provider class. Only the platform container/storage are
@@ -26,6 +28,7 @@ const compiled = await build({
       export class DurableObject { constructor(ctx,env){this.ctx=ctx;this.env=env;} }
       export class WorkerEntrypoint extends DurableObject {}
       export class WorkflowEntrypoint extends DurableObject {}
+      export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};
     ` }));
   } }],
 });
@@ -62,7 +65,7 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   class Forking extends WorkspaceContainer {
     constructor() { super({ container, exports: {}, waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
       storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: any, value: unknown) => { stored.set(key, value); }, delete: async () => true } }, {}); }
-    async checkout() { events.push("checkout"); }
+    async checkOut() { events.push("checkout"); }
   }
   const fork = new Forking();
   const options = { setupCommand: "the setup" };
@@ -74,7 +77,57 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   finishSetup();
   await checkedOut;
   assert.deepEqual(events, ["start", "setup done", "checkout"]);
+  // What it did, for `--profile`; taken once.
+  const names = () => (fork as any).spans.take().map((span: { name: string }) => span.name);
+  assert.deepEqual(names(), ["container.start (includes image pull)", "measure the machine"]);
+  assert.deepEqual(names(), []);
   await Promise.all(background);
+});
+
+test("a check's machine start, setup items and Git commands each have a time in ci push --profile, and none holds an address, a token or output", async t => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-check-times-")), source = join(root, "source"), workspace = join(root, "workspace"), bin = join(root, "bin");
+  const stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: source, encoding: "utf8" }).trim();
+  await mkdir(source); await mkdir(bin);
+  // GNU date, which a Mac hasn't.
+  await writeFile(join(bin, "date"), `#!/bin/sh\necho "\${1#+}" | sed "s/%s%3N/$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')/"\n`, { mode: 0o755 });
+  await writeFile(join(bin, "nproc"), "#!/bin/sh\necho 4\n", { mode: 0o755 });
+  git("init", "-q"); await writeFile(join(source, "a.txt"), "a"); git("add", "."); git("commit", "-qm", "first");
+  const container = { running: false, images: {}, start() { this.running = true; },
+    exec: async (argv: string[], options: { cwd?: string; env?: Record<string, string> } = {}) => {
+      const output = new Promise<any>((resolve, reject) => {
+        const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: { ...process.env, ...options.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
+        const out: Buffer[] = [], err: Buffer[] = [];
+        child.stdout.on("data", bytes => out.push(bytes)); child.stderr.on("data", bytes => err.push(bytes));
+        child.on("error", reject); child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+      });
+      return { output: () => output };
+    } };
+  const fork = new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); } async notifyRun() {} })({ container, exports: {},
+    waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+    storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, sync: async () => {}, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
+      put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } }) as any;
+  try {
+    const options = { loginShell: false, setupCommand: timedSetup([["apt-get install git", "sleep 0.2; echo SECRET"], ["npm install --global pnpm", "sleep 0.3"]]) }, began = Date.now();
+    await fork.startFork("live:1", source, git("rev-parse", "HEAD"), options);
+    await fork.checkoutFork("live:1", source, git("rev-parse", "HEAD"), workspace, options);
+    const spans = await fork.launchCheck({ id: "one", instance: "run-1", command: "echo SECRET", cwd: workspace, stepId: "test", root: workspace }, undefined, undefined, options);
+    const launched = Date.now();
+    await Promise.all(background);
+    assert.equal(await readFile(join(workspace, "a.txt"), "utf8"), "a");
+    for (const name of ["container.start (includes image pull)", "apt-get install git", "npm install --global pnpm", "git init", "git fetch --no-tags --depth=1", "git checkout --force FETCH_HEAD", "git clean -ffdx"])
+      assert.equal(spans.filter((span: any) => span.name === name).length, 1, `${name} in ${JSON.stringify(spans)}`);
+    const { machine } = spans.find((span: any) => span.machine);
+    assert.deepEqual([machine.cpus, machine.size, machine.from], [4, "standard-4", "its image, nothing prepared"]);
+    assert.ok(!JSON.stringify(spans).includes("SECRET") && !JSON.stringify(spans).includes(root));
+    const timeline = timelineOf([{ id: "run-1", events: [{ type: "step_started", timestamp: began, stepName: 'file:["test",1,"read"]-1' },
+      { type: "step_completed", timestamp: launched, stepName: 'command:["test",1]:launch-1', output: { spans } }] }]);
+    t.diagnostic(renderTimeline(timeline, { leastMs: 10 }));
+    // From the first setup item on, one call follows the other. (Before it, the stand-in for `date` starts.)
+    const from = timeline.rows.find(row => row.name === "apt-get install git")!.startMs;
+    const gaps = timeline.rows.filter(row => row.uncovered && row.startMs >= from).reduce((sum, row) => sum + row.endMs - row.startMs, 0);
+    assert.ok(gaps < (timeline.totalMs - from) / 2, renderTimeline(timeline, { leastMs: 0 }));
+  } finally { await Promise.all(background); await rm(root, { recursive: true, force: true }); }
 });
 
 // A Container nobody stops bills on and holds back the host's cap.
@@ -144,7 +197,7 @@ test("the first checks after a deploy each run the host's setup; one other Conta
         return { exitCode: argv[0] === "test" ? 1 : 0, stdout: new Uint8Array(), stderr: new Uint8Array() };
       } }) };
     class Checking extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); }
-      async checkout() { events.push(label + " checks out"); } }
+      async checkOut() { events.push(label + " checks out"); } }
     const made = new Checking({ container, exports: { WorkspaceContainer: { idFromName: (id: string) => id, get: object } },
       waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
       storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
