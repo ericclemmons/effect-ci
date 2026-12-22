@@ -89,6 +89,9 @@ const register = new URL("./test-part/register.ts", import.meta.url).pathname
 
 /** Failed units' output, printed after the shard's summary so a tail-truncated log still shows it. */
 const failures: Array<string> = []
+/** Slow files that no one recorded a time for. */
+const notes: Array<string> = []
+const recorded = new Set(Object.keys(readWeights()))
 
 /** One unit's `node --test`, in a machine slot; its output shows when it fails. */
 const run = async (unit: Unit) => {
@@ -111,6 +114,7 @@ const spawnUnit = (unit: Unit) => new Promise<boolean>(resolve => {
     const seconds = ((Date.now() - started) / 1000).toFixed(1)
     const name = `${unit.file}${unit.part ? ` (part ${unit.part})` : ""}`
     process.stdout.write(status === 0 ? `✔ ${name} ${seconds} s\n` : `✖ ${name} failed (${status}) in ${seconds} s\n`)
+    if (Number(seconds) > 60 && !recorded.has(unit.file)) notes.push(`${unit.file} took ${seconds} s and has no recorded time, so it counted as ${unknownSeconds} s and ran whole: add it to ${weightsFile} (scripts/test-weigh.ts)`)
     if (status !== 0) failures.push(`── ${name}\n${output.slice(-6000)}`)
     resolve(status === 0)
   })
@@ -142,7 +146,7 @@ if (import.meta.main) {
   const started = Date.now()
   console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${selected.length} units, ${concurrency} at once (${machineSlots} on this machine across shards)`)
   const ok = await pool(selected, concurrency, run)
-  for (const failure of failures) console.log(failure)
+  for (const line of [...notes, ...failures]) console.log(line)
   console.log(`test shard ${name ? `${name} ` : ""}${index}/${count}: ${ok ? "passed" : "failed"} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
   if (!ok) process.exitCode = 1
 }

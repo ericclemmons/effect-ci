@@ -64,6 +64,17 @@ test("a default-branch push arms the schedule, removing the export disarms it, o
   assert.deepEqual(set, [["walkthrough", "0 3 * * *"], ["walkthrough", undefined]]);
 });
 
+test("a workflow the host can't read leaves the schedule as it was", async () => {
+  const environment = repository({ [first]: workflowFile(`export const schedule = "0 3 * * *"`) });
+  const { set, alarm } = alarms(), get = environment.ARTIFACTS.get;
+  await Promise.all(["readTree", "readBlob", "readCommit"].map(async read => {
+    const ARTIFACTS = { get: async (name: string) => ({ ...await get(name), [read]: async () => null }) } as unknown as Artifacts;
+    const armed = await armRepositorySchedule({ ...environment, ARTIFACTS }, alarm, { repo: "walkthrough", ref: "refs/heads/main", after: first });
+    assert.match("skipped" in armed ? armed.skipped : "", /the schedule stays as it was$/, read);
+  }));
+  assert.deepEqual(set, []);
+});
+
 const landedHead = async () => true;
 
 test("F3: a tick runs only a head the host landed, never a raw push the gate hasn't taken back yet", async () => {

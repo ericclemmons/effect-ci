@@ -5,6 +5,8 @@
  * an image for a run only when it was built from the same Dockerfile and build context, as it
  * reads them here from Git. Content it can't read has no identity: the run builds its own image. */
 
+import { readEntries } from "./read-object.ts"
+
 /** The parts of an Artifacts repository this reads. */
 export interface ImageSource {
   readonly readCommit: (revision: string) => Promise<{ readonly treeHash: string } | null>
@@ -64,16 +66,18 @@ export interface ImageContent {
 const keyForm = "v2-"
 export const currentKey = (key: string | undefined) => key?.startsWith(keyForm) ?? false
 
-/** What the Dockerfile at `path` in `revision` is built from, or undefined when the host can't tell. */
+/** What the Dockerfile at `path` in `revision` is built from, or undefined when the host can't tell.
+ * Throws when a folder can't be read: taken for absent, it would name another content's image. */
 export const committedImage = async (source: ImageSource, revision: string, path: string): Promise<ImageContent | undefined> => {
   const root = (await source.readCommit(revision))?.treeHash
   if (!root) return undefined
-  const trees = new Map<string, ReturnType<ImageSource["readTree"]>>()
-  const tree = (hash: string) => trees.get(hash) ?? trees.set(hash, source.readTree(hash)).get(hash)!
+  type Entries = NonNullable<Awaited<ReturnType<ImageSource["readTree"]>>>
+  const trees = new Map<string, Promise<Entries>>()
+  const tree = (hash: string) => trees.get(hash) ?? trees.set(hash, readEntries("one of the commit's folders", hash, id => source.readTree(id))).get(hash)!
   /** A linked directory on the way would lead to files this doesn't see. */
   const find = async (at: string, parts: ReadonlyArray<string>) => {
     let entry: { readonly type: string; readonly hash: string } | undefined = { type: "tree", hash: at }
-    for (const part of parts) entry = entry?.type === "tree" ? (await tree(entry.hash))?.find(({ name }) => name === part) : undefined
+    for (const part of parts) entry = entry?.type === "tree" ? (await tree(entry.hash)).find(({ name }) => name === part) : undefined
     return entry
   }
   const isFile = (type: string | undefined) => type === "blob" || type === "exec"

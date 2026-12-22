@@ -14,6 +14,8 @@ import { rebase, writePack } from "./rebase.ts";
 
 const zero = "0".repeat(40);
 const short = (value: string) => value.slice(0, 7);
+/** Why a push doesn't land when Artifacts lacks an object it must have. */
+export const unreadable = (branch: string, what: string) => `can't land: the host couldn't read ${branch}'s files (${what}); fetch, rebase and push again`;
 
 export interface QueueEntry {
   readonly id: string;
@@ -243,6 +245,7 @@ export class BranchQueue implements MergeQueue {
     if (rebased.kind === "conflict")
       return { conflict: rebased.path };
     if (rebased.kind === "not-fast-forward") return { error: `is not a fast-forward of ${short(entry.before)}` };
+    if (rebased.kind === "unreadable") return { error: unreadable(this.#dependencies.branch, rebased.what) };
     // Nothing to store: the pushed commit already is on top of `onto`, or all of it is there already (a tree it
     // merged on the way needs no candidate ref: nothing would drop it).
     if (rebased.objects.size === 0 || rebased.head === onto) return { built: rebased.head };
