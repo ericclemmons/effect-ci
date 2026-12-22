@@ -900,13 +900,16 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
  * The result of an earlier run's passed attempt of this check whose reads this commit didn't
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
  * first, so a host can ask before it prepares a Container for the check at all.
+ * `already`: called when the pass is of this very commit, or of the same files: from its branch, or the queue that landed it.
  */
-export const reusedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
+export const reusedResult = async (options: SupersedeOptions, check: AskedCheck, already?: () => void): Promise<CheckResult | undefined> => {
   if (runsAlways(check) || options.forced) return undefined
   const landed = await landedResult(options, check)
-  if (landed) return landed
+  if (landed) { already?.(); return landed }
   const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
-  if (!earlier) return await pushedResult(options, check) ?? await queuedResult(options, check) ?? await mainResult(options, check)
+  const pushed = earlier ? undefined : await pushedResult(options, check)
+  if (pushed) { already?.(); return pushed }
+  if (!earlier) return await queuedResult(options, check) ?? await mainResult(options, check)
   if (earlier.state !== "passed" || !earlier.result) return undefined
   const since = await changedSince(options, earlier, check)
   if ("input" in since) return undefined

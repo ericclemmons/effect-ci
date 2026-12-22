@@ -358,8 +358,8 @@ install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES
 - **Pin a version if the exact one matters to you**, such as `24.20.0` in `.node-version`. With a range, or none, the image
   and an install can have different ones, and a pass counts for both.
 - **Only landed commits build images**, only your repository's runs start from them, and the build gets no secrets.
-- **These use only the image's downloads, and install in each check:** Yarn's install, and one that asks Git for the
-  commit, changes Git's settings (Husky) or changes a committed file
+- **These use only the image's downloads, and install in each check:** Yarn 1 to 3's install, Yarn 4's with
+  `nodeLinker: pnpm` or a committed `.pnp.cjs`, and one that asks Git for the commit, changes Git's settings (Husky) or changes a committed file
 - **These have no image, or get nothing from it, and install in each check:**
   - Bun's install
   - a project in a subdirectory, or without a lockfile

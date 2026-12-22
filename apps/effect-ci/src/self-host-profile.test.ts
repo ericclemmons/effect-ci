@@ -720,6 +720,10 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
       return Object.fromEntries(heard.map(({ check, ...end }) => [check, end]));
     };
     assert.deepEqual(await ends({}, ["check-b"]), { "check-a": { result: "passed" }, "check-b": { result: "reused" } });
+    // The run's error is the failed check's, though the cancelled one ended first.
+    const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
+      stepId => stepId === "check-a" ? 130 : stepId === "check-b" ? 1 : undefined, undefined, stepId => stepId === "check-a" ? words["check-a"]![1] : "");
+    assert.match(String(failure), /Command failed \(1\)/);
     // Exit 130 with other words is the check's own failure.
     assert.deepEqual(await ends(words), {
       "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" },

@@ -98,5 +98,10 @@ test("a push's waterfall: two totals, each check lighter until its own command b
   assert.match(lines.find(line => line.startsWith("  test"))!, /^ {2}test +9\.0 s +░+█+ {2}← longest$/)
   assert.match(lines.find(line => line.startsWith("  build"))!, /░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/)
   assert.match(lines.find(line => line.startsWith("  docs"))!, /░+█+$/, "nothing where the host doesn't know")
+  // Nothing ran, or a newer commit has its checks: in the host's words, and never as a failure.
+  const end = (ok: boolean, host: object) => renderWaterfall({ ok, totalMs: 900, steps: [], host: { pushMs: 500, ...host } }).split("\n")[0]!.trim()
+  assert.equal(end(true, { earlier: true }), "✓ nothing they read changed · push 0.5 s, then CI 0.9 s")
+  assert.equal(end(true, { earlier: true, why: "already passed on feature" }), "✓ already passed on feature · push 0.5 s, then CI 0.9 s")
+  assert.equal(end(false, { superseded: true }), "↷ superseded · push 0.5 s, then CI 0.9 s")
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
 })

@@ -99,7 +99,7 @@ failed one `× <step>  <time>  failed`.
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
 - `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
-  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered. `notes`: what the host said about the push.
+  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push.
 - A failed run has `error`, with the command, its exit code and the end of its output.
 - `more` prints the same with every call and its time.
 
@@ -392,8 +392,7 @@ remote: effect-ci: ✓ main 149f63d: checks passed
 
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
-main's do. The squashed commit is a new one, so the branch's passes don't count for it: only checks
-main already passed for the same inputs do. It refuses uncommitted changes. A branch you haven't pushed goes up
+main's do. Checks the branch already passed with the very same files don't run again. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console
@@ -420,6 +419,8 @@ remote: effect-ci: ✓ 7c1f0aa: checks passed, nothing they read changed (<secon
 remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
 remote: effect-ci: ✓ 7c1f0aa on main: checks passed, nothing they read changed (<seconds>)
 ```
+
+One that passed on its branch says that instead: `already passed on <branch>`.
 
 Once main moves, the push follows main's own run: deploys happen there, and their
 [approvals](#approvals) ask there. A branch run that is still going then keeps

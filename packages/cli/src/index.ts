@@ -253,13 +253,15 @@ const hostConnection = (cwd: string) => {
 }
 
 /** A push's runs as they ended, by the host's own clock. A host older than this CLI says only CI's time. */
-const pushedRun = async ({ lines, checks }: PushResult, ok: boolean, tookMs: number): Promise<EndedRun> => {
+const pushedRun = async ({ lines, checks }: PushResult, ok: boolean, tookMs: number, superseded = false): Promise<EndedRun> => {
   const urls = lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []), said = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
   // Without a word of CI, all of it was the push.
   const totalMs = checks ? checks.ended - checks.stored : Math.round(Number(said ?? 0) * 1000), pushMs = Math.max(0, tookMs - totalMs)
   const followed = checks?.ran.runs ?? await runsIn(lines), id = followed[0] ?? checks?.earlier ?? (await runsIn(lines))[0], url = urls.find(url => id && url.endsWith(`/${id}`))
+  // Why the host took an earlier pass, where it isn't that nothing they read changed.
+  const already = lines.map(line => /^✓ .*?: (already passed .+?)(?: \(|: https?:|$)/.exec(line)?.[1]).find(Boolean)
   return { ...(id ? { id } : {}), ok, totalMs, steps: checks ? hostSteps(checks.ran.steps, checks.stored) : [], calls: [],
-    host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(ok && checks && !followed.length ? { earlier: true } : {}) } }
+    host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(superseded ? { superseded } : {}), ...(ok && checks && !followed.length ? { earlier: true, ...(already ? { why: already } : {}) } : {}) } }
 }
 
 /** Push through the host and report what it said. A push to the default branch
@@ -288,11 +290,15 @@ const pushThroughHost = async (options: {
   // Also of a push that failed.
   await rememberPush(root, revision, result)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
-  const ok = result.status === 0 && !failed, run = await pushedRun(result, ok, Date.now() - began)
+  const superseded = failed ? undefined : result.lines.find(line => /^↷ \S+ [0-9a-f]{7}: superseded by [0-9a-f]+$/.test(line) && !(alongside && line.startsWith(`↷ ${alongside} `)))
+  const ok = result.status === 0 && !failed && !superseded, run = await pushedRun(result, ok, Date.now() - began, superseded !== undefined)
   // One that never reached a run is only Git's answer.
   if (format === "text" && run.id) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
   const facts = { command, branch, revision, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
+  // This commit has no verdict of its own: not a pass, though nothing failed.
+  if (superseded && result.status === 0)
+    throw new CliFailure("CI_SUPERSEDED", ExitCode.workflowFailure, superseded, { lines: result.lines, ...approvals }, { ...facts, ...more })
   if (result.status !== 0 || failed) {
     const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
@@ -360,7 +366,7 @@ const rememberPush = async (root: string, revision: string, { lines, times, chec
   try {
     const ci = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
     // An earlier run that answered the push isn't where this push's time went.
-    const runs = await runsIn(lines.filter(line => !line.includes("nothing they read changed")))
+    const runs = await runsIn(lines.filter(line => !line.startsWith("✓")))
     writeFileSync(lastPushFile(root), JSON.stringify({ revision, at: Date.now(), runs, ...(ci ? { ciSeconds: Number(ci) } : {}), ...(times ? { times } : {}), ...(checks ? { checks } : {}) } satisfies LastPush))
   } catch { /* Only `ci profile` reads it. */ }
 }
