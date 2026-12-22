@@ -3,7 +3,7 @@
 // agents see from `git push`, clone and fetch.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { artifactsRunId, landedRunId, queueRunId } from "./artifacts-push.ts";
@@ -138,6 +138,49 @@ test("real git: agents push to main at once; each waits its turn and lands, reba
   assert.equal((await run(rebased.dir, ["fetch", "--quiet", "origin"])).status, 0);
   assert.equal(git(rebased.dir, "merge-base", "--is-ancestor", landed, "origin/main"), "");
   assert.ok(started.includes(queueRunId("app", landed)), "the landed commit had its own MergeQueue run");
+});
+
+test("real git: a push the host can't put on main, as Artifacts lacks one of its folders, is refused and says so; the others land; pushed again, it lands", async t => {
+  let checked: Promise<void> = Promise.resolve();
+  const { work, remote, environment, commit, push, run, storageHead, storageGit, started, close } = await setup({ checks: async () => { await checked; return true; } });
+  t.after(close);
+  for (const name of ["a", "b"]) { mkdirSync(join(work, "tests"), { recursive: true }); writeFileSync(join(work, `tests/${name}.txt`), `${name}\n`); }
+  commit("first");
+  assert.equal((await push("main")).status, 0);
+  const agent = async (name: string, path: string) => {
+    const dir = join(work, "..", `agent-${name}`);
+    assert.equal((await run(work, ["clone", "--quiet", remote, dir])).status, 0);
+    for (const [key, value] of [["user.name", name], ["user.email", `${name}@example.invalid`], ["commit.gpgsign", "false"]]) git(dir, "config", key!, value!);
+    writeFileSync(join(dir, path), `${name}\n`);
+    git(dir, "add", "."); git(dir, "commit", "--quiet", "-m", `agent ${name}`);
+    return dir;
+  };
+  const [unlucky, other] = [await agent("unlucky", "tests/a.txt"), await agent("other", "other.txt")];
+  writeFileSync(join(work, "tests/new.txt"), "new\n");
+  const lost = git(unlucky, "rev-parse", "HEAD:tests"), get = environment.ARTIFACTS.get.bind(environment.ARTIFACTS);
+  Object.assign(environment.ARTIFACTS, { get: async (name: string) => {
+    const artifacts = await get(name), readTree = artifacts.readTree.bind(artifacts);
+    return { ...artifacts, readTree: async (hash: string) => hash === lost ? null : readTree(hash) };
+  } });
+  // Its checks are still running when the other two queue up behind it.
+  let done!: () => void;
+  checked = new Promise(resolve => { done = resolve; });
+  const id = queueRunId("app", commit("main moved")), first = push("main");
+  while (!started.includes(id)) await new Promise(resolve => setTimeout(resolve, 20));
+  const behind = run(other, ["push", "origin", "main"]), refused = await run(unlucky, ["push", "origin", "main"]);
+  done();
+  assert.equal((await first).status, 0);
+  const landed = await behind;
+  assert.match(refused.output, /! \[remote rejected\] main -> main \(can't land: the host couldn't read main's files \(tests\/\); fetch, rebase and push again\)/, refused.output);
+  assert.equal(landed.status, 0, landed.output);
+  const files = () => storageGit("ls-tree", "-r", "--name-only", storageHead("refs/heads/main")!).split("\n");
+  assert.deepEqual(files(), ["file.txt", "other.txt", "tests/a.txt", "tests/b.txt", "tests/new.txt"]);
+  Object.assign(environment.ARTIFACTS, { get });
+  assert.equal((await run(unlucky, ["pull", "--quiet", "--rebase", "origin", "main"])).status, 0);
+  const again = await run(unlucky, ["push", "origin", "main"]);
+  assert.equal(again.status, 0, again.output);
+  assert.deepEqual(files(), ["file.txt", "other.txt", "tests/a.txt", "tests/b.txt", "tests/new.txt"]);
+  assert.equal(storageGit("show", `${storageHead("refs/heads/main")!}:tests/a.txt`), "unlucky");
 });
 
 test("real git: two commits pushed seconds apart land once each, as the commits that were pushed", async t => {

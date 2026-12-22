@@ -13,7 +13,8 @@ import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
-import type { MergeQueue } from "./merge-queue.ts";
+import { unreadable, type MergeQueue } from "./merge-queue.ts";
+import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
 
@@ -191,6 +192,9 @@ const protectedBranch = (updates: ReadonlyArray<RefUpdate>, project: string | nu
   return ["main", "master"].find(name => updates.some(({ ref, after }) => ref === `refs/heads/${name}` && after !== zero)) ?? "main";
 };
 
+/** A branch name as `ci push` sends it, for a header holds no `größe`; as it came when that gives none. */
+const sentName = (name: string) => { try { const sent = decodeURIComponent(name); return /[\x00-\x20\x7f]/.test(sent) ? name : sent; } catch { return name; } };
+
 /** Answers a push that asks nothing of a repository that doesn't exist, and creates none. */
 const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>) => {
   const headers = { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" };
@@ -220,7 +224,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
   /** The project's default branch, as `ci push` knows it: `?master` is a guess, `?main develop` one that the pusher's
    * clone doesn't share. `?`, or `? master` with what the clone says: create nothing. */
   const named = request.headers.get("effect-ci-default-branch"), asks = /^\?( |$)/.test(named ?? "");
-  const [project, other] = (named ?? "").replace("?", "").trim().split(" ");
+  const [project, other] = (named ?? "").replace("?", "").trim().split(" ").map(sentName);
   if (!repository) {
     if (service !== "git-receive-pack") return new Response(`Repository ${repo} not found\n`, { status: 404 });
     // Its default branch is set only when it is created, and what the push brings isn't known yet.
@@ -470,9 +474,11 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
     using artifacts = await context.environment.ARTIFACTS.get(repo);
-    if (!await descends(artifacts, update.after, update.before)) {
+    const refused = await descends(artifacts, update.after, update.before).then(on => on ? undefined : `not a fast-forward of ${branch}`,
+      error => { if (error instanceof MissingObject) return unreadable(branch, error.what); throw error; });
+    if (refused) {
       await dropCandidate(context.environment, repo, branch, update.after);
-      return `not a fast-forward of ${branch}`;
+      return refused;
     }
   }
   const queue = context.queue(repo, branch);

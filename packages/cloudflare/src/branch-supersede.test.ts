@@ -316,6 +316,16 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   // Files in a folder that was there and stays change its own listing, never its parents'.
   const nested = await artifactsChanges(artifacts, "repo")(from, commit({ "a/input.txt": "one", "a/b/c/new.txt": "x", "b/input.txt": "one", "c/old.txt": "x" }))
   assert.deepEqual([[...nested.files].sort(), [...nested.dirs].sort()], [["a/b", "a/b/c", "a/b/c/new.txt"], ["a", "a/b", "a/b/c"]])
+  // A tree or commit Artifacts doesn't have: anything may have changed, so nothing is reused. Read again the next time.
+  const same = commit({ "a/input.txt": "one", "b/input.txt": "two" }), root = (objects.get(same) as { treeHash: string }).treeHash
+  for (const lost of [same, root, (objects.get(root) as Array<{ hash: string }>)[1]!.hash]) {
+    const kept = objects.get(lost), changes = artifactsChanges(artifacts, `lost-${lost}`)
+    objects.delete(lost)
+    const unread = await changes(from, same)
+    assert.equal(changedRead(packReads({ files: { "README.md": true }, dirs: {} }), unread), "an unreadable diff")
+    objects.set(lost, kept)
+    assert.ok((await changes(from, same)).files.has("b/input.txt"))
+  }
 })
 
 test("what a check wrote is changed by a commit that changes it, and one in node_modules changes every check", () => {

@@ -15,5 +15,7 @@
       }
     ]
   },
+  // The package's build writes and deletes files there while `pnpm check` lints.
+  "exclude": ["node_modules", "packages/effect-ci/dist", "packages/effect-ci/host"],
   "$schema": "./node_modules/@effect/tsgo/schema.json"
 }

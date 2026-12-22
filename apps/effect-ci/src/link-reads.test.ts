@@ -30,7 +30,7 @@ const temporary = (t: TestContext) => {
 }
 
 type Files = Readonly<Record<string, string | { readonly link: string } | null>>
-const project = (t: TestContext, files: Files, install = "true") => {
+const project = (t: TestContext, files: Files, install: string | { readonly found: Readonly<Record<string, string>> } = "true") => {
   const origin = temporary(t), tracer = traceBinary()!
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim()
   const commit = (files: Files) => {
@@ -58,6 +58,11 @@ const project = (t: TestContext, files: Files, install = "true") => {
     }
     execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory })
     return { root, cwd: root, commit: revision, interrupt: async () => {}, execute, install: async () => {
+      // Its image brought these: no install says what made them.
+      if (typeof install !== "string") {
+        for (const [path, text] of Object.entries(install.found)) { mkdirSync(dirname(join(directory, path)), { recursive: true }); writeFileSync(join(directory, path), text) }
+        return
+      }
       const installed = await execute(projectInstall(install))
       assert.equal(installed.exitCode, 0, installed.stdout + installed.stderr)
     }, readFile: async (path: string) => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined }
@@ -124,6 +129,20 @@ const cases: Readonly<Record<string, { readonly files: Files; readonly check: st
   "the whole checkout, moved away and back": { files: {}, check: `import fs from "node:fs"; const at = process.cwd(); process.chdir(".."); fs.renameSync(at, at + "2"); const text = fs.readFileSync(at + "2/config/limits.json", "utf8"); fs.renameSync(at + "2", at); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   ...(process.platform === "linux" && { "a folder moved by way of /proc": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; if (execFileSync("sh", ["-c", "cd app; mv /proc/self/cwd/../config ../moved; cat ../moved/limits.json; mv ../moved ../config"], { encoding: "utf8" }).includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } } }),
   "a file the check moves": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a file the check deletes": { files: {}, check: `import fs from "node:fs"; fs.unlinkSync("config/limits.json")`, breaks: { "config/limits.json": null } },
+  "a folder the check moves, then lists": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config", "moved"); if (fs.readdirSync("moved").length > 1) process.exit(1)`, breaks: { "config/new.json": "" } },
+  "a file the check hard-links": { files: {}, check: `import fs from "node:fs"; fs.linkSync("config/limits.json", "linked"); ${reads("linked").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a file the check hard-links outside, and removes": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.linkSync("config/limits.json", made); const text = fs.readFileSync(made, "utf8"); fs.unlinkSync(made); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file the check removes with Git": { files: {}, check: `import { execFileSync } from "node:child_process"; execFileSync("git", ["rm", "-q", "config/limits.json"], { stdio: "ignore" })`, breaks: { "config/limits.json": null } },
+  "a file the check moves with Git": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; execFileSync("git", ["mv", "config/limits.json", "moved"]); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a folder the check empties and removes": { files: { "q/w.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); fs.rmdirSync("q")`, breaks: { "q/new.txt": "" } },
+  "nested folders the check empties and removes": { files: { "q/a/w.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/a/w.txt"); fs.rmdirSync("q/a"); fs.rmdirSync("q")`, breaks: { "q/new.txt": "" } },
+  "a folder the check removes after moving its file out": { files: { "q/w.txt": "" }, check: `import fs from "node:fs"; fs.renameSync("q/w.txt", "w.txt"); fs.rmdirSync("q")`, breaks: { "q/new.txt": "" } },
+  "a folder the check removes and makes again": { files: { "q/w.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); fs.rmdirSync("q"); fs.mkdirSync("q"); fs.writeFileSync("q/w.txt", "")`, breaks: { "q/new.txt": "" } },
+  "a folder the check empties, then moves another over": { files: { "q/w.txt": "", "p/v.txt": "" }, check: `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); fs.renameSync("p", "q")`, breaks: { "q/new.txt": "" } },
+  "a file the check moves with Git, and commits": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" }); git("mv", "config/limits.json", "moved"); git("commit", "-qm", "x"); if (fs.readFileSync("moved", "utf8").includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file the check removes with Git, and commits": { files: {}, check: `import fs from "node:fs"; import { execFileSync } from "node:child_process"; const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { stdio: "ignore" }); git("rm", "-q", "config/limits.json"); git("commit", "-qm", "x")`, breaks: { "config/limits.json": null } },
+  "a file the check moves away and back": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); const text = fs.readFileSync("moved", "utf8"); fs.renameSync("moved", "config/limits.json"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
 }
 for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${name}: a commit that breaks what it leads to never lands on an earlier pass`, skip, async t => {
   const { first, commit, queue } = project(t, { ...base, ...files, "a.test.mjs": check })
@@ -254,4 +273,75 @@ test("a deploy that reads through a link asks again, and deploys, when what it l
   assert.equal(await deploy(first), "asked, shipped ok")
   assert.equal(await deploy(commit({ "readme.md": "2" })), "approved before")
   assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
+})
+
+for (const [name, script] of Object.entries({
+  "moves": `fs.renameSync("config/limits.json", "used.json")`,
+  "hard-links": `fs.linkSync("config/limits.json", "used.json")`,
+  "copies through a hard link": `fs.linkSync("config/limits.json", "link"); fs.copyFileSync("link", "used.json"); fs.unlinkSync("link")`,
+})) test(`a file an install script ${name} is an input of every check`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "build.mjs": `import fs from "node:fs"; ${script}`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a check that moves, deletes, links and changes the rights of files is reused while they are unchanged", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "a.txt": "1", "b.txt": "1", "tool.sh": "", "a.test.mjs": `import fs from "node:fs"; fs.renameSync("config", "moved"); fs.unlinkSync("a.txt"); fs.linkSync("b.txt", "c.txt"); fs.chmodSync("tool.sh", 0o755)` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+})
+
+// A project's own image, or its setup, may put files into the checkout that no commit has.
+for (const [name, script, install] of [
+  ["moves", `fs.renameSync("made.json", "used.json")`, "true"],
+  ["moves away and back", `fs.renameSync("made.json", "used.json"); fs.copyFileSync("used.json", "read.json"); fs.renameSync("used.json", "made.json"); fs.renameSync("read.json", "used.json")`, "true"],
+  ["hard-links", `fs.linkSync("made.json", "used.json")`, "true"],
+] as const) test(`a file from the install that a check ${name} is what the install read`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, ".gitignore": "node_modules\n.effect-ci\n*.json\n!config/*.json\n!package.json\n", "build.mjs": `import fs from "node:fs"; fs.writeFileSync("made.json", fs.readFileSync("config/limits.json"))`,
+    "a.test.mjs": `import fs from "node:fs"; ${script}; if (fs.readFileSync("used.json", "utf8").includes("bad")) process.exit(1)` }, "node build.mjs")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+for (const [name, script] of Object.entries({
+  "a file": `fs.renameSync("made.json", "used.json")`,
+  "a file, and back": `fs.renameSync("made.json", "used.json"); fs.renameSync("used.json", "made.json")`,
+  "a file in a folder of its own": `fs.renameSync("made", "used")`,
+  "a file in a folder Git tracks": `fs.renameSync("config", "used"); fs.renameSync("used", "config")`,
+})) test(`a check that moves ${name} that no commit has and no install made isn't reused`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "a.test.mjs": `import fs from "node:fs"; ${script}` }, { found: { "made.json": "1", "made/a.json": "1", "config/local.json": "1" } })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "passed")
+})
+
+// Linux's own: what a trace names there. `mv --exchange` is newer than some machines' tools.
+const exchange = (from: string, to: string) => `execFileSync("python3", ["-c", "import ctypes,sys; sys.exit(ctypes.CDLL(None).renameat2(-100, b'${from}', -100, b'${to}', 2) and 1)"]);`
+for (const [name, script] of Object.entries({
+  "exchanges two folders and back": `${exchange("config", "other")} const text = fs.readFileSync("other/limits.json", "utf8"); ${exchange("config", "other")}`,
+  "exchanges a folder with a new one and back": `fs.mkdirSync("x"); ${exchange("x", "config")} const text = fs.readFileSync("x/limits.json", "utf8"); ${exchange("x", "config")} fs.rmdirSync("x");`,
+  "exchanges two files and back": `fs.writeFileSync("x", ""); ${exchange("config/limits.json", "x")} const text = fs.readFileSync("x", "utf8"); ${exchange("config/limits.json", "x")} fs.unlinkSync("x");`,
+  "reads through /proc/self/cwd": `const text = fs.readFileSync("/proc/self/cwd/config/limits.json", "utf8");`,
+  "reads through /proc/self/cwd with cat": `const text = execFileSync("cat", ["/proc/self/cwd/config/limits.json"], { encoding: "utf8" });`,
+})) {
+  const files: Files = { ...base, "other/limits.json": "ok" }
+  const linux = { skip: skip.skip || (process.platform !== "linux" && "linux only") }
+  test(`a check that ${name} runs again when what it read there changed`, linux, async t => {
+    const { first, commit, queue } = project(t, { ...files, "a.test.mjs": `import fs from "node:fs"; import { execFileSync } from "node:child_process"; ${script} if (text.includes("bad")) process.exit(1)` })
+    assert.equal(await queue(first), "passed")
+    assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+  })
+  test(`an install script that ${name} makes what it read there an input of every check`, linux, async t => {
+    const { first, commit, queue } = project(t, { ...files, "build.mjs": `import fs from "node:fs"; import { execFileSync } from "node:child_process"; ${script} fs.writeFileSync("used.json", text)`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+    assert.equal(await queue(first), "passed")
+    assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+  })
+}
+
+test("a folder an install script empties and removes is an input of every check", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "q/w.txt": "", "build.mjs": `import fs from "node:fs"; fs.unlinkSync("q/w.txt"); let text = "ok"; try { fs.rmdirSync("q") } catch { text = "bad" }; fs.writeFileSync("used.json", text)`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "q/new.txt": "" })), "failed")
 })

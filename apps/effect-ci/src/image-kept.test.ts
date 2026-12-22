@@ -28,7 +28,8 @@ const storage = () => {
 }
 const types: Readonly<Record<string, string>> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink" }
 
-for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"], ["npm", "11.0.0"]] as const) test(`${manager} ${version}: a check keeps the image's node_modules, and another commit reuses its pass`, { skip: !traceBinary() && "no tracer here" }, async t => {
+for (const program of [false, true]) for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"], ["npm", "11.0.0"]] as const) test(`${manager} ${version}: ${program
+  ? "a check has the program a workspace package's own install script builds" : "a check keeps the image's node_modules"}, and another commit reuses its pass`, { skip: !traceBinary() && "no tracer here" }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-kept-"))), origin = join(base, "origin")
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: origin, encoding: "utf8" }).trim()
@@ -40,13 +41,14 @@ for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"], ["npm
   mkdirSync(origin); git("init", "-q", "-b", "main")
   // `prepare` as Husky and Vite+ write it: it asks Git for a setting, and Git reads HEAD to find the repository.
   commit({ "package.json": JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", packageManager: `${manager}@${version}`,
-    dependencies: { ms: manager === "pnpm" ? "catalog:" : "2.1.3" }, ...(manager === "npm" ? { workspaces: ["lib"] } : {}), scripts: { prepare: "git config --get core.hooksPath || true" } }),
+    dependencies: { ms: manager === "pnpm" ? "catalog:" : "2.1.3", ...(program ? { lib: manager === "pnpm" ? "workspace:*" : "1.0.0" } : {}) }, ...(manager === "npm" ? { workspaces: ["lib"] } : {}), scripts: { prepare: "git config --get core.hooksPath || true" } }),
     // With an override from the catalog, pnpm 11 doesn't take its shortcut in a new checkout: it goes through the whole install.
     ...(manager === "pnpm" ? { "pnpm-workspace.yaml": "packages: [lib]\ncatalog:\n  ms: 2.1.3\noverrides:\n  ms: 'catalog:'\n" } : {}),
     // An install script's output that the check reads.
-    "lib/package.json": JSON.stringify({ name: "lib", version: "1.0.0", scripts: { postinstall: "node -e \"fs.writeFileSync('built.mjs', 'export default 1')\"" } }),
-    "readme.md": "1", ".gitignore": "node_modules\n.effect-ci\nbuilt.mjs\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
-    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("node a.mjs") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
+    "lib/package.json": JSON.stringify({ name: "lib", version: "1.0.0", ...(program ? { bin: { "lib-program": "built.mjs" } } : {}),
+      scripts: { postinstall: "node -e \"fs.writeFileSync('built.mjs', '#!/usr/bin/env node\\nexport default 1', { mode: 0o755 })\"" } }),
+    "fixtures/a/node_modules/dep/index.mjs": "1", "readme.md": "1", ".gitignore": "node_modules\n!/fixtures/*/node_modules\n.effect-ci\nbuilt.mjs\n", "a.mjs": "import ms from 'ms'; import built from './lib/built.mjs'; if (ms('1ms') !== built) process.exit(1)",
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}\nexport const test = CI.step("test", function* () { const w = yield* CI.workspace; yield* w.exec("${program ? "node_modules/.bin/lib-program && " : ""}node a.mjs && node fixtures/a/node_modules/dep/index.mjs") })\nexport default CI.workflow("ci", function* () { yield* test })\n` })
   execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "ignore" })
   const first = commit({})
   const source = { readCommit: async (revision: string) => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
@@ -81,11 +83,11 @@ for (const [manager, version] of [["pnpm", "11.25.0"], ["pnpm", "12.8.1"], ["npm
     const host = { ...packageCacheEnvironment, CI: "true", EFFECT_CI_DEPENDENCY_KEY: image.key }
     const install = shell(projectInstall(lockedInstall[manager]), host)
     assert.equal(install.exitCode, 0, install.stdout + install.stderr)
-    assert.match(install.stderr, /dependencies: from the project's image/)
+    assert.match(install.stderr, program ? /installing here: an install script built a program that an install links/ : /dependencies: from the project's image/)
     const { exitCode, stdout, stderr } = await runSuperseded(options, { ...check, interrupt: async () => {}, execute: async command => shell(command, host),
       readFile: async path => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined })
     assert.equal(exitCode, 0, stdout + stderr)
-    assert.ok(file() === before, `the check replaced the image's node_modules: ${install.stdout}${stdout}${stderr}`)
+    assert.ok(program || file() === before, `the check replaced the image's node_modules: ${install.stdout}${stdout}${stderr}`)
     // The host's step ran it: here, its read of Git's HEAD would count as the check's.
     assert.doesNotMatch(stdout + stderr, /core\.hooksPath/)
     return "passed"

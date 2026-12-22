@@ -5,6 +5,9 @@
 // The merge is per path, not per line: a file both sides changed differently is
 // a conflict, even when the changes would merge line by line. Directories merge
 // recursively, and only directories both sides changed are read at all.
+//
+// Nothing is guessed: a tree or commit that can't be read stops the rebase.
+import { MissingObject, readEntries, readObject } from "./read-object.ts";
 
 const encoder = new TextEncoder();
 const zero = "0".repeat(40);
@@ -52,6 +55,10 @@ export class Conflict { readonly path: string; constructor(path: string) { this.
 
 const same = (a?: TreeEntry, b?: TreeEntry) => a?.mode === b?.mode && a?.hash === b?.hash;
 
+/** A tree's entries by name; one an earlier replayed commit made is in `objects`, not in storage yet. */
+const entriesOf = async (reader: ObjectReader, objects: ReadonlyMap<string, GitObject>, hash: string, path: string) =>
+  new Map((objects.get(hash)?.entries ?? await readEntries(path || "the root folder", hash, tree => reader.readTree(tree))).map(entry => [entry.name, entry]));
+
 /** Three-way merge of trees: what `theirs` changed since `base`, applied to `ours`.
  * New trees go into `objects`. Throws Conflict for a path both sides changed differently. */
 export const mergeTrees = async (reader: ObjectReader, base: string, ours: string, theirs: string,
@@ -59,13 +66,10 @@ export const mergeTrees = async (reader: ObjectReader, base: string, ours: strin
   if (theirs === base || ours === theirs) return ours;
   if (ours === base) return theirs;
   // A tree an earlier replayed commit made is not in storage yet.
-  const read = async (hash: string) => hash === emptyTree ? [] : objects.get(hash)?.entries ?? await reader.readTree(hash) ?? [];
-  const [b, o, t] = await Promise.all([read(base), read(ours), read(theirs)]);
-  const byName = (entries: ReadonlyArray<TreeEntry>) => new Map(entries.map(entry => [entry.name, entry]));
-  const [bm, om, tm] = [byName(b), byName(o), byName(t)];
+  const [bm, om, tm] = await Promise.all([base, ours, theirs].map(hash => entriesOf(reader, objects, hash, path)));
   const merged: TreeEntry[] = [];
-  for (const name of new Set([...om.keys(), ...tm.keys(), ...bm.keys()])) {
-    const [be, oe, te] = [bm.get(name), om.get(name), tm.get(name)];
+  for (const name of new Set([...om!.keys(), ...tm!.keys(), ...bm!.keys()])) {
+    const [be, oe, te] = [bm!.get(name), om!.get(name), tm!.get(name)];
     let entry: TreeEntry | undefined;
     if (same(te, be)) entry = oe;
     else if (same(oe, be) || same(oe, te)) entry = te;
@@ -83,6 +87,22 @@ export const mergeTrees = async (reader: ObjectReader, base: string, ours: strin
   return hash;
 };
 
+/** Reads the trees again and throws for a path where `merged` isn't as in `ours`, though `theirs` never changed it
+ * since `base`: a replayed commit changes only what it changed where it was written. */
+const onlyItsChanges = async (reader: ObjectReader, objects: ReadonlyMap<string, GitObject>, base: string, ours: string, theirs: string, merged: string, path = ""): Promise<void> => {
+  if (merged === ours || (ours === base && merged === theirs)) return;
+  const [bm, om, tm, mm] = await Promise.all([base, ours, theirs, merged].map(hash => entriesOf(reader, objects, hash, path)));
+  await Promise.all([...new Set([...om!.keys(), ...mm!.keys()])].map(async name => {
+    const [be, oe, te, me] = [bm!.get(name), om!.get(name), tm!.get(name), mm!.get(name)];
+    if (same(me, oe)) return;
+    if (same(te, be)) throw new MissingObject(`${path}${name}`);
+    if ([be, oe, te, me].every(entry => !entry || isTree(entry.mode)))
+      await onlyItsChanges(reader, objects, be?.hash ?? emptyTree, oe?.hash ?? emptyTree, te?.hash ?? emptyTree, me?.hash ?? emptyTree, `${path}${name}/`);
+  }));
+};
+
+const commitOf = (reader: ObjectReader, hash: string) => readObject(`commit ${hash.slice(0, 7)}`, () => reader.readCommit(hash));
+
 /** Commits from `tip` back to `base` (exclusive) along first parents, oldest first;
  * undefined when `base` is not among the first `limit`. All-zero `base` takes the whole history. */
 const firstParentChain = async (reader: ObjectReader, tip: string, base: string, limit = 200) => {
@@ -90,8 +110,7 @@ const firstParentChain = async (reader: ObjectReader, tip: string, base: string,
   for (let hash: string | undefined = tip; hash !== base; ) {
     if (!hash) return base === zero ? chain.reverse() : undefined;
     if (chain.length >= limit) return undefined;
-    const commit = await reader.readCommit(hash);
-    if (!commit) return undefined;
+    const commit: CommitInfo = await commitOf(reader, hash);
     chain.push({ ...commit, hash });
     hash = commit.parents[0];
   }
@@ -110,19 +129,25 @@ const commitBody = (tree: string, parent: string, commit: CommitInfo) => {
 export type Rebased =
   | { readonly kind: "rebased"; readonly head: string; readonly objects: ReadonlyMap<string, GitObject> }
   | { readonly kind: "conflict"; readonly path: string }
-  | { readonly kind: "not-fast-forward" };
+  | { readonly kind: "not-fast-forward" }
+  /** Artifacts didn't have `what`, asked again too: nothing is rebased. */
+  | { readonly kind: "unreadable"; readonly what: string };
 
 /** Replay the commits `before..after` on `onto`, one new commit each, but none that `onto` already
  * has: the commit itself, a rebase of it, or its whole change (as `git rebase` does). `head` is
  * `after` when it already is on top of `onto`, and `onto` when nothing is left. */
 export const rebase = async (reader: ObjectReader, onto: string, before: string, after: string): Promise<Rebased> => {
+  try { return await replay(reader, onto, before, after); }
+  catch (error) { if (error instanceof MissingObject) return { kind: "unreadable", what: error.what }; throw error; }
+};
+
+const replay = async (reader: ObjectReader, onto: string, before: string, after: string): Promise<Rebased> => {
   const chain = await firstParentChain(reader, after, before);
   if (!chain) return { kind: "not-fast-forward" };
   if (chain.some(commit => commit.hash === onto)) return { kind: "rebased", head: after, objects: new Map() };
   const objects = new Map<string, GitObject>();
-  const treeOf = async (hash: string) => hash === zero ? emptyTree : (await reader.readCommit(hash))?.treeHash;
+  const treeOf = async (hash: string) => hash === zero ? emptyTree : (await commitOf(reader, hash)).treeHash;
   let parent = onto, parentTree = await treeOf(onto), baseTree = await treeOf(before);
-  if (!parentTree || !baseTree) return { kind: "not-fast-forward" };
   const there = await firstParentChain(reader, onto, before) ?? [];
   const sameWords = (a: CommitInfo, b: CommitInfo) => a.message.trimEnd() === b.message.trimEnd() &&
     who(a.author.name, a.author.email, a.authoredAt) === who(b.author.name, b.author.email, b.authoredAt);
@@ -132,7 +157,7 @@ export const rebase = async (reader: ObjectReader, onto: string, before: string,
       if (other.hash === commit.hash) return true;
       if (!sameWords(commit, other)) continue;
       const under = at ? there[at - 1]!.treeHash : await treeOf(before);
-      const again = await mergeTrees(reader, from, under!, commit.treeHash, new Map()).catch(error => { if (error instanceof Conflict) return undefined; throw error; });
+      const again = await mergeTrees(reader, from, under, commit.treeHash, new Map()).catch(error => { if (error instanceof Conflict) return undefined; throw error; });
       if (again === other.treeHash) return true;
     }
     return false;
@@ -142,6 +167,7 @@ export const rebase = async (reader: ObjectReader, onto: string, before: string,
     let tree: string;
     try { tree = await mergeTrees(reader, baseTree, parentTree, commit.treeHash, objects); }
     catch (error) { if (error instanceof Conflict) return { kind: "conflict", path: error.path }; throw error; }
+    await onlyItsChanges(reader, objects, baseTree, parentTree, commit.treeHash, tree);
     // Its whole change is there already. One that was empty to begin with stays.
     if (tree === parentTree && commit.treeHash !== baseTree) { baseTree = commit.treeHash; continue; }
     const object: GitObject = { type: "commit", body: commitBody(tree, parent, commit) };

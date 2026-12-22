@@ -10,6 +10,7 @@
  * - A run without an image, or whose image doesn't start, installs, and says why.
  * - The layer holds node_modules only: no source, no package store, no credentials. */
 import type { IdentifiedImage } from "./host-images.ts";
+import { MissingObject, readEntries, readObject } from "./read-object.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { projectNodeHome } from "@effect-ci/ci/project-node";
@@ -250,14 +251,20 @@ const npmrcCredential = /_auth|_password|username|\$\{|:\/\/[^/\s]*@/i;
 export const dependencyKey = async (source: DependencySource, revision: string, cliVersion: string, base?: IdentifiedImage): Promise<DependencyKey> => {
   const commit = await source.readCommit(revision);
   if (!commit) return { reason: "the commit isn't readable yet" };
+  try { return await keyOf(source, commit.treeHash, cliVersion, base); }
+  // Taken for absent, a folder or a setting would key an image this commit's install doesn't match.
+  catch (error) { if (error instanceof MissingObject) return { reason: `the host couldn't read ${error.what}` }; throw error; }
+};
+
+const keyOf = async (source: DependencySource, rootTree: string, cliVersion: string, base?: IdentifiedImage): Promise<DependencyKey> => {
   const trees = new Map<string, Promise<ReadonlyArray<{ readonly name: string; readonly type: string; readonly hash: string }>>>();
   const tree = (hash: string) => {
     let entries = trees.get(hash);
-    if (!entries) trees.set(hash, entries = source.readTree(hash).then(value => value ?? []));
+    if (!entries) trees.set(hash, entries = readEntries("one of the commit's folders", hash, tree => source.readTree(tree)));
     return entries;
   };
   const find = async (path: string) => {
-    let hash = commit.treeHash;
+    let hash = rootTree;
     const parts = path.split("/").filter(part => part !== ".");
     for (const [index, name] of parts.entries()) {
       const entry = (await tree(hash)).find(item => item.name === name);
@@ -269,10 +276,10 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   };
   const read = async (path: string) => {
     const entry = await find(path);
-    const blob = entry && entry.type !== "tree" ? await source.readBlob(entry.hash) : undefined;
+    const blob = entry && entry.type !== "tree" ? await readObject(path, () => source.readBlob(entry.hash)) : undefined;
     return blob ? new TextDecoder().decode(await blob.arrayBuffer()) : undefined;
   };
-  const root = await tree(commit.treeHash);
+  const root = await tree(rootTree);
   const has = (name: string) => root.some(entry => entry.name === name);
   if (!has("package.json")) return { reason: "no package.json at the repository's root" };
   for (const name of ["yarn.lock", "bun.lock", "bun.lockb"]) if (has(name)) return { reason: `${name.split(".")[0]} projects install in each check` };
@@ -420,7 +427,8 @@ ${install}
 ${options.manager === "pnpm" ? `# The copies of one file share it. Too many links for one layer: every copy its own file.
 case "$added" in *"$store"*) rm -rf "$store";; esac
 if [ "$(find . -type f -links +1 | wc -l)" -gt ${maximumHardLinks} ]; then
-  find . -name node_modules -type d -prune -exec rm -rf {} +
+  # Not one the project committed, in a file: directory.
+  find . -name node_modules -type d -prune ! -exec test -e /mnt/source/{} ';' -exec rm -rf {} +
   ${install} --package-import-method=copy
 fi` : ""}
 echo "${options.lockfile} $(sha256sum ${options.lockfile} | cut -c1-64)" > ${nodeModulesMarker}
@@ -455,8 +463,8 @@ export const noDependencyImages = (host: { readonly EFFECT_CI_DEPENDENCY_IMAGES?
 export interface DependencyImage {
   /** The image in use: its name, digest-pinned reference and dependency key. */
   readonly image?: { readonly name: string; readonly ref: string; readonly key: string };
-  /** The last build that failed: the image it was for, and its run. The image in use stays. */
-  readonly failed?: { readonly name: string; readonly run: string };
+  /** The last build that failed: the image it was for, its run, and why. The image in use stays. */
+  readonly failed?: { readonly name: string; readonly run: string; readonly why: string };
 }
 
 /** What a run starts with: the project's image, or why its checks install. */
@@ -491,9 +499,9 @@ export const chooseDependencies = async (options: {
   if (current?.image?.key === dependencies.key) return { key: dependencies.key, imageRef: current.image.ref,
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
-  if (current?.failed?.name === name) return { reason: `the image build failed (run ${current.failed.run})`, ...build };
-  return { reason: landed ? "no image has these dependencies yet; this run started its build"
-    : "no image has these dependencies yet; one is built when they land on the default branch", ...build };
+  const failed = current?.failed && `build failed: ${current.failed.why} (run ${current.failed.run})`;
+  if (current?.failed?.name === name) return { reason: `the image ${failed}`, ...build };
+  return { reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
 
 /** The image of a landed commit's run: the one its merge queue run had, so the passes that landed it
