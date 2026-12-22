@@ -147,9 +147,10 @@ $ vp build ⚡ cached
 …
 vp run: 2/2 cache hit (100%), 2/2 successful.
 
-✓ checkout
-✓ install depends on checkout
-✓ build depends on install
+✓ passed in <…> s                                               ran 1 · reused 2
+
+  ⚡ 2 reused  checkout, build
+  install  0.1 s                                ███
 ```
 
 Vite+ traces the files a command reads, so there are no cache keys to write.

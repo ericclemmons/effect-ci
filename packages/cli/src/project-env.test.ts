@@ -52,7 +52,7 @@ test("every command sees CI=true, whatever the shell says; ci.ts itself runs as 
     await mkdir(join(root, ".agents"), { recursive: true })
     const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
     await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
-export default CI.workflow("own " + process.env.CI, function* () { yield* CI.Workspace.local(".").exec('echo "command: $CI"') })`)
+export default CI.workflow("own", function* () { yield* CI.step("own " + process.env.CI, function* () { yield* CI.Workspace.local(".").exec('echo "command: $CI"') }) })`)
     const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
     for (const value of [undefined, "", "false"]) {
       const { CI: _own, ...env } = process.env

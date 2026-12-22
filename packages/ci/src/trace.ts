@@ -352,7 +352,7 @@ export const ensureStateDirectory = (root: string): void => {
  * Creates a folder of the records: command traces by default, or step records or approvals. The
  * cache ignores itself, so a cached run never leaves the checkout dirty.
  */
-export const ensureCacheDirectory = (root: string, folder: "trace" | "steps" | "approvals" = "trace"): string => {
+export const ensureCacheDirectory = (root: string, folder: "trace" | "steps" | "approvals" | "runs" = "trace"): string => {
   ensureStateDirectory(root)
   const directory = join(recordsDirectory(root), folder)
   mkdirSync(directory, { recursive: true })

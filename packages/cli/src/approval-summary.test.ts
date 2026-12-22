@@ -79,6 +79,7 @@ test("an answered approval says so in the run's output: approved, or rejected wi
     assert.ok(approved.includes("✓ Ship it?  approved via EFFECT_CI_APPROVAL_SHIP_IT"), approved.join("\n"))
     const rejected = run({ EFFECT_CI_APPROVAL: "rejected" }).stdout.split("\n")
     assert.ok(rejected.includes("× Ship it?  rejected via EFFECT_CI_APPROVAL"), rejected.join("\n"))
+    assert.ok(rejected.some(line => /^× Ship it\? rejected in \d/.test(line)), rejected.join("\n"))
     assert.ok(!rejected.some(line => /^× ship approval/.test(line)), rejected.join("\n"))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

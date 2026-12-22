@@ -35,8 +35,9 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
-import { recordStoredResult, runSuperseded, sealedVariables, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
-import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
+import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
+export type { CommandRan } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
@@ -508,7 +509,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // A launch reported as never started never starts: its command may be on its way when something else fails.
     let begun = false, over = false
     /** What ran inside its command, once that ended. */
-    let calls: ReadonlyArray<TimedSpan> = []
+    let calls: ReadonlyArray<TimedSpan> = [], because: Because | undefined
     const execute = async (text: string, attempt?: string) => {
       if (this.stopped) throw new Error(this.stopped)
       this.checkCapture = { directory: capture, calls: made => { calls = made }, begins: async () => {
@@ -551,9 +552,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           interrupt: reason => this.interrupt(reason),
+          because: why => { because = why },
         }) : await execute(command))
         recorded = true
-        return "exitCode" in result && calls.length ? { ...result, calls } : result
+        return "exitCode" in result ? { ...result, ...(calls.length ? { calls } : {}), ...(because ? { because } : {}) } : result
       } catch (error) {
         // Never forward the cause: it may name host details. The run reports the command's identity.
         // The operator's log gets the message (the run never does): a lost result must say why.
@@ -1771,8 +1773,8 @@ export interface RunnerOptions {
    * instance; the run waits on `step.waitForEvent` instead of holding an RPC or polling. `context`
    * describes the run to the Object's `checkSupersede`. */
   readonly checkEvents?: { readonly instanceId: string; readonly context?: unknown
-    /** What ran inside a step's command, for people only: the event's own payload isn't in the run's events. */
-    readonly calls?: (stepId: string, calls: ReadonlyArray<TimedSpan>) => void }
+    /** What ran inside a step's command and why it ran, for people only: the event's own payload isn't in the run's events. */
+    readonly ran?: (stepId: string, what: CommandRan) => void }
   /** A host-wide cap on Containers (COST-GUARD): before a step's first event-driven launch, its
    * run asks for a slot. Refused, the run waits on `eventType(stepId)`, which the host sends when
    * a slot frees: no poll, no failure. The host frees the slot when the step ends; a step that
@@ -1862,8 +1864,8 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   /** Event-driven commands (`RunnerOptions.checkEvents`): the run's parameters are the context
    * its Container's Durable Object builds the check's supersession from. */
   readonly checkEvents?: boolean
-  /** What ran inside a step's command (`RunnerOptions.checkEvents.calls`). */
-  readonly commandCalls?: (parameters: Parameters, stepId: string, calls: ReadonlyArray<TimedSpan>) => void
+  /** What ran inside a step's command, and why it ran (`RunnerOptions.checkEvents.ran`). */
+  readonly commandRan?: (parameters: Parameters, stepId: string, what: CommandRan) => void
   /** A host-wide Container cap (`RunnerOptions.containerSlots`), for this run. */
   readonly containerSlots?: (environment: Environment, context: {
     readonly exports: unknown; readonly instanceId: string; readonly parameters: Parameters
@@ -2260,7 +2262,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               try {
                 const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
                   { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })
-                if ("calls" in payload && payload.calls) events.calls?.(stepId, payload.calls)
+                if ("exitCode" in payload && (payload.calls || payload.because)) events.ran?.(stepId, payload)
                 return payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))

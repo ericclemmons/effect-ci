@@ -39,9 +39,7 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
   assert.deepEqual(result.output.targets, ["test", "build"])
   assert.equal(result.output.workflow, "project/test+build")
   assert.deepEqual([...calls].sort(), ["build", "setup", "test"])
-  for (const id of ["test", "build"]) {
-    assert.deepEqual(result.output.plan.nodes.find((n: CI.PlanNode) => n.id === id).dependencies, ["setup"])
-  }
+  assert.deepEqual(result.output.steps.map((step: { id: string }) => step.id).sort(), ["build", "setup", "test"])
 })
 
 test("all targets are validated before execution; list and excessive selections reject", async () => {
