@@ -21,10 +21,10 @@ Create `.agents/ci.ts`:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-The example's build tool reuses `app/.cache/build` when it exists and prints
-whether it hit the cache:
+The example's build tool keeps its output in `app/.cache/build`, one file per
+input, and prints whether it hit the cache:
 
-[`app/build.ts`](./app/build.ts#L3-L16 "source")
+[`app/build.ts`](./app/build.ts#L4-L18 "source")
 
 ## Set the cache policy on Cloudflare
 
@@ -47,8 +47,8 @@ effect-ci run
 effect-ci run
 ```
 
-The first build creates cached output. The next reports a hit. Change
-`app/src/input.txt` to invalidate it.
+The first run builds. The next run reuses the build: it prints the first run's
+output again, then `↺ build  reused`. Change `app/src/input.txt` to rebuild.
 
 ## Compare with GitHub Actions
 
