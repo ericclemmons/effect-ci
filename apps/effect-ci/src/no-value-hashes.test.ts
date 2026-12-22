@@ -81,10 +81,15 @@ export default CI.workflow("pin", function* () { yield* lint; yield* inherited; 
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
 
+  // A global vp that doesn't start, as in the host's image under this HOME: the project's own must do.
+  const broken = join(base, "bin");
+  mkdirSync(broken);
+  writeFileSync(join(broken, "vp"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
   const keys = generateKeyPairSync("ed25519");
   const evidence = join(base, "evidence.jsonl");
   const run = (env: Readonly<Record<string, string>>) => new Promise<string>((resolve, reject) => {
-    const child = spawn(process.execPath, [bin, "run", "--format=text"], { cwd: root, env: { ...process.env, AI_AGENT: "", HOME: home,
+    const child = spawn(process.execPath, [bin, "run", "--format=text"], { cwd: root, env: { ...process.env, AI_AGENT: "", HOME: home, PATH: `${broken}:${process.env.PATH}`,
       VP_REMOTE_CACHE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, VP_REMOTE_CACHE: "read-write", ...env } });
     let output = "";
     child.stdout.on("data", chunk => { output += chunk; });
