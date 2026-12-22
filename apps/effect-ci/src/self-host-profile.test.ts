@@ -7,7 +7,7 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkEndLines, eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, skippedSteps, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, sharedSecrets, skippedSteps, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
@@ -1296,6 +1296,42 @@ test("a workflow that makes its steps while it runs, runs whole from its sandbox
   assert.equal(failure, undefined, String(failure));
   assert.ok(!planCommands(commands).includes("plan"), "the workflow only runs");
   assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 1);
+});
+
+// Whole, it runs in one Container: a test there could read the deploy's token.
+test("a workflow that can't be split never runs where a step could read another's secret, and says what to change", async () => {
+  const ci = (tests: string, secret: string) => `import * as CI from "@effect-ci/ci"
+const sh = (command: string) => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+const deploy = CI.step("deploy", function* () { ${secret}yield* sh("echo shipped")() })
+export default CI.workflow("ci", function* () { ${tests}; yield* deploy })
+`;
+  const inside = `yield* CI.step("unit tests", sh("true"))`, token = `yield* CI.env("LP_TOKEN"); `;
+  const refusal = /no check ran: .* each could read what "deploy" declares \(LP_TOKEN\)\. The workflow makes "unit tests" while it runs, .*export const unitTests = CI\.step\("unit tests", …\)/;
+  for (const sandbox of [false, true]) for (const [name, code, refused] of [["with a secret", ci(inside, token), true], ["without one", ci(inside, ""), false]] as const) {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-shared-")), module = new URL(`./.shared-${process.pid}-${randomUUID()}.ts`, import.meta.url), cwd = process.cwd();
+    try {
+      mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents")); writeFileSync(join(project, ".agents/ci.ts"), code); writeFileSync(module, code);
+      const loaded = await import(module.href), where = `${name}, ${sandbox ? "sandbox" : "Container"}`;
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20,
+        ...(sandbox ? { planInIsolate: async () => ({ planned: JSON.parse(JSON.stringify(await planProgram(loaded, [], project))), reads: [], dirs: [], goals: [] }) } : {}) }));
+      assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, refused ? 0 : 1, where);
+      assert.deepEqual(commands.flatMap(({ secrets }) => secrets), [], where);
+      if (refused) assert.match(String(failure), refusal, where); else assert.equal(failure, undefined, `${where}: ${failure}`);
+    } finally { process.chdir(cwd); rmSync(module, { force: true }); rmSync(project, { recursive: true, force: true }); }
+  }
+  const node = (id: string, more: object = {}) => ({ id, target: id, after: [], dependencies: [], secrets: [], ...more });
+  const refuse = (nodes: ReadonlyArray<object>, event?: CI.Event) => sharedSecrets({ plan: { plan: { nodes } } }, event)?.message;
+  // Checks that wait for each other: it names them, and never says that one isn't exported.
+  const circle = [node("a", { after: ["b"], secrets: ["TOKEN"] }), node("b", { after: ["a"] })];
+  assert.match(refuse(circle)!, /"a" declares \(TOKEN\)\. "a" and "b" wait for each other\. Ask for the steps they share first/);
+  assert.equal(refuse(circle.map(each => ({ ...each, secrets: [] }))), undefined, "no secret to read");
+  // Nothing runs on this event: no step, so no secret either.
+  const onMain = { condition: CI.Condition.ref("refs/heads/main"), secrets: ["TOKEN"] }, feature = CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/feature" });
+  assert.deepEqual([plannedChecks({ plan: { plan: { nodes: [node("deploy", onMain)] } } }, feature), planSecrets({ plan: { plan: { nodes: [node("deploy", onMain)] } } }, feature), refuse([node("deploy", onMain)], feature)], [undefined, [], undefined]);
+  // A plan the host can't read, as from an older planner, runs nothing with a secret.
+  assert.match(refuse([{ id: "deploy", secrets: ["TOKEN"] }])!, /can't read the workflow's plan.*TOKEN/);
+  // One step that runs the rest gets what it would as a check of its own.
+  assert.equal(refuse([node("install", { target: undefined }), node("build", { target: undefined, inline: true, dependencies: ["install"], secrets: ["TOKEN"] })]), undefined);
 });
 
 test("a plan the sandbox refuses is made in a Container, and the push output says why", async () => {

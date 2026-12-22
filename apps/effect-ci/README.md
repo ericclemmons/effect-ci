@@ -79,7 +79,8 @@ The host Worker never imports repository workflow code: the plan
 comes back from a Container as JSON. A workflow that throws while it is planned fails
 the run, and nothing runs. A check that isn't exported runs by its id (`effect-ci run --step <id>`). A workflow
 that creates a check inside its own body runs whole in the planning Container, as one action:
-create steps outside the workflow, so each gets its own Container. A step's
+create steps outside the workflow, so each gets its own Container. If one of its steps
+declares a secret, it doesn't run at all: every step in that Container could read it. A step's
 Container also runs the steps it yields: a deploy that yields a build runs it next to its token.
 
 [Host program](./src/standalone-program.ts#symbol=standaloneProgram "source")
