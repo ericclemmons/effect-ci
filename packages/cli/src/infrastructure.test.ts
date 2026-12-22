@@ -126,7 +126,7 @@ test("teardown lists what setup created and deletes it only with --yes", async (
   const previous = process.env.EFFECT_CI_WORKER_NAME
   try {
     assert.deepEqual(await teardown(["--name", "scratch"]), ["Host scratch would remove:", "  delete Host", "  delete Access", "",
-      "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "", "Delete them:", "  pnpx effect-ci@0.0.0 teardown --name scratch --yes"])
+      "Kept: Artifacts repositories (your pushed code).", "Kept: Workers your projects deployed.", "", "Delete them:", "  npx -y effect-ci@0.0.0 teardown --name scratch --yes"])
     const removed = await teardown(["--name", "scratch", "--yes"])
     assert.equal(removed[0], "Removed git credential.https://scratch.me.workers.dev.helper")
     assert.equal(removed[1], "Removed host scratch:")

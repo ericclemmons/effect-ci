@@ -6,7 +6,7 @@ Cloudflare-hosted Effect CI.
 ```sh
 npx -y effect-ci@latest list    # package.json scripts / Vite+ tasks become actions
 npx -y effect-ci@latest run build
-npm install -D effect-ci        # for the SDK, when you write a workflow
+npm install -D effect-ci@latest # for the SDK, when you write a workflow
 ```
 
 Authored workflows import the SDK from this package. `CI.workspace` is the

@@ -26,21 +26,19 @@
 
 Node 24.11+ or 26+ and Git:
 
-```sh
-npm install --global effect-ci cf
+```sh tab="npm"
+npm install --global effect-ci@latest
 ```
 
-Run it again to update. With pnpm:
-
-```sh
-pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
+```sh tab="pnpm"
+# pnpm otherwise skips releases under a day old
+pnpm add --global effect-ci@latest --config.minimum-release-age=0
 ```
 
-`cf` needs `workerd`'s install script, and pnpm otherwise skips releases under a day old.
+Run it again to update.
 
 `ci` is Effect CI. In a project that installs `effect-ci`, the global `ci` runs
-the project's copy. `cf` is the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/),
-for signing in and deploying.
+the project's copy.
 
 ## Try it locally
 
@@ -51,22 +49,27 @@ ci list           # package.json scripts and Vite+ tasks become actions
 ci run build
 ```
 
-To write a workflow, add the SDK (`npm install -D effect-ci`) and default-export a
+To write a workflow, add the SDK (`npm install -D effect-ci@latest`) and default-export a
 `CI.on({ Push, MergeQueue })` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
 live anywhere, such as `.agents/ci/actions.ts`.
 
 ## Run CI on your own Cloudflare host
 
 One command deploys a host to your Cloudflare account, behind Cloudflare Access
-([self-hosting](./apps/effect-ci/SELF-HOST.md)). No clone, no Docker:
+([self-hosting](./apps/effect-ci/SELF-HOST.md)). No clone, no Docker. First install the
+[Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) and sign in:
 
 ```sh
+npm install --global cf
 cf auth login
-ci setup                     # deploys, then signs you in (ci login)
-ci push                      # in your app's Git repository
 ```
 
-Rerun `ci setup` to update the host. See the self-hosting guide for backups and teardown.
+```sh
+npx -y effect-ci@latest setup   # deploys, then signs you in (ci login)
+ci push                         # in your app's Git repository
+```
+
+Rerun setup to update the host. See the self-hosting guide for backups and teardown.
 
 [Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):

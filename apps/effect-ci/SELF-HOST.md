@@ -6,8 +6,14 @@ agent) and watch its CI stream back. No GitHub App required. Runs on `main`
 can [deploy](#deploy-from-main-with-short-lived-credentials) with a
 short-lived Cloudflare token of their own.
 
+First install the [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) and sign in:
+
 ```sh
+npm install --global cf
 cf auth login
+```
+
+```sh
 npx -y effect-ci@latest setup
 ```
 
@@ -73,7 +79,6 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 ## Deploy the host
 
 ```sh
-cf auth login
 npx -y effect-ci@latest setup                         # Worker effect-ci
 npx -y effect-ci@latest setup --name effect-ci-team   # another host
 ```
@@ -289,7 +294,7 @@ npx -y effect-ci@latest push
 ```
 
 If the project's `.agents/ci.ts` imports `effect-ci`, add it as a dev
-dependency (`npm install -D effect-ci`) before you push, so lint and
+dependency (`npm install -D effect-ci@latest`) before you push, so lint and
 type-checking on the host can resolve it.
 Once it is installed, a global or `npx` effect-ci runs that project's copy
 (`effect-ci --version -v` says which; `--no-local` opts out). Setup always runs

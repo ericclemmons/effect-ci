@@ -5,11 +5,11 @@ sandbox, or your host's container. Install it globally once, and add it to each
 project so the project pins its version:
 
 ```sh
-npm install --global effect-ci
+npm install --global effect-ci@latest
 ```
 
 ```sh
-npm install -D effect-ci
+npm install -D effect-ci@latest
 ```
 
 The package installs two names for the same binary, `ci` and `effect-ci`. A

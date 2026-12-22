@@ -24,8 +24,9 @@ Deploy an Effect CI host to your Cloudflare account (no clone, no Docker), then
 push the app to it:
 
 ```sh
+npm install --global cf   # the Cloudflare CLI
 cf auth login
-ci setup
+npx -y effect-ci@latest setup
 ci login https://effect-ci.<subdomain>.workers.dev
 git remote add origin https://effect-ci.<subdomain>.workers.dev/git/my-app.git
 git push --set-upstream origin main

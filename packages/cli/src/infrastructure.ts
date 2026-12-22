@@ -229,7 +229,7 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
 /** Works as typed: this very version, whatever `ci` is on the PATH, and the same record of the host. */
 const teardownCommand = (host: string, source?: HostSource) =>
   `${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "EFFECT_CI_STATE_STORE=cloudflare " : ""}` +
-  `${source?.kind === "prebuilt" ? `pnpx effect-ci@${source.cliVersion}` : "ci"} teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
+  `${source?.kind === "prebuilt" ? `npx -y effect-ci@${source.cliVersion}` : "ci"} teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
 
 export const teardownText = (result: TeardownResult, source?: HostSource): string => {
   if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
