@@ -483,9 +483,10 @@ export class Reporter {
 
   private stepCheckNames(value: WorkflowPlan): ReadonlyMap<string, string> {
     const { group } = this.options
-    if (group && value !== group.plan) {
-      const whole = this.stepCheckNames(group.plan)
-      return new Map(value.nodes.map(({ id }) => [id, this.sharedName(id) ?? whole.get(id) ?? `${this.executionEnvironment} / ${this.workflowId} / ${id}`]))
+    // A group's own steps take the plain names a GitHub run shows (its step events come before the plan),
+    // so they never change when the plan arrives.
+    if (group) {
+      return new Map(value.nodes.map(({ id }) => [id, this.sharedName(id) ?? `${this.executionEnvironment} / ${this.workflowId} / ${id}`]))
     }
     const groups = planStages(value)
     const width = String(Math.max(0, ...groups.keys())).length
