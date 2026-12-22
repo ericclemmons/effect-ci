@@ -729,6 +729,8 @@ const earlierWrites = (secrets: SecretWrites, root: string): KeptWrites => {
 }
 /** A command given a secret writes, or wrote since `from`, what nobody records. */
 export const unseenWrites = (secrets: SecretWrites, root: string, from = Date.now()): void => {
+  // The checkout is on another machine (a workflow in a Worker, its commands in a Container): no records are kept for it here.
+  if (!existsSync(root)) return
   const earlier = earlierWrites(secrets, root)
   if (earlier.unseen.some(([, to]) => to === Infinity)) return
   secrets.earlier.set(root, { ...earlier, unseen: [...earlier.unseen, [from, Infinity]] })
