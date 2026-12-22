@@ -744,9 +744,9 @@ const startDependencies = async (environment: Environment, exports: unknown, par
       key: () => dependencyKey(remembered.source, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
       current: () => store.dependencyImage(slot) });
     const { build: wanted, ...choice } = await landed ? landedDependencies(chosen, await store.queuedDependencies(slot, parameters.revision)) : chosen;
-    // With its Dockerfile beside the app's source, each landing has a CI.image of its own: no run would start from a build on it.
-    const build = !base || !await landed || await store.landsSameImage(slot, base.name) ? wanted : undefined;
-    if (wanted && !build && !choice.imageRef) Object.assign(choice, { reason: "this commit changed its CI.image; the next one that lands and keeps it builds an image" });
+    if (choice.imageRef) await store.usesDependencyImage(slot);
+    const build = wanted && await store.buildsDependencyImage(slot, wanted.name) ? wanted : undefined;
+    if (wanted && !build && !choice.imageRef) Object.assign(choice, { reason: `the last images with its dependencies were never used, as each landing changed them${base ? " or its CI.image" : ""}; the next landing that doesn't builds one` });
     const objects = remembered.objects();
     if (objects) await store.setDependencyObjects(repo, objects).catch(error => console.warn("[dependencies] objects not kept", String(error)));
     if (parameters.trigger === "remote" && parameters.queue) await store.setQueuedDependencies(slot, parameters.revision, choice);
