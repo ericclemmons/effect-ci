@@ -5,7 +5,21 @@ import * as Effect from "effect/Effect"
 import type { StackPlan } from "alchemy/Alchemist"
 
 type Login = { readonly token: string; readonly accountId: string }
-export interface HostRecord { readonly names: ReadonlyArray<string>; readonly accounts: ReadonlyArray<string> }
+export interface HostRecord {
+  readonly names: ReadonlyArray<string>
+  readonly accounts: ReadonlyArray<string>
+  /** What Cloudflare knows the recorded things by. */
+  readonly ids: ReadonlyArray<string>
+  /** Recorded as being made, by a setup that stopped before it could say what it made. */
+  readonly unfinished: ReadonlyArray<string>
+}
+
+const idKeys = ["bucketName", "serviceTokenId", "applicationId", "tokenId"]
+const idsOf = (row: object | undefined): ReadonlyArray<string> => {
+  if (!row) return []
+  const { attr, old } = row as { readonly attr?: Record<string, unknown>; readonly old?: object }
+  return [...idKeys.map(key => attr?.[key]).filter((id): id is string => typeof id === "string"), ...idsOf(old)]
+}
 
 /** Every deploy already records the account: Alchemy keeps `accountId` with each resource it makes there. */
 const accountOf = (row: object | undefined): ReadonlyArray<string> => {
@@ -20,7 +34,8 @@ export const hostRecord = (plan: Pick<StackPlan, "stack" | "context">) => Effect
   const state: StateService = yield* Effect.flatten(State), at = { stack: plan.stack.name, stage: plan.stack.stage }
   const names = yield* state.list(at)
   const rows = yield* Effect.forEach(names, fqn => state.get({ ...at, fqn }))
-  return { names, accounts: [...new Set(rows.flatMap(accountOf))] } satisfies HostRecord
+  return { names, accounts: [...new Set(rows.flatMap(accountOf))], ids: rows.flatMap(idsOf),
+    unfinished: rows.flatMap(row => row && "status" in row && row.status === "creating" && !row.attr ? [row.fqn] : []) } satisfies HostRecord
 }).pipe(Effect.provide(plan.context))
 
 const api = (login: Login, path: string) => fetch(`https://api.cloudflare.com/client/v4/accounts/${path}`, { headers: { authorization: `Bearer ${login.token}` } })

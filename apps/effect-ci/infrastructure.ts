@@ -30,6 +30,7 @@ import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { hostRecord, refuseMissingStore, refuseOtherAccount, refuseUnrecorded } from "./host-record.ts"
+import { notOurs, refuseNotOurs } from "./host-ownership.ts"
 import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
 import { confirmOperators, keepOperators, keepSettings, liveHost, refuseOlder, type SignIn } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
@@ -420,7 +421,9 @@ export const deployHost = async (source: HostSource, options: { plan: boolean; a
   const { access, worker: _, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
-  await refuseOtherAccount(login, host, await readRecord(source, host), "setup")
+  const record = await readRecord(source, host)
+  await refuseOtherAccount(login, host, record, "setup")
+  refuseNotOurs(login, host, await notOurs(login, host, record))
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host,
       operation: "deploy", adopt: options.adopt })
