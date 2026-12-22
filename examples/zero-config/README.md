@@ -29,9 +29,6 @@ effect-ci run lint
 Execution requires a name; bare `effect-ci run` reports how to choose one.
 `list` and `plan` can inspect all actions without executing them.
 
-The first local `run` creates an empty `.agents/ci.ts` marker when no
-workflow exists. `plan` and `list` do not create files.
-
 Add [.agents/ci.ts](../node-pnpm/.agents/ci.ts) when you
 need custom ordering or parallelism; it replaces script discovery.
 

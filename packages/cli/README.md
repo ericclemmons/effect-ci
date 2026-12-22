@@ -72,10 +72,15 @@ $ ci run lint build
   lint    │ $ vp lint src ⚡ cached
   build   │ $ vp build ⚡ cached
 …
+✓ lint ⚡ reused depends on install
+✓ build ⚡ reused depends on install
 ```
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
 Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
+
+A script that starts several Vite+ tasks says how many of them were reused:
+`✓ ready ⚡ 1 of 2 Vite+ tasks reused`.
 
 `--force` runs everything again.
 
@@ -130,8 +135,8 @@ $ ci run
 Error [CI_STEP_REQUIRED]: Choose a step: ci run <step>. Use ci list to see available steps.
 ```
 
-The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow
-when you need your own steps, order or conditions: see
+Add a workflow in `.agents/ci.ts` when you need your own steps, order or
+conditions: see
 [CI.on](../ci/WORKFLOW.md).
 
 ## Plan without running

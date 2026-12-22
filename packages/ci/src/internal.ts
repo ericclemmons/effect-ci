@@ -469,6 +469,11 @@ const statusSymbol = (status: PlanNode["status"]) => status === "complete" || st
   ? "–"
   : "○"
 
+/** What a step's summary line says it reused: the whole step, or some of the Vite+ tasks it ran. */
+const reusedWork = ({ status, tasks }: PlanNode): string =>
+  status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
+    : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
+
 export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
     `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,
@@ -504,7 +509,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
       } else {
         const gate = previous?.kind === "approval" ? " if approved" : previous ? entry : `${dependencies}${after}`
         // Only the continuation can replay: work before an approval always runs.
-        const cached = segment === final && node.status === "reused" ? " ⚡ cached" : ""
+        const cached = segment === final ? reusedWork(node) : ""
         lines.push(`${status} ${segment.label}${cached}${gate}${segment === final ? `${rollback}${optional}` : ""}`)
       }
       if (segment === final && node.condition) {

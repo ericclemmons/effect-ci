@@ -8,7 +8,7 @@
 // - runSuperseded and BranchState: the Cloudflare runner's per-check supersession, with an
 //   in-memory coordinator per branch and changes from `git diff`.
 //
-// The runs mirror scripts/cloudflare-proof.ts:
+// The runs mirror worker/cloudflare-proof.ts:
 //
 //   1. main, commit 0: the protected branch's run records what each check reads.
 //   2. feature, commit 1 changes a/ and b/: its run starts both checks, each in its own container.

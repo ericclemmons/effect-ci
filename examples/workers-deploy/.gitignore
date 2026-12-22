@@ -1,2 +1,4 @@
+node_modules/
+.effect-ci/
 .cloudflare/output/
 .cloudflare/types/

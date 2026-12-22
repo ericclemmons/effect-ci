@@ -108,7 +108,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 
 | Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | --- | :---: | :---: | :---: | :---: |
-| [Test and deploy a Cloudflare Worker](./workers-deploy) | Test and build first, then dry-run the deploy to check the package without publishing it. | ✅ | ✅ | ✅ | 🔜 |
+| [Test and deploy a Cloudflare Worker](./workers-deploy) | Lint, test and build every branch; on main, deploy too, then check the live Worker. | ✅ | ✅ | ✅ | 🔜 |
 | [Build and serve a static site in a Worker](./containerless-site) | Build a small interactive site and serve its files without starting a container. | — | ✅ | — | — |
 | [Deploy the backend before the frontend](./ordered-deploy) | Dry-run the API deploy first so you can verify the release order without publishing either app. | ✅ | ✅ | ✅ | ✅ |
 | [Update your D1 database before deploying a Worker](./d1-migration) | Apply the schema change first so the Worker has the tables it needs. | ✅ | ✅ | ✅ | 🔜 |

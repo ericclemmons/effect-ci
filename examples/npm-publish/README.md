@@ -103,7 +103,7 @@ $ EFFECT_CI_ENV=NPM_TOKEN ci run
   Approving runs: npm stage approve 70e9642e-b214-4de1-8da2-4a68b708b0ae
 Approve? [y/N] y
 Staged package 70e9642e-b214-4de1-8da2-4a68b708b0ae approved and published successfully.
-✓ stage ⚡ cached depends on pack
+✓ stage ⚡ reused depends on pack
 ✓ Publish to npm? depends on stage
 ```
 
@@ -128,10 +128,10 @@ approved. `npm stage approve` doesn't run again:
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
 ✓ Publish to npm? ⚡ previously approved
-✓ build ⚡ cached
-✓ test ⚡ cached depends on build
-✓ pack ⚡ cached depends on test
-✓ stage ⚡ cached depends on pack
+✓ build ⚡ reused
+✓ test ⚡ reused depends on build
+✓ pack ⚡ reused depends on test
+✓ stage ⚡ reused depends on pack
 ✓ Publish to npm? ⚡ previously approved depends on stage
 ✓ approve if approved
 ```

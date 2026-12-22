@@ -1,13 +1,14 @@
 // This example on Cloudflare: one Workflow run per pushed commit, each check in its own
 // Container, and one BranchCoordinator per branch that hands a new commit to the run in flight.
 import * as Cloudflare from "@effect-ci/cloudflare"
-import workflow, { schedule } from "../.agents/ci.ts"
+import workflow from "../../.agents/ci.ts"
+import { schedule } from "../schedule.ts"
 
 export { BranchCoordinator, GitCheckoutOutbound, WorkspaceContainer } from "@effect-ci/cloudflare"
 
 interface Environment {
   readonly ARTIFACTS: Artifacts
-  /** The Artifacts repository scripts/cloudflare-proof.ts pushes to. */
+  /** The Artifacts repository cloudflare-proof.ts pushes to. */
   readonly REPOSITORY: string
 }
 
