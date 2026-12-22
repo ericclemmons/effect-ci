@@ -46,7 +46,7 @@ import { pathPatterns } from "./paths.ts"
 import { projectNodeHome } from "./project-node.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { aliasTasks, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
+import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -117,9 +117,11 @@ export interface ExecOptions {
   readonly [commandPrinted]?: (output: { readonly stdout: string; readonly stderr: string }) => void
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
+  readonly [vitePlusTasks]?: true
 }
 
 const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
+const vitePlusTasks: unique symbol = Symbol("effect-ci/vitePlusTasks")
 const boundEnv: unique symbol = Symbol("effect-ci/boundEnv")
 /** What started the run, for a command whose step declares it: plain text. */
 const declaredEnv: unique symbol = Symbol("effect-ci/declaredEnv")
@@ -257,6 +259,8 @@ export interface PlanNode {
     | "warning"
     | "failed"
     | "skipped"
+  /** The Vite+ tasks it ran, how many of them Vite+ reused, and the other commands it ran. Absent when it ran no task. */
+  readonly tasks?: { readonly reused: number; readonly total: number; readonly otherCommands: number }
   /** An executed step's wall time, from its first command to its result. Absent when it ran nothing. */
   readonly durationMs?: number
 }
@@ -390,6 +394,9 @@ interface RuntimeNode {
   readonly secrets: Set<string>
   executedCommands: number
   verifiedCommands: number
+  /** Of the executed ones, those that aren't `vp run`. */
+  otherCommands: number
+  tasks?: { readonly reused: number; readonly total: number }
   status: PlanNode["status"]
 }
 
@@ -1221,6 +1228,7 @@ const vitePlusRun = (
     ["-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(name)}`],
     { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, env: inheritedEnvironment() })).stdout)
   let prediction: Supersede.TracedPaths | undefined
+  let tasks = 0
   if (executing) {
     // Always -vv: the cached run's inputs show whether its trace can be trusted.
     // In node_modules, so the plan is never an input of the task it describes.
@@ -1243,6 +1251,7 @@ const vitePlusRun = (
         "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
     prediction = planInputs(body, root)
+    tasks = cachedTasks(body)
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
       // fspy can miss every read of some tools (TypeScript 7.0's `tsc` on macOS), so a hit that read no project
@@ -1257,9 +1266,15 @@ const vitePlusRun = (
     }
   }
   const shown = adHoc?.command ?? `vp run ${name}`
+  const node = (yield* Runtime).nodes.get(yield* CurrentStep)
   const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     [displayedCommand]: shown,
+    [vitePlusTasks]: true,
+    // The summary says what Vite+ reused: by its own mark on each replayed task, since a dry run can't always tell.
+    [commandPrinted]: ({ stdout }) => {
+      if (node && tasks) node.tasks = { reused: (node.tasks?.reused ?? 0) + Math.min(tasks, cacheHits(stdout)), total: (node.tasks?.total ?? 0) + tasks }
+    },
   })
   // Superseded by its inputs like a traced command (see supersedeByInputs): Vite+'s plan says what it read.
   const run = (flags: string, trace: boolean) => !executing ? once(flags, trace) : supersedeByInputs({
@@ -2812,6 +2827,7 @@ const makeRuntime = (
         secrets: new Set(previousNode.secrets ?? []),
         executedCommands: 0,
         verifiedCommands: 0,
+        otherCommands: 0,
         status: "reused",
       })
       outputs.set(id, rerun!.previous.outputs[id])
@@ -2841,6 +2857,7 @@ const makeRuntime = (
           secrets: new Set(),
           executedCommands: 0,
           verifiedCommands: 0,
+          otherCommands: 0,
           status: "planned" as const,
         }
         nodes.set(id, node)
@@ -3279,6 +3296,7 @@ const makeRuntime = (
           secrets: new Set(),
           executedCommands: 0,
           verifiedCommands: 0,
+          otherCommands: 0,
           status: "skipped" as const,
         }
         // Another use runs it: only this one goes without.
@@ -3303,6 +3321,7 @@ const makeRuntime = (
           secrets: new Set(),
           executedCommands: 0,
           verifiedCommands: 0,
+          otherCommands: 0,
           status: mode === "plan" ? "planned" as const : "skipped" as const,
         }
         node.rollbackFor = primaryId
@@ -3441,6 +3460,7 @@ const makeRuntime = (
 
             if (!execOptions?.diagnostic) {
               node.executedCommands++
+              if (!execOptions?.[vitePlusTasks]) node.otherCommands++
               render?.command(stepId, execOptions?.[displayedCommand] ?? command)
             }
             const definition = definitions.get(stepId)
@@ -3788,6 +3808,7 @@ const toPlan = (
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
+      ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),
       status: node.status,
     })),
   }

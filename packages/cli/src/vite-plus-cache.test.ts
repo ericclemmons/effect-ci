@@ -86,3 +86,46 @@ test("a run plan after a vp banner still parses, and garbage names what it got",
   assert.deepEqual(plan.plan, {})
   assert.throws(() => parseRunPlan("VITE+ v0.1.11\nnot a plan"), /JSON run plan.*VITE\+ v0\.1\.11/)
 })
+
+test("the summary says which scripts Vite+ reused, and how many tasks of a script that starts several", () => {
+  const root = mkdtempSync(join(tmpdir(), "ci-vite-plus-summary-"))
+  try {
+    mkdirSync(join(root, "node_modules/.bin"), { recursive: true })
+    symlinkSync(vitePlus, join(root, "node_modules/vite-plus"), "dir")
+    writeFileSync(join(root, "node_modules/.bin/vp"), `#!/bin/sh\nexec node ${JSON.stringify(join(vitePlus, "bin/vp"))} "$@"\n`)
+    chmodSync(join(root, "node_modules/.bin/vp"), 0o755)
+    const print = (file: string) => `node -e "console.log(require('fs').readFileSync('${file}','utf8'))"`
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "summary", private: true, type: "module",
+      scripts: { one: print("one.txt"), two: print("two.txt"), both: "vp run one && vp run two" } }))
+    mkdirSync(join(root, ".agents"))
+    // No install step: npm would prune the linked vite-plus.
+    writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+const script = (name: string) => CI.step(name, function* () { yield* CI.Workspace.local(${JSON.stringify(root)}).exec("npm run " + name) })
+export const one = script("one"), two = script("two"), both = script("both")
+export const plain = CI.step("plain", function* () {
+  const workspace = CI.Workspace.local(${JSON.stringify(root)})
+  yield* workspace.exec("npm run one")
+  yield* workspace.exec("date", { trace: false })
+})
+export default CI.on({ Push: () => CI.all([one, two]) })
+`)
+    for (const name of ["one", "two"]) writeFileSync(join(root, `${name}.txt`), name)
+    const run = (...args: ReadonlyArray<string>) => {
+      const result = spawnSync(process.execPath, [bin, "run", ...args, "--format=text"], {
+        cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, AI_AGENT: "" }, timeout: 120_000,
+      })
+      assert.equal(result.status, 0, result.stdout + result.stderr)
+      return result.stdout.split("\n").filter(line => /^✓ \w+( ⚡.*)?$/.test(line))
+    }
+    assert.deepEqual(run("one"), ["✓ one"])
+    assert.deepEqual(run("one"), ["✓ one ⚡ reused"])
+    assert.deepEqual(run("both"), ["✓ both ⚡ 1 of 2 Vite+ tasks reused"])
+    assert.deepEqual(run("one", "two"), ["✓ one ⚡ reused", "✓ two ⚡ reused"])
+    assert.deepEqual(run("both"), ["✓ both ⚡ reused"])
+    // Its other command ran, so the step wasn't reused.
+    assert.deepEqual(run("plain"), ["✓ plain ⚡ 1 of 1 Vite+ tasks reused"])
+    assert.deepEqual(run("one", "--force"), ["✓ one"])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

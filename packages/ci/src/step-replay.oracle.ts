@@ -29,7 +29,7 @@
  * the dependencies it yielded before that have run, so the record is compared
  * with the files those dependencies just wrote or restored. A replay restores
  * every written file, prints every command's output in order, returns the
- * recorded value and reports the step as `⚡ cached`.
+ * recorded value and reports the step as `⚡ reused`.
  *
  * For every sequence of local runs, with edits to files a step reads or does
  * not read, fresh checkouts, an edited step body, an edited helper the workflow
@@ -343,9 +343,9 @@ const owed = (h: ReplayHistory): Owed => {
       copies: keyed ? 1 : 0,
       lines: conclusion === "failure" ? null : {
         install: "✓ install",
-        build: `✓ build${cached("build") ? " ⚡ cached" : ""}`,
+        build: `✓ build${cached("build") ? " ⚡ reused" : ""}`,
         approval: "✓ Ship it? depends on build after format",
-        deploy: `✓ deploy${cached("deploy") ? " ⚡ cached" : ""} if approved`,
+        deploy: `✓ deploy${cached("deploy") ? " ⚡ reused" : ""} if approved`,
       },
     })
     replayed.push(done)
