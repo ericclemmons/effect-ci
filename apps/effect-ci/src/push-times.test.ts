@@ -1,7 +1,7 @@
 // `ci push`'s own Git against the host's Git endpoint: what `ci profile` says of the push, and what it never holds.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,6 +10,11 @@ import { setup } from "./git-host.test-support.ts";
 
 // Not checked with the Worker's types.
 const { gitPush } = await import(new URL("../../../packages/cli/src/push.ts", import.meta.url).href);
+
+// Its own temp folder: another push on this machine makes such folders too.
+const own = mkdtempSync(join(tmpdir(), "effect-ci-push-times-test-"));
+process.env.TMPDIR = own;
+process.on("exit", () => rmSync(own, { recursive: true, force: true }));
 
 test("a push says where its time went on both sides of the moment its code is stored, without a token, an address or a line of its own", { timeout: 60_000 }, async t => {
   const { work, remote, commit, close } = await setup({ calls: true, holdMs: 300, signIn: "s3cret-token" });
