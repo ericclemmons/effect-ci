@@ -597,11 +597,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
   }
 
-  /** `revision`'s nearest first-parent ancestors, nearest first (a host that reads commits
-   * overrides it): a stored one is a checkout's baseline. */
-  protected async checkoutAncestors(_repository: string, _revision: string): Promise<ReadonlyArray<string>> {
-    return []
-  }
+  /** `revision`'s nearest first-parent ancestors, nearest first and read as they are asked for (a host that
+   * reads commits overrides it): a stored one is a checkout's baseline. */
+  protected async *checkoutAncestors(_repository: string, _revision: string): AsyncGenerator<string> {}
 
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
@@ -1267,9 +1265,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const packs = token ? this.gitPackCache() : undefined
     // A stored ancestor's pack: only the commits after it come from upstream (or the store: the
     // push prefetched them).
-    const ancestors = this.checkoutAncestors(repository, revision).catch((): ReadonlyArray<string> => [])
-    const baselineChoice = packs ? ancestors
-      .then(ancestors => checkoutBaseline(repository, revision, ancestors, packs)).catch(() => undefined) : Promise.resolve(undefined)
+    const baselineChoice = packs ? checkoutBaseline(repository, revision, this.checkoutAncestors(repository, revision), packs).catch(() => undefined)
+      : Promise.resolve(undefined)
     const prefetch = packs && baselineChoice.then(baseline => prefetchCheckout(repository, revision, token!, packs, fetch, baseline))
       .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
     void prefetch
@@ -1329,7 +1326,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.spans.time("exec", ["git fetch --no-tags", ...depth].join(" "), () => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit]))
       // A restored workspace (a snapshot with a checkout) already holds an ancestor:
       // pinned as the baseline ref, the fetch below brings only the commits after it.
-      const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
+      const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, this.checkoutAncestors(repository, revision)).catch(() => undefined) : undefined
       const baseline = !existing ? await this.spans.time("worker", "checkoutBaseline", () => baselineChoice) : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.

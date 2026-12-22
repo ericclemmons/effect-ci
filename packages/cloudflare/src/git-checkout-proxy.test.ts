@@ -214,6 +214,22 @@ test("a checkout's baseline is its nearest stored ancestor, only when its own pa
   assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), undefined, "its own pack: no delta")
 })
 
+test("a checkout reads no commit further back than its nearest stored ancestor", async () => {
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const parents = Array.from({ length: 20 }, (_, back) => (back + 1).toString(16).padStart(40, "0")), stored = new Set([await checkoutPackKey(repository, parents[4]!)])
+  const cache = { take: async () => undefined, put: async () => {}, release: async () => {}, has: async (key: string) => stored.has(key) }
+  let read = 0
+  const ancestors = async function* () { for (const parent of parents) { read++; yield parent } }
+  assert.equal(await checkoutBaseline(repository, "f".repeat(40), ancestors(), cache), parents[4])
+  assert.equal(read, 5)
+  stored.add(await checkoutPackKey(repository, "f".repeat(40)))
+  assert.equal(await checkoutBaseline(repository, "f".repeat(40), ancestors(), cache), undefined)
+  assert.equal(read, 5, "its own pack is stored: none is read")
+  stored.clear()
+  assert.equal(await checkoutBaseline(repository, "f".repeat(40), ancestors(), cache), undefined, "none stored: the whole commit is fetched")
+  assert.equal(read, 25)
+})
+
 test("a prefetch of a stored pack reads nothing: each check pulls the pack once, through its own fetch", async () => {
   const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
   const sha = "f".repeat(40)

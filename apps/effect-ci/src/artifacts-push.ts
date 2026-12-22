@@ -244,16 +244,14 @@ const packCache = (packs: (name: string) => PackStub): GitPackCache => ({
   has: key => packs(key).has(),
 });
 
-/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline). */
-const firstParents = async (artifacts: ArtifactsRepo, revision: string): Promise<string[]> => {
-  const ancestors: string[] = [];
-  for (let hash = revision; ancestors.length < 20;) {
+/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline), each read only when it is asked for. */
+export async function* firstParents(artifacts: Pick<ArtifactsRepo, "readCommit">, revision: string): AsyncGenerator<string> {
+  for (let hash = revision, back = 0; back < 20; back++) {
     const parent = (await artifacts.readCommit(hash).catch(() => null))?.parents[0];
-    if (!parent) break;
-    ancestors.push(hash = parent);
+    if (!parent) return;
+    yield hash = parent;
   }
-  return ancestors;
-};
+}
 
 /** A started run's commit, filled into the GitPackStore now, before its Workflow even starts its
  * plan's Container: the checks' checkouts read it (~0.5 s) instead of Artifacts (3.2-4.5 s cold).
@@ -263,7 +261,7 @@ const prefetchRunCheckout = (repository: string, repo: string, revision: string)
   withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
     const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
     const cache = packCache(packs);
-    const baseline = await checkoutBaseline(repository, revision, await firstParents(artifacts, revision), cache);
+    const baseline = await checkoutBaseline(repository, revision, firstParents(artifacts, revision), cache);
     console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
     await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
   });
@@ -277,7 +275,7 @@ const pinBase = (repository: string, repo: string, revision: string) =>
       unpin: key => packs(key).unpin(unpinnedBase),
       swap: (base, commit) => packs(`${base}:main-base`).swapBase(commit),
       current: base => packs(`${base}:main-base`).base(),
-    }, fetch, await firstParents(artifacts, revision));
+    }, fetch, firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
