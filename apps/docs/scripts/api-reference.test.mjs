@@ -93,6 +93,7 @@ const internalEnvironment = {
   EFFECT_CI_CONTAINERS_TOKEN: "set by infrastructure.ts prepareDeployment to \"off\" when the cf login may not create the account's Containers token; the stack then skips it",
   EFFECT_CI_EOF: "heredoc delimiter in host commands, not a variable",
   EFFECT_CI_PLAN: "heredoc delimiter in the host's plan command, not a variable",
+  EFFECT_CI_FAILED_CHECKS: "set by the host on a check's command: the run's checks that failed, for the steps the workflow asks for only then (standalone-program.ts)",
   EFFECT_CI_EVENT_FD: "pipe the CLI opens for runtime events to its child",
   EFFECT_CI_EXTERNAL_ID: "set by the repository's GitHub workflows to name a check run",
   EFFECT_CI_HOST_WORKSPACE: "set by the host on workspace commands",

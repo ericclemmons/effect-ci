@@ -128,12 +128,12 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: Gate): Ef
       if (states.length && states.every((state) => state === "waits")) cancel = nextTurn(quiet)
     }
     check()
-    // A promise that takes too long, or code that never ends (`retry` with no limit).
-    const late = setTimeout(() => { gate.gaveUp = true; resume(Effect.undefined) }, Math.max(0, gate.deadline - Date.now()))
-    return Effect.sync(() => { cancel(); clearTimeout(late); check = () => {} })
+    return Effect.sync(() => { cancel(); check = () => {} })
   })
+  // A promise that takes too long, or code that never ends (`retry` with no limit).
+  const late = Effect.sleep(Math.max(0, gate.deadline - Date.now())).pipe(Effect.andThen(Effect.sync(() => { gate.gaveUp = true; return undefined })))
   return Clock.clockWith((real) => Effect.forkDetach(Effect.withSupervisor(effect.pipe(Effect.provideService(Clock.Clock, clock(real))), supervisor))).pipe(Effect.flatMap((fiber) =>
-    Effect.raceFirst(Fiber.await(fiber).pipe(Effect.map((exit) => exit._tag === "Success")), quiet).pipe(
+    Effect.raceFirst(Fiber.await(fiber).pipe(Effect.map((exit) => exit._tag === "Success")), Effect.raceFirst(quiet, late)).pipe(
       // Not waited for: a finalizer may wait for a step that never ends here.
       Effect.ensuring(Effect.sync(() => { gate.over = true; fiber.interruptUnsafe() })))))
 })
