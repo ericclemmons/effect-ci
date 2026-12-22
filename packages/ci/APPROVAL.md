@@ -64,6 +64,7 @@ A yes counts again only when nothing new would ship, in a local run and on a hos
 | a file that no step after the question reads | not asked |
 | a file that one of them reads | asked again |
 | any file, when a step after the question failed or can't be traced | asked again |
+| on a host: a secret, or the account, of the asking step or one after it | asked again |
 
 On a host, a step that asked and then failed itself always asks again.
 

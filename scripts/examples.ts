@@ -149,7 +149,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       containers: 4,
       event: CIInternal.eventFromName(event.EFFECT_CI_EVENT!, { provider: "cloudflare", ref }),
       reuse: async ({ stepId, command }) => { const pass = !!await reusedResult(options, check(stepId, command)); if (pass) reused.push(stepId); return pass },
-      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameFiles }) => { const pass = !!await approvedResult(options, { ...check(stepId, command), asked, sameFiles }); if (pass) approved.add(stepId); return pass } } : {}),
+      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameFiles, later }) => { const pass = !!await approvedResult(options, { ...check(stepId, command), asked, sameFiles, later: later?.map((each) => check(each.stepId, each.command)) }); if (pass) approved.add(stepId); return pass } } : {}),
     })
     const started = Date.now()
     try {

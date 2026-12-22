@@ -682,8 +682,9 @@ export interface StandaloneOptions {
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
   readonly reuse?: (check: CheckCommand) => Promise<boolean>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
+  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -901,7 +902,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           // The step's last run asked the same and was approved, and nothing it read changed since.
           // What waits for it would be reused too: nothing new ships. Else only the same files count.
           if (check && marks.stepId && options.approved && !force && (yield* Effect.promise(async () => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets,
-            sameFiles: marks.followed === true && !await allReused(marks.later) }).catch(() => false)))) {
+            sameFiles: marks.followed === true && !await allReused(marks.later), later: marks.later?.map(askedCheck) }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }

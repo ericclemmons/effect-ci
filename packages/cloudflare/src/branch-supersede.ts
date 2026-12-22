@@ -823,8 +823,10 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck)
  * nobody is asked. Undefined, so ask, for anything else.
  * `sameFiles`: other checks wait for this one, so what was approved is also what they do, and its own reads
  * don't tell whether that changed. Then only a commit with the same files isn't asked again, and only if none with others ran since.
+ * `later`: those checks. Each one given secrets must have been given the same ones the last time it started: a
+ * deploy with another token or account is something new. Undefined when they aren't all known: ask.
  */
-export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly sameFiles?: boolean }): Promise<CheckResult | undefined> => {
+export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly sameFiles?: boolean; readonly later?: ReadonlyArray<AskedCheck> | undefined }): Promise<CheckResult | undefined> => {
   if (!options.landed || options.forced || runsAlways(check)) return undefined
   const [last, proven] = await Promise.all([options.coordinator.latest(checkKey(options, { ...check, command: check.asked }), check.run),
     options.coordinator.latest(checkKey(options, check), check.run)])
@@ -834,6 +836,13 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
   if (check.sameFiles) for (const by of new Set([check.commit, ...(await options.coordinator.since(proven.id, check.run))?.commits ?? [check.commit]])) {
     const { unknown, files, dirs } = await options.changes(proven.commit, by)
     if (unknown || files.size || dirs.size) return undefined
+  }
+  if (check.sameFiles) {
+    if (!check.later) return undefined
+    for (const each of check.later) {
+      const now = each.variables ?? {}, before = Object.keys(now).length ? (await options.coordinator.latest(checkKey(options, each), check.run))?.variables ?? {} : {}
+      if (Object.keys(now).some(name => !before[name]?.secret || before[name]!.seen !== now[name]!.seen)) return undefined
+    }
   }
   if ("input" in await changedSince(options, proven, check, check.run)) return undefined
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)

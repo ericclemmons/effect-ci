@@ -103,8 +103,8 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
-  const plan = JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
-    ...behind.map((id, index) => ({ id, target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}), ...(id.startsWith("always") ? { always: true } : {}) }))]) });
+  const plan = JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [], secrets: behind.length ? [] : ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
+    ...behind.map((id, index) => ({ id, secrets: id.endsWith("deploy") ? ["TOKEN", "CLOUDFLARE_API_TOKEN"] : [], target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}), ...(id.startsWith("always") ? { always: true } : {}) }))]) });
   let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, broken = "", exits = 0,
@@ -226,6 +226,19 @@ test("an approval in a step of its own is asked again when what comes behind it 
     const push = await main(["always deploy"]);
     assert.equal(await push(first), "passed: asked 0, ran always deploy");
     assert.equal(await push(readme), "passed: asked 1, ran always deploy");
+  });
+  for (const [what, changed] of [["secret", { token: "two" }], ["account", { account: "f".repeat(32) }]] as const) await t.test(`again when the ${what} of the deploy changed, on an empty commit`, async () => {
+    for (const behind of [["deploy"], ["build", "deploy"], ["always deploy"]]) {
+      const deploy = behind.at(-1)!, again = `passed: asked 1, ran ${deploy}`;
+      const push = await main(behind);
+      assert.equal(await push(first, { ...changed, answer: "rejected" }), "failed: asked 1, ran nothing");
+      assert.equal(await push(first, changed), again);
+      assert.equal(await push(first, changed), deploy === "deploy" ? quiet : "passed: asked 0, ran always deploy", "once");
+      assert.equal(await push(first), again, "and back");
+      const failed = approvals([], [], behind);
+      await failed(first, { broken: deploy });
+      assert.equal(await failed(first, changed), again, "after a failed deploy");
+    }
   });
   await t.test("a refusal stays one", async () => {
     const push = await main(["build", "deploy"]);

@@ -92,7 +92,7 @@ const project = (t: TestContext, files: Files, install: string | { readonly foun
     await check.install()
     const asked = "node a.test.mjs", command = `${CIInternal.approvedRequestPrefix}k; APPROVED=1 ${asked}`
     assert.equal((await runSuperseded(options, { ...check, command: asked })).exitCode, 4)
-    if (await approvedResult(options, { ...check, command, asked, sameFiles })) return "approved before"
+    if (await approvedResult(options, { ...check, command, asked, sameFiles, later: [] })) return "approved before"
     return `asked, ${(await runSuperseded(options, { ...check, command })).stdout.trim()}`
   }
   return { first, commit, queue: (revision: string) => run(revision), push: (branch: string, revision: string) => run(revision, branch), deploy }
