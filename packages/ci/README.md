@@ -16,18 +16,20 @@ decisions and recovery. Sequential `yield*` runs in order;
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts "source")
 
 ```console
-$ EFFECT_CI_EVENT=workflow_dispatch effect-ci run
+$ effect-ci run
 …
 CI execution summary: effect-ci-workers-deploy-fixture
 Environment: development
 
 ✓ install
 ✓ build depends on install
+✓ deploy depends on build
+✓ lint depends on install
 ✓ test depends on install
-✓ deploy depends on build, test
+✓ smoke depends on deploy after lint, test
 ```
 
-Shared prerequisites run once: `npm ci` runs once for both `test` and `build`.
+Shared prerequisites run once: `npm ci` runs once for `lint`, `test` and `build`.
 Parallelism is explicit; the runtime does not automatically schedule every
 ready node. Named exports are CLI targets. Export
 goals deliberately; shared setup usually stays private.

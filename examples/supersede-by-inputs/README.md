@@ -170,13 +170,17 @@ node scripts/host-proof.ts   # needs Docker
 [`scripts/host-proof.ts`](./scripts/host-proof.ts "source")
 
 The same on a deployed host, with plain `git push` (each check runs 60 seconds,
-so commit 2 lands while both run):
+so commit 2 lands while both run). Then an empty commit goes to `feature`, and
+that same commit to `main`:
 
 ```sh
-node scripts/host-cloudflare-proof.ts <your-host>   # a deployed host and its agent credentials
+node scripts/host-cloudflare-proof.ts https://<your-host>.<subdomain>.workers.dev
 ```
 
-[`data/host-cloudflare-run.txt`](./data/host-cloudflare-run.txt)
+It prints how long those last two pushes took, and exits 1 if either ran a check.
+
+[`data/host-cloudflare-run.txt`](./data/host-cloudflare-run.txt), a run from
+before the empty commit was added:
 
 - `main` (commit 0): both checks ran at once, each in its own Container, and
   recorded what they read.

@@ -273,7 +273,8 @@ jobs:
           bun-version: 1.3.5
       - name: Run examples/${{ matrix.example }} (${{ matrix.mode }})
         env:
-          EFFECT_CI_EVENT: ${{ matrix.example == 'deploy-hook' && 'deploy_hook' || 'push' }}
+          # workers-deploy's push to main deploys for real, and there is no token here: plan that, run its checks.
+          EFFECT_CI_EVENT: ${{ matrix.example == 'deploy-hook' && 'deploy_hook' || (matrix.example == 'workers-deploy' && matrix.mode == 'execute') && 'pull_request' || 'push' }}
           # small-change has a step only when a diff is small enough to approve.
           RECIPE_MAY_SKIP: ${{ matrix.example == 'small-change' && '1' || '' }}
           # Only the secrets recipe resolves a host secret; other recipes get none.
@@ -288,6 +289,10 @@ jobs:
             actions=(lint check typecheck test build)
           fi
           scripts/recipe.sh --workflow "$workflow" ${{ matrix.mode == 'execute' && 'run' || 'plan' }} "${actions[@]}"
+      - name: Check that cf accepts the built Worker, without deploying it
+        if: matrix.example == 'workers-deploy' && matrix.mode == 'execute'
+        working-directory: examples/workers-deploy
+        run: npx --no-install cf deploy --prebuilt --mode production --dry-run
 
   traced-cache:
     name: traced-cache / ${{ matrix.runner }}
@@ -675,7 +680,7 @@ jobs:
           - example: workers-deploy
             workflow: examples/workers-deploy/.agents/ci.ts
             runs-on: '["ubuntu-latest"]'
-            # Its push deploys only on main; a pull request runs the same steps from any branch.
+            # Its push to main deploys for real; a pull request only checks.
             event: pull_request
           - example: workspace
             workflow: examples/workspace/.agents/ci.ts
