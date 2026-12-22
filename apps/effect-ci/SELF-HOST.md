@@ -679,6 +679,10 @@ List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw
 environment variable, as on a GitHub runner, for what isn't HTTPS (an SSH key, a
 database password): any code in that check's Container can read it.
 
+Setup leaves the host Worker's traces off. If you turn them on in Cloudflare's
+dashboard, they show the host's calls, and also the full address of every request
+it makes, with any secret that is part of one (a Discord webhook, a Telegram bot token).
+
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
 

@@ -141,7 +141,7 @@ export const projectDefaultBranch = (root: string, refspecs: ReadonlyArray<strin
   return here[0] && `${elsewhere || here.length > 1 ? "?" : ""}${here[0]}`
 }
 /** What this clone says is origin's default branch: read without asking origin, so it may be old. */
-const clonedDefaultBranch = (root: string) => git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")?.replace("refs/remotes/origin/", "")
+export const clonedDefaultBranch = (root: string) => git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")?.replace("refs/remotes/origin/", "")
 
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
 export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,

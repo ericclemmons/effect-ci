@@ -444,6 +444,8 @@ export interface SupersedeOptions {
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
+  /** A branch other than the default one: the same, for a check the default branch never ran as its own (`mainResult`). */
+  readonly mainLandings?: SupersedeOptions["landings"]
   /** A merge queue run: the coordinator of the branch its commit, or one with the very same files, was pushed to, and the runs the host itself
    * started for that push; or `commit`'s, an earlier one. Only a check one of them ran on this very commit, or on one with
    * the very same files, counts here (`pushedResult`). */
@@ -531,6 +533,8 @@ export const branchSupersede = (options: {
     : options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
   const isDefault = !queue && branch === options.defaultBranch
+  const candidates = async (base: string, landed: () => Promise<ReadonlyArray<string>>) => (await landed()).filter(commit => commit !== revision)
+    .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, base, commit) }))
   return {
     coordinator: queue ? queueCoordinator(options.namespace, options.repository, queue.base, revision!)
       : branchCoordinator(options.namespace, options.repository, branch),
@@ -543,8 +547,8 @@ export const branchSupersede = (options: {
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
-    ...(queue && landings ? { landings: async () => (await landings()).filter(commit => commit !== revision)
-      .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, queue.base, commit) })) } : {}),
+    ...(queue && landings ? { landings: () => candidates(queue.base, landings) } : {}),
+    ...(!isDefault && !queue && options.landed ? { mainLandings: () => candidates(options.defaultBranch, options.landed!) } : {}),
     ...(queue && pushed ? { pushed: async commit => {
       const found = await pushed(commit)
       return found && { coordinator: branchCoordinator(options.namespace, options.repository, found.branch), runs: found.runs }
@@ -793,10 +797,12 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 
 /** A branch's first look at a check it never ran: the default branch's last attempt at it. Its pass counts when
  * it is a push run's of a landed commit, this commit changed nothing it read and this run is given the same variables. The default branch's records
- * are only read. Never a check that is granted a secret: it can ship something, here to somewhere else. */
+ * are only read. Never a check that is granted a secret: it can ship something, here to somewhere else.
+ * One that main never ran by itself, as its other steps ran it or only the queue asks for it, counts from the queue that landed it. */
 const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
   if (!options.mainRun || !options.fallback || Object.keys(check.variables ?? {}).length) return undefined
   const proven = await options.fallback.latest(checkKey(options, check), check.run)
+  if (!proven && options.mainLandings && !await options.fallback.ran(checkStep(check))) return queuedResult({ ...options, landings: options.mainLandings }, check)
   if (proven?.state !== "passed" || !proven.result || Object.values(proven.variables ?? {}).some(({ secret }) => secret)) return undefined
   if (!await options.mainRun(ownRun(proven.run), proven.commit) || await changedVariable(options, proven, check) !== undefined) return undefined
   if (changedRead(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined) return undefined

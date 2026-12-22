@@ -3,12 +3,13 @@
 // merge queue (`queue:` keys), and, on the default branch's Object, the repository's schedule
 // (`schedule:` keys). Queue and schedule share the Object's one alarm (`alarm:` keys hold each
 // one's due time; the alarm is set to the earliest).
-import { BranchCoordinator } from "@effect-ci/cloudflare";
+import { BranchCoordinator, SpanLog } from "@effect-ci/cloudflare";
 import * as Cron from "effect/Cron";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import type { Answered, ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
 import type { Host } from "./host-object.ts";
 import { BranchQueue, type MergeQueue, type QueueState } from "./merge-queue.ts";
+import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
 import { nextTick, startScheduledRun, type ScheduleAlarm, type ScheduleState } from "./repository-schedule.ts";
 
 type Where = { repo: string; branch: string; origin?: string };
@@ -17,7 +18,9 @@ const dues: ReadonlyArray<Due> = ["queue", "schedule"];
 
 export class Branch extends BranchCoordinator implements ScheduleAlarm {
   /** standalone-worker.ts `answered`, which sets it. */
-  static answered: ((environment: never, exports: unknown) => Answered) | undefined;
+  static answered: ((environment: never, exports: unknown, calls: Calls) => Answered) | undefined;
+  /** The queue's calls since the last time they were written down. */
+  readonly #calls = new SpanLog();
   #queue: BranchQueue | undefined;
   #origin: string | undefined;
 
@@ -48,10 +51,12 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
   // The merge queue (merge-queue.ts): every push to a protected branch, from any Worker, joins one line.
   #open(repo: string, branch: string, origin?: string) {
     this.#origin = origin ?? this.#origin;
+    const environment = this.env as ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
     return this.#queue ??= new BranchQueue({
-      environment: this.env as ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts }, workflow: this.#exports.EffectCIWorkflow, repo, branch,
-      index: this.#exports.Host.getByName("host") as unknown as RunIndex,
-      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports) } : {}),
+      environment: { ...environment, ARTIFACTS: timedCalls(this.#calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
+      workflow: timedCalls(this.#calls, "workflow", this.#exports.EffectCIWorkflow, { get: "workflow" }), repo, branch,
+      index: timedCalls(this.#calls, "host", this.#exports.Host.getByName("host")) as unknown as RunIndex,
+      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls) } : {}),
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.
       pollTickMs: 15_000,
@@ -72,11 +77,18 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     if (!armed || armed > at) await this.#arm("queue", at);
   }
 
+  #say(from: string, received: number) {
+    const calls = callLines(this.#calls.take(), received);
+    if (calls.length) console.info("[phase] queue calls", { from, ms: Date.now() - received, calls });
+  }
+
   async enqueue(repo: string, branch: string, push: { before: string; after: string }, origin?: string) {
+    const received = Date.now();
     await this.ctx.storage.put("queue:where", { repo, branch, ...(origin ? { origin } : {}) } satisfies Where);
     const queued = await this.#open(repo, branch, origin).enqueue(push);
     await this.ctx.storage.put("queue:quiet", 0);
     await this.#keepMoving();
+    this.#say("enqueue", received);
     return queued;
   }
 
@@ -100,11 +112,12 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
   async #queueAlarm() {
     const where = await this.ctx.storage.get<Where>("queue:where");
     if (!where) return;
-    const before = JSON.stringify(await this.ctx.storage.get("queue:state"));
+    const received = Date.now(), before = JSON.stringify(await this.ctx.storage.get("queue:state"));
     await this.#open(where.repo, where.branch, where.origin).tick(true);
     const changed = JSON.stringify(await this.ctx.storage.get("queue:state")) !== before;
     await this.ctx.storage.put("queue:quiet", changed ? 0 : (await this.ctx.storage.get<number>("queue:quiet") ?? 0) + 1);
     await this.#keepMoving();
+    this.#say("alarm", received);
   }
 
   // The repository's schedule (repository-schedule.ts), on its default branch's Object.

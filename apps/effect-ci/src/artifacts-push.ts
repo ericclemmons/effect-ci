@@ -1,5 +1,6 @@
 import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
-import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
+import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
+export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
 import { runEventName } from "./deploy-credentials.ts";
 import { MissingObject, readObject } from "./read-object.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
@@ -97,21 +98,6 @@ export const pushedBranch = (body: unknown, environment: ArtifactsEnvironment) =
   return { repo: event.source.repoName, ref: event.payload.ref, after: event.payload.after };
 };
 
-/** A run's id: a readable start, then a hash of what kind of run it is and exactly whose. Finding a
- * run by its id is how the host reuses it, so no other repository, commit or kind may have the same
- * one. The start is only for people: `my.app` and `my-app` look alike in it. At most 90 characters,
- * which leaves room for a retry's suffix (Workflows take 100). */
-export const hostRunId = (kind: string, repo: string, ...values: ReadonlyArray<string>): string =>
-  [kind, repo.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 16), ...values.slice(0, 1).map(value => value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 13)),
-    sharedDigest(`run ${kind}`, repo, ...values).slice(0, 40)].join("-");
-
-/** Same commit, same run: redelivered events and pushes to several branches
- * reuse one Workflow instance. */
-export const artifactsRunId = (repo: string, revision: string): string => hostRunId("artifacts", repo, revision);
-
-/** A commit's MergeQueue run: its own, never one of its push runs. Steps can depend on the
- * event, so a feature branch's Push run never stands in for it: only checks that didn't use the event do (`pushedRuns`). */
-export const queueRunId = (repo: string, revision: string): string => hostRunId("artifacts-queue", repo, revision);
 /** The run index key of a commit's MergeQueue run (its retries). */
 export const queueRunKey = (revision: string) => `queue/${revision}`;
 
@@ -131,9 +117,9 @@ const treeOf = async (environment: ArtifactsEnvironment, repo: string, revision:
   return (await artifacts.readCommit(revision))?.treeHash;
 };
 /** The host started a run for a push of `revision` to a branch, not the default one. Best effort: without it the queue runs a squash of it again. */
-const pushedTree = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, revision: string) => {
-  const tree = index && await treeOf(environment, repo, revision).catch(() => undefined);
-  if (tree) await index.setRunFor(repo, pushedTreeKey(tree), revision).catch(() => undefined);
+const pushedTree = async (index: RunIndex | undefined, repo: string, revision: string, asked: Promise<string | undefined>) => {
+  const tree = await asked;
+  if (tree) await index?.setRunFor(repo, pushedTreeKey(tree), revision).catch(() => undefined);
 };
 /** `pushedRuns` of a commit in the queue, or, when it was never pushed to a branch (`ci merge` squashes one into a new commit), of the last one
  * with the very same files that was. This only finds a commit: its passes are held to the same rules (`pushedResult`). */
@@ -333,9 +319,11 @@ export async function dispatchArtifactsPush(
   if (earlier) return { skipped: `no check would run: ${earlier} answers it` };
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
+  // Asked while the run starts: the push waits for nothing more.
+  const tree = treeOf(environment, event.source.repoName, event.payload.after).catch(() => undefined);
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
-  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(environment, index, event.source.repoName, event.payload.after);
+  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
   return { instanceId: result.instanceId, started: result.started };
 }
 
@@ -444,8 +432,9 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
     await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
     return { instanceId: earlier.run, started: false, answered: true };
   }
+  const tree = treeOf(environment, repo, revision).catch(() => undefined);
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
-  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(environment, index, repo, revision);
+  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
   return "retry" in result ? undefined : result;
 };
 
@@ -460,9 +449,6 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
   const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
   return "retry" in result ? undefined : result;
 };
-
-/** The id of `branch`'s own run of a commit the queue landed: not the queue run's. */
-export const landedRunId = (repo: string, branch: string, revision: string) => hostRunId("artifacts-landed", repo, revision, branch);
 
 /** After the queue moved `branch` to `revision`: the branch's own `Push` run. Its checks replay
  * from the queue run's receipts; what only runs on the branch (deploy) runs now. None when an earlier one

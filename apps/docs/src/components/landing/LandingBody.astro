@@ -390,7 +390,7 @@ const eventRuns = [
 <h2 class="chapter" id="approvals"><span>04</span> Approvals <em>A human in the loop, built in.</em></h2>
 
 <Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
-  docs={{ label: "Walkthrough: conditional steps", href: "/walkthrough/#13-conditional-steps" }}>
+  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
   <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. Today's CI: illustration; required reviewers on private repos need Enterprise (GitHub docs)", href: "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers" }}
     effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: approvedRun }}
     github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
@@ -410,7 +410,7 @@ const eventRuns = [
 </Section>
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
-  docs={{ label: "Walkthrough: interactive or agent approvals", href: "/walkthrough/#10-interactive-or-agent-approvals" }}>
+  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
   <Terminal title="ci run on main, two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent" }} panes={[
     { label: "You", lines: [
       { text: "$ ci run", at: 0 },

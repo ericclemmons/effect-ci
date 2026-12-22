@@ -17,6 +17,7 @@ import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
+import type { Calls } from "./timed-calls.ts";
 
 const zero = "0".repeat(40);
 const sha = /^[a-f0-9]{40}$/;
@@ -141,6 +142,8 @@ const endRound = (haves: boolean) => {
 };
 
 export interface GitHost {
+  /** This request's calls, each with its time; `log` writes them down once a push heard its answer. */
+  readonly calls?: Calls & { readonly log: (request: string, more?: Readonly<Record<string, number>>) => void };
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
   readonly workflow: Workflow<WorkflowParameters>;
   readonly index?: RunIndex;
@@ -161,6 +164,8 @@ export interface GitHost {
   /** How long a Container may take to start before the push says so. */
   readonly containerWaitMs?: number;
 }
+
+const untimed: Calls = { time: (_where, _name, work) => work() };
 
 const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/git-upload-pack|\/git-receive-pack)$/;
 
@@ -252,9 +257,12 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${token.plaintext}`, "git-protocol": request.headers.get("git-protocol") ?? "" } });
   const revoke = () => artifacts.revokeToken(token.plaintext).catch(() => false);
   if (suffix === "/info/refs") {
-    const response = await upstream(`/info/refs?service=${service}`, { method: "GET" });
-    const body = await response.arrayBuffer();
+    const { response, body } = await (host.calls ?? untimed).time("worker", "fetch info/refs", async () => {
+      const response = await upstream(`/info/refs?service=${service}`, { method: "GET" });
+      return { response, body: await response.arrayBuffer() };
+    });
     await revoke();
+    if (service === "git-receive-pack") host.calls?.log("GET info/refs");
     return new Response(body, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
   }
   if (service === "git-upload-pack") {
@@ -275,7 +283,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
 const atomicFailure = "atomic push failure";
 
 /** Send ref updates and the pack to storage; the error for each ref that did not move. */
-async function forward(context: { readonly repo: string; readonly remote: string; readonly authorization: string },
+async function forward(context: Pick<GitHost, "calls"> & { readonly repo: string; readonly remote: string; readonly authorization: string },
   updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>, pack: Uint8Array, shallow: ReadonlyArray<Uint8Array>) {
   // Never `quiet`: Artifacts answers a quiet push with an empty body, no report at all,
   // and the pusher then reads that as a broken protocol (`bad band`).
@@ -285,7 +293,8 @@ async function forward(context: { readonly repo: string; readonly remote: string
   let answer: ReturnType<typeof parseReport> & { raw: string } = { unpack: "ok", status: new Map(), raw: "" };
   for (let attempt = 0; attempt < 4; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
-    const { response, bytes } = await receivePack(fetch, `${context.remote}/git-receive-pack`, concat(...shallow.map(line => pkt(line)), ...commands, flush, pack), context.authorization);
+    const { response, bytes } = await (context.calls ?? untimed).time("worker", "fetch git-receive-pack", () =>
+      receivePack(fetch, `${context.remote}/git-receive-pack`, concat(...shallow.map(line => pkt(line)), ...commands, flush, pack), context.authorization));
     answer = response.ok ? { ...parseReport(bytes), raw: decoder.decode(bytes).slice(0, 200) } : { unpack: `error HTTP ${response.status}`, status: new Map(), raw: decoder.decode(bytes).slice(0, 200) };
     if (updates.every(update => answer.status.has(update.ref))) break;
     console.error("[git] storage gave no report", { repo: context.repo, attempt, status: response.status, raw: answer.raw });
@@ -313,7 +322,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   const results = new Map<string, string | undefined>();
   // Once the budget is used, a push that would start a run is refused whole, so the same push works later.
   const running = updates.filter(({ ref, after }) => after !== zero && (ref.startsWith("refs/heads/") || ref.startsWith(setupRefs)));
-  const budget = running.length ? await refusedByBudget(context.index) : { lines: [] };
+  const budget = running.length ? await (context.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(context.index)) : { lines: [] };
   if (budget.refused) for (const { ref } of running) results.set(ref, budget.refused);
   // The default branch never moves here: its commit is parked until it passed.
   const forwarded: RefUpdate[] = [];
@@ -358,11 +367,14 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     // A push that also moves the default branch ends once it decided (ci merge): a branch run
     // pushed with it, which may wait days for an approval, is no longer followed then.
     const decided = new AbortController();
+    let checked = gated.some(update => !results.get(update.ref));
     // Pushed branches: start each commit's run and stream it; the branch already moved.
     const runBranch = (update: RefUpdate) => {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
+      checked = true;
       tasks.push((async () => {
-        const run = await startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after, context.answered);
+        const run = await (context.calls ?? untimed).time("worker", "startArtifactsBranchRun", () =>
+          startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after, context.answered));
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
@@ -415,6 +427,9 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       }
     }
     await Promise.all(tasks);
+    // From where the code is stored: the push before it is Git's and the network's.
+    if (checked) progress(`CI ${((Date.now() - stored) / 1000).toFixed(1)} s · ci profile`);
+    context.calls?.log("POST git-receive-pack", { stored: stored - received });
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 
@@ -477,7 +492,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
     using artifacts = await context.environment.ARTIFACTS.get(repo);
-    const refused = await descends(artifacts, update.after, update.before).then(on => on ? undefined : `not a fast-forward of ${branch}`,
+    const refused = await (context.calls ?? untimed).time("worker", "descends", () => descends(artifacts, update.after, update.before)).then(on => on ? undefined : `not a fast-forward of ${branch}`,
       error => { if (error instanceof MissingObject) return unreadable(branch, error.what); throw error; });
     if (refused) {
       await dropCandidate(context.environment, repo, branch, update.after);
@@ -485,7 +500,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     }
   }
   const queue = context.queue(repo, branch);
-  const { id } = await retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs);
+  const { id } = await (context.calls ?? untimed).time("worker", "queue.enqueue", () => retryInternal(() => queue.enqueue({ before: update.before, after: update.after }), context.pollMs));
   queued();
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;

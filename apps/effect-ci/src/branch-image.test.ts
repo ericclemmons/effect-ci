@@ -19,7 +19,7 @@ import { buildCommand } from "./host-images.ts";
 import { buildContext, deployedContent } from "../workflow-images.ts";
 
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
-  ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
+  ? { url: "data:text/javascript,export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as unknown as { readonly Host: new (ctx: object, env: object) =>
   { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void>;
     readonly failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => Promise<void>; readonly dependencyImage: (slot: string) => Promise<object | undefined> } };
