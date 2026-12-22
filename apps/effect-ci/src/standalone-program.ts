@@ -441,10 +441,13 @@ const noInstall = ":";
 const keptInstall = `/workspace/${keptInstallName}`;
 
 /** An install doesn't know which run it is for, in an image's build or in a check: a script that asks these gets no answer
- * (steps have `CI.env`). All other variables are compared, but for a shell's own and the build's one setting. */
+ * (steps have `CI.env`). All other variables are compared, but for a shell's own, where the task cache is, the build's one setting and the host's
+ * own certificate. */
 const installVariables = [
-  "for n in $(env | sed -nE 's/^((EFFECT_CI|GITHUB|CLOUDFLARE)_[A-Za-z0-9_]*)=.*/\\1/p') USER LOGNAME MAIL SHELL HOSTNAME; do unset \"$n\"; done",
-  `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=' | LC_ALL=C sort > /workspace/${installVariablesName}`,
+  // The user's own, as for its steps: a host's commands may start with another.
+  "[ ! -w /home/node ] || export HOME=/home/node",
+  "for n in $(env | sed -nE 's/^((EFFECT_CI|GITHUB|CLOUDFLARE)_[A-Za-z0-9_]*)=.*/\\1/p') USER LOGNAME MAIL SHELL HOSTNAME TERM; do unset \"$n\"; done",
+  `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=|^NODE_EXTRA_CA_CERTS=/etc/cloudflare/' | LC_ALL=C sort > /workspace/${installVariablesName}`,
 ].join("\n");
 
 /** `install`, unless the checkout kept the one its image holds: then that install's record is the check's. */

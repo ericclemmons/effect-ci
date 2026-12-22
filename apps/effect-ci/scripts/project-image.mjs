@@ -45,7 +45,7 @@ for (const [manager, install] of [["pnpm", "pnpm install --frozen-lockfile"], ["
       `( set -- "$PWD"; ${useImageInstall} )`, "s=$(date +%s%3N)", projectInstall(install), 'echo "took $(( $(date +%s%3N) - s )) ms"', "cat made/a.txt; echo", "node_modules/.bin/tsc --version", "node_modules/.bin/esbuild --version"].join("\n")
     git("bundle", "create", "-q", "origin.bundle", "main")
     chmodSync(root, 0o755)
-    const { status, stdout, stderr } = spawnSync("docker", ["run", "--rm", "--user", "node", "--volume", `${root}/origin.bundle:/origin.bundle:ro`, "--env", "HOME=/home/node", "--env", "EFFECT_CI_DEPENDENCY_KEY=a", "--env", `EFFECT_CI_REVISION=${revision}`, "--env", "GITHUB_REF=refs/heads/x", "--env", "CLOUDFLARE_LOCATION=here",
+    const { status, stdout, stderr } = spawnSync("docker", ["run", "--rm", "--user", "node", "--volume", `${root}/origin.bundle:/origin.bundle:ro`, "--env", "EFFECT_CI_DEPENDENCY_KEY=a", "--env", `EFFECT_CI_REVISION=${revision}`, "--env", "GITHUB_REF=refs/heads/x", "--env", "CLOUDFLARE_LOCATION=here", "--env", "NODE_EXTRA_CA_CERTS=/etc/cloudflare/certs/cloudflare-containers-ca.crt",
       ...Object.entries(packageCacheEnvironment).flatMap(([name, value]) => ["--env", `${name}=${value}`]), `effect-ci/${image}`, "sh", "-c", script], { encoding: "utf8" })
     console.log(`--- ${manager} ${revision.slice(0, 7)}\n${stdout}${stderr}`)
     assert.equal(status, 0)

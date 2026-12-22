@@ -340,7 +340,10 @@ Checks start from an image that holds your project's own install, scripts and al
 install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES=0` at setup turns it off, `1` on again.
 
 - **When something it read did change** (a lockfile, a `package.json`, a file your `postinstall` reads), the check deletes what
-  the image installed and installs afresh, from the downloads in the same image.
+  the image installed, also outside the checkout, and installs afresh, from the downloads in the same image. Other
+  variables than the image's build had do the same.
+- **An install doesn't know which run it is for.** `EFFECT_CI_*`, `GITHUB_*` and `CLOUDFLARE_*` are hidden from it. Your
+  steps read them with `CI.env`.
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.
 - **After that:** a landed commit that changes the lockfile or a tool file at the repository's root (`package.json`, `.npmrc`,
@@ -355,11 +358,11 @@ install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES
 - **Pin a version if the exact one matters to you**, such as `24.20.0` in `.node-version`. With a range, or none, the image
   and an install can have different ones, and a pass counts for both.
 - **Only landed commits build images**, only your repository's runs start from them, and the build gets no secrets.
-- **These use only the image's downloads, and install in each check:** an install that asks Git for the commit, changes Git's settings (Husky)
-  or a committed file, or can't be traced (Bun)
+- **These use only the image's downloads, and install in each check:** Yarn's and Bun's installs, and one that asks Git for the
+  commit, changes Git's settings (Husky) or changes a committed file
 - **These have no image, and install in each check:**
   - a project in a subdirectory, or without a lockfile
-  - an install that needs a credential
+  - an install that needs a credential, or changes a file that was already there outside the checkout (such as `~/.profile`)
   - a `CI.image` that changes with every commit, such as `COPY .` beside your app's source
   - hosts with their own workspace image, or without a Containers token
 
