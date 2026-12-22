@@ -19,6 +19,12 @@ export const timedCalls = <T extends object>(calls: Calls, name: string, target:
   },
 });
 
+/** What a push's request did here, for the pusher's `ci profile`, on this host's clock: names and times only. */
+export interface RequestCalls { readonly received: number; readonly answered: number; readonly calls: ReturnType<SpanLog["take"]> }
+/** `ci push` asks for them with this header, and reads them in it. Those of the push itself come as its last line, after this word. */
+export const callsHeader = "effect-ci-calls";
+export const callsLine = "calls ";
+
 /** For the log: when each call started after `from`, and how long it took (ms). A push that follows a long run has only its first. */
 export const callLines = (spans: ReturnType<SpanLog["take"]>, from: number): ReadonlyArray<string> =>
   [...spans].sort((a, b) => a.start - b.start).slice(0, 100).map(({ name, start, end }) => `${start - from} +${end - start} ${name}`);

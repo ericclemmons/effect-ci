@@ -102,6 +102,7 @@ const internalEnvironment = {
   EFFECT_CI_INSTALL_TRACE: "tells the CLI in a host workspace where the host described its install",
   EFFECT_CI_HOST_EVIDENCE: "set by the host: where a hosted run reports its passing checks for receipts",
   EFFECT_CI_HOST_VARIABLES: "set by the host on a check: where its CLI writes the names of the plain variables the check read (branch-supersede.ts)",
+  EFFECT_CI_CALLS: "set by the host on a check's command: the file its CLI writes the names and times of its own calls to, for ci profile (branch-supersede.ts)",
   EFFECT_CI_CLI_PACKAGE: "testing only: a host deploy run with it set runs an unreleased CLI tarball",
   EFFECT_CI_HOSTED_APPROVALS: "set by the host so the CLI reports approvals instead of prompting",
   EFFECT_CI_UNDO: "set by the host after a no: the one rollback step it runs may use what the steps before the question returned (passed-steps.ts)",

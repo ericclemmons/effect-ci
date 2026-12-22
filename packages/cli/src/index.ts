@@ -793,10 +793,13 @@ export const loadProgram = async (
   }
   reportCode(CIInternal.codeUsed)
   followWorkflowCode(pathToFileURL(selected.path).href)
+  const began = Date.now()
   const module = await import(pathToFileURL(selected.path).href) as Readonly<Record<string, unknown>> & {
     readonly default?: CI.Workflow<unknown>
     readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
   }
+
+  CIInternal.recordCall(`import ${basename(selected.path)}`, began)
 
   if (!module.default && basename(selected.path).startsWith("ci.")) {
     return {

@@ -21,7 +21,7 @@ test(
     import{SpanLog,WorkspaceContainer}from'./index.ts';
     export default{async fetch(request){const commands=[],input=await request.json();
       let gitInstalled=false;
-      const receiver={__proto__:WorkspaceContainer.prototype,spans:new SpanLog(),ensureRunning:async()=>{},markMutation:async()=>{},checkoutAncestors:async()=>[],run:async(argv)=>{
+      const receiver={__proto__:WorkspaceContainer.prototype,spans:new SpanLog(),ensureRunning:async()=>{},markMutation:async()=>{},checkoutAncestors:async function*(){},run:async(argv)=>{
         commands.push([...argv]);
         if(argv.some(part=>String(part).startsWith('apt-get update')))gitInstalled=true;
         const prepare=argv[0]==='sh'&&String(argv[2]).includes('command -v git');

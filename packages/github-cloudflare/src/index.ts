@@ -309,7 +309,7 @@ export const workflowEntrypoint = <A>(
     const slots = options.containerSlots?.(this.env, { exports: this.ctx.exports, instanceId: event.instanceId, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
-      ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload } } : {}),
+      ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload, calls: (stepId, calls) => options.commandCalls?.(event.payload, stepId, calls) } } : {}),
       ...(slots ? { containerSlots: slots } : {}),
       binding,
       ...(options.commandEnvironment ? { commandEnvironment: (stepId: string, secrets: ReadonlyArray<string>) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId, exports: this.ctx.exports, secrets }) } : {}),

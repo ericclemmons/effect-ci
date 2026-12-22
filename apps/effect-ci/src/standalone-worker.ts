@@ -259,8 +259,11 @@ async function route(request: Request, environment: Environment, context: Execut
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
       const origin = new URL(request.url).origin;
       return gitEndpoint(request, {
-        calls: { time: calls.time.bind(calls), log: (request, more) =>
-          console.info("[phase] push calls", { request, ...more, ms: Date.now() - received, calls: callLines(calls.take(), received) }) },
+        calls: { time: calls.time.bind(calls), log: (request, more) => {
+          const made = { received, answered: Date.now(), calls: calls.take() };
+          console.info("[phase] push calls", { request, ...more, ms: made.answered - received, calls: callLines(made.calls, received) });
+          return made;
+        } },
         environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
         later: work => context.waitUntil(work),
         workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
@@ -535,6 +538,8 @@ const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
+/** What ran inside each check's `ci run`, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
+const checkCalls = new WeakMap<object, Map<string, ReturnType<Cloudflare.SpanLog["take"]>>>();
 
 /** How each attempt was planned and what it asked, by the attempt's own parameters (kept-plan.ts). */
 const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> }>();
@@ -660,7 +665,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
-        ended: end => checkEnds.get(parameters)?.(end),
+        ended: end => {
+          const spans = checkCalls.get(parameters)?.get(end.check);
+          checkEnds.get(parameters)?.(spans ? { ...end, spans } : end);
+        },
         versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
   },
@@ -674,6 +682,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Each command runs in its Container's Durable Object, which sends the run its result
     // (WorkspaceContainer.notifyRun): the run waits on an event, never on an RPC or a poll.
     checkEvents: true,
+    commandCalls: (parameters, stepId, calls) => { checkCalls.set(parameters, (checkCalls.get(parameters) ?? new Map()).set(stepId, calls)); },
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
     containerSlots: (environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
