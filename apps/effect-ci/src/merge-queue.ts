@@ -98,11 +98,20 @@ export class BranchQueue implements MergeQueue {
   /** One change at a time: a Durable Object's calls interleave at every await. */
   #exclusive<T>(work: (state: QueueState) => Promise<T>): Promise<T> {
     const next = this.#busy.then(async () => {
-      this.#state ??= await this.#store.load() ?? { entries: [], done: [] };
-      const result = await work(this.#state);
-      await this.#store.save(this.#state);
+      const state = await this.#load();
+      const result = await work(state);
+      await this.#store.save(state);
       return result;
     });
+    this.#busy = next.catch(() => undefined);
+    return next;
+  }
+
+  async #load(): Promise<QueueState> { return this.#state ??= await this.#store.load() ?? { entries: [], done: [] }; }
+
+  /** Loads the queue for a push that is on its way. In turn, as everything else, but it changes and saves nothing. */
+  wake(): Promise<void> {
+    const next = this.#busy.then(async () => { await this.#load(); });
     this.#busy = next.catch(() => undefined);
     return next;
   }

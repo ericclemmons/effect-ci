@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib,
+  memoryMib, recordCall,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -812,7 +812,7 @@ onCodeUse(use => {
     workflowCode.seen.add(`${use.kind} ${use.path}`)
   }
   const input = Trace.codeInput(root, use.kind, use.path)
-  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 8, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
+  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 9, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** A file a step's code read is its input, as one its command read is. The workflow's code may give what it read to a step it makes. */
@@ -828,7 +828,7 @@ const readByCode = (workspace: Workspace, path: string, answer: unknown) => Effe
     yield* Effect.logWarning(`${stepId}: not cached: it read '${file}', which may hold a secret: ${secret}`)
   }
   replay.commands.push(ran({ root, silent: true, stdout: "", stderr: "",
-    record: { version: 8, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
+    record: { version: 9, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** Before a step's first own operation: replays the step when its inputs are unchanged. */
@@ -1897,6 +1897,11 @@ export interface StepResultCache {
   readonly record: (request: StepResultCacheRequest, value: unknown) => Effect.Effect<void, unknown>
 }
 
+/** `work`'s time under `name`, for `ci profile` (internal.ts `recordCall`). */
+const recorded = <A, E, R>(name: string | undefined, work: Effect.Effect<A, E, R>) => name === undefined ? work : Effect.suspend(() => {
+  const began = Date.now()
+  return Effect.ensuring(work, Effect.sync(() => recordCall(name, began)))
+})
 // Optional cache availability must not become a business failure or a false hit.
 // Suspend the callback too: adapters can throw before returning an Effect.
 // Cancellation, unlike an outage, must still stop the caller.
@@ -3042,7 +3047,7 @@ const makeRuntime = (
               Trace.restored(secretWrites, root, stored)
               replayed = true
               stepReads.set(id, [stored])
-              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 8, command: "" } })])
+              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 9, command: "" } })])
               return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
                 Effect.logInfo(`${command} ⚡ cached`).pipe(
                   Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
@@ -3073,7 +3078,7 @@ const makeRuntime = (
           if (secret !== undefined) return secret
           stepReads.set(id, [combined])
           try {
-            StepReplay.writeStep(root, key(), { version: 12, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
+            StepReplay.writeStep(root, key(), { version: 13, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
           } catch {
             // The next run only loses the replay.
           }
@@ -3559,7 +3564,7 @@ const makeRuntime = (
             }
             const definition = definitions.get(stepId)
             const definitionOptions = definition?.options
-            return commandExecutor.execute({
+            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(execOptions?.[displayedCommand] ?? command)}`, commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
@@ -3584,7 +3589,7 @@ const makeRuntime = (
               stepId,
               workflowId,
               workspace,
-            }).pipe(
+            })).pipe(
               // Adapters normally throw CommandError themselves (native runners
               // must fail before checkpointing). Never trust a returned nonzero
               // result as success or record reusable evidence for it.
