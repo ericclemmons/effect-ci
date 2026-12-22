@@ -10,6 +10,8 @@ export interface HostRecord {
   readonly accounts: ReadonlyArray<string>
   /** What Cloudflare knows the recorded things by. */
   readonly ids: ReadonlyArray<string>
+  /** The host's Container applications. Those built from a Dockerfile keep their images in a repository of the same name. */
+  readonly containers: ReadonlyArray<{ readonly id: string; readonly name: string }>
   /** Recorded as being made, by a setup that stopped before it could say what it made. */
   readonly unfinished: ReadonlyArray<string>
 }
@@ -29,12 +31,18 @@ const accountOf = (row: object | undefined): ReadonlyArray<string> => {
   return [...[attr?.accountId ?? props?.accountId ?? input?.accountId].filter((id): id is string => typeof id === "string" && id !== ""), ...accountOf(old)]
 }
 
+const containersOf = (row: object | undefined): HostRecord["containers"] => {
+  if (!row) return []
+  const { attr, old } = row as { readonly attr?: Record<string, unknown>; readonly old?: object }
+  return [...typeof attr?.applicationName === "string" && typeof attr.applicationId === "string" ? [{ id: attr.applicationId, name: attr.applicationName }] : [], ...containersOf(old)]
+}
+
 /** What `plan`'s store has recorded for its host. */
 export const hostRecord = (plan: Pick<StackPlan, "stack" | "context">) => Effect.gen(function* () {
   const state: StateService = yield* Effect.flatten(State), at = { stack: plan.stack.name, stage: plan.stack.stage }
   const names = yield* state.list(at)
   const rows = yield* Effect.forEach(names, fqn => state.get({ ...at, fqn }))
-  return { names, accounts: [...new Set(rows.flatMap(accountOf))], ids: rows.flatMap(idsOf),
+  return { names, accounts: [...new Set(rows.flatMap(accountOf))], ids: rows.flatMap(idsOf), containers: rows.flatMap(containersOf),
     unfinished: rows.flatMap(row => row && "status" in row && row.status === "creating" && !row.attr ? [row.fqn] : []) } satisfies HostRecord
 }).pipe(Effect.provide(plan.context))
 

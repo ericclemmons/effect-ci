@@ -32,15 +32,15 @@ import { hostProfile } from "./host-profile.ts"
 import { hostRecord, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
 import { notInState, refuseStateless, refuseTaken } from "./host-ownership.ts"
 import { firstBudget } from "./budget.ts"
-import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
+import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder } from "./live-settings.ts"
 import { confirmOperators, keepOperators, prepareLogins, wantedPeople, type Ask, type SignIn } from "./sign-in.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
 import { buildContext, setupProject, deployedContent, imageList, placeImages, workflowImages, type LiveImage } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
-import { deleteRepositoryImages, hostImageRepositories, registryCatalog, registryCredential } from "./src/host-images.ts"
-import { deleteSnapshotTree, hostSnapshots } from "./src/snapshot-sweep.ts"
+import { deleteRepositoryImages, hostImageRepositories, registryCatalog, registryCredential, tagsOf } from "./src/host-images.ts"
+import { deleteSnapshotTree, snapshotsOf } from "./src/snapshot-sweep.ts"
 
 export const hostConfigDirectory = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci")
 
@@ -82,22 +82,23 @@ const hostVersion = (source: HostSource): string => {
  * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
  * older than the live host is refused. `takeNothingOver`: stop when the account has something under the
  * host's names that its state doesn't hold, or the state is of a host in another account. */
-export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean; readonly takeNothingOver?: boolean; readonly budget?: number | "off" | undefined } = {}) => {
+export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly budget?: number | "off" | undefined } = {}) => {
   const login = await cloudflareLogin(), givenToken = !!process.env.CLOUDFLARE_API_TOKEN
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
   process.env.ALCHEMY_DIR ??= join(hostConfigDirectory(), "alchemy")
   process.env.ALCHEMY_STATE_PASSPHRASE ??= statePassphrase()
-  let access: SignIn | undefined, deployed = false, containersToken: boolean | undefined
+  let access: SignIn | undefined, deployed = false, unfinished = false, containersToken: boolean | undefined
   if (options.host) {
-    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
+    const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, !options.source)
     // Only the host itself says it has one.
     delete process.env.EFFECT_CI_FIRST_BUDGET
     keepSettings(process.env, live.settings)
     if (options.takeNothingOver) {
       const record = await readRecord(login, name)
       await refuseOtherAccount(login, name, record, "setup")
-      refuseTaken(login, name, await notInState(login, name, record))
+      refuseTaken(login, name, await notInState(login, name, record, "setup"))
+      unfinished = record.unfinished.length > 0
     }
     if (options.source) {
       refuseOlder(process.env, name, live.version, hostVersion(options.source), options.source.kind)
@@ -106,10 +107,9 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     access = live.access
     deployed = live.version !== undefined
     if (options.source) containersToken = live.containersToken
-    if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
     process.env.EFFECT_CI_LIVE_IMAGES = JSON.stringify(live.images)
-    // Never a budget for a host that was there: an unreadable version is "", and --adopt may take over remains.
-    if (options.source && live.version === undefined && !(options.adopt && live.access)) process.env.EFFECT_CI_FIRST_BUDGET = await firstBudget(login, options.budget)
+    // Never a budget for a host that was there: an unreadable version is "".
+    if (options.source && live.version === undefined) process.env.EFFECT_CI_FIRST_BUDGET = await firstBudget(login, options.budget)
   }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
@@ -119,7 +119,7 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   }
   // Named by keepOperators for a deploy of the host.
   if (!(options.host && options.source) && !process.env.EFFECT_CI_OPERATOR_EMAILS && login.email) process.env.EFFECT_CI_OPERATOR_EMAILS = login.email
-  return { ...login, access, deployed }
+  return { ...login, access, deployed, unfinished }
 }
 
 /** Build the repository browser (repo-browser/) the Worker serves at /repos.
@@ -149,7 +149,7 @@ const AgentCredentials = Action("AgentCredentials", ({ name, url, clientId, clie
   // CI has no host env file: the job's own Access service token is the previous one.
   const previous = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : process.env
   const secret = clientSecret ? Redacted.value(clientSecret) : previous.CF_ACCESS_CLIENT_ID === clientId ? previous.CF_ACCESS_CLIENT_SECRET : undefined
-  if (!secret) throw Error("Restore the host env file, or increment EFFECT_CI_SERVICE_TOKEN_VERSION to rotate the adopted agent token")
+  if (!secret) throw Error("Restore the host env file, or increment EFFECT_CI_SERVICE_TOKEN_VERSION to rotate the agent token")
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   writeFileSync(file, `EFFECT_CI_REMOTE_URL=${url}\nCF_ACCESS_CLIENT_ID=${clientId}\nCF_ACCESS_CLIENT_SECRET=${secret}\n`, { mode: 0o600 })
   chmodSync(file, 0o600)
@@ -248,7 +248,6 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   if (!Number.isSafeInteger(tokenVersion) || tokenVersion < 1) throw Error("EFFECT_CI_SERVICE_TOKEN_VERSION must be a positive integer")
   if (source.kind === "prebuilt" && profile.dockerfile) throw Error("Packaged hosts use --image; Dockerfiles require the repository")
   const { accountId } = yield* yield* CloudflareEnvironment
-  const existing = yield* existingHost(profile.name)
   yield* ZeroTrustOrganization({ accountId })
   // R2 off on the account (10042): the host runs without the task cache.
   // A CI deploy token minted before the task cache can't read R2 yet: this deploy
@@ -260,8 +259,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       () => Effect.sync(() => (console.log("Task cache off for this deploy: the deploy token can't read R2 yet. This deploy grants it; the next deploy adds the task cache."), false))),
     Effect.orDie)
   const agents = yield* Cloudflare.Access.ServiceToken("Agents", { name: `${profile.name}-agents`, duration: "8760h", clientSecretVersion: tokenVersion })
-  // Renamed on Cloudflare with its Worker gone, only live-settings.ts finds it.
-  const access = yield* hostAccess({ name: profile.name, people, accountId, agents: agents.serviceTokenId, applicationId: process.env.EFFECT_CI_ACCESS_APPLICATION || existing.accessId })
+  const access = yield* hostAccess({ name: profile.name, people, accountId, agents: agents.serviceTokenId })
   const keys = yield* Alchemy.KeyPair("ReceiptKey", { algorithm: "ed25519" })
   const token = issuerToken()
   const tokens = deployFromMain() ? yield* Effect.gen(function* () {
@@ -430,8 +428,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   return { host: profile.name, url: worker.url, credentialsFile }
 }))
 
-export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
-  const { access, deployed, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt, takeNothingOver: true, budget: options.budget })
+export const deployHost = async (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
+  const { access, deployed, unfinished, ...login } = await prepareDeployment({ host: true, source, takeNothingOver: true, budget: options.budget })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
   const later = await prepareLogins(login, host, process.env, access, options)
@@ -439,7 +437,9 @@ export const deployHost = async (source: HostSource, options: { plan: boolean; a
   const before = deployed || !access || "unkept" in access ? access : undefined
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host,
-      operation: "deploy", adopt: options.adopt })
+      // Nothing here is anyone else's (takeNothingOver). What a setup was making when it stopped has no id in the state,
+      // and Alchemy asks whose it is.
+      operation: "deploy", adopt: unfinished })
     if (options.plan) return { plan: [...plan.resources, ...plan.actions].map(resource => ({ action: resource.action, resource: resource.fqn })) }
     return yield* Alchemist.apply(plan)
   })
@@ -467,21 +467,27 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
   const record = await readRecord(login, host)
   await refuseOtherAccount(login, host, record, "teardown")
   refuseNoAccount(host, record)
-  if (!record.names.length) refuseStateless(login, host, record, await notInState(login, host, record))
-  // Without its Worker in the state, nothing found by name below is known to be this host's.
-  const named = record.names.includes("Host")
-  // The registry keeps a host's images after its container applications go: list them too.
+  if (!record.names.length) refuseStateless(login, host, record, await notInState(login, host, record, "teardown"))
+  // Two things setup doesn't make itself are found through the state: snapshots, by the ids of the Container applications it
+  // holds, and images, by the repositories those applications and the host's runs push to. The registry keeps a host's images
+  // after its applications go, and snapshots outlive them too: found now, deleted once the stack is gone.
   const credential = await registryCredential({ host: "registry.cloudflare.com", accountId: login.accountId, repository: "" }, login.token, ["push", "pull"])
-  const imageRepositories = named ? hostImageRepositories(login.accountId, host, await registryCatalog(credential)) : []
-  // Its Container snapshots outlive its application: found now, deleted once the stack is gone.
-  const snapshots = named ? await hostSnapshots({ accountId: login.accountId, token: login.token }, host) : { applications: [], snapshots: [] }
+  const held = new Set([...record.containers.map(({ name }) => name), ...record.names.includes("Host") ? [`${host}-ci-images`] : []].map(name => `${login.accountId}/${name}`))
+  const images = async () => {
+    const catalog = await registryCatalog(credential)
+    return { ours: catalog.filter(repository => held.has(repository)), others: hostImageRepositories(login.accountId, host, catalog).filter(repository => !held.has(repository)) }
+  }
+  const { ours: imageRepositories, others } = await images()
+  // Has a name of this host's, but isn't in the state: an earlier host's, or someone's own.
+  const left = [...record.names.length ? await notInState(login, host, record, "teardown") : [], ...(await Promise.all(others.map(async repository => (await tagsOf(repository, credential)).map(tag => `Container image ${repository.slice(login.accountId.length + 1)}:${tag}`)))).flat()]
+  const snapshots = await snapshotsOf({ accountId: login.accountId, token: login.token }, record.containers.map(({ id }) => id))
   const program = Effect.gen(function* () {
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host, operation: "destroy" })
     // Actions (lookups, the agent env file) have nothing to delete: destroy only forgets their record.
     const resources = [...plan.resources.map(resource => ({ action: resource.action, resource: resource.fqn })),
       ...plan.actions.map(action => ({ action: "forget", resource: action.fqn })),
       ...imageRepositories.map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })),
-      ...snapshots.snapshots.length ? [{ action: "delete", resource: `${snapshots.snapshots.length} snapshots of ${snapshots.applications.join(", ")}` }] : []]
+      ...snapshots.length ? [{ action: "delete", resource: `${snapshots.length} Container snapshots` }] : []]
     if (options.confirm && resources.length) {
       // Access can still see a just-deleted application's policy using the agents
       // service token (service_token_in_use): plan what is left and delete it again.
@@ -495,15 +501,15 @@ export const destroyHost = async (source: HostSource, options: { confirm: boolea
         }
       })))
       // Listed again: an image still building when teardown started was pushed after the first listing.
-      const left = named ? hostImageRepositories(login.accountId, host, yield* Effect.promise(() => registryCatalog(credential))) : []
-      for (const repository of left) yield* Effect.promise(() => deleteRepositoryImages(repository, credential))
-      resources.push(...left.filter(repository => !imageRepositories.includes(repository)).map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })))
-      yield* Effect.promise(() => deleteSnapshotTree({ accountId: login.accountId, token: login.token }, snapshots.snapshots))
+      const { ours: now } = yield* Effect.promise(images)
+      for (const repository of now) yield* Effect.promise(() => deleteRepositoryImages(repository, credential))
+      resources.push(...now.filter(repository => !imageRepositories.includes(repository)).map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })))
+      yield* Effect.promise(() => deleteSnapshotTree({ accountId: login.accountId, token: login.token }, snapshots))
       // The agent token the AgentCredentials action wrote: its service token is gone.
       rmSync(join(hostConfigDirectory(), `${host}.env`), { force: true })
     }
     const profile = hostProfile({ ...process.env, EFFECT_CI_PROFILE: "standalone" })
-    return { host, removed: options.confirm && resources.length > 0, plan: resources, ...(profile.profile === "standalone" ? { artifactsNamespace: profile.artifactsNamespace } : {}) }
+    return { host, removed: options.confirm && resources.length > 0, plan: resources, left, ...(profile.profile === "standalone" ? { artifactsNamespace: profile.artifactsNamespace } : {}) }
   })
   return runAlchemist(program)
 }

@@ -39,7 +39,7 @@ globalThis.fetch = (async (request: string | URL | Request, init?: RequestInit) 
   if (write) changes.push(`${asked.method} ${url.pathname.replace("/client/v4/accounts/", "").replace(one, "one").replace(two, "two")}`);
   if (url.hostname === "registry.cloudflare.com") {
     if (url.pathname.endsWith("_catalog")) return Response.json({ repositories });
-    if (url.pathname.endsWith("tags/list")) return Response.json({ tags: ["t"] });
+    if (url.pathname.endsWith("tags/list")) return Response.json({ tags: repositories.length ? ["t"] : [] });
     if (asked.method === "DELETE") repositories.length = 0;
     return new Response(null, { status: write ? 202 : 200, headers: { "docker-content-digest": `sha256:${"a".repeat(64)}` } });
   }
@@ -75,7 +75,7 @@ if (input.record) {
 }
 const { deployHost, destroyHost } = await import("../infrastructure.ts");
 const source = { kind: "prebuilt", template: fileURLToPath(new URL("..", import.meta.url)), cliVersion: "99.0.0" } as const;
-const result = await (input.op === "teardown" ? destroyHost(source, { confirm: input.confirm ?? true }) : deployHost(source, { plan: false, adopt: false }))
+const result = await (input.op === "teardown" ? destroyHost(source, { confirm: input.confirm ?? true }) : deployHost(source, { plan: false }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.log(`\n${JSON.stringify({ ...result, changes, envFile: readdirSync(join(directory, "config/effect-ci")).includes("effect-ci.env") })}`);
 process.exit(0);

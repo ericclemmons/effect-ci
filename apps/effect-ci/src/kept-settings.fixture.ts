@@ -40,7 +40,7 @@ if (process.env.SETUP_PROJECT) process.chdir(process.env.SETUP_PROJECT);
 const { SETUP_VERSION } = process.env;
 const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SETUP_VERSION } as const : { kind: "source", app } as const;
 try {
-  await prepareDeployment({ host: true, source, adopt: process.env.SETUP_ADOPT === "1",
+  await prepareDeployment({ host: true, source,
     budget: process.env.SETUP_BUDGET === "off" ? "off" : Number(process.env.SETUP_BUDGET) || undefined });
   const stack = await Effect.runPromise(hostStack(source).pipe(
     Effect.provideService(Stage, "fixture"), Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true), Effect.scoped));

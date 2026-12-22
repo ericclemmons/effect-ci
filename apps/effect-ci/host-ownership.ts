@@ -2,6 +2,7 @@
 // the host would use, and isn't in the state, stops it before any change. Alchemy alone doesn't do this. It asks only
 // when a provider's `read` says a thing isn't ours, which those for R2 buckets and Access service tokens never do.
 import type { HostRecord } from "./host-record.ts"
+import { registry, registryCredential, tagsOf } from "./src/host-images.ts"
 
 type Login = { readonly token: string; readonly accountId: string }
 interface Named { readonly id: string; readonly name?: string; readonly domain?: string }
@@ -9,7 +10,7 @@ interface Named { readonly id: string; readonly name?: string; readonly domain?:
 const flags = (host: string) => host === "effect-ci" ? "" : ` --name ${host}`
 
 /** What the account has under a name `host` uses, and the state doesn't hold. */
-export const notInState = async (login: Login, host: string, record: HostRecord): Promise<ReadonlyArray<string>> => {
+export const notInState = async (login: Login, host: string, record: HostRecord, op: "setup" | "teardown"): Promise<ReadonlyArray<string>> => {
   const get = async <T>(path: string, none: (status: number, code: number | undefined) => boolean = () => false): Promise<T | undefined> => {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${login.accountId}${path}`, { headers: { authorization: `Bearer ${login.token}` } })
     const body = await response.json().catch(() => ({})) as { result?: T; errors?: ReadonlyArray<{ code?: number }> }
@@ -26,10 +27,16 @@ export const notInState = async (login: Login, host: string, record: HostRecord)
     get<ReadonlyArray<Named>>("/access/apps?per_page=1000", noAccess), get<ReadonlyArray<Named>>("/access/service_tokens?per_page=1000", noAccess),
     get<object>(`/workflows/${host}`), get<object>(`/workflows/${host}-push`),
   ])
-  // `fqn`: its resource in infrastructure.ts. One that a setup was still making when it stopped has no id in the state yet.
-  const held = (fqn: string, ids: ReadonlyArray<string>) => record.unfinished.includes(fqn) || ids.some(id => record.ids.includes(id))
+  // `fqn`: its resource in infrastructure.ts. One that a setup was still making when it stopped has no id in the state yet: its
+  // name does for what has one of a kind. Access allows any number of a name: those need their id. A token's secret is shown
+  // once, so setup can't go on with one that it has no id of; teardown deletes it.
+  const byId = ["Access", "BypassAccess", ...op === "setup" ? ["Agents"] : []]
+  const held = (fqn: string, ids: ReadonlyArray<string>) => !byId.includes(fqn) && record.unfinished.includes(fqn) || ids.some(id => record.ids.includes(id))
   const gitPath = new RegExp(`^${host}\\.[^./]+\\.workers\\.dev/git$`)
-  return ([
+  // The host's runs push to it, so what is there is the host's own once its Worker is in the state. A repository without images is as good as none.
+  const images = record.names.includes("Host") ? undefined : registry(login.accountId, host)
+  const pushed = images && (await tagsOf(images.repository, await registryCredential(images, login.token, ["pull"]))).length > 0
+  return [...([
     ["Host", worker && [host], `Worker ${host}`],
     ["TaskCache", bucket && [`${host}-cache`], `R2 bucket ${host}-cache`],
     ["Agents", tokens.filter(token => token.name === `${host}-agents`).map(token => token.id), `Access service token ${host}-agents`],
@@ -37,7 +44,7 @@ export const notInState = async (login: Login, host: string, record: HostRecord)
     ["BypassAccess", applications.filter(application => gitPath.test(application.domain ?? "")).map(application => application.id), `Access application for ${host}'s /git`],
     ["Run", run && [host], `Workflow ${host}`],
     ["Push", push && [`${host}-push`], `Workflow ${host}-push`],
-  ] as const).flatMap(([fqn, ids, what]) => ids?.length && !held(fqn, ids) ? [what] : [])
+  ] as const).flatMap(([fqn, ids, what]) => ids?.length && !held(fqn, ids) ? [what] : []), ...pushed ? [`Container images ${images.repository.slice(login.accountId.length + 1)}`] : []]
 }
 
 /** Throws when `found` has anything in it. */

@@ -81,6 +81,7 @@ test("every ci command and flag in --help is in the CLI README", () => {
 
 /** Variables the code reads that users never set. Each needs a reason. */
 const internalEnvironment = {
+  EFFECT_CI_SERVICE_TOKEN_VERSION: "named by setup's own error, when the agent token's secret is gone from this computer",
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
   EFFECT_CI_APPROVED_REQUEST_DEPLOY: "example of EFFECT_CI_APPROVED_REQUEST_<STEP>, set by the host on an approved rerun: binds the step's approval to the request key the approver saw (standalone-program.ts)",
@@ -106,7 +107,6 @@ const internalEnvironment = {
   EFFECT_CI_HOST_REPOSITORY: "set by the host on run commands: the repository on it this run is of, whose images a deploy may then remove (workflow-images.ts)",
   EFFECT_CI_LIVE_IMAGES: "set by infrastructure.ts prepareDeployment for its own stack: the images the live host has",
   EFFECT_CI_HOST_VERSION: "set on the host Worker by its deploy: the effect-ci version that deployed it (`+<commit>` from source), which an older setup refuses to replace (live-settings.ts)",
-  EFFECT_CI_ACCESS_APPLICATION: "set by infrastructure.ts prepareDeployment for its own stack: the host's Access application, where it was renamed and its Worker is gone",
   EFFECT_CI_OPERATORS_CHOSEN: "set by ci setup to what its flags name, of emails and members: only then does a deploy change who may sign in (sign-in.ts)",
   EFFECT_CI_MEMBERS: "set by ci setup --members and --no-members, and by infrastructure.ts prepareDeployment to what its stack writes (sign-in.ts)",
   EFFECT_CI_IMAGE: "set by the host: the image a run is in, for CI.image",

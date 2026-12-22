@@ -8,7 +8,7 @@ import { inMemoryState } from "alchemy/State/InMemoryState";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Providers from "@effect-ci/alchemy-cloudflare";
-import { existingHost, hostAccess, HostAccessProvider } from "../host-access.ts";
+import { hostAccess, HostAccessProvider } from "../host-access.ts";
 import { liveHost } from "../live-settings.ts";
 import { confirmOperators, keepOperators, prepareLogins, wantedPeople } from "../sign-in.ts";
 
@@ -54,7 +54,7 @@ const cloudflare = (t: { after: (clean: () => void) => void }, worker = true) =>
   const state = {}, said: string[] = [], asked: string[] = [];
   /** `ci setup`, with `--email` when named, and `--members` or `--no-members`. `during`: what someone does on Cloudflare
    * between its plan and its writes. `answer`: a person is there to ask. */
-  const setup = async (named?: ReadonlyArray<string>, options: { readonly during?: () => void; readonly adopt?: boolean; readonly plan?: boolean; readonly members?: boolean; readonly answer?: boolean } = {}) => {
+  const setup = async (named?: ReadonlyArray<string>, options: { readonly during?: () => void; readonly plan?: boolean; readonly members?: boolean; readonly answer?: boolean } = {}) => {
     for (const key of ["OPERATORS_CHOSEN", "OPERATOR_EMAILS", "MEMBERS"]) delete process.env[`EFFECT_CI_${key}`];
     if (named) process.env.EFFECT_CI_OPERATOR_EMAILS = named.join(",");
     if (options.members !== undefined) process.env.EFFECT_CI_MEMBERS = options.members ? "1" : "0";
@@ -65,15 +65,14 @@ const cloudflare = (t: { after: (clean: () => void) => void }, worker = true) =>
     const log = console.error;
     console.error = (line: string) => { said.push(line); };
     try {
-      const { access, applicationId } = await liveHost(login, "effect-ci", { EFFECT_CI_MAX_RUNS: "20" }, options.adopt);
+      const { access } = await liveHost(login, "effect-ci", { EFFECT_CI_MAX_RUNS: "20" });
       keepOperators(process.env, "effect-ci", access, you);
       const later = await prepareLogins(login, "effect-ci", process.env, access, { ask, plan: options.plan ?? false });
       const stack = Alchemy.Stack("HostAccess", { providers: Layer.mergeAll(Providers.providers, HostAccessProvider.pipe(Layer.provide(Providers.providers))) as any, state: inMemoryState(state) as any }, Effect.gen(function* () {
-        const existing = yield* existingHost("effect-ci");
-        yield* hostAccess({ name: "effect-ci", people: wantedPeople(process.env), accountId: account, agents: "agents-token", applicationId: applicationId ?? existing.accessId });
+        yield* hostAccess({ name: "effect-ci", people: wantedPeople(process.env), accountId: account, agents: "agents-token" });
       }) as any);
       const actions = await Effect.runPromise(Effect.gen(function* () {
-        const plan = yield* Alchemist.plan({ stack: stack as any, stage: "test", operation: "deploy", adopt: options.adopt ?? false });
+        const plan = yield* Alchemist.plan({ stack: stack as any, stage: "test", operation: "deploy" });
         options.during?.();
         if (!options.plan) yield* Effect.asVoid(Alchemist.apply(plan));
         return plan.resources.map(resource => resource.action);
@@ -189,7 +188,7 @@ test("someone removed while a deploy runs stays out", async t => {
   await assert.rejects(setup(undefined, { during: () => dashboard(policy => { policy.approval_required = true; }) }), /changed during this deploy/);
 });
 
-test("a renamed application gets its name back, and is found by its service token when its Worker is gone", async t => {
+test("a renamed application gets its name back, and is named when its Worker is gone", async t => {
   const { setup, people, dashboard, fake } = cloudflare(t);
   await setup([a, b]);
   dashboard((_, app) => { app.name = "My CI"; });
@@ -199,11 +198,6 @@ test("a renamed application gets its name back, and is found by its service toke
   dashboard((_, app) => { app.name = "My CI"; });
   fake.worker = false; fake.workflows = [{}];
   await assert.rejects(setup(), /Access application My CI/);
-  await setup(undefined, { adopt: true });
-  assert.deepEqual([fake.app.name, people()], ["effect-ci", [a, b]]);
-  // Gone too: who could sign in isn't known, so setup asks.
-  fake.app = undefined;
-  await assert.rejects(setup(undefined, { adopt: true }), /its Access application wasn't found\. Nothing was changed\.[^]*--email <address>/);
 });
 
 test("setup says who still has no way to sign in, on an account whose only login is for its members", async t => {
