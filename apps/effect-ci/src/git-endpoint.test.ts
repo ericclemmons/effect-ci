@@ -506,6 +506,16 @@ test("a command that stopped to ask the host for approval prints nothing: the ho
   assert.deepEqual(eventLines({ type: "step_failed", error: { message } }), []);
 });
 
+test("three checks that say the tracer can't start in this image: the push says it once", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  setEvents(async () => new Response([1, 2, 3].map(eventId => `${JSON.stringify({ eventId, type: "step_completed", output: {
+    stdout: `ran check ${eventId}`, stderr: "[12:00:00.000] WARN (#7): not reused: the tracer can't start in this image" } })}\n`).join("")));
+  const { progress } = await push("refs/heads/feature", zero, fresh);
+  assert.equal(progress.filter(line => line.includes("the tracer can't start in this image")).length, 1, progress.join("\n"));
+  assert.equal(progress.filter(line => line.includes("ran check")).length, 3, progress.join("\n"));
+});
+
 test("git push of a run that already ended before the push followed it still prints its output", async t => {
   const { push, setEvents, restore } = host();
   t.after(restore);

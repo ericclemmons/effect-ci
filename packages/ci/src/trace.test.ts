@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { insideTrace, tracedEnvironment } from "./trace.ts"
+import { cannotStart, insideTrace, tracedEnvironment } from "./trace.ts"
 
 const fakeTracer = (directory: string, name: string, script: string) => {
   const path = join(directory, name)
@@ -29,9 +29,18 @@ test("with a cleared environment, the tracer's refusal of an outer session means
     assert.equal(insideTrace(nested, {}), true)
     const free = fakeTracer(directory, "free", `printf '{}' > "$1"; shift; exec "$@"`)
     assert.equal(insideTrace(free, {}), false)
-    // Any other failure isn't a nested trace: tracing then fails loudly instead of silently skipping.
+    assert.equal(cannotStart(free), false)
+    assert.equal(cannotStart(nested), false)
+    // Any other failure isn't a nested trace: this tracer can't start here.
     const broken = fakeTracer(directory, "broken", `echo "effect-ci-trace: no such file" >&2; exit 127`)
     assert.equal(insideTrace(broken, {}), false)
+    assert.equal(cannotStart(broken), true)
+    // On musl its loader is missing, so the system can't start the file at all.
+    const loaderless = join(directory, "loaderless")
+    writeFileSync(loaderless, "#!/no/such/loader\n")
+    chmodSync(loaderless, 0o755)
+    assert.equal(cannotStart(loaderless), true)
+    assert.equal(cannotStart(undefined), false)
     // The environment answers first, without starting the tracer.
     assert.equal(insideTrace(free, { EFFECT_CI_TRACED: "1" }), true)
   } finally {

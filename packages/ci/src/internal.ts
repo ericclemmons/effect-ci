@@ -273,6 +273,10 @@ export const matchesCondition = (
  * runs may be reused as if it ran there. */
 export const otherImageFile = "/tmp/effect-ci-other-image"
 
+/** What a run says, once, when the tracer can't start: on an older glibc than it was built for, or on
+ * musl. Every command runs without it, and nothing that ran so is reused. */
+export const tracerCannotStart = "the tracer can't start in this image"
+
 /** In a host check's command: a command it runs can't run under a tracer (`trace: false`), so the
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
 export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
