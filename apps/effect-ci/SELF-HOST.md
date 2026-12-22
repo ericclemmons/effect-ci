@@ -737,10 +737,12 @@ in the named image. When only a later step asks for it, the checks before that s
 host's image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
-`ci setup` (Docker required) builds the images your project's `.agents/ci.ts` and its imports name, and
-removes those they no longer do, from the registry too. `--plan` lists them. One stays while a run is in progress:
+`ci setup` (Docker required) builds the images your project's `.agents/ci.ts` and its imports name. One they no
+longer name stays for one more update, so you can roll the host back. Then it goes, from the registry too, unless a
+run is in progress. `--plan` lists what goes:
 
 ```console
+Not needed any more, but kept to roll back to the version before this one: image-8df00dd04e81. The next update removes them.
 Not needed any more, but a run in progress may use them: image-8df00dd04e81. A later update removes them.
 ```
 
