@@ -218,6 +218,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   const manager = lockfile === "pnpm-lock.yaml" ? "pnpm" : "npm";
   const [locked, settings = ""] = await Promise.all([read(lockfile), read("pnpm-workspace.yaml")]);
   if (locked === undefined) return { reason: `${lockfile} isn't readable` };
+  // npm 6 and older: it doesn't say which packages have an install script, or where the project's own are.
+  if (manager === "npm" && !(JSON.parse(locked) as { packages?: unknown }).packages) return { reason: `${lockfile} is from npm 6 or older (lockfileVersion 1)` };
   const projects = [...new Set([".", ...lockedProjects(manager, locked)])].sort();
   if (projects.some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
     return { reason: "a workspace project's directory is outside the repository or has an unusual name" };
