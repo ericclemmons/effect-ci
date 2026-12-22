@@ -201,6 +201,9 @@ const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyA
     band(1, answer, 65520), flush), { headers });
 };
 
+/** The default branch a push created the repository with; `guessed` when neither the push nor `ci push` named it. */
+interface Made { readonly branch: string; readonly guessed: boolean }
+
 /** GET info/refs and POST git-upload-pack / git-receive-pack for /git/<repo>.git. */
 export async function gitEndpoint(request: Request, host: GitHost): Promise<Response> {
   const url = new URL(request.url);
@@ -212,7 +215,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     return new Response("Smart HTTP only (git-upload-pack, git-receive-pack)\n", { status: 400 });
   const binding = host.environment.ARTIFACTS;
   let repository = await existing(binding, repo);
-  let made: string | undefined;
+  let made: Made | undefined;
   if (!repository) {
     if (service !== "git-receive-pack") return new Response(`Repository ${repo} not found\n`, { status: 404 });
     // Its default branch is set only when it is created, and what the push brings isn't known yet.
@@ -226,7 +229,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     const failed = await binding.create(repo, { setDefaultBranch: branch }).then(() => undefined, (error: unknown) => ({ error }));
     repository = await existing(binding, repo);
     if (!repository) throw failed?.error ?? Error(`Repository ${repo} was not created`);
-    if (!failed) made = branch;
+    if (!failed) made = { branch, guessed: !request.headers.has("effect-ci-default-branch") && !updates.some(({ ref }) => ref === `refs/heads/${branch}`) };
     request = new Request(request.url, { method: "POST", headers: request.headers, body });
   }
   using artifacts = repository;
@@ -283,7 +286,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
   /** The default branch, when this push created the repository with it. */
-  readonly made?: string;
+  readonly made?: Made;
 }): Promise<Response> {
   const { repo, defaultBranch } = context;
   const received = Date.now();
@@ -328,7 +331,10 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
 
   const finish = async (progress: (line: string) => void) => {
     budget.lines.forEach(progress);
-    if (context.made) progress(`${repo} is new, and ${context.made} is its protected branch: only commits that pass land there`);
+    if (context.made) {
+      progress(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
+      if (context.made.guessed) progress("that can't be changed later. If your project's main branch is another, such as master, push that one first, to a new repository name");
+    }
     // Beside the run's start, not before it: the pusher's checks don't wait on it.
     const tasks: Promise<void>[] = [context.revoke().then(() => undefined, error => console.warn("[git] token not revoked", String(error)))];
     // From the whole upload to a queued run: no Workflow step covers it.
@@ -352,7 +358,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     updates.filter(update => !held.includes(update)).forEach(runBranch);
     // A project on `master`, in a repository whose default branch is `main`: without a word, nothing would ever land.
     const branches = updates.filter(({ ref, after }) => ref.startsWith("refs/heads/") && ref !== protectedRef && after !== zero && !results.get(ref));
-    if (branches.length && !gated.length) tasks.push((async () => {
+    if (branches.length && !gated.length && !context.made?.guessed) tasks.push((async () => {
       if (await branchHead(context.environment, repo, defaultBranch) !== zero) return;
       const pushed = branches[0]!.ref.slice(11);
       progress(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);

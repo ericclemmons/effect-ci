@@ -80,6 +80,7 @@ for (const feature of ["good feature", "broken feature"]) {
     context.commit(feature);
     const result = await context.push("HEAD:refs/heads/feature");
     assert.deepEqual(result.output.match(protects)?.slice(1), ["app", "main"], result.output);
+    assert.match(result.output, /can't be changed later\. If your project's main branch is another, such as master, push that one first, to a new repository name/);
     await isProtected(context, "main");
   });
 
@@ -98,6 +99,7 @@ for (const feature of ["good feature", "broken feature"]) {
       commit(feature);
       const result = await ciPush(context);
       assert.deepEqual(result.output.match(protects)?.slice(1), ["app", name], result.output);
+      assert.doesNotMatch(result.output, /changed later/, "it knew");
       assert.equal(context.storageGit("symbolic-ref", "--short", "HEAD"), name);
       await isProtected(context, name);
     });
