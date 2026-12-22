@@ -14,6 +14,7 @@ import {
   type WorkflowStep,
 } from "cloudflare:workers"
 import {
+  approvalAnswer,
   approvalEventType,
   approvalToken,
   detailsUrl,
@@ -196,15 +197,6 @@ export interface WorkflowEntrypointOptions<A = unknown> extends Omit<Cloudflare.
   }) => Promise<unknown>
 }
 
-const isApprovalResult = (value: unknown): value is CI.ApprovalResult => {
-  if (!value || typeof value !== "object") return false
-
-  const record = value as Record<string, unknown>
-
-  return (record.decision === "approved" || record.decision === "rejected") &&
-    (record.actor === undefined || typeof record.actor === "string")
-}
-
 const approvalUrl = async (
   environment: Environment,
   instanceId: string,
@@ -224,6 +216,8 @@ const approvalUrl = async (
   return `${origin}/runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(requestId)}?token=${token}`
 }
 
+const approvalLimit = 7 * 24 * 60 * 60 * 1000
+
 const approvalHandler = (
   environment: Environment,
   instanceId: string,
@@ -239,7 +233,8 @@ const approvalHandler = (
 
       // The pending request, on the run's event stream: whoever follows the run
       // (effect-ci push) can show it and answer it.
-      await step.do(`approval:request:${name}`, async () => ({
+      const asked = await step.do(`approval:request:${name}`, async () => ({
+        askedAt: Date.now(),
         approval: {
           requestId: request.requestId,
           stepId: request.stepId,
@@ -256,19 +251,19 @@ const approvalHandler = (
         await notify(request.requestId, url)
       }
 
-      const event = await step.waitForEvent<CI.ApprovalResult>(
-        `approval:${name}`,
-        {
-          type: await approvalEventType(request.requestId),
-          timeout: "7 days",
-        },
-      )
+      const type = await approvalEventType(request.requestId)
 
-      if (!isApprovalResult(event.payload)) {
-        throw new Error(`Invalid approval response for ${request.stepId}`)
+      // 7 days in all, however often something unclear arrives.
+      for (let wait = 1, timeout = approvalLimit; ; wait++) {
+        const again = wait > 1 ? ` (wait ${wait})` : ""
+        const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout })
+        const answer = approvalAnswer(event.payload)
+        if (answer) return answer
+        await step.do(`approval:unclear:${name}${again}`, async () => ({
+          stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with "no" to reject.`,
+        }))
+        timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event.timestamp).getTime()))
       }
-
-      return event.payload
     },
     catch: GitHubIntegrationError.from,
   }),
