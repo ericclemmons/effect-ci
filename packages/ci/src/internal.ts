@@ -35,6 +35,7 @@ import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 export { hideEventVariables, startedWith } from "./event-inputs.ts"
+export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, string>()
@@ -239,6 +240,16 @@ export const StepCacheRoot = Context.Reference<() => string | undefined>(
  */
 export const WorkflowModule = Context.Reference<() => string | undefined>(
   "@effect-ci/WorkflowModule",
+  { defaultValue: () => () => undefined },
+)
+
+/**
+ * Why a step can't be reused for a variable: its source uses one the workflow's code changes while it runs,
+ * such as one another step sets. The step isn't reused: what it would hold isn't known, and a reused step sets nothing.
+ * The CLI, which can parse the workflow's files, provides it.
+ */
+export const ChangedVariable = Context.Reference<(source: string) => string | undefined>(
+  "@effect-ci/ChangedVariable",
   { defaultValue: () => () => undefined },
 )
 
