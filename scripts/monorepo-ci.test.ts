@@ -25,8 +25,8 @@ async function capture(definition: CI.Workflow<unknown>, failure?: string,
 test("ordinary root CI tests/builds the tutorial without deployment or approval", async () => {
   const { commands, run } = await capture(workflow);
   await run;
-  assert.ok(commands.some(c => c.cwd === "/repo/examples/demo" && c.command === "pnpm test"));
-  assert.ok(commands.some(c => c.cwd === "/repo/examples/demo" && c.command === "pnpm build"));
+  assert.ok(commands.some(c => c.cwd === "/repo/examples/walkthrough" && c.command === "pnpm test"));
+  assert.ok(commands.some(c => c.cwd === "/repo/examples/walkthrough" && c.command === "pnpm build"));
   assert.ok(commands.some(c => c.command === "pnpm check"));
   assert.ok(commands.every(c => !/deploy|publish|approval/.test(c.command)));
 });
@@ -116,7 +116,7 @@ test("every product app has main-branch CD and test apps stay separate", () => {
   assert.equal(docs.deployCommand, "pnpm --filter @effect-ci/docs exec cf deploy --prebuilt");
   assert.deepEqual([...platformApps, "docs"].sort(), readdirSync("apps").sort());
   assert.ok(readdirSync("test/apps").includes("repair-events"));
-  assert.ok(readdirSync("examples/demo").includes("tutorial"));
+  assert.ok(readdirSync("examples/walkthrough").includes("tutorial"));
 });
 
 test("native Cloudflare runs the same root graph, without a custom deployment protocol", () => {

@@ -40,7 +40,7 @@ const Base = GitHubCloudflare.workflowEntrypoint<unknown>((environment, paramete
       return typeof target === "function" ? target : target
     })));
 }, {
-  root: "examples/demo",
+  root: "examples/walkthrough",
   detailsUrl: showcaseDetailsUrl,
   cache: false,
   container: { image: "showcase", loginShell: false,

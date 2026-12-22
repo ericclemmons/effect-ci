@@ -39,8 +39,9 @@ test("Features offers a sidebar toggle before the navigation filter; the landing
 
 test("every linked feature has a built page and section", () => {
   const markdown = readFileSync(resolve(output, "examples/node-npm/index.md"), "utf8")
-  assert.ok(markdown.includes("https://github.com/ericclemmons/effect-ci/blob/main/examples/node-npm/.agents/ci/actions.ts#L"))
-  assert.ok(markdown.includes("export const install"), "Markdown exports include source snippets")
+  assert.ok(readFileSync(resolve(output, "examples/custom-runner-image/index.md"), "utf8")
+    .includes("https://github.com/ericclemmons/effect-ci/blob/main/test/apps/example-runner/cloudflare.config.ts#L"))
+  assert.ok(markdown.includes("export const lint"), "Markdown exports include source snippets")
   assert.ok(markdown.includes("/examples/node-pnpm/"), "Markdown exports resolve documentation links")
   assert.ok(readFileSync(resolve(output, "llms.txt"), "utf8").includes("/examples/llms.txt"))
   assert.ok(readFileSync(resolve(output, "examples/llms.txt"), "utf8").includes("/examples/node-npm/index.md"))

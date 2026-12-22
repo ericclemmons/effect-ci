@@ -4,7 +4,7 @@ This action gives subsequent job steps temporary Cloudflare credentials. Normal
 deployment commands such as `cf deploy` do not need an authentication wrapper.
 Grant the job `id-token: write`; no Cloudflare or Access secret belongs in GitHub.
 
-[Tutorial workflow](../../../examples/demo/tutorial/oidc.example.yml "source")
+[Tutorial workflow](../../../examples/walkthrough/tutorial/oidc.example.yml "source")
 
 ## Shared host
 

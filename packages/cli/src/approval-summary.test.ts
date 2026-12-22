@@ -57,7 +57,10 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
     url: "https://host.example/runs/1/approvals/r1", runUrl: "https://host.example/runs/1" })}`
   const approval = pushApprovalOf(line)
   assert.ok(approval, "an empty summary still parses")
-  assert.equal(pushApprovalText(approval).split("\n")[1], "  Run: https://host.example/runs/1")
+  assert.equal(pushApprovalText(approval), "⏸ Approval requested: Ship it?\n  Run: https://host.example/runs/1\n")
+  // A host that knows its dashboard page: that one link, and nothing else to read.
+  const detailsUrl = "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/1"
+  assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  Answer: ${detailsUrl}\n`)
 })
 
 test("an answered approval says so in the run's output: approved, or rejected without a failure footer", () => {

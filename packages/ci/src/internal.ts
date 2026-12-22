@@ -363,6 +363,19 @@ export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
 export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown, any> =>
   typeof value === "object" && value !== null && stepDefinitions.has(value)
 
+/** Surely no workflow: an Effect such as a step or `CI.all([…])`, a function or a list. Another object may be one
+ * made by another copy of the SDK. */
+export const surelyNoWorkflow = (value: unknown): boolean =>
+  typeof value === "function" || Array.isArray(value) || Effect.isEffect(value)
+
+/** What a ci.ts whose default export isn't a workflow should have: `export default build` is an easy mistake. */
+export const notAWorkflow = (path: string, module: Readonly<Record<string, unknown>>): string => {
+  const step = isStep(module.default) ? module.default : undefined
+  const name = step && Object.keys(module).find((key) => key !== "default" && module[key] === step)
+  const id = step && stepIdOf(step)
+  return `${path} must default-export a workflow, which says when it runs:\n\n  export default CI.on(["Push"], ${name ?? (id ? `CI.step(${JSON.stringify(id)}, …)` : "…")})\n`
+}
+
 /** The id of a step `isStep` recognizes. */
 export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)?.id
 

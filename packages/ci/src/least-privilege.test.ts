@@ -11,8 +11,8 @@ test("a secret one step declares is withheld from a step that runs before it", {
   t.after(() => { process.env = previous })
   process.env.LP_DEPLOY_TOKEN = "lp-canary-1234"
   const workflow = CI.workflow("lp", function* () {
-    const w = yield* (yield* CI.Source).checkout()
-    yield* CI.step("lint", function* () { yield* w.exec('test -z "${LP_DEPLOY_TOKEN+x}"') })
+    const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
+    yield* CI.step("lint", function* () { yield* (yield* checkout).exec('test -z "${LP_DEPLOY_TOKEN+x}"') })
     yield* CI.step("deploy", function* () { yield* CI.secret("LP_DEPLOY_TOKEN") })
   })
   await CI.runPromise(workflow, { output: "silent" })
@@ -23,8 +23,8 @@ test("a secret is withheld from a concurrent step's commands", { todo: "known ga
   t.after(() => { process.env = previous })
   process.env.LP_CONCURRENT_TOKEN = "lp-canary-5678"
   const workflow = CI.workflow("lp-concurrent", function* () {
-    const w = yield* (yield* CI.Source).checkout()
-    const lint = CI.step("lint", function* () { yield* w.exec('test -z "${LP_CONCURRENT_TOKEN+x}"') })
+    const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
+    const lint = CI.step("lint", function* () { yield* (yield* checkout).exec('test -z "${LP_CONCURRENT_TOKEN+x}"') })
     const deploy = CI.step("deploy", function* () {
       yield* Effect.sleep(50)
       yield* CI.secret("LP_CONCURRENT_TOKEN")
@@ -42,16 +42,17 @@ test("a CI.env secret is withheld from every other step, before and alongside it
   process.env.LP_ENV_TOKEN = "lp-canary-env-1"
   process.env.EFFECT_CI_ENV = "LP_ENV_TOKEN"
   const workflow = CI.workflow("lp-env", function* () {
-    const w = yield* (yield* CI.Source).checkout()
-    const lint = CI.step("lint", function* () { yield* w.exec('test -z "${LP_ENV_TOKEN+x}"') })
+    const checkout = CI.step("checkout", function* () { return yield* (yield* CI.Source).checkout() })
+    const lint = CI.step("lint", function* () { yield* (yield* checkout).exec('test -z "${LP_ENV_TOKEN+x}"') })
     const deploy = CI.step("deploy", function* () {
+      const w = yield* checkout
       yield* w.exec('test -z "${LP_ENV_TOKEN+x}"')
       yield* CI.env("LP_ENV_TOKEN")
       yield* w.exec('test "$LP_ENV_TOKEN" = lp-canary-env-1 && sh -c \'test "$LP_ENV_TOKEN" = lp-canary-env-1\'')
     })
-    const after = CI.step("after", function* () { yield* deploy; yield* w.exec('test -z "${LP_ENV_TOKEN+x}"') })
+    const after = CI.step("after", function* () { yield* deploy; yield* (yield* checkout).exec('test -z "${LP_ENV_TOKEN+x}"') })
     yield* lint
-    yield* Effect.all([deploy, after, CI.step("alongside", function* () { yield* w.exec('test -z "${LP_ENV_TOKEN+x}"') })], { concurrency: "unbounded" })
+    yield* Effect.all([deploy, after, CI.step("alongside", function* () { yield* (yield* checkout).exec('test -z "${LP_ENV_TOKEN+x}"') })], { concurrency: "unbounded" })
   })
   await CI.runPromise(workflow, { output: "silent" })
 })

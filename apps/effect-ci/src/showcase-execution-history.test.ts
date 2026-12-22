@@ -9,7 +9,7 @@ test("the same hosted demo returns signed immutable observations of its actual n
   const paths = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.ts", "tsconfig.json", "index.html", "src/app.ts", "src/message.ts", "src/message.test.ts", "packages/greeting/message.ts"].sort();
   const descriptor = { version: 1, uid: 1000, platform: "linux", arch: "x64", runtime: "v24.22.0", node: "c".repeat(64),
     dependencies: "d".repeat(64), dependencyFiles: 12, files: paths.map(path => {
-      const bytes = readFileSync(new URL(`../../../examples/demo/${path}`, import.meta.url));
+      const bytes = readFileSync(new URL(`../../../examples/walkthrough/${path}`, import.meta.url));
       return { path, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
     }) };
   const require = createRequire(import.meta.url);
@@ -18,7 +18,7 @@ test("the same hosted demo returns signed immutable observations of its actual n
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject} from 'cloudflare:workers';
-    import manifest from '../../../examples/demo/package.json';
+    import manifest from '../../../examples/walkthrough/package.json';
     export {ShowcaseCIWorkflow} from './showcase-workflow.ts';
     export {TrustedDemoChecks} from './trusted-demo-checks.ts';
     import {showcaseApi} from './showcase-api.ts';

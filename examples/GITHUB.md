@@ -1,6 +1,6 @@
 # GitHub
 
-The [walkthrough](./demo) uses your host as the Git remote, with no GitHub. To
+The [walkthrough](./walkthrough) uses your host as the Git remote, with no GitHub. To
 keep GitHub in the loop, choose the integration you need:
 
 | Problem | Use |
@@ -34,12 +34,12 @@ with `EFFECT_CI_SOURCE` set to a clone of the effect-ci repository:
 ```sh
 mkdir -p .github/workflows
 pnpm add --save-dev cf@1.0.0-rc.7 @cloudflare/vite-plugin@2.0.0-rc.9
-cp "$EFFECT_CI_SOURCE/examples/demo/tutorial/cloudflare.config.ts" cloudflare.config.ts
+cp "$EFFECT_CI_SOURCE/examples/walkthrough/tutorial/cloudflare.config.ts" cloudflare.config.ts
 pnpm exec cf build
-cp "$EFFECT_CI_SOURCE/examples/demo/tutorial/oidc.example.yml" .github/workflows/deploy.yml
+cp "$EFFECT_CI_SOURCE/examples/walkthrough/tutorial/oidc.example.yml" .github/workflows/deploy.yml
 ```
 
-[Deployment workflow](./demo/tutorial/oidc.example.yml "source")
+[Deployment workflow](./walkthrough/tutorial/oidc.example.yml "source")
 
 Copying this file does not grant deployment permissions. The action discovers
 the committed host from the root checkout, enrolls with GitHub OIDC, and revokes

@@ -1482,8 +1482,8 @@ test("a run that waits for an approval asks it, whatever the workflow does with 
     ["tried again", "yield* release.pipe(Effect.retry({ times: 2 }))", yes, released],
     ["a step with retries", 'yield* CI.step("again", function* () { yield* release }, { retries: { limit: 2, delay: 0 } })', yes, released],
     ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
-    ["given up on", 'yield* release.pipe(Effect.timeout("1 seconds"), Effect.catch(() => notify))', yes, released],
-    ["given up on, beside another step", 'yield* CI.all([release.pipe(Effect.timeout("700 millis"), Effect.catch(() => notify)), slow])', yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    ["given up on", 'yield* release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify))', yes, released],
+    ["given up on, beside another step", 'yield* CI.all([release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify)), slowUntilThen])', yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
     // Cleanup runs when the run stops to wait, and again at its end (packages/ci/APPROVAL.md).
     ["with cleanup", "yield* release.pipe(Effect.ensuring(Effect.ignore(cleanup)))", yes, ["shipped", "cleaned", "asked", "released", "cleaned", "smoked"]],
     ["a no ends the run", "yield* release.pipe(Effect.catch(() => notify))", no, ["shipped", "asked"]],
@@ -1495,12 +1495,24 @@ test("a run that waits for an approval asks it, whatever the workflow does with 
     writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Deferred from "effect/Deferred"
+import { readFileSync, writeFileSync } from "node:fs"
 const run = (command: string) => Effect.gen(function* () { const source = yield* CI.Source; return yield* (yield* source.checkout()).exec(command) })
 const step = (id: string, text: string) => CI.step(id, function* () { yield* run("echo " + text + " >> ${log}") })
 const notify = step("notify", "notified"), cleanup = CI.always(step("cleanup", "cleaned"))
 const tooSlow = step("too slow", "slow too")
 const slow = CI.step("slow", function* () { yield* run("sleep 1; echo slow >> ${log}"); yield* tooSlow })
-const approve = CI.step("approve", function* () { yield* CI.approval({ title: "${title}" }) })
+const slowUntilThen = CI.step("slow", function* () { yield* run("until [ -e ${log}.gave-up ]; do sleep 0.1; done; echo slow >> ${log}"); yield* tooSlow })
+const asking = Deferred.makeUnsafe<void>()
+const approve = CI.step("approve", function* () { yield* Deferred.succeed(asking, undefined); yield* CI.approval({ title: "${title}" }) })
+// What Effect.timeout does, but counted from the question, and only before the answer: the release takes as long as it needs.
+const gaveUp = Effect.gen(function* () {
+  yield* Deferred.await(asking)
+  if ((yield* CI.executionMode) === "plan" || readFileSync("${log}", "utf8").includes("asked")) return yield* Effect.never
+  yield* Effect.sleep("500 millis")
+  writeFileSync("${log}.gave-up", "")
+  return yield* Effect.fail(new Error("gave up"))
+})
 const release = CI.step("release", function* () { yield* approve; yield* run("echo released >> ${log}") })
 const deploy = CI.step("deploy", function* () { const work = yield* run("echo shipped >> ${log} && printf https://site.example > URL"); return yield* work.readFile("URL") })
 const smokeTest = (url: string | undefined) => CI.step("smoke test", function* () { yield* run("test " + url + " = https://site.example && echo smoked >> ${log}") })
@@ -1509,7 +1521,7 @@ export default CI.workflow("ci", function* () { const url = yield* deploy; ${bod
       const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }), undefined, undefined, undefined, {}, undefined, undefined, () => appendFileSync(log, "asked\n"));
       assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), logged, name);
       assert.equal(failure === undefined, title === yes, `${name}: ${failure}`);
-    } finally { rmSync(project, { recursive: true, force: true }); rmSync(log, { force: true }); }
+    } finally { rmSync(project, { recursive: true, force: true }); for (const file of [log, `${log}.gave-up`]) rmSync(file, { force: true }); }
   }
 });
 

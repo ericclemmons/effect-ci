@@ -1,6 +1,6 @@
 # Hosted demo test fixture
 
-For the hands-on tutorial, use [examples/demo](../../../examples/demo).
+For the hands-on tutorial, use [examples/walkthrough](../../../examples/walkthrough).
 This directory is retained for integration tests and historical hosted evidence;
 it is not a template or an automatically deployed app.
 

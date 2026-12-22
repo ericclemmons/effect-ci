@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
 // App runtime deployments of the GitHub App enrollment. Test hosts in test/apps
-// and the copy-out tutorial in examples/demo are not CD targets.
+// and the copy-out tutorial in examples/walkthrough are not CD targets.
 export const platformApps = ["github-actions-runner", "effect-ci"] as const;
 
 const checkout = CI.step("checkout", function* () {
@@ -66,7 +66,7 @@ export const build = CI.step("build", function* () {
 });
 
 export const tutorial = CI.step("test and build tutorial", function* () {
-  const workspace = (yield* install).directory("examples/demo");
+  const workspace = (yield* install).directory("examples/walkthrough");
   yield* workspace.exec("pnpm test");
   yield* workspace.exec("pnpm build");
 });

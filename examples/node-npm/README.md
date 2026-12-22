@@ -18,21 +18,12 @@ GitHub starts both workflows on pull requests and pushes to `main`.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-`CI.step` names each command so lint, test and build can be cached separately.
-`install` is the local function
-below. To run scripts by name without writing a workflow, use
-[script discovery](../zero-config/).
+Each step yields `CI.workspace`, so it says what it needs: your checkout, with `npm ci`
+run once. `CI.all` runs the three at once. A second run with nothing changed reuses
+all of it, the install too.
 
-## Check out and install
-
-Create `.agents/ci/actions.ts`. Start with the SDK import:
-
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1 "source")
-
-Check out the source and install dependencies with `npm ci`. A command that writes
-`node_modules` is never cached; npm keeps an up-to-date install fast:
-
-[Install action](./.agents/ci/actions.ts#symbol=install "source 'npm ci'")
+`effect-ci run test` runs the install and test alone. To run scripts by name without
+writing a workflow, use [script discovery](../zero-config/).
 
 ## Run it
 

@@ -1,6 +1,6 @@
 // What Effect CI says about each commit the repository browser shows: the run
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
-import { artifactsRunId, queueRunId, queueRunKey, type RunIndex } from "./artifacts-push.ts";
+import { artifactsRunId, queueRunId, queueRunKey, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
 
 export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced";
 
@@ -13,6 +13,8 @@ export interface CommitChecks {
   readonly checks: ReadonlyArray<{ readonly name: string; readonly status: CheckStatus }>;
   /** The newest commit that took over one of its checks. */
   readonly replacedBy?: ReplacedBy;
+  /** It has no run: nothing its checks read changed since this commit, whose run is `run`. */
+  readonly sameAs?: string;
 }
 
 interface RunNode { readonly replacedBy?: ReplacedBy; readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
@@ -52,13 +54,12 @@ export const commitChecks = (run: string, instance: { readonly status: string; r
 export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: string, commits: ReadonlyArray<string>) => {
   const entries = await Promise.all(commits.map(async (commit): Promise<readonly [string, CommitChecks] | undefined> => {
     // Its push run, else (a commit only ever pushed to the protected branch) its MergeQueue run.
-    const runs = [(await index.runFor(repo, commit).catch(() => undefined)) ?? artifactsRunId(repo, commit),
-      (await index.runFor(repo, queueRunKey(commit)).catch(() => undefined)) ?? queueRunId(repo, commit)];
-    for (const run of runs) {
-      try {
-        const instance = await workflow.get(run);
-        return [commit, commitChecks(run, await instance.status())];
-      } catch { /* the next */ }
+    for (const [key, own] of [[commit, artifactsRunId(repo, commit)], [queueRunKey(commit), queueRunId(repo, commit)]] as const) {
+      const of = async (run: string) => commitChecks(run, await (await workflow.get(run)).status());
+      try { return [commit, await of((await index.runFor(repo, key).catch(() => undefined)) ?? own)]; } catch { /* no run */ }
+      const by: AnsweredBy | undefined = await index.answeredBy?.(own).catch(() => undefined);
+      // Only a green run answers, also once its record is gone.
+      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), status: "passed", sameAs: by.commit }];
     }
     return undefined;
   }));

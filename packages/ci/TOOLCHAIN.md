@@ -53,6 +53,6 @@ Zero-config CI detects the package manager with `CI.packageManagerOf(workspace)`
 from `package.json#packageManager` or a lockfile, then runs its
 `CI.lockedInstall` command. A project without dependencies needs neither: nothing
 is installed. `CI.fromPackageJson(manifest)` turns package scripts
-into selectable actions. An authored workflow names its own install.
+into selectable actions; import `package.json`, and a misspelled script is a type error. An authored workflow names its own install.
 
 [Locked installs](./src/index.ts#symbol=lockedInstall "source")

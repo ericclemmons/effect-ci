@@ -1,6 +1,6 @@
 # Examples
 
-Start with [the walkthrough](./demo). Reference explains the SDK and CLI. Guides
+Start with [the walkthrough](./walkthrough). Reference explains the SDK and CLI. Guides
 cover setup and hosting; Examples lists runnable recipes. The API groups below
 link to solutions that use each API. Entries within each group are alphabetical.
 
