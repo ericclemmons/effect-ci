@@ -39,10 +39,11 @@ export const beforeImageInstall = ownInstall("before"), recordImageInstall = own
  * itself (`checkout --force FETCH_HEAD`, then `cleanCheckoutCommand`), whatever the snapshot held. */
 export const restoredBaseline = async (
   run: (argv: ReadonlyArray<string>) => Promise<{ readonly exitCode: number; readonly stdout: string }>,
-  directory: string, revision: string, ancestors: ReadonlyArray<string>,
+  directory: string, revision: string, ancestors: Iterable<string> | AsyncIterable<string>,
 ): Promise<string | undefined> => {
   const head = (await run(["git", "-C", directory, "rev-parse", "--verify", "-q", "HEAD"])).stdout.trim()
-  if (!/^[0-9a-f]{40}$/.test(head) || (head !== revision && !ancestors.includes(head))) return undefined
+  const known = async () => { for await (const ancestor of ancestors) if (ancestor === head) return true; return false }
+  if (!/^[0-9a-f]{40}$/.test(head) || (head !== revision && !await known())) return undefined
   const pinned = await run(["git", "-C", directory, "update-ref", "refs/effect-ci/baseline", head])
   return pinned.exitCode === 0 ? head : undefined
 }
