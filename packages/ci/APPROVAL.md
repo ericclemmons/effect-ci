@@ -39,6 +39,11 @@ $ ci plan
 A workflow may only decide by what a step returns, `if (yield* detect) yield* approve`: on a host, deciding by a
 variable that a step sets can skip the approval.
 
+Waiting for the answer is no failure: `Effect.catch` or `Effect.retry` around an approval never sees it. On a host a no
+ends the run; in a local run it is an `ApprovalError` that you can catch.
+A check beside the approval, as in `CI.all([test, release])`, doesn't hold it back when it fails: put `test` before
+`release` if it must pass first.
+
 On a host, the steps that passed before the question don't run again after the yes: a deploy goes out once.
 After a no, their `CI.rollback` steps run; one made inside the workflow's own function can't, and the run says so.
 Once a newer commit has landed on main they don't run: they would undo its deploy.
