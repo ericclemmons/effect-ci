@@ -319,15 +319,21 @@ Now push a commit that changes nothing, then one that changes only the README:
 $ git commit --allow-empty -m "chore: Change nothing"
 $ git push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking <commit> on main (<commit>)
-remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.1 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
-remote: effect-ci: ✓ main → <commit> (0.8 s)
-remote: effect-ci: ✓ <commit> on main: checks passed, nothing they read changed (0.5 s)
+remote: effect-ci: checking 9a083bd on main (1ecdfa1)
+remote: effect-ci: ✓ 9a083bd: checks passed, nothing they read changed (0.5 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1ecdfa1…
+remote: effect-ci: ✓ main → 9a083bd (0.3 s)
+remote: effect-ci: ✓ 9a083bd on main: nothing to run, same as 1ecdfa1 (0.2 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-1ecdfa1…
+remote: effect-ci: CI 1.8 s · ci profile
+   1ecdfa1..9a083bd  main -> main
 $ echo "Deployed with Effect CI." >> README.md
 $ git commit -am "docs: Say how it deploys"
 $ git push
 …
-remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.0 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
+remote: effect-ci: ✓ c09ce83: checks passed, nothing they read changed (0.6 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1ecdfa1…
+remote: effect-ci: ✓ main → c09ce83 (0.4 s)
+remote: effect-ci: ✓ c09ce83 on main: nothing to run, same as 1ecdfa1 (0.2 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-1ecdfa1…
+remote: effect-ci: CI 2.0 s · ci profile
+   9a083bd..c09ce83  main -> main
 ```
 
 No check ran and no machine started. The host knows which files lint and build
