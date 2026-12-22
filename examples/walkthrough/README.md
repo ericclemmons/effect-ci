@@ -322,7 +322,7 @@ remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (<commit>)
 remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.1 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: ✓ main → <commit> (0.8 s)
-remote: effect-ci: ✓ <commit> on main: nothing to run, same as <commit> (0.5 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-<commit>
+remote: effect-ci: ✓ <commit> on main: checks passed, nothing they read changed (0.5 s)
 $ echo "Deployed with Effect CI." >> README.md
 $ git commit -am "docs: Say how it deploys"
 $ git push

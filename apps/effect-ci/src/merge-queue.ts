@@ -198,9 +198,10 @@ export class BranchQueue implements MergeQueue {
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
       const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered, known);
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
-      const same = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
-      if (same) entry.lines.push(`✓ ${short(head)} on ${branch}: nothing to run, same as ${short(same.commit)} (${since(asked)}): ${this.#dependencies.runUrl?.(same.run) ?? same.run}`);
-      finish(entry, { landed: head, ...(same ? { answered: true as const } : {}) });
+      const none = landedRun && "answered" in landedRun;
+      // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
+      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? "checks passed, nothing they read changed" : "already checked in the queue"} (${since(asked)})`);
+      finish(entry, { landed: head, ...(none ? { answered: true as const } : {}) });
     }
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.

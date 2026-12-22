@@ -10,7 +10,7 @@ import { artifactsRunId, landedRunId, queueRunId } from "./artifacts-push.ts";
 import { git, setup } from "./git-host.test-support.ts";
 
 test("real git: push to main through the host lands only green commits, with the reason on red", async t => {
-  const { work, remote, commit, push, run, storageHead, started, close } = await setup();
+  const { work, remote, commit, push, run, storageHead, started, left, close } = await setup();
   t.after(close);
   // First push: creates the repository and gates main from nothing.
   const first = commit("first");
@@ -19,6 +19,7 @@ test("real git: push to main through the host lands only green commits, with the
   assert.match(result.output, /remote: effect-ci: checking \w{7} on main \(nothing yet\)/);
   assert.match(result.output, /remote: effect-ci: ✓ main → \w{7}/);
   assert.equal(storageHead("refs/heads/main"), first);
+  await Promise.all(left);
   assert.equal(storageHead(`refs/effect-ci/queue/main/${first}`), undefined, "the candidate ref is gone");
 
   // A red commit: git push fails with the host's reason and main stays put.

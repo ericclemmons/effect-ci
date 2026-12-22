@@ -166,7 +166,9 @@ export const setup = async (options: StorageOptions = {}) => {
     },
   } as unknown as Artifacts;
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
-  const queue = memoryQueues({ environment, workflow, later: work => { void work; } });
+  /** What the queue does after its answer. */
+  const left: Array<Promise<unknown>> = [];
+  const queue = memoryQueues({ environment, workflow, later: work => { left.push(work); } });
   // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
@@ -227,7 +229,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const storageGit = (...args: string[]) => git(repoPath("app"), ...args);
   /** A plain Git server over the same storage: what `git` does without the host. */
   const plainRemote = (name: string) => { bareRepository(bare, name); return `http://127.0.0.1:${plainStorage.port}/${name}.git`; };
-  return { dir, work, remote, port, environment, workflow, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, outputs, waits, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
+  return { dir, work, remote, port, environment, workflow, repository: repositoryUrl("app"), storagePath: repoPath("app"), commit, push, run, storageHead, storageGit, started, left, outputs, waits, decisions, plainRemote, hostRemote, seen: artifactsStorage.seen,
     // Everything ends: a push still following a waiting run would keep this process alive after its tests.
     close: () => {
       for (const [id, state] of states) if (state === "waiting") states.set(id, "errored");

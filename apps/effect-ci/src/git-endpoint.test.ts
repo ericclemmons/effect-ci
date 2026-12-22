@@ -463,6 +463,30 @@ test("a commit that landed is answered before the queue's own ref of it is gone"
   assert.ok(!refs.has(own));
 });
 
+test("every token the queue makes to land a commit is revoked, each on a handle that is still open, also after the answer", async t => {
+  const { push, answerWith, environment, left, leave, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
+  const storage = environment.ARTIFACTS as unknown as { get: (repo: string) => Promise<object> }, get = storage.get.bind(storage);
+  const live = new Set<string>();
+  let made = 0, open = 0;
+  storage.get = async repo => {
+    let usable = true;
+    open++;
+    const wait = async () => { await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(usable, "used after it closed"); };
+    return { ...await get(repo),
+      createToken: async () => { await wait(); const plaintext = `token-${made++}`; live.add(plaintext); return { plaintext }; },
+      revokeToken: async (token: string) => { await wait(); return live.delete(token); },
+      [Symbol.dispose]() { usable = false; open--; } };
+  };
+  leave(Promise.resolve());
+  await push("refs/heads/main", base, fresh);
+  await Promise.all(left);
+  assert.ok(made > 1);
+  assert.deepEqual([...live], [], "none left alive");
+  assert.equal(open, 0, "every handle closed");
+});
+
 test("a commit that failed is answered only once the queue's own ref of it is gone: pushed again, it gets a new one", async t => {
   const { push, commit, refs, left, leave, restore } = host();
   t.after(restore);
@@ -503,8 +527,17 @@ test("a commit for main that no check would run for lands in the push, with no r
   assert.equal(refs.get("refs/heads/main"), fresh);
   assert.deepEqual(progress.filter(line => line.includes("✓")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
     "effect-ci: ✓ 3333333: checks passed, nothing they read changed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
-    `effect-ci: ✓ 3333333 on main: nothing to run, same as ${base.slice(0, 7)} (N s): https://host.invalid/runs/main-run`]);
+    "effect-ci: ✓ 3333333 on main: checks passed, nothing they read changed (N s)"]);
   assert.deepEqual(created, []);
+});
+
+test("a commit its queue run checked, with nothing left for main, says so and names no other commit", async t => {
+  const { created, push, answerWith, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => queue ? undefined : { run: "main-run", commit: base });
+  const { progress } = await push("refs/heads/main", base, fresh);
+  assert.equal(created.length, 1);
+  assert.deepEqual(progress.filter(line => line.includes("on main: ")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), ["effect-ci: ✓ 3333333 on main: already checked in the queue (N s)"]);
 });
 
 test("a push straight to Artifacts' main is taken back, then lands when its run passes", async t => {
