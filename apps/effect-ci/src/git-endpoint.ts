@@ -484,7 +484,11 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
           progress(checkEndLine(end));
           continue;
         }
-        for (const text of event.error ? errorLines(event) : eventLines(event)) progress(text);
+        for (const text of event.error ? errorLines(event) : eventLines(event)) {
+          // Each check runs in a Container of its own and says it there: once is enough for a push.
+          if (text.includes(CIInternal.tracerCannotStart)) { if (shown.has(CIInternal.tracerCannotStart)) continue; shown.add(CIInternal.tracerCannotStart); }
+          progress(text);
+        }
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);

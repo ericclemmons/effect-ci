@@ -27,7 +27,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import {
   stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
-  StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
+  StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -824,10 +824,16 @@ export class Workspace {
         workspace.kind === "local"
       if (trace === false && workspace.kind === "local")
         yield* Effect.logInfo(`${command}: not cached (untraceable): the workflow runs it with trace: false`)
-      const tracer = cacheable ? (yield* TraceBinary)() : undefined
+      const found = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
       // effect-ci started by a traced command runs its commands uncached instead of failing.
-      if (cacheable && Trace.insideTrace(tracer)) {
+      const nested = cacheable && Trace.insideTrace(found)
+      const tracer = !nested && Trace.cannotStart(found) ? undefined : found
+      if (found && !tracer && !saidCannotStart) {
+        saidCannotStart = true
+        yield* Effect.logWarning(`not reused: ${tracerCannotStart}`)
+      }
+      if (nested) {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
       } else if (cacheable && !bindings && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
@@ -1206,6 +1212,9 @@ const supersedeByInputs = <A, E, R>(options: {
     started = current
   }
 })
+
+/** Said once by a process, however many commands it runs. */
+let saidCannotStart = false
 
 /** How often a running traced command checks for a new commit. */
 const supersedePoll = Duration.millis(500)

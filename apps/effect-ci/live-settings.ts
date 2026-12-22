@@ -216,19 +216,48 @@ const operatorsChange = (before: SignIn | undefined, asked: ReadonlyArray<string
   return added.length || removed.length ? `${asked.join(", ")}${added.length ? `; added ${added.join(", ")}` : ""}${removed.length ? `; removed ${removed.join(", ")} (a session they already have ends within 24 hours)` : ""}` : undefined
 }
 
+/** Says which of `emails` have no way to sign in: a new Zero Trust account's only login is Cloudflare's own, for the
+ * account's members. */
+export const sayWhoCantLogIn = async ({ token, accountId }: Login, name: string, emails: ReadonlyArray<string>): Promise<void> => {
+  const get = async <T>(path: string): Promise<ReadonlyArray<T>> => {
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, { headers: { authorization: `Bearer ${token}` } })
+    if (!response.ok) throw Error(`Cloudflare API ${path.split("?")[0]} failed with HTTP ${response.status}`)
+    return ((await response.json()) as { result: ReadonlyArray<T> }).result
+  }
+  try {
+    const [logins, applications] = await Promise.all([
+      get<{ id: string; type: string; config?: { restrict_to_account_members?: boolean } }>("/access/identity_providers?per_page=1000"),
+      get<{ name?: string; allowed_idps?: ReadonlyArray<string> }>("/access/apps?per_page=1000")])
+    const only = applications.find(application => application.name === name)?.allowed_idps
+    const usable = logins.filter(login => !only?.length || only.includes(login.id))
+    if (!usable.length || !usable.every(login => login.type === "cloudflare" && login.config?.restrict_to_account_members)) return
+    const members: string[] = []
+    for (let page = 1, size = 50; size === 50; page++) {
+      const found = await get<{ status?: string; email?: string; user?: { email?: string } }>(`/members?per_page=50&page=${page}`)
+      members.push(...found.filter(member => member.status === "accepted").flatMap(member => member.email ?? member.user?.email ?? []))
+      size = found.length
+    }
+    const outside = without(emails, members)
+    if (outside.length) console.error(`Not able to sign in yet: ${outside.join(", ")}. The only way to sign in to ${name} is as a member of this Cloudflare account, and they aren't one.\n` +
+      "Invite them to the account, or let them in without it: add the One-time PIN login, which emails a code (Cloudflare dashboard > Zero Trust > Integrations > Identity providers). It becomes a login for the whole account.")
+  } catch (error) {
+    console.error(`Couldn't check that everyone has a way to sign in to ${name}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** After a deploy with `--email`: says who may sign in only once Cloudflare says so too, and throws when it
  * doesn't. `plan`: nothing was deployed. */
 export const confirmOperators = async (login: Login, name: string, env: Env, before: SignIn | undefined, options: { readonly plan?: boolean; readonly wait?: number } = {}): Promise<void> => {
   if (env.EFFECT_CI_OPERATORS_CHOSEN !== "1") return
   const asked = emailList(env.EFFECT_CI_OPERATOR_EMAILS), change = operatorsChange(before, asked)
-  if (options.plan) { if (change) console.error(`Who may sign in to ${name} would become: ${change}`); return }
+  if (options.plan) { if (change) console.error(`Who may sign in to ${name} would become: ${change}`); return sayWhoCantLogIn(login, name, asked) }
   let now: SignIn = { unkept: "it couldn't be read" }
   for (let attempt = 0; attempt < 5; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, options.wait ?? 2000))
     now = (await liveHost(login, name, { EFFECT_CI_MAX_RUNS: "1", EFFECT_CI_WORKSPACE_IMAGE: "1" }).catch(() => undefined))?.access ?? now
     if ("emails" in now && !without(asked, now.emails).length && !without(now.emails, asked).length) {
       if (change) console.error(`Who may sign in to ${name} is now: ${change}`)
-      return
+      return sayWhoCantLogIn(login, name, asked)
     }
   }
   const wrong = "unkept" in now ? [now.unkept] : [...without(now.emails, asked).map(email => `${email} still can`), ...without(asked, now.emails).map(email => `${email} still can't`)]

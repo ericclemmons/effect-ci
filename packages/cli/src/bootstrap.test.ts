@@ -88,13 +88,16 @@ test("marker-free package supports list and graph planning without writing or ex
 
 test("explicit marker-free directory works for GitHub runners without generating CI config", () => fixture(root => {
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+  // Somewhere else, and empty: without Git, the folder a run starts in is walked before each command.
+  const elsewhere = join(root, "elsewhere")
+  mkdirSync(elsewhere)
   const plan = spawnSync(process.execPath, [bin, "--workflow", root, "plan", "--format=mermaid"], {
-    cwd: tmpdir(), encoding: "utf8",
+    cwd: elsewhere, encoding: "utf8",
   })
   assert.equal(plan.status, 0, plan.stderr)
   assert.match(plan.stdout, /step_install --> step_lint/)
   const run = spawnSync(process.execPath, [bin, "--workflow", root, "run", "lint", "--agent"], {
-    cwd: tmpdir(), encoding: "utf8", timeout: 30_000,
+    cwd: elsewhere, encoding: "utf8", timeout: 30_000,
   })
   assert.equal(run.status, 0, run.stderr)
   assert.equal(JSON.parse(run.stdout).ok, true)

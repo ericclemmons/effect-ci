@@ -1,48 +1,49 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import test from "node:test"
+import { outsideCheckout } from "./outside-checkout.ts"
 
 const compiler = resolve("node_modules/effect-typescript/bin/tsc")
 const fixture = () => {
-  const directory = mkdtempSync(resolve(".effect-validation-"))
-  writeFileSync(join(directory, "tsconfig.json"), JSON.stringify({
+  const outside = outsideCheckout()
+  writeFileSync(join(outside.directory, "tsconfig.json"), JSON.stringify({
     extends: resolve("tsconfig.json"), files: ["example.ts"],
   }))
-  return directory
+  return outside
 }
 
 test("Effect validation rejects errors, promoted warnings and suggestions, then accepts corrected code", () => {
-  const directory = fixture()
-  try {
-    for (const [source, rule] of [
-      ['Effect.succeed(1)', "floatingEffect"],
-      ['export const failure = Effect.fail(new Error("failure"))', "globalErrorInEffectFailure"],
-      ['export const value = Effect.succeed(undefined)', "effectSucceedWithUndefined"],
-      ['export const value = Effect.succeed(1)', undefined],
-    ] as const) {
-      writeFileSync(join(directory, "example.ts"), `import * as Effect from "effect/Effect"\n${source}\n`)
-      const result = spawnSync(process.execPath, [compiler, "-p", directory, "--pretty", "false"], { encoding: "utf8" })
-      if (result.error) throw result.error
-      if (rule) {
-        assert.notEqual(result.status, 0, result.stdout + result.stderr)
-        assert.match(result.stdout, new RegExp(`error TS\\d+: .*effect\\(${rule}\\)`))
-      } else assert.equal(result.status, 0, result.stdout + result.stderr)
-    }
-    const schema = JSON.parse(readFileSync("node_modules/@effect/tsgo/schema.json", "utf8"))
-    const config = JSON.parse(readFileSync("tsconfig.json", "utf8"))
-    const plugin = config.compilerOptions.plugins.find((item: { name: string }) => item.name === "@effect/language-service")
-    const rules = Object.values(schema.definitions).find((value: any) => value.properties?.floatingEffect) as any
-    for (const [rule, definition] of Object.entries(rules.properties) as Array<[string, { default?: string }]>) {
-      if (definition.default === "warning" || definition.default === "suggestion") assert.equal(plugin.diagnosticSeverity[rule], "error", rule)
-    }
-  } finally { rmSync(directory, { recursive: true, force: true }) }
+  using outside = fixture()
+  const { directory } = outside
+  for (const [source, rule] of [
+    ['Effect.succeed(1)', "floatingEffect"],
+    ['export const failure = Effect.fail(new Error("failure"))', "globalErrorInEffectFailure"],
+    ['export const value = Effect.succeed(undefined)', "effectSucceedWithUndefined"],
+    ['export const value = Effect.succeed(1)', undefined],
+  ] as const) {
+    writeFileSync(join(directory, "example.ts"), `import * as Effect from "effect/Effect"\n${source}\n`)
+    const result = spawnSync(process.execPath, [compiler, "-p", directory, "--pretty", "false"], { encoding: "utf8" })
+    if (result.error) throw result.error
+    if (rule) {
+      assert.notEqual(result.status, 0, result.stdout + result.stderr)
+      assert.match(result.stdout, new RegExp(`error TS\\d+: .*effect\\(${rule}\\)`))
+    } else assert.equal(result.status, 0, result.stdout + result.stderr)
+  }
+  const schema = JSON.parse(readFileSync("node_modules/@effect/tsgo/schema.json", "utf8"))
+  const config = JSON.parse(readFileSync("tsconfig.json", "utf8"))
+  const plugin = config.compilerOptions.plugins.find((item: { name: string }) => item.name === "@effect/language-service")
+  const rules = Object.values(schema.definitions).find((value: any) => value.properties?.floatingEffect) as any
+  for (const [rule, definition] of Object.entries(rules.properties) as Array<[string, { default?: string }]>) {
+    if (definition.default === "warning" || definition.default === "suggestion") assert.equal(plugin.diagnosticSeverity[rule], "error", rule)
+  }
 })
 
 test("Effect language server reports Effect diagnostics over LSP", { timeout: 20_000 }, async () => {
-  const directory = fixture()
+  using outside = fixture()
+  const { directory } = outside
   const file = join(directory, "example.ts")
   const source = 'import * as Effect from "effect/Effect"\nEffect.succeed(1)\nexport const failure = Effect.fail(new Error("failure"))\nexport const empty = Effect.succeed(undefined)\n'
   writeFileSync(file, source)
@@ -100,6 +101,5 @@ test("Effect language server reports Effect diagnostics over LSP", { timeout: 20
     send({ method: "exit" })
   } finally {
     server.kill()
-    rmSync(directory, { recursive: true, force: true })
   }
 })

@@ -214,7 +214,27 @@ export const vitePlusNestedSpawn = /Failed to spawn process: underlying os error
 export const tracedEnvironment = (env: NodeJS.ProcessEnv = process.env): boolean =>
   !!env.EFFECT_CI_TRACED || env.FSPY === "1"
 
-const probed = new Map<string, boolean>()
+type Probe = "starts" | "nested" | "cannot start"
+const probed = new Map<string, Probe>()
+
+/** Starts the tracer once around a command that does nothing. */
+const probe = (tracer: string): Probe => {
+  const known = probed.get(tracer)
+  if (known) return known
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-trace-probe-"))
+  try {
+    const { status, stderr, error } = spawnSync(tracer, [join(directory, "probe.json"), "true"], {
+      encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: 30_000,
+    })
+    const result = status === 127 && alreadyTraced.test(stderr ?? "") ? "nested"
+      // Too slow to answer on a busy machine: it did start.
+      : status === 0 || (error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" ? "starts" : "cannot start"
+    probed.set(tracer, result)
+    return result
+  } finally {
+    rmSync(directory, { force: true, recursive: true })
+  }
+}
 
 /**
  * Whether this process already runs inside an fspy trace, so a second one can't start. The
@@ -223,21 +243,11 @@ const probed = new Map<string, boolean>()
  */
 export const insideTrace = (tracer: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean => {
   if (tracedEnvironment(env)) return true
-  if (!tracer) return false
-  const known = probed.get(tracer)
-  if (known !== undefined) return known
-  const directory = mkdtempSync(join(tmpdir(), "effect-ci-trace-probe-"))
-  try {
-    const probe = spawnSync(tracer, [join(directory, "probe.json"), "true"], {
-      encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: 30_000,
-    })
-    const nested = probe.status === 127 && alreadyTraced.test(probe.stderr ?? "")
-    probed.set(tracer, nested)
-    return nested
-  } finally {
-    rmSync(directory, { force: true, recursive: true })
-  }
+  return tracer !== undefined && probe(tracer) === "nested"
 }
+
+/** Whether the tracer can't start here, such as on an older glibc or on musl: its commands would never run. */
+export const cannotStart = (tracer: string | undefined): boolean => tracer !== undefined && probe(tracer) === "cannot start"
 
 /**
  * The checkout a command's reads are cached against: the Git root, else the folder effect-ci runs
@@ -618,9 +628,9 @@ export const beforeRun = (root: string): Before => {
   }
   const files = new Map<string, string | null>()
   // A large build output is not worth reading before every command: a run that reads and rewrites such a
-  // file isn't recorded.
+  // file isn't recorded. Without Git nothing says which files are the project's, so the limit holds for all.
   let unread = 256 * 1024 * 1024
-  for (const path of found) files.set(path, tracked.has(path) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
+  for (const path of found) files.set(path, (staged && tracked.has(path)) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
   const clock = join(ensureCacheDirectory(root), `clock-${randomUUID()}`)
   writeFileSync(clock, "")
   const at = statSync(clock).ctimeMs

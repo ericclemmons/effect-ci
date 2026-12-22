@@ -52,8 +52,9 @@ if (process.env.EFFECT_CI_TRUSTED_EVIDENCE) {
 }
 // Where the host collects the evidence of this run's own passing checks.
 if (process.env.EFFECT_CI_HOST_EVIDENCE) {
-  const { recordHostEvidence } = await import("./check-evidence.ts")
-  recordHostEvidence(process.env.EFFECT_CI_HOST_EVIDENCE)
+  const [{ recordHostEvidence }, { cannotStart, traceBinary }] = await Promise.all([import("./check-evidence.ts"), import("@effect-ci/ci/trace")])
+  // Where the tracer can't start, nothing that passes may be reused, so the host gets nothing to sign.
+  if (!cannotStart(traceBinary())) recordHostEvidence(process.env.EFFECT_CI_HOST_EVIDENCE)
   delete process.env.EFFECT_CI_HOST_EVIDENCE
 }
 

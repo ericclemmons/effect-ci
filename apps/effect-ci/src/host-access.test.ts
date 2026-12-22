@@ -19,7 +19,8 @@ const cloudflare = (t: { after: (clean: () => void) => void }) => {
   const before = { ...process.env }, realFetch = globalThis.fetch;
   t.after(() => { process.env = before; globalThis.fetch = realFetch; });
   Object.assign(process.env, { CLOUDFLARE_API_TOKEN: login.token, CLOUDFLARE_ACCOUNT_ID: account, CI: "true" });
-  const fake = { app: undefined as any, worker: true, writes: 0, ignoresWrites: false, workflows: [] as object[] };
+  const fake = { app: undefined as any, worker: true, writes: 0, ignoresWrites: false, workflows: [] as object[],
+    logins: [{ id: "pin", type: "onetimepin", config: {} }] as object[] | undefined, members: [] as object[] };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init), path = new URL(request.url).pathname.replace(`/client/v4/accounts/${account}`, "");
     const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result, result_info: { page: 1, per_page: 1000, count: 1, total_count: 1, total_pages: 1 } });
@@ -31,6 +32,8 @@ const cloudflare = (t: { after: (clean: () => void) => void }) => {
       return ok(fake.app);
     }
     if (path === "/access/apps") return ok(fake.app ? [fake.app] : []);
+    if (path === "/access/identity_providers" && fake.logins) return ok(fake.logins);
+    if (path === "/members") { const at = (Number(new URL(request.url).searchParams.get("page")) - 1) * 50; return ok(fake.members.slice(at, at + 50)); }
     if (path === "/access/service_tokens") return ok([{ id: "agents-token", name: "effect-ci-agents" }]);
     if (path.startsWith("/access/apps/") && fake.app) return ok(fake.app);
     if (path === "/workflows/effect-ci/versions") return ok(fake.workflows);
@@ -184,6 +187,36 @@ test("a renamed application gets its name back, and is found by its service toke
   // Gone too: who could sign in isn't known, so setup asks.
   fake.app = undefined;
   await assert.rejects(setup(undefined, { adopt: true }), /its Access application wasn't found\. Nothing was changed\.[^]*--email <address>/);
+});
+
+test("setup says who still has no way to sign in, on an account whose only login is for its members", async t => {
+  const { setup, dashboard, fake } = cloudflare(t);
+  const members = { id: "members", type: "cloudflare", config: { restrict_to_account_members: true } }, pin = { id: "pin", type: "onetimepin", config: {} };
+  // More members than one page has.
+  fake.members = [...Array.from({ length: 50 }, (_, index) => ({ status: "accepted", email: `m${index}@example.invalid` })), { status: "accepted", user: { email: a.toUpperCase() } }, { status: "pending", email: b }];
+  fake.logins = [members];
+  const cant = (who: string) => new RegExp(`^Not able to sign in yet: ${who}\\. The only way to sign in to effect-ci is as a member of this Cloudflare account, and they aren't one\\.\\nInvite them`);
+  // A new host too, and a plan before it.
+  assert.match((await setup([a, b], { plan: true })).said.at(-1)!, cant(b));
+  assert.match((await setup([a, b])).said.at(-1)!, cant(b));
+  const { said } = await setup([a, b, c]);
+  assert.match(said[0]!, new RegExp(`is now: .*added ${c}`));
+  assert.match(said[1]!, cant(`${b}, ${c}`));
+  assert.equal((await setup([a])).said.length, 1);
+  assert.deepEqual((await setup()).said, []);
+
+  // Any other login may let them in.
+  for (const logins of [[members, pin], [{ ...members, config: { restrict_to_account_members: false } }], [{ id: "google", type: "google", config: {} }]]) {
+    fake.logins = logins;
+    assert.doesNotMatch((await setup([a, c])).said.join(), /Not able/);
+  }
+  // Not one this application doesn't offer.
+  fake.logins = [members, pin];
+  dashboard((_, app) => { app.allowed_idps = ["members"]; });
+  assert.match((await setup([a, c])).said.at(-1)!, cant(c));
+  // Not knowing is said too, and fails nothing.
+  fake.logins = undefined;
+  assert.deepEqual((await setup([a, c])).said, ["Couldn't check that everyone has a way to sign in to effect-ci: Cloudflare API /access/identity_providers failed with HTTP 404"]);
 });
 
 test("--email with no address is refused", async t => {

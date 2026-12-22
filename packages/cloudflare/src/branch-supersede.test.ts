@@ -1,6 +1,10 @@
 // examples/supersede-by-inputs on Cloudflare, without Cloudflare: one run per commit, each check
 // in its own (fake) Container, one BranchState per branch. check-a reads a/, check-b reads b/.
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { artifactsChanges, alwaysCheckMarker, artifactsReadsChanged, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
@@ -230,6 +234,40 @@ test("a pass in the fallback image, not the one the host chose, counts for no ot
   assert.equal((await run("run0")).exitCode, 0)
   assert.equal((await run("run1")).exitCode, 0)
   assert.equal(executed, 2)
+})
+
+test("where the tracer can't start, the check runs once without it, and its pass counts for no other run", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "effect-ci-tracer-"))
+  try {
+    const state = newState()
+    await state.push("c0")
+    const tracer = join(folder, "tracer")
+    const run = (name: string) => runSuperseded({ ...branch(state, "main"), tracer }, {
+      stepId: "test", command: "echo ran >> ran.txt; echo output", root: folder, cwd: folder, run: name, commit: "c0",
+      execute: async text => {
+        const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", text], { cwd: folder, encoding: "utf8" })
+        return { exitCode: status ?? 1, stdout, stderr }
+      },
+      readFile: async path => existsSync(join(folder, path)) ? readFileSync(join(folder, path), "utf8") : undefined, interrupt: async () => {},
+    })
+    // What an older glibc answers, then what a system without the tracer's loader does.
+    for (const script of ["#!/bin/sh\necho \"version 'GLIBC_2.34' not found\" >&2; exit 1\n", "#!/no/such/loader\n"]) {
+      writeFileSync(tracer, script)
+      chmodSync(tracer, 0o755)
+      writeFileSync(join(folder, "ran.txt"), "")
+      assert.deepEqual(await run("run1"), { exitCode: 0, stdout: "output\n", stderr: "" })
+      assert.equal((await run("run2")).exitCode, 0)
+      assert.equal(readFileSync(join(folder, "ran.txt"), "utf8"), "ran\nran\n", "once in each run")
+    }
+    assert.ok((await state.timeline()).some(line => line.endsWith("passed untraced: the tracer can't start in this image")))
+    // One that starts traces the check, once.
+    writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; s=$?; echo '{"exitCode":0,"incomplete":null,"reads":[],"readDirs":[],"writes":[]}' > "$out"; exit $s\n`)
+    writeFileSync(join(folder, "ran.txt"), "")
+    assert.deepEqual(await run("run3"), { exitCode: 0, stdout: "output\n", stderr: "" })
+    assert.equal(readFileSync(join(folder, "ran.txt"), "utf8"), "ran\n")
+  } finally {
+    rmSync(folder, { force: true, recursive: true })
+  }
 })
 
 test("on the protected default branch, a new commit never cancels a running check", async () => {

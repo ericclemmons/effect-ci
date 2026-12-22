@@ -173,6 +173,13 @@ $ ci setup --email you@example.com --email new@example.com
 Who may sign in to effect-ci is now: you@example.com, new@example.com; added new@example.com; removed old@example.com (a session they already have ends within 24 hours)
 ```
 
+A new Zero Trust account's only login is Cloudflare's own, for the account's members. Setup says
+who that leaves out:
+
+```console
+Not able to sign in yet: new@example.com. The only way to sign in to effect-ci is as a member of this Cloudflare account, and they aren't one.
+```
+
 Setup writes only emails. If the Access application has any other rule, such as a domain
 or a required approval, setup and deploys stop and change nothing until you undo it or pass `--email`.
 To require a security key or other MFA, set it on the application, not on a policy: there it stays.
