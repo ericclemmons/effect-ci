@@ -514,7 +514,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         // push, and `effect-ci push` asks its approvals. The branch already moved: its outcome is reported,
         // never a rejection.
         const main = landedRunId(repo, branch, landed);
-        if (await runState(context.workflow, main).catch(() => undefined))
+        if (!status.done.answered && await runState(context.workflow, main).catch(() => undefined))
           await follow(context, main, progress, `${short(landed)} on ${branch}`, undefined, "checks", async () => await context.waiting?.(repo, branch, main) ?? []).catch(() => undefined);
         return undefined;
       }

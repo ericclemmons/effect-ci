@@ -178,7 +178,7 @@ const host = () => {
     const report = readPkts(reportBytes).lines.map(line => new TextDecoder().decode(line).trimEnd());
     return { progress, report };
   };
-  const queue = memoryQueues({ environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}` });
+  const queue = memoryQueues({ environment, workflow, index, answered: async pushed => answered?.(pushed), runUrl: id => `https://host.invalid/runs/${id}` });
   const dispatch = async (after: string) => {
     const before = refs.get("refs/heads/main")!;
     refs.set("refs/heads/main", after);
@@ -456,10 +456,23 @@ test("git push of a branch moves the branch at once and streams its run", async 
 test("a branch's commit that no check would run for is answered in the push, with no run", async t => {
   const { created, push, answerWith, restore } = host();
   t.after(restore);
-  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? "earlier-run" : undefined);
+  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", commit: base } : undefined);
   const { progress, report } = await push("refs/heads/feature", zero, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/feature"]);
   assert.ok(progress.includes("effect-ci: ✓ feature 3333333: checks passed, nothing they read changed: https://host.invalid/runs/earlier-run"), progress.join("\n"));
+  assert.deepEqual(created, []);
+});
+
+test("a commit for main that no check would run for lands in the push, with no run in the queue or on main", async t => {
+  const { created, push, answerWith, refs, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
+  const { progress, report } = await push("refs/heads/main", base, fresh);
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  assert.deepEqual(progress.filter(line => line.includes("✓")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
+    "effect-ci: ✓ 3333333: checks passed, nothing they read changed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
+    `effect-ci: ✓ 3333333 on main: nothing to run, same as ${base.slice(0, 7)} (N s): https://host.invalid/runs/main-run`]);
   assert.deepEqual(created, []);
 });
 

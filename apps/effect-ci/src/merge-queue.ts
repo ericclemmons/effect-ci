@@ -9,11 +9,13 @@
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { branchHead, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
-  type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+  type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { rebase, writePack } from "./rebase.ts";
 
 const zero = "0".repeat(40);
 const short = (value: string) => value.slice(0, 7);
+/** How long a step of the queue took, for the pusher. */
+const since = (started: number) => `${((Date.now() - started) / 1000).toFixed(1)} s`;
 /** Why a push doesn't land when Artifacts lacks an object it must have. */
 export const unreadable = (branch: string, what: string) => `can't land: the host couldn't read ${branch}'s files (${what}); fetch, rebase and push again`;
 
@@ -26,6 +28,8 @@ export interface QueueEntry {
   onto?: string;
   built?: string;
   runId?: string;
+  /** No check would run for it: `runId` is the earlier green run that answers it. */
+  answered?: true;
   /** The path it conflicts on with the queue ahead, while it waits for that to land. */
   blocked?: string;
   /** The run ahead that it was told waits for an approval. */
@@ -35,7 +39,7 @@ export interface QueueEntry {
 }
 
 /** Landed (as `landed`, maybe another commit than the one pushed), or refused and why. */
-export type QueueOutcome = { readonly landed: string } | { readonly error: string; readonly runId?: string };
+export type QueueOutcome = { readonly landed: string; /** The branch has no run of it: an earlier one answers. */ readonly answered?: true } | { readonly error: string; readonly runId?: string };
 
 export interface QueueState { readonly entries: QueueEntry[]; readonly done: QueueEntry[] }
 
@@ -61,6 +65,7 @@ export interface QueueDependencies {
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
   readonly workflow: Workflow<WorkflowParameters>;
   readonly index?: RunIndex;
+  readonly answered?: Answered;
   readonly repo: string;
   readonly branch: string;
   /** How many entries at the front run their checks at once, each stacked on the ones ahead. */
@@ -128,7 +133,7 @@ export class BranchQueue implements MergeQueue {
     return this.#exclusive(async state => {
       const entry = state.entries.find(entry => entry.id === id) ?? state.done.find(entry => entry.id === id);
       if (!entry) return { lines: [], seen, done: { error: "the merge queue lost this push; push again" } };
-      return { lines: entry.lines.slice(seen), seen: entry.lines.length, ...(entry.runId ? { runId: entry.runId } : {}),
+      return { lines: entry.lines.slice(seen), seen: entry.lines.length, ...(entry.runId && !entry.answered ? { runId: entry.runId } : {}),
         ...(entry.done ? { done: entry.done } : {}) };
     });
   }
@@ -142,7 +147,7 @@ export class BranchQueue implements MergeQueue {
   }
 
   async #advance(state: QueueState) {
-    const { environment, workflow, index, repo, branch } = this.#dependencies;
+    const { environment, workflow, index, repo, branch, answered } = this.#dependencies;
     if (!state.entries.length) return;
     let head = await branchHead(environment, repo, branch);
     // Candidate refs that have done their job, dropped before anyone hears the outcome.
@@ -162,7 +167,7 @@ export class BranchQueue implements MergeQueue {
     for (let entry = state.entries[0]; entry; entry = state.entries[0]) {
       if (entry.after === head) { finish(entry, { landed: head }); continue; }
       if (!entry.runId || entry.onto !== head) break;
-      const outcome = this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
+      const outcome = entry.answered || this.#passed.has(entry.runId) ? "passed" : await runPhase(workflow, entry.runId);
       if (outcome === "waiting") {
         const url = this.#dependencies.runUrl?.(entry.runId) ?? entry.runId;
         for (const behind of state.entries.slice(1)) {
@@ -177,15 +182,17 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const landed = await landGated(environment, index, repo, branch, head, entry.built!);
+      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!);
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
-      entry.lines.push(`✓ ${branch} → ${short(head)}`);
+      entry.lines.push(`✓ ${branch} → ${short(head)} (${since(moving)})`);
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
-      const landedRun = await startLandedRun(environment, workflow, repo, branch, head);
+      const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered);
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
-      finish(entry, { landed: head });
+      const same = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
+      if (same) entry.lines.push(`✓ ${short(head)} on ${branch}: nothing to run, same as ${short(same.commit)} (${since(asked)}): ${this.#dependencies.runUrl?.(same.run) ?? same.run}`);
+      finish(entry, { landed: head, ...(same ? { answered: true as const } : {}) });
     }
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.
@@ -221,15 +228,22 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { landed: head });
         continue;
       }
-      const run = await startQueueRun(environment, workflow, index, repo, branch, result.built);
+      const asked = Date.now(), run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
+      delete entry.answered;
       entry.lines.push(result.built === entry.after
         ? `checking ${short(entry.after)} on ${onto === head ? branch : "the queue ahead"} (${onto === zero ? "nothing yet" : short(onto)})`
         : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
+      if ("answered" in run) {
+        entry.answered = true;
+        entry.lines.push(`✓ ${short(result.built)}: checks passed, nothing they read changed (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`);
+      }
       onto = result.built;
     }
     await Promise.all(cleanup);
+    // Nothing to wait for: it lands now.
+    if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state);
   }
 
   /** The commit to check for `entry` on top of `onto`: the pushed commit itself when

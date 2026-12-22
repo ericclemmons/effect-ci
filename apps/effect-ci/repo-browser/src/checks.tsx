@@ -10,6 +10,8 @@ interface CommitChecks {
   readonly run: string;
   readonly status: Status;
   readonly checks: ReadonlyArray<{ readonly name: string; readonly status: Status }>;
+  /** It has no run: `run` is this commit's. */
+  readonly sameAs?: string;
 }
 
 const known = new Map<string, CommitChecks | null>();
@@ -77,12 +79,14 @@ function StatusBadge({ status }: { status: Status }) {
   return <Badge variant={variant}>{label}</Badge>;
 }
 
+const nothingToRun = ({ sameAs }: CommitChecks) => sameAs && `nothing to run, same as ${sameAs.slice(0, 7)}`;
+
 /** The run's status, linking to the run. */
 function CommitStatus({ repo, hash }: { repo: string; hash: string }) {
   const checks = useCommitChecks(repo, hash);
   if (!checks) return null;
   return (
-    <a href={`/runs/${encodeURIComponent(checks.run)}`} title={`Run ${checks.run}`} className="shrink-0 no-underline">
+    <a href={`/runs/${encodeURIComponent(checks.run)}`} title={nothingToRun(checks) ?? `Run ${checks.run}`} className="shrink-0 no-underline">
       <StatusBadge status={checks.status} />
     </a>
   );
@@ -97,6 +101,7 @@ function CommitDetails({ repo, hash }: { repo: string; hash: string }) {
       <span className="flex items-center gap-2 text-kumo-subtle">
         <span className="font-semibold text-kumo-default">Checks</span>
         <a href={`/runs/${encodeURIComponent(checks.run)}`} className="font-mono text-kumo-link hover:underline">{checks.run}</a>
+        {nothingToRun(checks)}
       </span>
       {checks.checks.map(check => (
         <span key={check.name} className="flex items-center gap-2">

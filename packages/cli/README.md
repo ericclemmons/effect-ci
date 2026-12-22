@@ -316,7 +316,7 @@ it passed:
 $ git push cloudflare main          # 8 agents at once; this one was 6th in line
 remote: effect-ci: queued for main: 5 ahead of ec4ddec
 remote: effect-ci: rebased ec4ddec onto 0080a97 (the queue ahead) as 4a40242; checking it
-remote: effect-ci: ✓ main → 4a40242
+remote: effect-ci: ✓ main → 4a40242 (<seconds>)
 remote: effect-ci: ec4ddec landed as 4a40242fad8e5fd783908a9a63e39a2c8f6adbc5; git fetch to see it
    f97332d..ec4ddec  main -> main
 ```
@@ -356,9 +356,17 @@ remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 3094609 on main (e704650)
 remote: effect-ci: main 3094609: run https://<host>/runs/artifacts-queue-app-3094609…
 remote: effect-ci: ✓ main 3094609: checks passed
-remote: effect-ci: ✓ main → 3094609
+remote: effect-ci: ✓ main → 3094609 (<seconds>)
 remote: effect-ci: 3094609 on main: run https://<host>/runs/artifacts-landed-app-3094609…
 remote: effect-ci: ✓ 3094609 on main: checks passed
+```
+
+A commit that changes nothing your checks read lands with no run:
+
+```console
+remote: effect-ci: ✓ 7c1f0aa: checks passed, nothing they read changed (<seconds>): https://<host>/runs/artifacts-queue-app-3094609…
+remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
+remote: effect-ci: ✓ 7c1f0aa on main: nothing to run, same as 3094609 (<seconds>): https://<host>/runs/artifacts-landed-app-3094609…
 ```
 
 Once main moves, the push follows main's own run: deploys happen there, and their
@@ -366,7 +374,7 @@ Once main moves, the push follows main's own run: deploys happen there, and thei
 running on the host:
 
 ```console
-remote: effect-ci: ✓ main → 3094609
+remote: effect-ci: ✓ main → 3094609 (<seconds>)
 remote: effect-ci: retitle 648c636: still running; follow it at https://<host>/runs/artifacts-app-648c636…
 ```
 
@@ -377,7 +385,7 @@ When a run reaches `approval.request(…)`, the push asks in your terminal:
 ```console
 $ ci push
 …
-remote: effect-ci: ✓ main → 99e6ae4
+remote: effect-ci: ✓ main → 99e6ae4 (<seconds>)
 remote: effect-ci: 99e6ae4 on main: run https://<host>/runs/artifacts-my-app-99e6ae4…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
