@@ -89,6 +89,8 @@ export interface ContainerExecutionResult {
   readonly exitCode: number
   readonly stderr: string
   readonly stdout: string
+  /** Exit 137, and the kernel says it killed a process of this Container for want of memory. */
+  readonly outOfMemory?: true
 }
 
 export interface ContainerSnapshotValue {
@@ -266,6 +268,8 @@ interface LaunchRecord {
   readonly instance: string
   readonly finished?: number
   readonly outcome?: CheckOutcome
+  /** Its command's own result, before the Object reads what the command read (branch-supersede.ts). */
+  readonly result?: CheckOutcome
   readonly notified?: true
   /** Where its command writes its result (captured-command.ts): a next incarnation of this
    * Object (a deploy) reads it there while the Container runs on. */
@@ -275,6 +279,25 @@ interface LaunchRecord {
 /** How many times a check launches before a lost result fails its run: a fault three times in a row
  * is no blip (a Container out of memory loses every attempt). */
 export const platformAttempts = 3
+
+/** How long a check's Container runs on without its Object. Cloudflare resets an Object (a deploy, its memory or
+ * CPU limit) and stops the Container some 20-45 s later, but only the next heartbeat brings the Object back
+ * (launchHeartbeat). Three of them; an Object that is there stops its Container itself. */
+export const containerOutlivesObjectMs = 180_000
+
+/** Whether the kernel killed a process of this Container for want of memory, by its own count. */
+const ranOutOfMemory = async (container: () => Container): Promise<{ readonly outOfMemory?: true }> => {
+  try {
+    if (!container().running) return {}
+    const { stdout } = await (await container().exec(["/bin/sh", "-c", "cat /sys/fs/cgroup/memory.events 2>/dev/null || cat /proc/vmstat"])).output()
+    return /^oom_kill [1-9]/m.test(decoder.decode(stdout)) ? { outOfMemory: true } : {}
+  } catch { return {} }
+}
+
+const lostResult = "Container command result unavailable"
+const objectReset = "Cloudflare restarted the host while it ran, and its Container was gone: that is not your code"
+const hostFailed = "The host lost its result: that is not your code"
+const containerStopped = "Its Container stopped while it ran, and Cloudflare gives no reason"
 
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
@@ -385,10 +408,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       for (const [key, record] of await this.ctx.storage.list<LaunchRecord>({ prefix: "check-launch:" })) {
         if (record.notified) continue
         const alive = containerRunning()
-        console.info("[check-launch] resume", { key, running: alive, capture: !!record.capture, finished: !!record.outcome, ageMs: record.started ? Date.now() - record.started : undefined })
+        console.info("[check-launch] resume", { key, running: alive, capture: !!record.capture, finished: !!(record.outcome ?? record.result), ageMs: record.started ? Date.now() - record.started : undefined })
         // A deploy restarts this Object but keeps its Container running: the command runs on there.
-        if (!record.outcome && record.capture && alive) { running.push({ key, record }); continue }
-        const outcome: CheckOutcome = record.outcome ?? { error: "Container command result unavailable" }
+        if (!record.outcome && !record.result && record.capture && alive) { running.push({ key, record }); continue }
+        const outcome: CheckOutcome = record.outcome ?? record.result ?? { error: lostResult, reason: objectReset }
         if (!record.outcome) await this.ctx.storage.put(key, { ...record, finished: Date.now(), outcome })
         lost.push({ key, instance: record.instance, outcome })
       }
@@ -412,10 +435,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const secrets = this.secretValues().filter(value => value.length >= 4)
       const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
       outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr) })
-        : { error: "Container command result unavailable" }
+        : { error: lostResult, reason: containerStopped, ...await ranOutOfMemory(() => this.container()) }
     } catch (error) {
       console.warn("[check-launch] reattach failed", { key, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : typeof error })
-      outcome = { error: "Container command result unavailable" }
+      outcome = { error: lostResult, reason: containerStopped, ...await ranOutOfMemory(() => this.container()) }
     }
     if ("error" in outcome) console.warn("[check-launch] reattach found no result", { key })
     await this.ctx.storage.put(key, { instance: record.instance, finished: Date.now(), outcome } satisfies LaunchRecord)
@@ -463,6 +486,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (this.stopped) throw new Error(this.stopped)
       this.checkCapture = capture
       return this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
+        // Written down first: what follows (reading its trace) may reset this Object.
+        .then(async result => {
+          const record = await this.ctx.storage.get<LaunchRecord>(key)
+          if (record && !record.outcome) {
+            await this.ctx.storage.put(key, { ...record, result: checkOutcome(result) } satisfies LaunchRecord)
+            await this.ctx.storage.sync()
+          }
+          return result
+        })
         .finally(() => { this.checkCapture = undefined })
     }
     const work = (async (): Promise<CheckOutcome> => {
@@ -486,9 +518,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       } catch (error) {
         // Never forward the cause: it may name host details. The run reports the command's identity.
         // The operator's log gets the message (the run never does): a lost result must say why.
-        console.warn("[check-launch] no result", { stepId, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : typeof error,
-          running: (() => { try { return this.container().running } catch { return false } })() })
-        return { error: "Container command result unavailable" }
+        const running = (() => { try { return this.container().running } catch { return false } })()
+        console.warn("[check-launch] no result", { stepId, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : typeof error, running })
+        // The command ended, and only what the host did with it failed.
+        const { result } = await this.ctx.storage.get<LaunchRecord>(key) ?? {}
+        return result ?? { error: lostResult, reason: running ? hostFailed : containerStopped, ...await ranOutOfMemory(() => this.container()) }
       }
     })()
     this.ctx.waitUntil(work.then(async outcome => {
@@ -956,7 +990,12 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
     const checkCapture = businessCommand ? this.checkCapture : undefined
-    if (checkCapture) this.checkCapture = undefined
+    if (checkCapture) {
+      this.checkCapture = undefined
+      try { await this.container().setInactivityTimeout(containerOutlivesObjectMs) }
+      catch (error) { console.warn("[check-launch] its Container may stop with this Object", String(error)) }
+    }
+    const killed = async (exitCode: number) => businessCommand && exitCode === 137 ? await ranOutOfMemory(() => this.container()) : {}
     if (businessCommand && (checkCapture || this.captureExecutionResult(options))) {
       if (this.recording) await this.ctx.storage.put(this.recording.key, {
         digest: this.recording.digest, directory: this.recording.directory, started: true,
@@ -973,11 +1012,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       })
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
-      return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)) }
+      return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)), ...await killed(output.exitCode) }
     }
     const process = await this.container().exec(argv, execOptions)
     const output = await process.output()
-    return { exitCode: output.exitCode, stderr: redact(decoder.decode(output.stderr)), stdout: redact(decoder.decode(output.stdout)) }
+    return { exitCode: output.exitCode, stderr: redact(decoder.decode(output.stderr)), stdout: redact(decoder.decode(output.stdout)), ...await killed(output.exitCode) }
   }
 
   /** Stops everything running in this workspace: a superseded check, whose workspace is discarded. */
@@ -1808,14 +1847,13 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   // Each step's own Container size: the run's, with the memory the step asked for (CI.step's
   // `memory`). Known before the step reads a file or runs a command (`prepareStep`).
   const stepMemory = new Map<string, number>()
-  /** Exit 137 (SIGKILL, the kernel's OOM killer) or no result at all: the likeliest cause is memory. */
   const memoryHint = (stepId: string) => {
     const mib = instanceMemoryMib(stepContainer(stepId)?.instance ?? defaultInstance)
-    return `The step's Container (${mib / 1024} GiB) may have run out of memory. If it needs more, set \`memory\` on the step: CI.step(${JSON.stringify(stepId)}, …, { memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })`
+    return `The step's Container (${mib / 1024} GiB) ran out of memory. Set \`memory\` on the step: CI.step(${JSON.stringify(stepId)}, …, { memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })`
   }
-  /** A killed command's result names the step's memory as the likely cause. No retry: it would be killed again. */
-  const killed = <R extends CI.CommandExecutionResult>(stepId: string, result: R): R =>
-    result.exitCode === 137 ? { ...result, stderr: `${result.stderr}\n${memoryHint(stepId)}\n` } : result
+  /** A command killed for want of memory says how to give its step more. No retry: it would be killed again. */
+  const killed = <R extends CI.CommandExecutionResult & { readonly outOfMemory?: true }>(stepId: string, result: R): R =>
+    result.outOfMemory ? { ...result, stderr: `${result.stderr}\n${memoryHint(stepId)}\n` } : result
   const stepContainer = (stepId: string): WorkspaceContainerOptions | undefined => {
     const memory = stepMemory.get(stepId)
     return memory === undefined ? options.container
@@ -2152,12 +2190,15 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // launch's result, never the check's: it launches again in a fresh Container, the step's
             // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).
             const earlier = launched.get(stepId) ?? []
+            // It may have shipped something before its result was lost: an operator or the next push decides, never a second run.
+            const once = secrets.length > 0 || !!bound || [...earlier.map(before => before.command), given].some(text => text.includes(CIInternal.alwaysCheckMarker) || text.includes(CIInternal.approvedRequestPrefix))
             let outcome = await launch(name, given, supersede, bound)
             // Only a forked check's Container can start fresh: the run's own primary holds its state.
             const route = "error" in outcome ? await routes.get(stepId) : undefined
             const fork = route !== undefined && route !== primaryName
-            for (let attempt = 2; fork && "error" in outcome && attempt <= platformAttempts; attempt++) {
+            for (let attempt = 2; fork && !once && "error" in outcome && !outcome.outOfMemory && attempt <= platformAttempts; attempt++) {
               const at = `${name}#${attempt}`
+              onOutput("stderr", `effect-ci: ${outcome.reason ?? lostResult}. Running it again in a new Container (${attempt} of ${platformAttempts})\n`)
               await options.step.do(`${at}:fresh`, () => containerFor(stepId, workspace).then(c => c.interrupt("Lost to a platform fault: launching again")).catch(() => undefined))
               let replayed: CheckOutcome | undefined
               for (const [index, before] of earlier.entries()) {
@@ -2171,8 +2212,9 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 : replayed ?? await launch(at, given, supersede, bound)
             }
             launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}) }])
-            if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd, memoryHint(stepId))
-            const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr })
+            if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd,
+              outcome.outOfMemory ? memoryHint(stepId) : `${outcome.reason ?? lostResult}${once ? ". It has secrets, or runs whatever changed, so it wasn't run again: it may have done some of its work" : fork ? `, ${platformAttempts} times in a row` : ""}`)
+            const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr, ...(outcome.outOfMemory ? { outOfMemory: true as const } : {}) })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
             if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)

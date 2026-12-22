@@ -46,7 +46,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
           checkpoint:async(n)=>({id:'snap-'+name+n,name:n,size:1}),realizeLive:async(id)=>({id:'snap-'+id,size:1}),
           checkoutFork:async(...args)=>{record(name,args);},startFork:async(id,repo,rev,options)=>{record(name,[id,repo,rev,undefined,options]);},
           execute:async(command,...args)=>{record(name,args);
-            return command==='oom'?{exitCode:137,stdout:'',stderr:'Killed'}:{exitCode:0,stdout:'',stderr:''};},
+            return command==='oom'?{exitCode:137,stdout:'',stderr:'Killed',outOfMemory:true}:{exitCode:0,stdout:'',stderr:''};},
         });
         const stubs=new Map();
         const binding={getByName:name=>{if(!stubs.has(name))stubs.set(name,stub(name));return stubs.get(name);}};
@@ -81,7 +81,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
     assert.ok(test.every(size => size.includes("step=test") || size.startsWith("run ")), JSON.stringify(sizes));
     assert.ok(sizes.filter(size => !size.endsWith(sized(6144))).every(size => size.endsWith(sized(4096))), JSON.stringify(sizes));
     // Killed (137): no silent retry; the failure says how to give the step more memory.
-    assert.match(failure ?? "", /4 GiB\) may have run out of memory.*set `memory` on the step: CI\.step\(\\?"oom\\?", …, \{ memory: \\?"8 GiB\\?" \}\)/s);
+    assert.match(failure ?? "", /4 GiB\) ran out of memory\. Set `memory` on the step: CI\.step\(\\?"oom\\?", …, \{ memory: \\?"8 GiB\\?" \}\)/s);
   } finally {
     await runtime.dispose();
   }
