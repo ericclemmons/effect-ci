@@ -625,6 +625,8 @@ export interface InstallTrace {
 export interface CheckoutBefore {
   readonly untracked: ReadonlyArray<string>
   readonly install?: InstallTrace
+  /** What ran in this checkout before it: the same check, until it stopped to ask for an approval. */
+  readonly earlier?: ReadonlyArray<RawTrace>
 }
 
 /** Where a host's install leaves its `InstallTrace`, one line of JSON. */
@@ -633,13 +635,20 @@ export const installTracePath = "/workspace/.effect-ci-install.json"
 /** Writes the state of the checkout for `checkoutBefore`; without its last line it isn't whole. */
 const describeCheckout = (root: string, path: string) =>
   `mkdir -p .effect-ci/cache; { [ -s ${installTracePath} ] && cat ${installTracePath} || echo null; ` +
+  // A check that ran here before left its own.
+  `for f in .effect-ci/cache/supersede-*.json.before; do [ ! -e "$f" ] || [ "$f" = ${quote(path)} ] || echo "//\${f%.before}"; done; ` +
   `git -c core.quotePath=false -C ${quote(root)} ls-files --others --directory && echo //; } > ${quote(path)} 2>/dev/null; `
 
-const checkoutBefore = (text: string | undefined): CheckoutBefore | undefined => {
-  const [install, ...paths] = (text ?? "").trimEnd().split("\n")
-  if (paths.pop() !== "//") return undefined
+const checkoutBefore = async (text: string | undefined, readFile: (path: string) => Promise<string | undefined>): Promise<CheckoutBefore | undefined> => {
+  const [install, ...lines] = (text ?? "").trimEnd().split("\n")
+  if (lines.pop() !== "//") return undefined
   const trace = JSON.parse(install!) as InstallTrace | null
-  return { untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}) }
+  const earlier = await Promise.all(lines.filter(line => line.startsWith("//")).map(async line => {
+    const text = await readFile(line.slice(2))
+    return text ? JSON.parse(text) as RawTrace : { incomplete: "what an earlier check did in this checkout isn't known", exitCode: 1, reads: [], readDirs: [], writes: [] }
+  }))
+  const paths = lines.filter(line => !line.startsWith("//"))
+  return { ...(earlier.length ? { earlier } : {}), untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}) }
 }
 
 /** The checkout paths a finished, complete trace read, relative to `root`; undefined when it can't be reused. */
@@ -695,10 +704,13 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   const follow = followLinks(root, before.install?.links ?? {})
   const trace = follow(raw), { install } = before
   if (install?.untraced) return install.untraced
+  const lost = before.earlier?.find(trace => trace.incomplete)
+  if (lost) return lost.incomplete!
   const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
   if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
-  // An install script may write anything, anywhere: every check depends on all that the install read.
-  const all = [tracedInputs(root, cwd, trace), ...(install?.scripts ?? []).map(script => ({ ...script, ...follow(script) })).map(script => {
+  // An install script may write anything, anywhere: every check depends on all that the install read. So does
+  // a check on what ran in its checkout before it.
+  const all = [...[trace, ...(before.earlier ?? []).map(follow)].map(trace => tracedInputs(root, cwd, trace)), ...(install?.scripts ?? []).map(script => ({ ...script, ...follow(script) })).map(script => {
     const read = tracedInputs(root, script.cwd, script)
     return script.branch ? { ...read, files: read.files.filter(path => path !== ".git/HEAD") } : read
   })]
@@ -1034,7 +1046,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   try {
     const text = await check.readFile(tracePath)
     trace = text ? JSON.parse(text) as RawTrace : undefined
-    before = trace && !trace.incomplete ? checkoutBefore(await check.readFile(beforePath)) : undefined
+    before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
   } catch { before = undefined }
   const found = !trace ? "no trace" : trace.incomplete ? trace.incomplete : before ? readsOf(check.root, check.cwd, trace, before) : "its checkout's untracked files aren't known"
   const reads = typeof found === "string" ? undefined : found

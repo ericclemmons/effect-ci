@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import * as Supersede from "@effect-ci/ci/supersede";
 import { traceBinary } from "@effect-ci/ci/trace";
-import { BranchState, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { BranchState, runSuperseded, type CheckAttempt, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { dependencyMarker, dependencyScripts, needsInstall, projectInstall } from "./standalone-program.ts";
 
 const tracer = traceBinary();
@@ -40,6 +40,8 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
   readonly breaks?: Files;
   /** Its checks start from a dependency image: the project's own install scripts, which say what to run after them. */
   readonly image?: string;
+  /** Its first run in a checkout stops to ask for an approval. */
+  readonly asks?: true;
   /** A package it depends on, as `dep.tgz`. */
   readonly dep?: Files }> = {
   "prepare builds an ignored dist": { manager: "npm", input: "src/lib.js", files: {
@@ -101,9 +103,12 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
   "prepare sets Git's hooks, as husky does": { manager: "npm", input: "a.js", files: {
     "package.json": manifest({ scripts: { prepare: "git config core.hooksPath .husky" } }), "a.js": good, "check.mjs": expecting("./a.js") } },
+  "a check stops to ask for an approval, then runs on in the same checkout": { manager: "npm", input: "schema.js", asks: true, files: {
+    "package.json": manifest({}), "schema.js": good,
+    "check.mjs": `import fs from "node:fs"; if (!fs.existsSync("dist/client.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/client.js") } if (!process.env.APPROVED) process.exit(9); if (!fs.readFileSync("dist/client.js", "utf8").includes("1")) process.exit(1)` } },
 };
 
-for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, image }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, image, asks }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {
   const temporary = (label: string) => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), `effect-ci-generated-${label}-`)));
     t.after(() => rmSync(path, { recursive: true, force: true }));
@@ -143,8 +148,9 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
       return { exitCode: status ?? 1, stdout, stderr };
     };
     let ran = false;
-    const { exitCode } = await runSuperseded(options, { stepId: "test", command: "node check.mjs", root: "/workspace/repository", cwd: "/workspace/repository", run: id, commit: revision, interrupt: async () => {},
+    const check = (command: string) => runSuperseded(options, { stepId: "test", command, root: "/workspace/repository", cwd: "/workspace/repository", run: id, commit: revision, interrupt: async () => {},
       execute: async command => {
+        if (ran) return shell(command);
         ran = true;
         if (image) {
           assert.equal(shell("npm ci --ignore-scripts && mkdir -p node_modules").exitCode, 0);
@@ -158,10 +164,17 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
         return shell(command);
       },
       readFile: async path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined });
-    return [ran, exitCode];
+    const first = await check("node check.mjs");
+    return [ran, (asks ? await check("APPROVED=1 node check.mjs") : first).exitCode];
   };
   const why = async () => (await state.timeline()).join("\n");
   assert.deepEqual(await run(commit({ ".gitignore": "dist\ngenerated\nnode_modules\n.effect-ci\n" }), "one"), [true, 0], await why());
+  if (asks) {
+    // What it read before it asked is an input of what it did after.
+    const passed = [...(await state.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()].find(attempt => attempt.state === "passed");
+    assert.ok(passed?.reads?.files[input], `${JSON.stringify(passed?.reads)}\n${await why()}`);
+    return;
+  }
   // Nothing it depends on: the same pass, unless what the install read isn't known.
   assert.deepEqual(await run(commit({ "README.md": "changed" }), "two"), [!!unknown, 0], await why());
   assert.deepEqual(await run(commit(breaks), "three"), [true, 1], await why());
