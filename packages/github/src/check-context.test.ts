@@ -200,4 +200,17 @@ test("a job that runs some of the steps names its own checks as the whole run do
   assert.equal(group.get("lint"), whole.get("lint"))
   assert.equal(group.get("checkout"), "GitHub Actions / split (2) / checkout")
   assert.equal(group.has("build"), false)
+  // A step event before any plan names the check the same way.
+  const early: string[] = []
+  const reporter = new Reporter(
+    { token: "fake", repository: "owner/repo", sha: "sha", executionEnvironment: "GitHub Actions", group: { name: "2", workflowId: "split", plan, own: new Set(["lint"]) } },
+    {
+      createCheck: async (request) => (early.push(request.name), { id: early.length, htmlUrl: "https://github.com/check" }),
+      updateCheck: async (request) => ({ id: request.checkId, htmlUrl: "https://github.com/check" }),
+    },
+  )
+  await reporter.report({ type: "workflow.started", workflowId: "split/lint", mode: "execute", timestamp: "now" } as never)
+  await reporter.report({ type: "step.status", stepId: "checkout", status: "running", timestamp: "now" } as never)
+  await reporter.report({ type: "step.status", stepId: "lint", status: "running", timestamp: "now" } as never)
+  assert.deepEqual(early, ["GitHub Actions / split (2) / checkout", "GitHub Actions / split / lint"])
 })

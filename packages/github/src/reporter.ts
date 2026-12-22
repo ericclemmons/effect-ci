@@ -413,7 +413,7 @@ export class Reporter {
     optional = false,
   ) {
     const existing = this.checks.get(stepId)
-    name ??= existing?.name ?? `${this.executionEnvironment} / ${this.workflowId} / ${stepId}`
+    name ??= existing?.name ?? this.sharedName(stepId) ?? `${this.executionEnvironment} / ${this.workflowId} / ${stepId}`
     const states = new Map(this.checks)
     states.set(stepId, {
       id: existing?.id ?? 0,
@@ -475,12 +475,17 @@ export class Reporter {
     existing.name = name
   }
 
+  /** A step one group's job only shares (a checkout, an install) carries the group's name. */
+  private sharedName(stepId: string): string | undefined {
+    const { group } = this.options
+    return group && !group.own.has(stepId) ? `${this.executionEnvironment} / ${this.workflowId} (${group.name}) / ${stepId}` : undefined
+  }
+
   private stepCheckNames(value: WorkflowPlan): ReadonlyMap<string, string> {
     const { group } = this.options
     if (group && value !== group.plan) {
       const whole = this.stepCheckNames(group.plan)
-      return new Map(value.nodes.map(({ id }) => [id, group.own.has(id) && whole.has(id) ? whole.get(id)!
-        : `${this.executionEnvironment} / ${this.workflowId} (${group.name}) / ${id}`]))
+      return new Map(value.nodes.map(({ id }) => [id, this.sharedName(id) ?? whole.get(id) ?? `${this.executionEnvironment} / ${this.workflowId} / ${id}`]))
     }
     const groups = planStages(value)
     const width = String(Math.max(0, ...groups.keys())).length
