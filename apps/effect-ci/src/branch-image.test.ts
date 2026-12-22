@@ -109,7 +109,7 @@ const host = (t: TestContext) => {
       list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))) } as unknown as ConstructorParameters<typeof BranchState>[0];
   };
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
-  const platform = (name: string) => ({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
+  const platform = (name: string) => ({ EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
     ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } });
   /** A run the host created itself, with the parameters it created it with: every command, by its Container. */
   const runCreated = async ({ id, params }: { id: string; params: object }, fails = false) => {
@@ -343,12 +343,12 @@ test("a host with dependency images off installs in every check, also when it ha
   const { repo, push, started, baked, bakedRef } = host(t), { commit } = repo("app");
   const project: Files = { "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const land = (n: number, environment = {}) => push("app", commit({ ...project, "app.txt": `${n}` }), undefined, path, "refs/heads/main", undefined, environment);
-  const none = (await land(1, { EFFECT_CI_DEPENDENCY_IMAGES: "" })).image;
+  const none = (await land(1, { EFFECT_CI_DEPENDENCY_IMAGES: "0" })).image;
   assert.deepEqual(started, [], "none is built");
   await land(2);
   assert.ok(baked.has("app"));
   assert.equal((await land(3)).image, bakedRef);
-  assert.equal((await land(4, { EFFECT_CI_DEPENDENCY_IMAGES: "" })).image, none);
+  assert.equal((await land(4, { EFFECT_CI_DEPENDENCY_IMAGES: "0" })).image, none);
 });
 
 test("a run that carries a build the host doesn't recognize fails, and starts nothing of the project's", async t => {
