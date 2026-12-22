@@ -584,6 +584,13 @@ export const planFailure = (planned: unknown): string | undefined => {
   if (plan.ok === false || plan.error !== undefined) return [plan.error?.message, plan.error?.code].find(text => typeof text === "string" && text !== "") as string | undefined ?? "it gave no reason";
   return Array.isArray(plan.plan?.nodes) ? undefined : "its answer lists no steps";
 };
+/** A merge queue run with no check: landing its commit would land something nobody checked. */
+export const nothingChecked = (planned: unknown, event?: CI.Event): PlanFailed | undefined => {
+  const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes;
+  if (event?._tag !== "MergeQueue" || !nodes || nodes.some(({ rollbackFor, condition }) => !rollbackFor && (!condition || CIInternal.matchesCondition(condition, event)))) return undefined;
+  return new PlanFailed({ message: ["nothing was checked, so nothing lands: ci.ts runs no step in the merge queue. Add your checks there: CI.on([\"Push\", \"MergeQueue\"], checks)",
+    ...skippedSteps(planned, event)].join("\n") });
+};
 /** The project can't be planned: nothing of it ran, so nothing of it passed. */
 export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
 const planFailed = (why: string, versions?: CliVersions) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}${versions ? `\n${versionsText(versions)}` : ""}` });
@@ -906,6 +913,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (imageAsked(isolated.planned)) return { image: imageAsked(isolated.planned)! };
       const failure = planFailure(isolated.planned);
       if (failure !== undefined) return yield* planFailed(failure, versions);
+      const unchecked = nothingChecked(isolated.planned, options.event);
+      if (unchecked) return yield* unchecked;
       const checks = plannedChecks(isolated.planned, options.event);
       if (!checks?.length) {
         // It exports no step to run on its own: it runs whole, with nothing left to plan.
@@ -956,6 +965,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (imageAsked(plan)) return { image: imageAsked(plan)!, ...skipped };
       const failure = planFailure(plan);
       if (failure !== undefined) return yield* planFailed(failure, versions);
+      const unchecked = nothingChecked(plan, options.event);
+      if (unchecked) return yield* unchecked;
       const checks = plannedChecks(plan, options.event);
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan, options.event);

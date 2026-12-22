@@ -625,6 +625,28 @@ test("a gated deploy runs on a push to main, and not on a branch, in the merge q
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+test("a merge queue run that reaches no step fails, and says what to add", async () => {
+  const queue = hostEvent("merge_group", "refs/effect-ci/queue/main/abc");
+  const gate = 'CI.when(CI.Condition.ref("refs/heads/main"))';
+  for (const [workflow, line] of [["CI.on({ Push: test })", undefined], ["CI.workflow('w', function* () {})", undefined],
+    [`CI.workflow('w', function* () { yield* test.pipe(${gate}); yield* deploy.pipe(${gate}) })`, "test: skipped, only on main"]] as const) {
+    const project = gatedDeploy("deploy");
+    writeFileSync(join(project, ".agents/ci.ts"), readFileSync(join(project, ".agents/ci.ts"), "utf8").replace(/export default [\s\S]*/, `export default ${workflow}\n`));
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: queue }),
+        undefined, undefined, undefined, { EFFECT_CI_EVENT: "merge_group", GITHUB_REF: "refs/effect-ci/queue/main/abc" });
+      assert.match(String(failure), /nothing was checked, so nothing lands: .*CI\.on\(\["Push", "MergeQueue"\], checks\)/, workflow);
+      if (line) assert.ok(String(failure).includes(line), String(failure));
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")), []);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a goal that stands for several steps runs each of them", () => {
+  const nodes = ["lint", "a", "b"].map(id => ({ id, target: id, dependencies: [], after: [] }));
+  assert.deepEqual(plannedChecks({ plan: { plan: { nodes } } })?.map(check => check.target), ["lint", "a", "b"]);
+});
+
 test("a project whose effect-ci isn't the host's is told so, and a failed plan names both", async () => {
   for (const [version, throws] of [["0.1.5", false], ["0.1.9", false], ["0.1.5", true]] as const) {
     const project = gatedDeploy(throws ? "(() => { throw new Error('half way') })()" : "deploy");
@@ -957,6 +979,8 @@ test("a check started late still waits for what's ahead of the step that used it
   };
   // Uses the event skips count in the order they came: `ship`'s own `build` comes after the one in `approve`.
   assert.deepEqual((await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] })).deploy, ["ship"]);
+  // Only an optional check would run `tests`, through `pack`: they are a check of their own, or their failure would pass.
+  assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["report", "tests"], report: [], tests: [] });
   // The workflow never asks for the deploy itself.
   assert.deepEqual((await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] })).deploy, ["approve"]);
   assert.deepEqual((await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] })).deploy, ["approve"]);
