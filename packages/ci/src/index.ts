@@ -2521,11 +2521,14 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   for (const name of markedSecrets.names) delete inherited[name]
   for (const name of hostControl) delete inherited[name]
   for (const name of EventInputs.eventVariables) delete inherited[name]
+  // On a host, tools send no telemetry unless the project, its image or its step says so: some ask Git for the commit
+  // to send it, and a check that reads the commit runs again on every one.
+  const telemetry = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? { DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1" } : {}
   // On a host, the Node.js the project names is first (its install put it there). The CLI stays on the host's own.
   const node = `${projectNodeHome}/current/bin`
   const path = process.env.EFFECT_CI_HOST_WORKSPACE === "1" && existsSync(node) ? { PATH: `${node}:${inherited.PATH ?? ""}` } : {}
   // As on any CI, on a laptop too: test runners, package managers and projects' own configs ask for it.
-  return { ...inherited, ...path, CI: "true" }
+  return { ...telemetry, ...inherited, ...path, CI: "true" }
 }
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({

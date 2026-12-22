@@ -8,19 +8,32 @@ type Login = { readonly token: string; readonly accountId: string }
 export interface HostRecord {
   readonly names: ReadonlyArray<string>
   readonly accounts: ReadonlyArray<string>
-  /** What Cloudflare knows the recorded things by. */
+  /** What Cloudflare gave the recorded things when it made them, and nothing else has. A name isn't one. */
   readonly ids: ReadonlyArray<string>
-  /** The host's Container applications. Those built from a Dockerfile keep their images in a repository of the same name. */
+  /** The audiences of the host's Access application: its Worker holds the one it was deployed with. */
+  readonly audiences: ReadonlyArray<string>
+  /** The host's Container applications. An image that has none of its own is recorded with an empty id: `applicationIds` leaves it out. Those built from a Dockerfile keep their images in a repository of the same name. */
   readonly containers: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  /** The lifecycle rules the state has for the task cache's bucket that name whose it is. None: made before they did. */
+  readonly bucketRules: ReadonlyArray<string>
   /** Recorded as being made, by a setup that stopped before it could say what it made. */
   readonly unfinished: ReadonlyArray<string>
+  /** A teardown has started, and not everything it found is gone. */
+  readonly tearingDown?: Teardown | undefined
+  /** The project its first setup ran for (HostProject.ids). */
+  readonly startedBy?: string | undefined
+}
+/** What only the deleted things could tell: kept in the state until the last of it is gone. */
+export interface Teardown extends Pick<HostRecord, "ids" | "audiences" | "containers"> {
+  /** When the task cache's bucket was made. */
+  readonly bucket?: string | undefined
 }
 
-const idKeys = ["workerName", "bucketName", "serviceTokenId", "applicationId", "workflowName"]
+const idKeys = ["workerId", "serviceTokenId", "applicationId", "workflowId", "tokenId"]
 const idsOf = (row: object | undefined): ReadonlyArray<string> => {
   if (!row) return []
   const { attr, old } = row as { readonly attr?: Record<string, unknown>; readonly old?: object }
-  return [...idKeys.map(key => attr?.[key]).filter((id): id is string => typeof id === "string"), ...idsOf(old)]
+  return [...idKeys.map(key => attr?.[key]).filter((id): id is string => typeof id === "string" && id !== ""), ...idsOf(old)]
 }
 
 /** Every deploy already records the account: Alchemy keeps `accountId` with each resource it makes there. */
@@ -31,18 +44,58 @@ const accountOf = (row: object | undefined): ReadonlyArray<string> => {
   return [...[attr?.accountId ?? props?.accountId ?? input?.accountId].filter((id): id is string => typeof id === "string" && id !== ""), ...accountOf(old)]
 }
 
+const audiencesOf = (row: object | undefined): ReadonlyArray<string> => {
+  if (!row) return []
+  const { attr, props, old } = row as { readonly attr?: { readonly aud?: unknown }; readonly props?: { readonly env?: { readonly EFFECT_CI_ACCESS_AUD?: unknown } }; readonly old?: object }
+  return [...[attr?.aud, props?.env?.EFFECT_CI_ACCESS_AUD].filter((aud): aud is string => typeof aud === "string" && aud !== ""), ...audiencesOf(old)]
+}
+
+/** What Cloudflare knows these by, each once. Never empty: a request about "" would be about all of them. */
+export const applicationIds = (containers: HostRecord["containers"]): ReadonlyArray<string> => [...new Set(containers.map(({ id }) => id).filter(id => id !== ""))]
+
+/** The id of the task cache's one lifecycle rule names the host's Access application: whose bucket it is, after the Worker is gone too. */
+export const bucketRule = (applicationId: string) => `${rulePrefix}${applicationId}`
+const rulePrefix = "expire-1-day-"
+const bucketRulesOf = (row: object | undefined): ReadonlyArray<string> => {
+  if (!row) return []
+  const { attr, old } = row as { readonly attr?: { readonly lifecycleRules?: ReadonlyArray<{ readonly id?: string }> }; readonly old?: object }
+  return [...(attr?.lifecycleRules ?? []).flatMap(({ id }) => id?.startsWith(rulePrefix) ? [id] : []), ...bucketRulesOf(old)]
+}
+
 const containersOf = (row: object | undefined): HostRecord["containers"] => {
   if (!row) return []
   const { attr, old } = row as { readonly attr?: Record<string, unknown>; readonly old?: object }
   return [...typeof attr?.applicationName === "string" && typeof attr.applicationId === "string" ? [{ id: attr.applicationId, name: attr.applicationName }] : [], ...containersOf(old)]
 }
 
+/** Each once. The images of one Durable Object share an application, and have a repository each. */
+export const merged = (containers: HostRecord["containers"]) => [...new Map(containers.map(container => [`${container.id} ${container.name}`, container])).values()]
+// Beside the host's own records, which a destroy deletes one by one.
+const teardownAt = { stage: "teardown", fqn: "Teardown" } as const, startedByAt = { stage: "setup", fqn: "Project" } as const
+type At = typeof teardownAt | typeof startedByAt
+const beside = (plan: Pick<StackPlan, "stack">, { stage, fqn }: At) => ({ stack: plan.stack.name, stage: `${plan.stack.stage}.${stage}`, fqn })
+
+const keep = (plan: Pick<StackPlan, "stack" | "context">, where: At, output: unknown) => Effect.gen(function* () {
+  const state: StateService = yield* Effect.flatten(State), at = beside(plan, where)
+  if (output === undefined) return yield* state.delete(at)
+  yield* state.set({ ...at, value: { kind: "action", actionType: at.fqn, namespace: undefined, fqn: at.fqn, logicalId: at.fqn, status: "ran", downstream: [], inputHash: "", input: {}, output } })
+}).pipe(Effect.provide(plan.context))
+
+/** Keeps what a teardown needs to go on after it stops, or forgets it. */
+export const keepTeardown = (plan: Pick<StackPlan, "stack" | "context">, teardown: Teardown | undefined) => keep(plan, teardownAt, teardown)
+
+/** Keeps which project a new host's setup runs for, or forgets it. */
+export const keepStartedBy = (plan: Pick<StackPlan, "stack" | "context">, project: string | undefined) => keep(plan, startedByAt, project)
+
 /** What `plan`'s store has recorded for its host. */
 export const hostRecord = (plan: Pick<StackPlan, "stack" | "context">) => Effect.gen(function* () {
   const state: StateService = yield* Effect.flatten(State), at = { stack: plan.stack.name, stage: plan.stack.stage }
   const names = yield* state.list(at)
   const rows = yield* Effect.forEach(names, fqn => state.get({ ...at, fqn }))
-  return { names, accounts: [...new Set(rows.flatMap(accountOf))], ids: rows.flatMap(idsOf), containers: rows.flatMap(containersOf),
+  const kept = (where: At) => state.get(beside(plan, where)).pipe(Effect.map(row => row && "output" in row ? row.output as unknown : undefined))
+  const tearingDown = (yield* kept(teardownAt)) as Teardown | undefined, startedBy = (yield* kept(startedByAt)) as string | undefined
+  return { names, bucketRules: rows.flatMap(bucketRulesOf), accounts: [...new Set(rows.flatMap(accountOf))], tearingDown, startedBy, ids: [...rows.flatMap(idsOf), ...tearingDown?.ids ?? []],
+    audiences: [...rows.flatMap(audiencesOf), ...tearingDown?.audiences ?? []], containers: merged([...rows.flatMap(containersOf), ...tearingDown?.containers ?? []]),
     unfinished: rows.flatMap(row => row && "status" in row && row.status === "creating" && !row.attr ? [row.fqn] : []) } satisfies HostRecord
 }).pipe(Effect.provide(plan.context))
 
@@ -54,7 +107,7 @@ const accountName = async (login: Login, id: string) => {
   return found ? `${found} (${id})` : id
 }
 
-const flags = (host: string) => host === "effect-ci" ? "" : ` --name ${host}`
+const flags = (host: string) => ` --name ${host}`
 
 /** Throws when the host was set up in another account than the one signed in to. */
 export const refuseOtherAccount = async (login: Login, host: string, record: HostRecord, command: "setup" | "teardown"): Promise<void> => {
@@ -63,7 +116,7 @@ export const refuseOtherAccount = async (login: Login, host: string, record: Hos
   const [there, here] = [await Promise.all(others.map(id => accountName(login, id))), await accountName(login, login.accountId)]
   throw Error(`Host ${host} was set up in Cloudflare account ${there.join(" and ")}, and you are signed in to ${here}. Nothing was ${command === "setup" ? "changed" : "deleted"}.\n` +
     `Sign in to the account that has it (cf auth login), then run it there:\n  CLOUDFLARE_ACCOUNT_ID=${others[0]} ci ${command}${flags(host)}` +
-    (command === "setup" ? `\nFor a host in this account too, give it another name: ci setup --name <worker>` : ""))
+    (command === "setup" ? `\nFor a host in this account too, give it another name: ci setup --name <host>` : ""))
 }
 
 /** Throws when the record can't say where the host is. */

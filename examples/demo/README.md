@@ -225,9 +225,9 @@ which never enters the container
 You, or anyone on your team, sign in to the host once:
 
 ```console frame="terminal"
-$ ci login https://effect-ci.<subdomain>.workers.dev
-git now signs in to https://effect-ci.<subdomain>.workers.dev with effect-ci (credential.https://effect-ci.<subdomain>.workers.dev.helper)
-Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
+$ ci login https://effect-ci-my-app.<subdomain>.workers.dev
+git now signs in to https://effect-ci-my-app.<subdomain>.workers.dev with effect-ci (credential.https://effect-ci-my-app.<subdomain>.workers.dev.helper)
+Signed in to https://effect-ci-my-app.<subdomain>.workers.dev. Next: git push (or ci push)
 ```
 
 `ci login` makes `ci` Git's credential helper for the host, so plain Git works
@@ -235,7 +235,7 @@ Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci pu
 no remote yet, so make the host its `origin`:
 
 ```sh
-git remote add origin https://effect-ci.<subdomain>.workers.dev/git/walkthrough.git
+git remote add origin https://effect-ci-my-app.<subdomain>.workers.dev/git/walkthrough.git
 ```
 
 In a repository whose `origin` is somewhere else, skip this: `ci push` adds a
@@ -301,10 +301,10 @@ $ git commit -m "ci: Lint and build"
 $ git push --set-upstream origin main
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (nothing yet)
-remote: effect-ci: main <commit>: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
+remote: effect-ci: main <commit>: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
-remote: effect-ci: <commit> on main: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>-main
+remote: effect-ci: <commit> on main: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-<commit>-main
 remote: effect-ci: ✓ <commit> on main: checks passed
  * [new branch]      main -> main
 ```
@@ -345,7 +345,7 @@ remote: effect-ci: checking <commit> on main (<commit>)
 remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint
 remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.
 remote: effect-ci: ✗ main was not updated: <commit> did not pass
- ! [remote rejected] main -> main (checks failed (https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>))
+ ! [remote rejected] main -> main (checks failed (https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>))
 ```
 
 Main stays on the last commit that passed. Undo yours:
@@ -460,14 +460,14 @@ $ git commit -m "ci: Ship with approval"
 $ ci push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 543ab1d on main (d6e673d)
-remote: effect-ci: main 543ab1d: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-543ab1d…
+remote: effect-ci: main 543ab1d: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-543ab1d…
 remote: effect-ci: ✓ main 543ab1d: checks passed
 remote: effect-ci: ✓ main → 543ab1d
-remote: effect-ci: 543ab1d on main: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
+remote: effect-ci: 543ab1d on main: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Run: https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
-remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main/approvals/hosted-ci%3Adeploy%3Adeploy
+remote: effect-ci:   Run: https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main
+remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-543ab1d…-main/approvals/hosted-ci%3Adeploy%3Adeploy
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ 543ab1d on main: checks passed
@@ -579,14 +579,14 @@ ship:
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page"
 $ ci merge
-remote: effect-ci: retitle 275f16d: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
+remote: effect-ci: retitle 275f16d: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 376f4ef on main (543ab1d)
-remote: effect-ci: main 376f4ef: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-376f4ef…
+remote: effect-ci: main 376f4ef: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-376f4ef…
 remote: effect-ci: ✓ retitle 275f16d: checks passed
 remote: effect-ci: ✓ main 376f4ef: checks passed
 remote: effect-ci: ✓ main → 376f4ef
-remote: effect-ci: 376f4ef on main: run https://effect-ci.<subdomain>.workers.dev/runs/artifacts-walkthrough-376f4ef…-main
+remote: effect-ci: 376f4ef on main: run https://effect-ci-my-app.<subdomain>.workers.dev/runs/artifacts-walkthrough-376f4ef…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 …
@@ -604,9 +604,8 @@ $ git log -1 --format='%h %s%n%b' origin/main
 * feat: Retitle the page
 ```
 
-Lint and build ran again on the merged commit. To reuse passes instead, see
-[receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)
-and [Reuse verified checks](../verification-evidence).
+Lint and build ran again: the merged commit is a new one, and another commit's pass on a branch
+[doesn't count for main](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes).
 
 ## 12. Roll back a failed deploy
 

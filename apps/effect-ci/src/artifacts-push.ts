@@ -19,7 +19,7 @@ export interface ArtifactsEnvironment {
  * because a workflow's steps can depend on anything (the ref, the event, the date).
  * Checks replay per step from signed receipts instead. */
 export interface RunIndex {
-  /** `key` is a commit (its push run) or `queueRunKey(commit)` (its MergeQueue run). */
+  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run) or `pushedBranchKey(commit)`. */
   runFor(repo: string, key: string): Promise<string | undefined>;
   setRunFor(repo: string, key: string, instanceId: string): Promise<void>;
   /** Gated branches: each move the host itself made (`before` → `after`), so that move's own pushed
@@ -104,10 +104,18 @@ export const hostRunId = (kind: string, repo: string, ...values: ReadonlyArray<s
 export const artifactsRunId = (repo: string, revision: string): string => hostRunId("artifacts", repo, revision);
 
 /** A commit's MergeQueue run: its own, never one of its push runs. Steps can depend on the
- * event, so a feature branch's Push run says nothing about what the queue checks. */
+ * event, so a feature branch's Push run never stands in for it: only checks that didn't use the event do (`pushedRuns`). */
 export const queueRunId = (repo: string, revision: string): string => hostRunId("artifacts-queue", repo, revision);
 /** The run index key of a commit's MergeQueue run (its retries). */
 export const queueRunKey = (revision: string) => `queue/${revision}`;
+
+/** The run index key of the branch a commit's push run runs as. */
+const pushedBranchKey = (revision: string) => `branch/${revision}`;
+/** The branch the host ran `revision`'s push on, and its runs. Never one that `POST /runs` started: its ref is the caller's. */
+export const pushedRuns = async (index: RunIndex, repo: string, revision: string) => {
+  const [branch, again] = await Promise.all([index.runFor(repo, pushedBranchKey(revision)), index.runFor(repo, revision)]);
+  return branch ? { branch, runs: [artifactsRunId(repo, revision), ...(again ? [again] : [])] } : undefined;
+};
 
 /** The repository's remote and the commit at `ref`, read through the binding.
  * `log` is asked for the full ref, then the branch name. */
@@ -164,6 +172,8 @@ const startRun = async (
   const id = failed ? `${own}-${Date.now().toString(36)}` : current;
   // Point the commit at its new attempt first, so a concurrent start finds it.
   if (id !== own) await index?.setRunFor(repo, existing.key, id);
+  // Best effort: without it, the merge queue runs the commit's checks again.
+  if (!extra.queue && ref.startsWith("refs/heads/")) await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
   try {
     await workflow.create({ id, params });
     console.info("[artifacts-run]", { id, ref });

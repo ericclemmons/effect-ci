@@ -57,7 +57,7 @@ test("a new billing month starts at nothing; learning the billing day keeps what
 test("a push hears nothing below 80%, then a warning, then why nothing starts; no budget or off never refuses", () => {
   const notice = (used: number, budget?: number | "off") => budgetNotice({ ...(budget === undefined ? {} : { budget }), used, since: 0, resets: at("2027-01-04T00:00") });
   assert.deepEqual(notice(39.99, 50), { lines: [] });
-  assert.deepEqual(notice(40, 50).lines[1], "Change: ci setup --budget 100    (or: --budget off)");
+  assert.deepEqual(notice(40, 50).lines[1], "Change: ci setup --name effect-ci --budget 100    (or: --budget off)");
   assert.equal(notice(49.99, 50).refused, undefined);
   assert.equal(notice(50, 50).refused, "this month's $50 budget is used");
   assert.deepEqual(notice(1e6), { lines: [] });

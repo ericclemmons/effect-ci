@@ -7,9 +7,9 @@ from depends on the branch:
 
 | This run is on | It reuses passes from | Its own passes are visible to |
 |---|---|---|
-| a branch | that branch's earlier runs, and main | that branch only |
+| a branch | that branch's earlier runs, and main | that branch, and the merge queue for the same commit |
 | main | main | main, and every branch |
-| the merge queue (main's candidate) | its own candidate, earlier candidates that landed, and main | main once it lands |
+| the merge queue (main's candidate) | its own candidate, earlier candidates that landed, and its commit's own push run (`pushedResult`) | main once it lands |
 | a tag or detached commit | main | nobody |
 
 There are two mechanisms, and the scope is the same for both:

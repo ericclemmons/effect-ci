@@ -3,6 +3,7 @@ import { planInIsolate, type IsolatePlan, type PlanRefused } from "./plan-isolat
 import type { CommitEntry } from "./plan-files.ts";
 import { runEventName, type RunEventSource } from "./deploy-credentials.ts";
 import type { EventSpec } from "./plan-runtime.ts";
+import { readEntries } from "./read-object.ts";
 import { projectCliVersion } from "./standalone-program.ts";
 
 /**
@@ -33,17 +34,16 @@ export const planEvent = (run: RunEventSource & { readonly revision?: string; re
 const artifactsFiles = async (repository: ArtifactsRepo, revision: string) => {
   const commit = await repository.readCommit(revision);
   if (!commit) throw new Error(`Artifacts has no commit ${revision}`);
-  const trees = new Map<string, Promise<ReadonlyArray<{ name: string; type: string; hash: string }> | undefined>>();
+  const trees = new Map<string, Promise<ReadonlyArray<{ name: string; type: string; hash: string }>>>();
   const tree = (hash: string) => {
     let entries = trees.get(hash);
-    if (!entries) trees.set(hash, entries = repository.readTree(hash).then(value => value ?? undefined));
+    if (!entries) trees.set(hash, entries = readEntries(`tree ${hash.slice(0, 7)}`, hash, id => repository.readTree(id)));
     return entries;
   };
   const at = async (path: string): Promise<{ readonly type: string; readonly hash: string } | undefined> => {
     let entry = { type: "tree", hash: commit.treeHash };
     for (const name of path === "" ? [] : path.split("/")) {
       const names = entry.type === "tree" ? await tree(entry.hash) : [];
-      if (!names) throw new Error(`Artifacts has no tree on the way to ${path}`);
       const next = names.find(item => item.name === name);
       if (!next) return undefined;
       if (next.type !== "tree" && next.type !== "blob" && next.type !== "exec") throw new Error(`${path} goes through a ${next.type} (${name}), which the sandbox doesn't follow`);
@@ -55,9 +55,7 @@ const artifactsFiles = async (repository: ArtifactsRepo, revision: string) => {
     const entry = await at(path);
     if (!entry) return { absent: true };
     if (entry.type === "tree") {
-      const names = await tree(entry.hash);
-      if (!names) throw new Error(`Artifacts has no tree for ${path || "the commit"}`);
-      return { dir: names.map(item => item.name) };
+      return { dir: (await tree(entry.hash)).map(item => item.name) };
     }
     const blob = await repository.readBlob(entry.hash);
     if (!blob) throw new Error(`Artifacts has no content for ${path}`);

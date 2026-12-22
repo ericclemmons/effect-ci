@@ -56,7 +56,7 @@ test("Features follows About and links to the five goals", () => {
   const navigation = sidebar()
   assert.deepEqual(navigation.slice(0, 2), [{ label: "About", link: "/" }, { label: "Features", link: "/examples/features/" }])
   assert.match(features, /<h1[^>]*>Features<\/h1>/)
-  for (const goal of ["Set up your toolchain", "Run and test", "Speed up CI", "Control what runs", "Ship safely"]) {
+  for (const goal of ["Set up your toolchain", "Run and test", "Reuse and split work", "Control what runs", "Ship safely"]) {
     const id = goal.toLowerCase().replaceAll(" ", "-")
     assert.ok(features.includes(`href="#${id}"`), goal)
     assert.match(features, new RegExp(`<h2[^>]*id="${id}"[^>]*>${goal}</h2>`))

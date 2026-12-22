@@ -41,9 +41,9 @@ export default CI.workflow("w", function* () { yield* verify })\n`)
 
   const objects = new Map<string, BranchState>(), seal = new BranchState(storage())
   const namespace = { getByName: (id: string) => objects.get(id) ?? objects.set(id, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(id)! } as unknown as DurableObjectNamespace
-  return async ({ run, commit, ref, plain, queue, landings }: { readonly run: string; readonly commit: string; readonly ref: string | undefined; readonly plain: Readonly<Record<string, string>>
-    readonly queue?: { readonly base: string }; readonly landings?: () => Promise<ReadonlyArray<string>> }) => {
-    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "r", ref, revision: commit, defaultBranch: "main", environment: "image", tracer, ...(queue ? { queue } : {}), ...(landings ? { landings } : {}),
+  return async ({ run, commit, ref, plain, queue, landings, pushed }: { readonly run: string; readonly commit: string; readonly ref: string | undefined; readonly plain: Readonly<Record<string, string>>
+    readonly queue?: { readonly base: string }; readonly landings?: () => Promise<ReadonlyArray<string>>; readonly pushed?: () => Promise<{ readonly branch: string; readonly runs: ReadonlyArray<string> }> }) => {
+    const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "r", ref, revision: commit, defaultBranch: "main", environment: "image", tracer, ...(queue ? { queue } : {}), ...(landings ? { landings } : {}), ...(pushed ? { pushed } : {}),
       mainRun: async run => run === "main", variables: { given: async () => ({}), plain: async () => plain, seal }, changes: async (from, to) => Supersede.changesOf(from, to, []) })!, subscribe: async () => async () => {} }
     const check = { stepId: "verify", command: `${process.execPath} ${bin} run verify --format=text`, root, cwd: root, run, commit }
     if (await reusedResult(options, check)) return undefined
@@ -60,6 +60,7 @@ export default CI.workflow("w", function* () { yield* verify })\n`)
 const quickOnMain = (isMain: string) => `yield* w.exec(${isMain} ? "echo quick" : "echo full")`
 for (const [name, body, onMain, onBranch] of [
   ["reads the event in its body", `const event = yield* CI.WorkflowEvent; ${quickOnMain('event.ref === "refs/heads/main"')}`, "quick", "full"],
+  ["only asks whether the event has a field", `const event = yield* CI.WorkflowEvent; ${quickOnMain('!Object.hasOwn(event, "base")')}`, "quick", "quick"],
   ["runs a step only on main", `yield* quick.pipe(CI.when(CI.Condition.ref("refs/heads/main"))); yield* w.exec("echo rest")`, "rest", "rest"],
   ["gives a command GITHUB_REF", `yield* CI.env("GITHUB_REF"); yield* w.exec('[ "$GITHUB_REF" = refs/heads/main ] && echo quick || echo full')`, "quick", "full"],
   // Hidden from both, so it does the same on both: the pass is of the same thing.
@@ -91,3 +92,14 @@ for (const [name, body] of [
   assert.equal((await queued(first, []))?.exitCode, 0)
   assert.equal((await queued(refused, [first]))?.exitCode, 1, "refused, not passed on the landed commit's record")
 })
+
+// The queue looks at its own commit's push first (`pushedResult`), and the queue's event has a `base` a push doesn't.
+for (const [name, looks] of [["reads a field", "event.base"], ["asks whether it has one", '"base" in event'], ["asks for its own fields", 'Object.hasOwn(event, "base")'], ["looks at a field's descriptor", 'Object.getOwnPropertyDescriptor(event, "base")']] as const)
+  test(`the queue runs a check that ${name} of the event, though the commit's push passed it`, { timeout: 120_000 }, async t => {
+    const run = project(t, `const event = yield* CI.WorkflowEvent; yield* w.exec(${looks} ? "echo full" : "echo quick")`), commit = "a".repeat(40)
+    const pushed = await run({ run: "push", commit, ref: "refs/heads/feature", plain: { GITHUB_REF: "refs/heads/feature", EFFECT_CI_EVENT: "push", EFFECT_CI_REVISION: commit } })
+    assert.match(pushed?.stdout ?? "", /^.*\bquick$/m)
+    const queued = await run({ run: "queue", commit, ref: undefined, queue: { base: "main" }, pushed: async () => ({ branch: "feature", runs: ["push"] }), plain: {
+      EFFECT_CI_EVENT: "merge_group", EFFECT_CI_REVISION: commit, EFFECT_CI_EVENT_PAYLOAD: JSON.stringify({ merge_group: { base_ref: "refs/heads/main", head_sha: commit } }) } })
+    assert.match(queued?.stdout ?? "the push's pass stood in", /^.*\bfull$/m)
+  })

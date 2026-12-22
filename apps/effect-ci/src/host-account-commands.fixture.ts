@@ -17,5 +17,18 @@ export const account = (t: TestContext) => {
     assert.equal(done.status, 0, done.stderr);
     return JSON.parse(done.stdout.trim().split("\n").at(-1)!) as Said;
   };
-  return { run, forget: () => rmSync(join(directory, "config"), { recursive: true, force: true }) };
+  // By hand, on Cloudflare: the state still has it all.
+  return { run, empty: () => rmSync(join(directory, "account.json"), { force: true }), forget: () => rmSync(join(directory, "config"), { recursive: true, force: true }) };
+};
+
+/** What setup makes for a host called `shop`, as setup and teardown name it. */
+export const things = { worker: "Worker shop", bucket: "R2 bucket shop-cache", token: "Access service token shop-agents", app: "Access application shop",
+  bypass: "Access application for shop's /git", workflow: "Workflow shop", push: "Workflow shop-push", images: "Container images shop-ci-images" };
+
+/** Stops, names all of `list` (and nothing more), and changes nothing. */
+export const stops = ({ error = "", changes }: Said, list: ReadonlyArray<string>) => {
+  assert.match(error, /Nothing was (changed|deleted)\./);
+  assert.deepEqual([...error.matchAll(/^ {2}(?!ci )(.+)$/gm)].map(([, thing]) => thing), list);
+  assert.doesNotMatch(error, /teardown.*--yes/);
+  assert.deepEqual(changes, []);
 };

@@ -296,8 +296,8 @@ remote: effect-ci: ✓ my-branch 5df4365: checks passed
  * [new branch]      my-branch -> my-branch
 ```
 
-Push and merge use `origin` when it points at the host. Otherwise the first push
-adds a `cloudflare` remote. After `ci login`, a plain `git push` to the host
+Push and merge use `origin` when it points at the host. Otherwise `ci setup`
+or the first push adds a `cloudflare` remote. After `ci login`, a plain `git push` to the host
 runs the same checks, but only `ci push` and `ci merge` in a terminal ask for
 [approvals](#approvals).
 
@@ -335,8 +335,8 @@ remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
 
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
-main's do. A branch's passes aren't reused for main: only checks main already
-passed for the same inputs are. It refuses uncommitted changes. A branch you haven't pushed goes up
+main's do. The squashed commit is a new one, so the branch's passes don't count for it: only checks
+main already passed for the same inputs do. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console
@@ -509,7 +509,7 @@ the account and the most a project can get.
 | `ci run [actions…]` | Run the workflow, or the named actions, here. `--step <id>` runs one step by its id, exported or not; with `--needs <id>` it fails when that step does. `--force` skips caches. `--log=grouped` prints one step at a time instead of prefixing each line with its step. `-v` logs step details; `-vv` adds debug. |
 | `ci plan [actions…]` | Print the graph without running it. `--format=text\|json\|mermaid\|dot`. |
 | `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
-| `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. |
+| `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
 | `ci profile <run> [<after run>]` | Show where a host run's time went: checkout, plan, and each check's preparation and its own command. Give two runs to compare them before → after. A run is its id or the URL `ci push` prints. |
@@ -517,9 +517,9 @@ the account and the most a project can get.
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
-| `ci setup [--name <worker>] [--plan]` | Deploy or update your host on Cloudflare, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, has the host build the image of the project you run it in, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
+| `ci setup [--name <host>] [--plan]` | Deploy or update your project's host on Cloudflare, `effect-ci-<project>` unless you name one, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, has the host build the image of the project you run it in, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
 | `ci setup --budget <dollars>` | Change what the host's Containers may cost a month, or `off`, and nothing else ([budget](../../apps/effect-ci/SELF-HOST.md#budget)). |
-| `ci teardown [--name <worker>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
+| `ci teardown [--name <host>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. A host with other projects on it needs `--name`. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
 | `ci --env-file <path> push\|merge\|profile\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
@@ -534,7 +534,7 @@ exported actions and workflows run by name, such as `ci run nightly`.
 
 | Variable | Meaning |
 | --- | --- |
-| `EFFECT_CI_REMOTE_URL` | Host URL. Wins over profiles and `ci login`. `--env-file` also reads the host's `EFFECT_CI_PUBLIC_URL`. |
+| `EFFECT_CI_REMOTE_URL` | Host URL. Wins over the project's Git remote and profiles. `--env-file` also reads the host's `EFFECT_CI_PUBLIC_URL`. |
 | `EFFECT_CI_CONFIG` | Where `ci login` saves the host. Default `~/.config/effect-ci/config.json`. |
 | `EFFECT_CI_REMOTE_PROFILE` | Private remote profiles. Default `~/.config/effect-ci/remotes.json`. |
 | `EFFECT_CI_NO_LOCAL` | `1` does what `--no-local` does. |

@@ -258,6 +258,8 @@ export interface PlannedCheck {
   readonly looks?: true;
   /** Steps only its Container runs, and the workflow asks for: it fails with them (`--needs`). */
   readonly needs?: ReadonlyArray<string>;
+  /** It asks for an approval, or waits for a check that does, maybe through others. */
+  readonly approval?: true;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
   /** It runs a `CI.always` step, prerequisites included: no earlier pass stands in for it. */
@@ -270,7 +272,7 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs">> & {
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs" | "approval">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
 };
@@ -284,6 +286,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
+  readonly approvals?: ReadonlyArray<unknown>;
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
@@ -459,6 +462,18 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
   ")"].join("\n");
 
+/** Whether the repository's lockfile has the project in `folder` (exit 0). If it doesn't, the root's install did nothing for the
+ * project: its check would find the root's version of a dependency, or none. When it can't tell (Yarn 1), it says no.
+ * Only where a lockfile names its workspace's folders: a dependency can have a folder's name. */
+const listed = (manager: keyof typeof CI.lockedInstall, folder: string) => `node -e ${shellQuote(`const fs = require("node:fs"), folder = ${JSON.stringify(folder)}
+const lines = file => { try { return fs.readFileSync(file, "utf8").split(/\\r?\\n/) } catch { return [] } }
+const under = (file, section, top, keys) => { let inside = false; return lines(file).some(line => { if (top.test(line)) inside = line.startsWith(section); return inside && keys.some(key => line.startsWith(key + ":")) }) }
+const found = { npm: () => { const [file] = ["npm-shrinkwrap.json", "package-lock.json"].filter(fs.existsSync); return !!file && Object.hasOwn(JSON.parse(fs.readFileSync(file, "utf8")).packages ?? {}, folder) },
+  pnpm: () => under("pnpm-lock.yaml", "importers:", /^\\S/, ["", "\\x27", "\\""].map(quote => "  " + quote + folder + quote)),
+  yarn: () => lines("yarn.lock").some(line => line.includes("@workspace:" + folder + "\\"")),
+  bun: () => under("bun.lock", "  \\"workspaces\\":", /^ {0,2}\\S/, ["    \\"" + folder + "\\""]) }
+process.exit(found.${manager}() ? 0 : 1)`)}`;
+
 /** The host's own steps: they run in the run's own Container, never a check's. */
 export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -506,7 +521,9 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
     ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
-  return { passes, asked: asked.map(hostStep), checks: checks.map(check => checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { ...check, followed: true as const } : check) };
+  const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
+  for (let count = -1; count !== asking.size;) { count = asking.size; for (const check of checks) if (check.after.some(id => asking.has(id))) asking.add(check.stepId); }
+  return { passes, asked: asked.map(hostStep), checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}) })) };
 };
 /** The host's step for one of the project's: renamed only when it clashes with the host's own. */
 const hostStep = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
@@ -738,8 +755,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
-    yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, root), shown);
+    const shared = manager !== "pnpm" ? CI.lockedInstall[manager]
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`;
+    yield* repository.exec(projectInstall(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, root), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -782,7 +800,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
       ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
       ...(check ? [checkRunMarker] : []),
-      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
       ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),

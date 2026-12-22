@@ -65,7 +65,8 @@ const cloudflare = (t: { after: (clean: () => void) => void }, worker = true) =>
     const log = console.error;
     console.error = (line: string) => { said.push(line); };
     try {
-      const { access } = await liveHost(login, "effect-ci", { EFFECT_CI_MAX_RUNS: "20" });
+      const { access, broken } = await liveHost(login, "effect-ci", { EFFECT_CI_MAX_RUNS: "20" });
+      if (broken) throw broken;
       keepOperators(process.env, "effect-ci", access, you);
       const later = await prepareLogins(login, "effect-ci", process.env, access, { ask, plan: options.plan ?? false });
       const stack = Alchemy.Stack("HostAccess", { providers: Layer.mergeAll(Providers.providers, HostAccessProvider.pipe(Layer.provide(Providers.providers))) as any, state: inMemoryState(state) as any }, Effect.gen(function* () {
@@ -236,7 +237,7 @@ test("--email with no address is refused", async t => {
   assert.equal(fake.writes, 0);
 });
 
-const everyone = "every member of this Cloudflare account", anyRole = "A member may push whatever their role in the account. To let in only people you name: ci setup --no-members";
+const everyone = "every member of this Cloudflare account", anyRole = "A member may push whatever their role in the account. To let in only people you name: ci setup --name effect-ci --no-members";
 
 test("a new host lets in the account's members and you; an existing one only with --members", async t => {
   const { setup, people, fake } = cloudflare(t, false);
@@ -289,7 +290,7 @@ test("members come and go only by the flags, whoever changes them during a deplo
   // Members who needed an approval don't get in without it because someone was named.
   await setup(undefined, { members: true });
   dashboard(policy => { policy.approval_required = true; });
-  await assert.rejects(setup(), /requires approval[^]*ci setup --members --email <address>/);
+  await assert.rejects(setup(), /requires approval[^]*ci setup --name effect-ci --members --email <address>/);
   await setup([a]);
   assert.deepEqual(people(), [a]);
 });
@@ -304,7 +305,7 @@ test("no login for members: setup asks to add it, and without a yes the host is 
     assert.deepEqual(people(), answer ? ["members", you] : [you]);
     if (answer) assert.deepEqual(said, ["Added the Cloudflare login, to this account.", `Who may sign in to effect-ci is now: ${everyone}, ${you}`, anyRole]);
     else {
-      assert.match(said[0]!, /members can't sign in yet\. Add the Cloudflare login[^]*cf zero-trust identity-providers create[^]*So effect-ci lets in only you@example\.invalid\. To let the members in later: ci setup --members$/);
+      assert.match(said[0]!, /members can't sign in yet\. Add the Cloudflare login[^]*cf zero-trust identity-providers create[^]*So effect-ci lets in only you@example\.invalid\. To let the members in later: ci setup --name effect-ci --members$/);
       assert.equal(said[1], `Who may sign in to effect-ci is now: ${you}`);
       // Asked for outright, it stops instead.
       await assert.rejects(setup(undefined, { members: true, ...(answer === undefined ? {} : { answer }) }), /members can't sign in yet[^]*Nothing else was changed\.$/);

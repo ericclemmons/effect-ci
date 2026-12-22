@@ -72,6 +72,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty" && echo '{"private":true}' > package.json
           pnpm add --config.strict-dep-builds=true --config.minimum-release-age=0 "$RUNNER_TEMP"/effect-ci-*.tgz
+          # Not even as an optional peer: a project that once had workerd would keep it, and its installs would fail.
+          if grep workerd pnpm-lock.yaml; then exit 1; fi
           for chunk in node_modules/effect-ci/dist/chunks/infrastructure*.js; do node "$chunk"; done
       # A package that can't start in a check's Container stops every push to every host that has it.
       - name: The package starts the way a check's Container installs it

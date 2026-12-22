@@ -25,26 +25,28 @@ still valid. A browser tab opens; if none does, open the link setup prints:
 
 ```console
 $ ci setup
-Effect CI host effect-ci is deployed at https://effect-ci.<subdomain>.workers.dev
-Agent token: ~/.config/effect-ci/effect-ci.env
-Signing in to https://effect-ci.<subdomain>.workers.dev (ci login)…
+Effect CI host effect-ci-my-app is deployed at https://effect-ci-my-app.<subdomain>.workers.dev
+Agent token: ~/.config/effect-ci/effect-ci-my-app.env
+Limit:  20 Containers at once. Each host has its own limit and budget.
+Added Git remote cloudflare → https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git
+Signing in to https://effect-ci-my-app.<subdomain>.workers.dev (ci login)…
 
 Waiting for you to sign in in the browser. If no tab opened, open this link:
 
-https://effect-ci.<subdomain>.workers.dev/cdn-cgi/access/cli?…
+https://effect-ci-my-app.<subdomain>.workers.dev/cdn-cgi/access/cli?…
 
-Signed in to https://effect-ci.<subdomain>.workers.dev. Next: git push (or ci push)
+Signed in to https://effect-ci-my-app.<subdomain>.workers.dev. Next: git push (or ci push)
 
 Next:
-  git push https://effect-ci.<subdomain>.workers.dev/git/my-app.git main    # or: ci push
+  git push https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git main    # or: ci push
 
 GitHub Actions (examples/github-actions-bridge), in your repository:
-  EFFECT_CI_REMOTE_URL     variable  https://effect-ci.<subdomain>.workers.dev
-  CF_ACCESS_CLIENT_ID      secret    from ~/.config/effect-ci/effect-ci.env
-  CF_ACCESS_CLIENT_SECRET  secret    from ~/.config/effect-ci/effect-ci.env
-  gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci.<subdomain>.workers.dev
-  (. ~/.config/effect-ci/effect-ci.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
-  (. ~/.config/effect-ci/effect-ci.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
+  EFFECT_CI_REMOTE_URL     variable  https://effect-ci-my-app.<subdomain>.workers.dev
+  CF_ACCESS_CLIENT_ID      secret    from ~/.config/effect-ci/effect-ci-my-app.env
+  CF_ACCESS_CLIENT_SECRET  secret    from ~/.config/effect-ci/effect-ci-my-app.env
+  gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci-my-app.<subdomain>.workers.dev
+  (. ~/.config/effect-ci/effect-ci-my-app.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
+  (. ~/.config/effect-ci/effect-ci-my-app.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
 ```
 
 Without a terminal (`CI`, `--format=json`, `--plan`) setup never signs in; it
@@ -76,9 +78,33 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 
 ```sh
 cf auth login
-ci setup                         # Worker effect-ci
-ci setup --name effect-ci-team   # another host
+cd my-app
+ci setup                         # this project's own host: effect-ci-my-app
 ```
+
+Each project gets a host of its own, named after its Git remote `origin`, or its
+folder. Setup adds the host as the project's `cloudflare` remote, so `ci push`,
+`ci setup` and `ci teardown` in that project always mean that host. Each host has its
+own limit on Containers at once (20), so several busy hosts can cost several times
+as much.
+
+To put several projects on one host, name it:
+
+```sh
+ci setup --name effect-ci-team
+```
+
+If another project already uses the name, setup stops and says so.
+
+On a clone of a project that has a host, sign in to that host instead of setting one
+up. `ci setup` there stops and says the same:
+
+```sh
+ci login https://effect-ci-my-app.<subdomain>.workers.dev   # adds the cloudflare remote
+ci push
+```
+
+`ci push` in a project without a host stops: it never uses another project's.
 
 Setup uses your `cf` login: no API token to create, nothing else to configure.
 If you are not logged in, it stops and asks you to run `cf auth login`. With
@@ -107,8 +133,11 @@ Rerun the same command to update the host: setup updates the resources it
 created before, in place. `--plan` lists the changes without deploying.
 Setup never takes over what it didn't make: when something else already has one
 of the host's names, it stops before any change and lists it. Its record is the
-only proof of what is the host's. Without it, setup and teardown stop and list
-what they see, for you to delete by hand.
+only proof of what is the host's, and a name is no proof. The Worker is the host's
+when it was deployed with the Access application in the record, or has the
+Cloudflare id there. The bucket, Workflows and images follow from that Worker or
+their own ids. When one thing isn't shown to be the host's, setup and teardown
+stop and list it, and change nothing.
 
 Setup records what it deployed under `~/.config/effect-ci/` and encrypts the
 secret values in that record with a key it generates on the first deployment
@@ -269,8 +298,8 @@ remote: effect-ci: Change: ci setup --budget 25    (or: --budget off)
 
 Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
 Background processes end with the check that started them, and an install's end with the install.
-That is the CPU of a public GitHub `ubuntu-latest` runner. Memory and disk are billed on what a
-container is given, used or not.
+That is as many vCPUs as a public GitHub `ubuntu-latest` runner has. Their speed depends on the
+machine Cloudflare picks. Memory and disk are billed on what a container is given, used or not.
 
 A check that needs more asks for it on its step:
 
@@ -343,7 +372,7 @@ that starts from the image is not yet faster than one that installs.
 ## Push a project
 
 ```sh
-ci login https://effect-ci.<subdomain>.workers.dev
+ci login https://effect-ci-my-app.<subdomain>.workers.dev
 cd ~/my-app
 ci push
 ```
@@ -376,8 +405,8 @@ Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
 
 ```sh
-ci login https://effect-ci.<subdomain>.workers.dev
-git clone https://effect-ci.<subdomain>.workers.dev/git/my-app.git
+ci login https://effect-ci-my-app.<subdomain>.workers.dev
+git clone https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git
 git push origin main
 ```
 
@@ -393,16 +422,16 @@ That's expected: Git and event senders can't use the browser sign-in, so the Wor
 request itself: the sign-in above for `/git`, a signature or shared secret for `/events`.
 
 ```console
-$ curl -si https://effect-ci.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
+$ curl -si https://effect-ci-my-app.<subdomain>.workers.dev/git/my-app.git/info/refs?service=git-upload-pack
 HTTP/2 401
 www-authenticate: Basic realm="effect-ci"
 
-effect-ci: sign in to https://effect-ci.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci.<subdomain>.workers.dev
+effect-ci: sign in to https://effect-ci-my-app.<subdomain>.workers.dev (no credentials). Run: effect-ci login https://effect-ci-my-app.<subdomain>.workers.dev
 ```
 
 ### Browse your repositories
 
-Open `https://effect-ci.<subdomain>.workers.dev/repos`, behind the same Access
+Open `https://effect-ci-my-app.<subdomain>.workers.dev/repos`, behind the same Access
 login: the host's repositories, their files, commits, diffs and compare, in the
 [Kumo Artifacts block](https://kumo-ui.com/blocks/artifacts/). It only reads:
 `/api/artifacts/*` is the read-only proxy from `@cloudflare/artifacts`
@@ -476,7 +505,12 @@ export const lint = CI.step("lint", function* () {
 A receipt counts for one commit: its merge-queue run writes it, and the default
 branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
-the CLI that reports it, so a branch could forge it; the queue runs every check.
+the CLI that reports it, so a branch could forge it. The queue therefore runs every
+check again, unless an earlier commit that landed passed it there with the same inputs, or
+the very commit it tests passed it when its branch was pushed: that run ran the same code.
+The branch's pass doesn't count for a check that uses the event, is granted a secret, asks
+for an approval or waits for one. Nor does it count for a rebased or squashed commit, which
+is a new one.
 The Vite+ remote task cache is one run's own: its checks share what they build.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
@@ -485,11 +519,14 @@ leave B live.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
-commit the branch ran since then.
+commit the branch ran since then. A check that reads which commit it is, such as a
+build that reports it, runs on every commit.
+
+Tools' telemetry is off in checks: the host sets `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, and a value your step or image sets wins. A task that Vite+ caches gets neither: set them in the script, or list them in the task's `cache.untrackedEnv`.
 
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
-own passes never count for main or another branch.
+own passes never count for another branch, and in the merge queue only for that same commit.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
@@ -837,8 +874,13 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 ```sh
 ci teardown                 # lists what setup created; deletes nothing
 ci teardown --yes           # deletes it
-ci teardown --name effect-ci-team --yes
+ci teardown --name effect-ci-team --yes   # another host, or a shared one
 ```
+
+Without `--name` it removes only this project's own host, in the account you are
+signed in to. When other projects have pushed to the host, it lists them and asks for
+`--name`: they all lose it. A host that an earlier version set up needs `--name` too: its
+record doesn't say which project it is for. The project's `cloudflare` remote goes too.
 
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push
@@ -846,12 +888,14 @@ event subscription, the two Access applications and the agents service token,
 its API tokens, the `<worker>-cache` R2 bucket and the
 `<worker>.env` agent token file. Its Container images and snapshots go too:
 those of the container application in the record, and the images its runs built
-(`<worker>-ci-images`). Anything else with one of the host's names stays, and
-teardown lists it. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
+(`<worker>-ci-images`). Afterwards teardown looks at the account again. It says
+"Removed" only when nothing by the host's names is left. Otherwise it lists what
+is, and what each can still do or cost. If it stops half way, run it again: it
+goes on from there. A host deployed with `EFFECT_CI_STATE_STORE=cloudflare`
 keeps its record in the account: tear it down with the same variable set.
 
 Teardown stops, and deletes nothing, when the host is there but its record isn't
-(another computer set it up), and when you are signed in to another Cloudflare
+or is of an earlier host by that name (another computer set it up), and when you are signed in to another Cloudflare
 account than the one the host was set up in. Setup stops in that second case too.
 
 Kept: the account's Zero Trust organization, the GitHub environment setup wrote,

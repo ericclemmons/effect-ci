@@ -337,6 +337,10 @@ export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
 /** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
 export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"
 
+/** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
+ * in the merge queue runs, though it ran on the branch. */
+export const approvalCheckMarker = "EFFECT_CI_APPROVAL_CHECK=1"
+
 /** Workflows built by CI.workflow, which the CLI runs by their export name. */
 export const workflowDefinitions = new WeakSet<object>()
 
