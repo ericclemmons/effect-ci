@@ -223,6 +223,16 @@ test("a check that puts its project's file in node_modules and reads it there de
   assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
 })
 
+for (const [name, install] of [
+  ["Git's data", "mv .git kept && cat kept/refs/heads/* > made.txt && mv kept .git"],
+  ["Git's refs", "mv .git/refs kept && cat kept/heads/* > made.txt && mv kept .git/refs"],
+  ["Git's data, by way of a link", "ln -s \"$PWD\" /tmp/link-$$ && mv /tmp/link-$$/.git kept && cat kept/refs/heads/* > made.txt && mv kept .git && rm /tmp/link-$$"],
+] as const) test(`an install script that moves ${name}, reads the commit there and moves it back: no pass counts for another commit`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "a.test.mjs": reads("made.txt") }, install)
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({})), "passed")
+})
+
 test("an install script that reads through a link makes every check depend on what it leads to", skip, async t => {
   const { first, commit, queue } = project(t, { ...base, "app/config": { link: "../config" }, "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "mkdir -p node_modules && cp app/config/limits.json node_modules/built" } }),
     "package-lock.json": JSON.stringify({ name: "x", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "x", version: "1.0.0" } } }), "a.test.mjs": reads("node_modules/built") }, "npm ci")

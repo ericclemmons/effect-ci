@@ -373,7 +373,10 @@ for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
   if (!trace || trace.incomplete) { untraced ??= "the install couldn't be traced"; continue }
   let reads, readDirs, writes
   try { [reads, readDirs, writes] = [trace.reads, trace.readDirs, trace.writes].map((list, index) => led(list, index < 2 ? linkFollower(fs, trace) : linkFollower(fs))) } catch (error) { untraced ??= "where the links the install read through lead isn't known"; continue }
-  const moved = movedFolders(trace, linkFollower(fs, trace)), went = new Map((trace.moves ?? []).map(([from, to]) => [path.resolve(from), path.resolve(to)]))
+  // What it read of Git's data there names the commit, under a name that doesn't say so.
+  const moves = linkFollower(fs, trace), data = path.join(root, ".git") + "/"
+  if ((trace.moves ?? []).some(([from]) => moves(from).paths.some(at => (at + "/").startsWith(data) || data.startsWith(at + "/")))) untraced ??= "the install moved Git's data"
+  const moved = movedFolders(trace, moves), went = new Map((trace.moves ?? []).map(([from, to]) => [path.resolve(from), path.resolve(to)]))
   // Each link it made, and where it is if a folder above it was moved after.
   for (const [name] of trace.links ?? []) for (let file = path.resolve(name), at = file; at !== path.dirname(at);) {
     made.add(file)
