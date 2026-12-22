@@ -452,6 +452,9 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
   return {
     commit, landed, artifacts,
+    /** Why the checks of `revision` ran that say so, in any of the host's runs. */
+    because: async (revision: string) => Object.fromEntries((await Promise.all([...branches.values()].map(async one => [...(await one.storage.list<any>({ prefix: "attempt:" })).values()]))).flat()
+      .filter(attempt => attempt.commit === revision && attempt.because).map(({ step, because }) => [JSON.parse(step)[1], because])),
     push: async (name: string, revision: string, options?: Options) => {
       const before = created.length;
       await dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: `refs/heads/${name}`, after: revision } }, environment, workflow, store as never);
@@ -786,6 +789,31 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await queue(first, none), both);
     await land(first, none);
     assert.deepEqual(await queue(commit({ ...files, ...change }), none), both);
+  });
+  await t.test("a check that runs again says which input changed, never that the image did", async () => {
+    const { commit, queue, land, ready, because } = project(), first = commit(files), run = async (change: object, options: object = {}) => {
+      const next = commit({ ...files, ...change });
+      assert.deepEqual(await queue(next, { ...none, ...options }), both);
+      const { "check-a": a, "check-b": b } = await because(next);
+      assert.deepEqual(a, b);
+      return a;
+    };
+    await queue(first, none);
+    await land(first, none);
+    assert.deepEqual(await because(first), { "check-a": { reason: "first-run" }, "check-b": { reason: "first-run" } }, "nothing ran before it");
+    await ready(first);
+    const unread = commit({ ...files, "readme.txt": "unread" });
+    assert.deepEqual(await queue(unread, none), []);
+    assert.deepEqual(await because(unread), {}, "nothing ran, so there is no reason why");
+    assert.deepEqual(await run({ "pnpm-lock.yaml": `${installs["pnpm-lock.yaml"]}# changed\n` }), { reason: "inputs-changed", files: ["pnpm-lock.yaml"] });
+    const scripts = { "package.json": JSON.stringify({ name: "app", engines: { node: "24" }, scripts: { test: "true" } }) };
+    assert.deepEqual(await run({ ".node-version": "26", ...scripts }), { reason: "inputs-changed", files: [".node-version"] }, "not package.json, which no install reads that of");
+    assert.deepEqual(await run({ "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) }), { reason: "inputs-changed", files: ["package.json"] });
+    assert.equal(await run({ "yarn.lock": "" }), undefined, "no key: as when the host can't read it in time");
+    assert.deepEqual(await run({ "app.txt": "2" }), { reason: "inputs-changed", files: ["app.txt"] });
+    assert.deepEqual(await run({}, { version: "1.2.4" }), { reason: "setting-changed", name: "effect-ci", from: "1.2.3", to: "1.2.4" });
+    assert.deepEqual(await run({ "readme.txt": "2" }, { force: true }), { reason: "forced" });
+    assert.deepEqual(await run({ "readme.txt": "3" }, { always: true }), { reason: "always" });
   });
   await t.test("another CLI, --force, and CI.always run", async () => {
     const { commit, queue, land, ready } = project(), first = commit(files), next = () => commit({ ...files, "readme.txt": "2" });
