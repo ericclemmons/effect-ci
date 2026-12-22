@@ -29,13 +29,14 @@ test("ci profile looks back: the last push with all its runs, by ci push or git 
   // Git, except that `git push` says what the host streams back.
   writeFileSync(join(root, "bin/git"), `#!/bin/sh\ncase " $* " in *" push "*) printf '%s\\n' "$SAID" >&2; exit 0;; esac\nexec ${real} "$@"\n`)
   chmodSync(join(root, "bin/git"), 0o755)
+  let exit: number | null = null
   const ci = (args: string[], said: ReadonlyArray<string> = []) => new Promise<string>((resolve, reject) => {
     const child = spawn(process.execPath, [fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), ...args, "--format=text"], { cwd: root,
       env: { ...process.env, HOME: join(root, "home"), PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}`, SAID: said.map(line => `remote: effect-ci: ${line}`).join("\n"),
         EFFECT_CI_REMOTE_URL: origin, EFFECT_CI_REMOTE_TOKEN: "", EFFECT_CI_REMOTE_PROFILE: join(root, "none.json"), CF_ACCESS_TOKEN: "fixture" } })
     let output = ""
     child.stdout.on("data", chunk => { output += chunk }); child.stderr.on("data", chunk => { output += chunk })
-    child.on("error", reject); child.on("close", () => resolve(output))
+    child.on("error", reject); child.on("close", code => { exit = code; resolve(output) })
   })
   const shown = (output: string) => [...output.matchAll(/^run (\S+)$/gm)].map(match => match[1])
 
@@ -53,6 +54,13 @@ test("ci profile looks back: the last push with all its runs, by ci push or git 
   const answered = await ci(["profile"])
   assert.deepEqual(shown(answered), [], answered)
   assert.match(answered, /CI 0\.8 s after the code was stored\nNo run: earlier results answered it\./)
+
+  // Its checks were left to a newer commit: not a pass, and nothing failed.
+  const superseded = await ci(["push"], ["↷ check-a: cancelled, superseded by afdd4f6: 'a/input.txt' changed", "↷ quick 9aee5cb: superseded by afdd4f6", "CI 43.9 s · ci profile"])
+  assert.match(superseded, /Error \[CI_SUPERSEDED\]: ↷ quick 9aee5cb: superseded by afdd4f6/)
+  assert.equal(exit, 1)
+  await ci(["push"], [`✓ main 1234567: already passed on retitle: ${origin}/runs/${queue}`, "CI 0.8 s · ci profile"])
+  assert.deepEqual(shown(await ci(["profile"])), [])
 
   // A plain `git push` after it, as Git writes it down.
   const third = commit("third"), branch = artifactsRunId("demo", third)

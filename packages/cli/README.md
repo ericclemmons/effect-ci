@@ -379,6 +379,8 @@ remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
 remote: effect-ci: ✓ 7c1f0aa on main: checks passed, nothing they read changed (<seconds>)
 ```
 
+One that passed on its branch says that instead: `already passed on <branch>`.
+
 Once main moves, the push follows main's own run: deploys happen there, and their
 [approvals](#approvals) ask there. A branch run that is still going then keeps
 running on the host:
