@@ -453,6 +453,14 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   "echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2",
   ")"].join("\n");
 
+const rootLockfiles = { npm: "package-lock.json npm-shrinkwrap.json", pnpm: "pnpm-lock.yaml", yarn: "yarn.lock", bun: "bun.lock" } as const;
+/** Whether the repository's lockfile has the project in `folder`. If it doesn't, the root's install did nothing for the project:
+ * its check would find the root's version of a dependency, or none. */
+const listed = (manager: keyof typeof rootLockfiles, folder: string) => {
+  const path = folder.replaceAll(".", "\\.");
+  return `grep -qsE '^[[:space:]]+["'\\'']?${path}["'\\'']?:|@workspace:${path}[",]' ${rootLockfiles[manager]}`;
+};
+
 /** The host's own steps: they run in the run's own Container, never a check's. */
 export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -806,8 +814,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
     if (!manager) return workspace;
-    yield* repository.exec(projectInstall(manager !== "pnpm" ? CI.lockedInstall[manager]
-      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`, root), shown);
+    const shared = manager !== "pnpm" ? CI.lockedInstall[manager]
+      : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`;
+    yield* repository.exec(projectInstall(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, root), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
