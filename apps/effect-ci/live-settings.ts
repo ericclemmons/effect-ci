@@ -150,3 +150,20 @@ export const keepSettings = (env: Env, live: Readonly<Record<string, string>>): 
   }
   if (env.EFFECT_CI_INSTANCE_TYPE === "default") delete env.EFFECT_CI_INSTANCE_TYPE
 }
+
+/** Whether a run of host `name` that isn't this deploy's own may still start a Container from an image of its
+ * workflow's. `true` too when Cloudflare doesn't say. */
+export const runsInProgress = async ({ token, accountId }: Login, name: string, env: Env): Promise<boolean> => {
+  const get = async <T>(path: string): Promise<T | undefined> => {
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workflows/${name}/instances${path}`, { headers: { authorization: `Bearer ${token}` } }).catch(() => undefined)
+    return response?.ok ? (await response.json() as { result?: T }).result : undefined
+  }
+  const page = 50, list = (status: string) => get<ReadonlyArray<{ readonly id: string }>>(`?status=${status}&per_page=${page}`)
+  const [active, held] = await Promise.all([["queued", "running"], ["paused", "waiting", "waitingForPause"]].map(async statuses => (await Promise.all(statuses.map(list)))))
+  // A host's own deploy is a step of a run.
+  const own = env.EFFECT_CI_HOST_NAME === name ? 1 : 0
+  if (active!.some(runs => !runs) || active!.flat().length > own || held!.some(runs => !runs || runs.length === page)) return true
+  // One that waits for an approval may do so for months. Its steps name the image it is in.
+  const steps = await Promise.all(held!.flatMap(runs => runs ?? []).map(({ id }) => get<object>(`/${encodeURIComponent(id)}`)))
+  return steps.some(run => !run || /image-[0-9a-f]{12}|CI_IMAGE_REQUIRED/.test(JSON.stringify(run)))
+}

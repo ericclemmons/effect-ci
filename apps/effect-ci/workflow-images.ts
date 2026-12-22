@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { dockerfileImageName } from "@effect-ci/ci/internal"
-import { contentKey } from "./src/image-source.ts"
+import { committedImage, currentKey, type ImageContent } from "./src/image-source.ts"
 
 export interface WorkflowImage {
   /** `image-<hash>` of the Dockerfile and the context files it copies: the name CI.image computes in the run. */
@@ -11,74 +11,77 @@ export interface WorkflowImage {
   readonly dockerfile: string
 }
 
-const skipped = new Set(["node_modules", ".git", ".alchemy", "dist", ".turbo", ".standalone-runtime"])
 // `CI.image(new URL("<path>", import.meta.url))`: the path is relative to the workflow file.
 const call = /\bCI\.image\(\s*new URL\(\s*(["'`])([^"'`\n]{1,300})\1\s*,\s*import\.meta\.url\s*\)\s*\)/g
+const imported = /\b(?:from|import)\s*\(?\s*(["'])(\.{1,2}\/[^"'\n]{1,300})\1/g
 
-/** Every Dockerfile a project's workflows ask for with
- * `CI.image(new URL("<path>", import.meta.url))`, found in each source file
- * under `.agents/` (the entry `.agents/ci.ts` and its helpers) below `directory`.
- * Each path resolves from the file
- * that names it, as `import.meta.url` does in the run, and stays in its project. */
-export const workflowImages = (directory: string): ReadonlyArray<WorkflowImage> => {
+/** The Dockerfiles `project`'s own workflow asks for with `CI.image(new URL("<path>", import.meta.url))`:
+ * in `.agents/ci.ts` and the project's files it imports. Not those of another workflow in the
+ * repository, such as an example's. One this misses is built by the run that asks for it.
+ * Each path resolves from the file that names it, as `import.meta.url` does in the run, and stays in the project. */
+export const workflowImages = (project: string): ReadonlyArray<WorkflowImage> => {
   const images = new Map<string, WorkflowImage>()
-  const visit = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || skipped.has(entry.name)) continue
-      const path = join(dir, entry.name)
-      if (entry.name === ".agents") scan(dir, path)
-      else visit(path)
+  const outside = (path: string) => relative(project, path).startsWith(`..${sep}`)
+  const files = new Set([join(project, ".agents/ci.ts")])
+  // A file added while this runs is visited too.
+  for (const file of files) {
+    if (!existsSync(file) || !statSync(file).isFile()) continue
+    const source = readFileSync(file, "utf8")
+    for (const [, , path] of source.matchAll(imported)) {
+      const target = resolve(dirname(file), path!)
+      if (!outside(target) && /\.[cm]?[jt]sx?$/.test(target)) files.add(target)
+    }
+    for (const [, , path] of source.matchAll(call)) {
+      const dockerfile = resolve(dirname(file), path!)
+      if (outside(dockerfile) || !existsSync(dockerfile))
+        throw Error(`${relative(project, file)}: CI.image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
+      const name = dockerfileImageName(dockerfile)
+      if (!images.has(name)) images.set(name, { name, dockerfile })
     }
   }
-  const scan = (project: string, dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = join(dir, entry.name)
-      if (entry.isDirectory()) {
-        if (!skipped.has(entry.name)) scan(project, file)
-        continue
-      }
-      if (!/\.[cm]?[jt]sx?$/.test(entry.name)) continue
-      for (const [, , path] of readFileSync(file, "utf8").matchAll(call)) {
-        const dockerfile = resolve(dir, path!)
-        if (relative(project, dockerfile).startsWith(`..${sep}`) || !existsSync(dockerfile))
-          throw Error(`${relative(directory, file)}: CI.image(new URL("${path}", import.meta.url)) must name a Dockerfile inside the project`)
-        const name = dockerfileImageName(dockerfile)
-        if (!images.has(name)) images.set(name, { name, dockerfile })
-      }
-    }
-  }
-  if (existsSync(directory)) visit(directory)
   return [...images.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
+
+const entryTypes: Readonly<Record<string, string>> = { "040000": "tree", "100644": "blob", "100755": "exec", "120000": "symlink", "160000": "gitlink" }
 
 /** What `image` is built from, as a run reads it from its commit (src/image-source.ts): runs start a
  * deployed image only for this content. Undefined when the build would read anything that isn't
  * committed (a changed, new or ignored file): the host then can't tell, so runs build their own. */
-export const deployedContent = async (image: WorkflowImage): Promise<string | undefined> => {
+export const deployedContent = async (image: WorkflowImage): Promise<ImageContent | undefined> => {
   const directory = realpathSync(dirname(image.dockerfile))
-  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+  const run = (...args: ReadonlyArray<string>) => execFileSync("git", ["--literal-pathspecs", "-C", directory, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 })
+  const git = (...args: ReadonlyArray<string>) => new TextDecoder().decode(run(...args)).trim()
   try {
     const root = realpathSync(git("rev-parse", "--show-toplevel"))
-    if (git("status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".")) return undefined
-    const parents = relative(root, directory).split(sep).filter(Boolean)
-    const attributes = parents.map((_, index) => {
-      const file = [...parents.slice(0, index), ".gitattributes"].join("/")
-      if (git("status", "--porcelain", "--ignored", "--", `:/${file}`)) throw Error(`${file} isn't committed`)
-      return git("ls-tree", "--full-tree", "--format=%(objectname)", "HEAD", "--", file) || null
-    })
-    const file = [...parents, basename(image.dockerfile)].join("/")
-    if (!/^(blob)$/.test(git("cat-file", "-t", `HEAD:${file}`)) || git("ls-tree", "--full-tree", "--format=%(objectmode)", "HEAD", "--", file) === "120000") return undefined
-    return await contentKey({ path: file, context: git("rev-parse", `HEAD:${parents.join("/")}`), attributes,
-      ...(parents.length ? {} : { revision: git("rev-parse", "HEAD") }) })
+    const content = await committedImage({
+      readCommit: async revision => ({ treeHash: git("rev-parse", `${revision}^{tree}`) }),
+      readTree: async hash => new TextDecoder().decode(run("ls-tree", "--full-tree", "-z", hash)).split("\0").filter(Boolean).map(line => {
+        const [meta, name] = [line.slice(0, line.indexOf("\t")), line.slice(line.indexOf("\t") + 1)], [mode, , hash] = meta.split(" ")
+        return { name, type: entryTypes[mode!] ?? "other", hash: hash! }
+      }),
+      readBlob: async hash => new Response(new Uint8Array(run("cat-file", "blob", hash))),
+    }, git("rev-parse", "HEAD"), relative(root, join(directory, basename(image.dockerfile))).split(sep).join("/"))
+    if (!content) return undefined
+    const read = [...content.attributes.map(path => join(root, path)), ...(content.inputs ?? ["."]).map(path => join(directory, path))]
+    return git("status", "--porcelain", "--ignored", "--untracked-files=all", "--", ...read) ? undefined : content
   } catch { return undefined }
 }
 
 /** An image's build inputs for its Container resource, relative to where setup runs (`from`):
- * the deploy's state compares these props, so an absolute path made a setup from another checkout
- * of the same repository rebuild every image. Alchemy resolves the context from the working
- * directory and the Dockerfile from its context. */
-export const buildContext = (image: WorkflowImage, from = process.cwd()) =>
-  ({ context: relative(from, dirname(image.dockerfile)) || ".", dockerfile: basename(image.dockerfile) })
+ * the deploy's state compares these props, so an absolute path would differ in every checkout
+ * of the same repository. Alchemy resolves the context from the working
+ * directory and the Dockerfile from its context. With `inputs`, the build gets a copy of those and nothing else. */
+export const buildContext = (image: WorkflowImage & Pick<ImageContent, "inputs">, from = process.cwd()) => {
+  const directory = dirname(image.dockerfile), dockerfile = basename(image.dockerfile)
+  if (!image.inputs) return { context: relative(from, directory) || ".", dockerfile }
+  const all = join(from, ".effect-ci-images"), context = join(all, image.name)
+  rmSync(context, { recursive: true, force: true })
+  mkdirSync(context, { recursive: true })
+  writeFileSync(join(all, ".gitignore"), "*\n")
+  for (const input of image.inputs) cpSync(join(directory, input), join(context, input), { recursive: true, verbatimSymlinks: true })
+  process.once("exit", () => rmSync(all, { recursive: true, force: true }))
+  return { context: relative(from, context), dockerfile }
+}
 
 /** One `CI.image` on a live host, as its Worker has it (live-settings.ts). */
 export interface LiveImage {
@@ -88,8 +91,10 @@ export interface LiveImage {
   readonly ref: string
   /** What it was built from (deployedContent). Undefined on a host from before that was recorded. */
   readonly content?: string
-  /** The host's repositories whose landing deployed it. None: a setup did too, or a release that didn't record it. */
+  /** The host's repositories whose deploys declared it. None: a deploy that didn't say which. */
   readonly owners: ReadonlyArray<string>
+  /** The registry repository (`<name>`) of its Container application, where the deploy's state has that one. */
+  readonly recorded?: string
 }
 
 /** `EFFECT_CI_IMAGES` on the host: `<id>=<content>=<owner>+<owner>`, comma-separated. */
@@ -100,21 +105,24 @@ export const parseImageList = (text: string | undefined): ReadonlyArray<Omit<Liv
   return { id, ...(content ? { content } : {}), owners: owners ? owners.split("+").map(decodeURIComponent) : [] }
 })
 
-/** A host's images after a deploy that declares `declared`. Several repositories share a host, and each
- * deploy sees one, so an image goes only when the one repository that has it lands a commit without it.
- * `repository`: whose landing this is; undefined for a setup, which removes none. */
-export const placeImages = <A extends { readonly name: string; readonly content: string }>(declared: ReadonlyArray<A>, live: ReadonlyArray<LiveImage>, repository?: string) => {
+/** A host's images after a deploy that declares `declared`. Several repositories may share a host, and each
+ * deploy sees one, so an image goes only when no other repository has it. `repository`: whose deploy this
+ * is. `inUse`: a run in progress may still start this one, so it stays until a later deploy. */
+export const placeImages = <A extends { readonly name: string; readonly content: string }>(declared: ReadonlyArray<A>, live: ReadonlyArray<LiveImage>, repository?: string, inUse: (image: LiveImage) => boolean = () => false) => {
   const same = new Map(declared.map(image => [image, live.find(other => other.content === image.content)] as const))
   const others = live.filter(image => ![...same.values()].includes(image))
-  const mine = (image: LiveImage) => image.owners.length > 0 && image.owners.every(owner => owner === repository)
-  const kept = others.filter(image => !mine(image)).map(image => ({ ...image, owners: image.owners.filter(owner => owner !== repository) }))
-  const taken = new Set([...kept, ...same.values()].map(image => image?.id))
-  return { kept, removed: others.filter(mine), declared: declared.map(image => {
+  // No run can ask for an image recorded in an older form (image-source.ts), whoever has it.
+  const unneeded = others.filter(image => !currentKey(image.content) || (image.owners.length > 0 && image.owners.every(owner => owner === repository)))
+  const waiting = unneeded.filter(inUse), removed = unneeded.filter(image => !waiting.includes(image))
+  const kept = others.filter(image => !unneeded.includes(image)).map(image => ({ ...image, owners: image.owners.filter(owner => owner !== repository) }))
+  const taken = new Set(live.map(image => image.id))
+  return { kept, waiting, removed, declared: declared.map(image => {
     const existing = same.get(image)
-    // The name leaves out files the content counts, so another repository's image can have the same one.
-    const id = existing?.id ?? (taken.has(image.name) ? `image-${image.content.slice(0, 12)}` : image.name)
-    // A setup can't say which repository it speaks for. Once one has declared an image, it has no
-    // recorded owner, and a landing of the same content doesn't make it that repository's alone.
+    // The name leaves out what the content counts (where the Dockerfile is), so two images can have the same
+    // one. A name that is taken, also by an image that goes now, isn't used again: its registry repository goes with it.
+    const id = existing?.id ?? (taken.has(image.name) ? `image-${image.content.slice(-12)}` : image.name)
+    // Once a deploy that couldn't say whose it was has declared an image, it has no
+    // recorded owner, and another deploy of the same content doesn't make it that repository's alone.
     const owners = repository && existing?.owners.length !== 0 ? [...new Set([...existing?.owners ?? [], repository])] : []
     return { ...image, id, owners }
   }) }
