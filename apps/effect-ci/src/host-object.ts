@@ -127,6 +127,12 @@ export class Host extends DurableObject<HostEnvironment> {
   async queuedDependencies(slot: string, revision: string): Promise<DependencyChoice | undefined> {
     return (await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`))?.find(([queued]) => queued === revision)?.[1];
   }
+  /** Records the CI.image a landing used, and says whether the landing before it used the same one (or there was none). */
+  async landsSameImage(slot: string, name: string): Promise<boolean> {
+    const last = await this.ctx.storage.get<string>(`#dependencies-base/${slot}`);
+    if (last !== name) await this.ctx.storage.put(`#dependencies-base/${slot}`, name);
+    return last === undefined || last === name;
+  }
   /** The names of dependency images replaced before `before`. */
   async replacedDependencyImages(before: number): Promise<ReadonlyArray<string>> {
     return [...await this.ctx.storage.list<number>({ prefix: "#dependencies-unused/" })]
