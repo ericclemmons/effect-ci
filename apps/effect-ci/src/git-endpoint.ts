@@ -555,8 +555,10 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   // Asked once each time the run goes quiet after an event, not on a timer.
   let news = true;
   using waits = containerWaits(progress, context.containerWaitMs);
-  /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the
-   * run does, so whenever it is quiet `stop` decides whether to keep reading. Returns how many it read. */
+  /** How the run ended, once its events say so. */
+  let ended: RunEvent | undefined;
+  /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the run does: its last
+   * event ends the reading, and whenever it is quiet `stop` decides whether to go on. Returns how many it read. */
   const read = async (stop: () => Promise<boolean>): Promise<number> => {
     const response = await context.events(instanceId, cursor).catch(() => undefined);
     if (!response?.ok || !response.body) return -1;
@@ -589,6 +591,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
         waits.saw(event);
+        if (/^workflow_(completed|errored|terminated)$/.test(event.type ?? "")) ended = event;
         const end = checkEndOf(event);
         if (end) {
           if (end.result === "failed" && !end.optional) failures.add(end.check);
@@ -607,27 +610,28 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
           for (const text of approvalLines(approval)) progress(text);
         }
       }
-      if (done) break;
+      if (ended) cancel();
+      if (done || ended) break;
     }
     signal?.removeEventListener("abort", cancel);
     return count;
   };
   for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
-    const outcome = await runOutcome(context.workflow, instanceId);
+    const outcome = ended ? ended.type === "workflow_completed" ? "passed" : "failed" : await runOutcome(context.workflow, instanceId);
     if (signal?.aborted) break;
     if (outcome !== "running") {
       waits.stop();
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
-      await read(async () => true);
+      if (!ended) await read(async () => true);
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
       if (outcome === "failed") {
-        const status = await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
+        const status = ended?.error ? ended : await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
         const said = failures.size > 0 && [...failures].every(check => explained.has(check));
         if (typeof message === "string" && !said) for (const line of errorLines({ error: { message } })) progress(line);
       }
-      const newer = outcome === "passed" ? replacedBy(await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
+      const newer = outcome === "passed" ? replacedBy(ended?.output ?? await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
       progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: ${what} passed` : `✗ ${label}: ${what} failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
       return outcome;
     }
