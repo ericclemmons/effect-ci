@@ -37,7 +37,7 @@ export const verify = CI.step("verify", function* () { const w = yield* CI.works
 export default CI.workflow("w", function* () { yield* verify })\n`)
   for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0)
   // Stands in for effect-ci-trace: this test is about the event, so one file read is enough.
-  writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; code=$?\nprintf '{"exitCode":%s,"incomplete":null,"reads":["${root}/package.json"],"readDirs":[],"writes":[]}' $code > "$out"; exit $code\n`, { mode: 0o755 })
+  writeFileSync(tracer, `#!/bin/sh\n[ "$1" != --end-leftovers ] || shift; out=$1; shift; "$@"; code=$?\nprintf '{"exitCode":%s,"incomplete":null,"reads":["${root}/package.json"],"readDirs":[],"writes":[]}' $code > "$out"; exit $code\n`, { mode: 0o755 })
 
   const objects = new Map<string, BranchState>(), seal = new BranchState(storage())
   const namespace = { getByName: (id: string) => objects.get(id) ?? objects.set(id, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(id)! } as unknown as DurableObjectNamespace
