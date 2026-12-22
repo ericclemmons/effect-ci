@@ -52,6 +52,9 @@ const host = (t: TestContext) => {
   const repositories = new Map<string, ReturnType<typeof repository>>();
   const repo = (name: string) => { let found = repositories.get(name); if (!found) repositories.set(name, found = repository(t)); return found; };
   const records = new Map<string, string>(), registry = new Map<string, string>(), builds: string[] = [];
+  let objects: string | undefined;
+  /** Builds the host started, and those that still run (they never end here). */
+  const started: string[] = [], running = new Set<string>();
   const store = {
     recordImage: async (name: string, ref: string) => { records.set(name, ref); }, useImage: async (name: string) => records.get(name),
     builtImages: async () => [],
@@ -60,10 +63,13 @@ const host = (t: TestContext) => {
     latest: async (key: string) => { keys.push(key); },
     // Its dependency image, once a landed run asked for one.
     landed: async (_repo: string, branch: string) => branch === "main", landings: async () => landings,
-    create: async ({ params }: { params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
+    create: async ({ id, params }: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
+      started.push(id);
       baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: bakedRef, key: params.dependencyBuild.key });
     },
     dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
+    dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
+    get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
   const baked = new Map<string, { name: string; ref: string; key: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
   const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
@@ -120,7 +126,7 @@ const host = (t: TestContext) => {
     return { image, built: builds.length - before, receipts, record: keys[0], failure: result.failure, output: result.output,
       steps: Object.fromEntries([...result.images].flatMap(([container, image]) => container.includes(":step=") ? [[container.split(":step=")[1]!, image]] : [])) };
   };
-  return { repo, push, landings, ran, branches, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
+  return { repo, push, landings, ran, branches, started, running, baked, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
 };
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 const passed = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "a", command: "node a.mjs", scope: "inputs" },
@@ -228,6 +234,23 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
   assert.ok(is(together.steps["check-a"] as string, main[path] as string));
+});
+
+test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {
+  const { repo, push, started, running, baked } = host(t), { commit } = repo("app");
+  const project: Files = { "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
+  const land = (n: number) => push("app", commit({ ...project, "app.txt": `${n}` }), undefined);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-21T23:59:00Z") });
+  await land(1);
+  assert.equal(started.length, 1);
+  assert.match(started[0]!, /-2026-12-21$/);
+  baked.clear(); running.add(started[0]!);
+  t.mock.timers.setTime(Date.parse("2026-12-22T00:01:00Z"));
+  await land(2);
+  assert.equal(started.length, 1, "the build from before midnight still runs");
+  running.clear();
+  await land(3);
+  assert.match(started[1]!, /-2026-12-22$/, "it failed: one more try, a new day");
 });
 
 test("a run in a CI.image starts in that image, never in a dependency image (off for them: startDependencies)", async t => {
