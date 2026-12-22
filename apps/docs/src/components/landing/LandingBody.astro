@@ -3,8 +3,8 @@
 // GitHub Actions on the right, or Effect CI alone where GitHub has no equivalent.
 // Effect CI output is copied from the walkthrough, the CLI reference, an example's
 // recorded run or the replay data. GitHub snippets are minimal, standard Actions syntax.
-// No times or costs here (CLAIMS, 2026-12-21): a number comes back only from a host run a user
-// would get today, linked to its run id. Durations are trimmed from recorded output.
+// The page's times live in Measured.astro (src/measured.json) and nowhere else: each comes from
+// a host run a user would get today, with its run id. Durations are trimmed from recorded output.
 import { Code } from "../ui/code"
 import Section from "./Section.astro"
 import Terminal from "./Terminal.astro"
@@ -15,6 +15,7 @@ import Approvals from "./Approvals.astro"
 import AgentLoop from "./AgentLoop.astro"
 import CloudflareHub from "./CloudflareHub.astro"
 import Flywheel from "./Flywheel.astro"
+import Measured from "./Measured.astro"
 import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
 
 // Never throw away work: the page's example app on a branch, recorded with `ci run -v`
@@ -303,6 +304,8 @@ const eventRuns = [
 ]
 ---
 <div class="chapters">
+
+<Measured />
 
 <ul class="why-now" aria-label="Why now">
   {whyNow.map(item => <li><a href={item.href}><b>{item.big}</b> {item.text} ↗</a></li>)}

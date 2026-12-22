@@ -1,0 +1,87 @@
+{
+  "about": "The homepage's only times, from final-run.md (DOG-1). `rows[].tries`: at least three runs of each kind of push, every one included: { commit, github: { run, seconds, queued }, effect: { run, url, seconds, reran } }. `github.run` is a run number on project.fork; `github.seconds`: its first runner starts → its last job is done; `github.queued`: the wait before that. `effect.seconds`: push → the answer, Container starts included; `effect.url`: null if the run has no public page; `effect.reran`: check names. `also`: Effect CI only, { run, seconds } per sample. The page works out every median. The build fails while a value is missing; to leave out an `also` item, delete it. `project.without`: what our fork's workflow leaves out of the author's. `project.own`: their latest passing PR run on 2026-12-21, timed as `github.seconds` is (430 s in all, 20 s of it in the queue, and it finishes with a skipped deploy).",
+  "date": null,
+  "version": null,
+  "project": {
+    "name": "b2b-saas-starter",
+    "url": "https://github.com/brandhaug/b2b-saas-starter",
+    "what": "a full-stack Vite app on Cloudflare: a pnpm monorepo with 3 apps and 15 packages",
+    "fork": null,
+    "without": null,
+    "own": {
+      "run": "50843102949",
+      "seconds": 409
+    }
+  },
+  "measures": "GitHub's time starts when its first runner does. Ours starts at the push, so starting the Containers is in it.",
+  "checks": [],
+  "rows": [
+    {
+      "id": "first",
+      "label": "First push",
+      "column": "First",
+      "note": "nothing cached on either side",
+      "tries": []
+    },
+    {
+      "id": "change",
+      "label": "A change in apps/web",
+      "column": "Web",
+      "tries": []
+    },
+    {
+      "id": "shared",
+      "label": null,
+      "column": "Shared",
+      "tries": [],
+      "note": "many packages use it"
+    },
+    {
+      "id": "readme",
+      "label": "A README change",
+      "column": "README",
+      "tries": []
+    },
+    {
+      "id": "empty",
+      "label": "An empty commit",
+      "column": "Empty",
+      "tries": []
+    },
+    {
+      "id": "landing",
+      "label": "A landing",
+      "column": "Landing",
+      "note": "until the default branch has the commit; no deploy on either side",
+      "tries": []
+    }
+  ],
+  "ranOn": {
+    "github": null,
+    "effect": null
+  },
+  "also": [
+    {
+      "id": "failing",
+      "label": "Failing check",
+      "from": "push → the error in your terminal",
+      "samples": []
+    },
+    {
+      "id": "warm",
+      "label": "Warm Container start",
+      "from": "start → the check's command",
+      "samples": []
+    },
+    {
+      "id": "cold",
+      "label": "Cold Container start",
+      "from": "start → the check's command",
+      "samples": []
+    }
+  ],
+  "excerpt": {
+    "run": null,
+    "lines": []
+  }
+}

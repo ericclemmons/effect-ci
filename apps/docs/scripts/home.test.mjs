@@ -2,14 +2,59 @@ import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { test } from "node:test"
+import data from "../src/measured.json" with { type: "json" }
+import { duration, measured, median, worst } from "../src/measured.mjs"
 import { sidebar } from "../src/repository.mjs"
 
 const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
 
-test("the homepage states no time or cost until a current run backs it (CLAIMS)", () => {
-  const text = homepage.slice(homepage.indexOf('class="landing"')).replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
-  assert.doesNotMatch(text, /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/)
+const plain = (html) => html.replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ")
+
+test("the homepage's only times are the measured ones, each with its run id", () => {
+  const landing = homepage.slice(homepage.indexOf('class="landing"'))
+  const section = landing.match(/<section class="measured"[^]*?<\/section>/)?.[0]
+  assert.ok(section, "the measured section")
+  assert.doesNotMatch(plain(landing.replace(section, "")), /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/)
+  assert.doesNotMatch(plain(section), /\b(always|instant\w*|fast\w*|slow\w*|cheap\w*)\b/i, "it states what was measured, no more")
+  for (const name of data.checks) assert.ok(section.includes(`>${name}<`), name)
+  if (measured(data).draft) return
+  const shows = (id, values) => {
+    const at = section.indexOf(`id="measured-${id}"`)
+    const next = section.indexOf('id="measured-', at + 1)
+    const html = section.slice(at, next < 0 ? undefined : next)
+    for (const value of values) assert.ok(html.includes(value), `${id}: ${value}`)
+  }
+  for (const { id, tries } of data.rows)
+    shows(id, [...["github", "effect"].map(side => duration(median(tries.map(entry => entry[side])))), ...tries.flatMap(({ commit, github, effect }) =>
+      [commit, `${data.project.fork}/actions/runs/${github.run}`, duration(github.seconds), effect.run, duration(effect.seconds)])])
+  for (const { id, samples } of data.also)
+    shows(id, [duration(median(samples)), ...samples.length > 1 ? [`worst ${duration(worst(samples))}`] : [], ...samples.map(({ run }) => run)])
+  for (const value of [data.version, data.date, data.excerpt.run, data.project.name, data.project.url, data.project.fork, data.project.without, duration(data.project.own.seconds)]) assert.ok(section.includes(value), value)
+})
+
+test("a missing measurement fails the build", () => {
+  const entry = (github, effect, reran) => ({ commit: "abc1234", github: { run: "1", seconds: github, queued: 0 }, effect: { run: "artifacts-queue-app-1", url: null, seconds: effect, reran } })
+  const row = { id: "core", label: "A change", column: "Core", tries: [entry(9, 2, ["test"]), entry(80, 90, ["test"]), entry(70, 3.25, ["lint", "test"])] }
+  const samples = [9, 80, 30].map((seconds, index) => ({ run: `run-${index}`, seconds }))
+  const full = { date: "2026-12-21", version: "0.1.1", project: { name: "App", url: "https://github.com/a/app", what: "an app", fork: "https://github.com/b/app", without: "deploy", own: { run: "2", seconds: 60 } }, measures: "Push to last check.", checks: ["lint", "test"], rows: [row],
+    ranOn: { github: "One runner.", effect: "Containers." }, also: [{ id: "warm", label: "Warm", from: "x", samples }, { id: "failing", label: "Failing", from: "x", samples: [{ run: "run-3", seconds: 1 }] }],
+    excerpt: { run: "artifacts-queue-app-1", lines: ["$ ci push"] } }
+  const shown = measured(full, {})
+  assert.deepEqual([shown.rows[0].github.time, shown.rows[0].effect.time, shown.rows[0].reran, shown.rows[0].ran], ["1 m 10 s", "3.3 s", [1, 3], "1 to 2"])
+  assert.deepEqual(shown.also.map(({ median, worst }) => [median, worst]), [["30 s", "1 m 20 s"], ["1.0 s", undefined]])
+  const broken = (change) => ({ rows: [{ ...row, tries: [...row.tries.slice(1), { ...row.tries[0], ...change }] }] })
+  const [{ github, effect }] = row.tries
+  for (const change of [{ date: null }, { version: null }, { measures: null }, { project: { ...full.project, fork: null } }, { project: { ...full.project, without: null } }, { checks: [] }, { rows: [{ ...row, label: null }] }, { ranOn: { github: null, effect: "x" } }, { rows: [] },
+    { rows: [{ ...row, tries: row.tries.slice(1) }] }, broken({ commit: null }), broken({ github: { ...github, seconds: null } }), broken({ github: { ...github, queued: null } }),
+    broken({ effect: { ...effect, seconds: null } }), broken({ effect: { ...effect, reran: null } }), broken({ effect: { ...effect, reran: ["typo"] } }),
+    { also: [{ id: "cold", label: "Cold", from: "x", samples: [{ seconds: 1 }] }] },
+    { also: [{ id: "cold", label: "Cold", from: "x", samples: [] }] }, { excerpt: { run: null, lines: [] } }, { excerpt: { ...full.excerpt, lines: ["you@example.com"] } }])
+    assert.throws(() => measured({ ...full, ...change }, {}), /measured\.json is missing/, JSON.stringify(change))
+  assert.throws(() => measured({ ...full, date: null }, { MEASURED_DRAFT: "1", CI: "true" }), /missing/, "CI never publishes a draft")
+})
+
+test("the homepage keeps its cut sections cut", () => {
   assert.doesNotMatch(homepage, /class="ts"/, "no timestamp gutters")
   for (const cut of ["reused-checks", "cost", "real-world", "run-replay", "case-study", "dogfood"]) assert.doesNotMatch(homepage, new RegExp(`id="${cut}"`), `${cut} was cut`)
   for (const page of ["effect-replay", "turbo-split-bench", "fanout-reuse-bench"]) assert.ok(!existsSync(resolve(output, "examples", page)), `${page} is not published`)

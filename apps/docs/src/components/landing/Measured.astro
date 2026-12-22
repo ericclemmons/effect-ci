@@ -1,0 +1,107 @@
+---
+// The page's only times (src/measured.json): one public project's commits, on GitHub Actions
+// and on Effect CI. Bars share one scale. Host run ids without a public page are in data-run.
+import data from "../../measured.json"
+import { measured } from "../../measured.mjs"
+import Terminal from "./Terminal.astro"
+const { date, version, project, own, measures, rows, longest, checks, ranOn, also, excerpt, draft } = measured(data)
+const sides = [{ key: "github", name: "GitHub Actions" }, { key: "effect", name: "Effect CI" }] as const
+const cell = (reran: number, count: number) => !count ? "–" : !reran ? "↺" : reran === count ? "●" : `${reran} of ${count}`
+const spoken = (reran: number, count: number) => !count ? "not measured" : !reran ? "reused" : `ran in ${reran} of ${count}`
+---
+<section class="measured" id="measured" aria-labelledby="measured-title">
+  <h2 id="measured-title">The same project, on both.</h2>
+  <p class="what">{draft && <b>DRAFT, no numbers yet. </b>}We tested on {project.fork ? <a href={project.fork}>our fork</a> : "our fork"} of <a href={project.url}>{project.name}</a>, {project.what}. Its author has no part in this test. {measures}</p>
+  <dl class="ran-on">{sides.map(({ key, name }) => <div class={key}><dt>{name}</dt><dd>{ranOn[key] ?? "–"}</dd></div>)}</dl>
+  <p class="own">GitHub ran the author's own workflow, its caching on, without {project.without ?? "–"}. It has no format check, so neither side runs one. <a href={own.url}>One of their full runs</a> took {own.time}.</p>
+
+  <div class="rows">
+    {rows.map(row => <div class="row" id={`measured-${row.id}`} data-commits={row.commits.join(" ")}>
+      <h3>{row.label ?? "–"}{row.note && <small>{row.note}</small>}</h3>
+      <div class="sides">
+        {sides.map(({ key, name }) => <div class:list={["side", key]}>
+          <span class="name">{name}</span>
+          <span class="bar" aria-hidden="true"><i style={`width:${row[key].seconds / longest * 100}%`}></i></span>
+          <b>{row[key].time}</b>
+          <span class="aside">
+            <span class="runs">{row[key].runs.map(({ run, url, time }) => url ? <a href={url} data-run={run}>{time}</a> : <span data-run={run}>{time}</span>)}</span>
+            {key === "github" ? `+ ${row.github.queued} in the queue` : `${row.ran} of ${checks.length} checks ran`}
+          </span>
+        </div>)}
+      </div>
+    </div>)}
+  </div>
+  <p class="own">Build reruns on every push on Effect CI, because Alchemy's usage reporting asks Git which commit it is.</p>
+  <p class="when">Median, with every run beside it · Effect CI's run pages aren't public · effect-ci {version ?? "–"} · <time datetime={date ?? undefined}>{date ?? "–"}</time></p>
+
+  <div class="details">
+    <div>
+      <h3>On Effect CI: <span class="ran">● ran</span> or ↺ reused</h3>
+      <table>
+        <thead><tr><th scope="col">Check</th>{rows.map(row => <th scope="col">{row.column ?? "–"}</th>)}</tr></thead>
+        <tbody>
+          {checks.map((name, index) => <tr><th scope="row">{name}</th>{rows.map(({ reran, count }) =>
+            <td class:list={{ ran: reran[index] > 0 }}><span role="img" aria-label={spoken(reran[index], count)}>{cell(reran[index], count)}</span></td>)}</tr>)}
+        </tbody>
+      </table>
+    </div>
+    {also.length > 0 && <div>
+      <h3>Also measured on Effect CI</h3>
+      <ul>{also.map(item => <li id={`measured-${item.id}`} data-sources={item.sources.join(" ")}>
+        <span>{item.label}<small>{item.from ?? "–"}</small></span><b>{item.median}</b>
+        <span class="aside">{item.worst ? `median of ${item.count}, worst ${item.worst}` : "one run"}</span>
+      </li>)}</ul>
+    </div>}
+  </div>
+  <Terminal title="one of those pushes" source={{ kind: "recorded", note: `Run ${excerpt.run ?? "–"}; lines trimmed` }}
+    lines={excerpt.lines.length ? excerpt.lines : ["$ ci push", "…"]} />
+</section>
+
+<style>
+  .measured { margin: 0 0 2.5rem; }
+  h2 { margin: 0 0 .5rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); }
+  h3 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 650; color: var(--nb-foreground); }
+  small { display: block; margin-top: .1rem; font-size: .76rem; font-weight: 400; color: var(--nb-muted-foreground); }
+  .what, .when { margin: 0; font-size: .95rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .what b { color: #e0700f; }
+  .when { margin: .8rem 0 0; font: .76rem/1.6 var(--nb-font-mono, ui-monospace, monospace); }
+  .what a, .own a, .runs a { color: inherit; text-decoration: underline; text-underline-offset: .2em; }
+  .own { margin: .3rem 0 0; font-size: .86rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .runs { display: block; }
+  .runs > * + *::before { content: "· "; display: inline-block; white-space: pre; margin-left: .35em; }
+  .rows { margin-top: 1.3rem; }
+  .row { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.2rem; align-items: center; padding: 1rem 0; border-top: 1px solid var(--nb-border); }
+  .sides { display: grid; gap: .45rem; }
+  .side { display: grid; grid-template-columns: 7.6rem minmax(0, 1fr) 6.4rem 12.5rem; gap: .8rem; align-items: center; font-size: .86rem; color: var(--nb-muted-foreground); font-variant-numeric: tabular-nums; }
+  .side b { font-size: 1.25rem; line-height: 1.1; font-weight: 750; letter-spacing: -.02em; text-align: right; color: var(--nb-foreground); white-space: nowrap; }
+  .bar { height: .7rem; }
+  .bar i { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--nb-muted-foreground); opacity: .45; }
+  .effect .name { color: var(--nb-foreground); font-weight: 600; }
+  .effect b { color: #e0700f; }
+  .effect .bar i { background: #f38020; opacity: 1; }
+  .aside { font-size: .78rem; white-space: nowrap; color: var(--nb-muted-foreground); }
+  .details { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 2.4rem; align-items: start; margin: 1.8rem 0; }
+  .details h3 { margin-bottom: .5rem; font-size: .88rem; }
+  table { width: 100%; margin: 0; display: table; border-collapse: collapse; }
+  .details th, .details td { padding: .24rem .5rem .24rem 0; border: 0; border-top: 1px solid var(--nb-border); background: none; text-align: left; font-size: .78rem; line-height: 1.4; font-weight: 400; color: var(--nb-muted-foreground); }
+  .details thead th { border-top: 0; font-size: .72rem; vertical-align: bottom; }
+  .details tbody th { color: var(--nb-foreground); }
+  .details .ran { color: #e0700f; }
+  .ran-on { display: grid; gap: .15rem; margin: .8rem 0 0; font-size: .95rem; line-height: 1.5; }
+  .ran-on div { display: flex; flex-wrap: wrap; column-gap: .6rem; }
+  dt { font-weight: 600; color: var(--nb-foreground); }
+  .ran-on .effect dt { color: #e0700f; }
+  dd { margin: 0; color: var(--nb-muted-foreground); }
+  ul { margin: 0 0 1.4rem; padding: 0; list-style: none; font-size: .86rem; line-height: 1.45; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .8rem; align-items: baseline; padding: .4rem 0; border-top: 1px solid var(--nb-border); color: var(--nb-foreground); font-variant-numeric: tabular-nums; }
+  li b { white-space: nowrap; text-align: right; }
+  li .aside { grid-column: 1 / -1; }
+  @media (max-width: 900px) { .details { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; } }
+  @media (max-width: 760px) {
+    .row { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+    .side { grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .7rem; }
+    .bar { grid-column: 1 / -1; grid-row: 2; }
+    .side .aside { grid-column: 1 / -1; }
+    .side b { font-size: 1.1rem; }
+  }
+</style>
