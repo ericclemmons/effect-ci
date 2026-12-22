@@ -13,7 +13,7 @@ import type { IdentifiedImage } from "./host-images.ts";
 import { MissingObject, readEntries, readObject } from "./read-object.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
-import { projectNodeHome } from "@effect-ci/ci/project-node";
+import { nodeFiles, projectNodeHome } from "@effect-ci/ci/project-node";
 import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, managedImage, needsInstall, standaloneSetup, useProjectNode } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -369,7 +369,7 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
   const programs = [...new Set(manifests.flatMap(({ path, manifest }) => (typeof manifest?.bin === "string" ? [manifest.bin] : Object.values(manifest?.bin ?? {}))
     .filter((file): file is string => typeof file === "string").map(file => normalize(`${path}/${file}`))))].sort();
   const patches = [...`${settings}\n${texts.find(({ path }) => path === ".")?.manifest ?? ""}`.matchAll(/[\w@+./-]+\.(?:patch|diff)\b/g)].map(([path]) => normalize(path));
-  const wanted = [...new Set(["pnpm-workspace.yaml", "patches", ".node-version", ".nvmrc", ".tool-versions", "mise.toml", ".mise.toml", ...patches, ...programs, ...local.directories, ...local.tarballs])].sort();
+  const wanted = [...new Set(["pnpm-workspace.yaml", "patches", ...nodeFiles.filter(name => name !== "package.json"), ...patches, ...programs, ...local.directories, ...local.tarballs])].sort();
   if ([...wanted].some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
     return { reason: "an install reads a file outside the repository or with an unusual name" };
   // By content hash: none is parsed here.

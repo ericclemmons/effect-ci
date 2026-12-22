@@ -111,16 +111,21 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
   let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
-    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined } = {}) => {
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined,
+    /** On a host with dependency images: the commit's own is ready, or its checks install. */
+    dependencies = undefined as "image" | "install" | undefined } = {}) => {
     if (!rerun) revision = commit(files);
     let asked = 0, shipped = 0;
+    const image = dependencies === "image" ? await dependencyKey(await artifacts.get("app") as unknown as DependencySource, revision, version) : undefined;
+    assert.ok(!image || "key" in image, JSON.stringify(image));
     const did: string[] = [];
     if (lands && !rerun) landed.splice(late ? 1 : 0, 0, revision);
     const { failure, output } = await run({ repository: url, revision, ...(queue ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref }), ...(force ? { force } : {}), ...(schedule ? { schedule } : {}) }, {
       plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted", ...(dependencies ? { CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}),
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
-      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
+      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
+        dependencyImage: async () => image && { image: { key: image.key, ref: "registry/app@sha256:1", name: "dependencies-1" } } },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
       onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
@@ -722,4 +727,14 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.deepEqual(await queue(next(), { ...none, force: true }), both);
     assert.deepEqual(await queue(next(), { ...none, always: true }), both);
   });
+});
+
+test("an approval given in a run that installed counts in one from the image with the same dependencies, never with others", async () => {
+  const lock = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n", project = { ...files, "package.json": '{"name":"app"}', "pnpm-lock.yaml": lock };
+  const push = approvals();
+  assert.equal(await push(project, { dependencies: "install" }), ran);
+  assert.equal(await push({ ...project, "readme.txt": "2" }, { dependencies: "image" }), again);
+  assert.equal(await push({ ...project, "readme.txt": "3" }, { dependencies: "install" }), again);
+  assert.equal(await push({ ...project, "pnpm-lock.yaml": `${lock}# changed\n` }, { dependencies: "image" }), ran);
+  assert.equal(await push({ ...project, "pnpm-lock.yaml": `${lock}# changed\n`, "package.json": '{"name":"app","engines":{"node":"26"}}' }, { dependencies: "install" }), ran);
 });
