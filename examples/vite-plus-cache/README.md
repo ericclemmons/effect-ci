@@ -64,7 +64,7 @@ Vite+ caches by file inputs, so it can skip a deploy even after remote state
 changed, for example after a production rollback. Run the task with
 `vp run --no-cache` when it must run.
 
-## Speed up an existing workflow
+## Cache an existing workflow
 
 Locally, `workspace.exec` runs a package.json script such as
 `workspace.exec("npm run build")` with `vp run --cache` wherever `vp` is

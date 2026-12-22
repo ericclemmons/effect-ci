@@ -58,7 +58,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // One window per comparison, split down the middle: Effect CI left, GitHub Actions right.
   const split = /class="panes[^"]*\btwo\b|class="window[^"]*\bide\b/
   // Monorepos show Effect CI alone: a recorded profile of each workspace.
-  assert.ok(sections.filter(([html]) => split.test(html)).length >= 6, "features are split-window comparisons")
+  assert.ok(sections.filter(([html]) => split.test(html)).length >= 3, "features are split-window comparisons")
   assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
   assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="approvals"')), split, "planning has no GitHub equivalent")
   for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)

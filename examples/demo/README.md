@@ -604,9 +604,8 @@ $ git log -1 --format='%h %s%n%b' origin/main
 * feat: Retitle the page
 ```
 
-Lint and build ran again on the merged commit. To reuse passes instead, see
-[receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)
-and [Reuse verified checks](../verification-evidence).
+Lint and build ran again on the merged commit: a pass on a branch
+[doesn't count for main](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes).
 
 ## 12. Roll back a failed deploy
 

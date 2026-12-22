@@ -298,8 +298,8 @@ remote: effect-ci: Change: ci setup --budget 25    (or: --budget off)
 
 Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
 Background processes end with the check that started them, and an install's end with the install.
-That is the CPU of a public GitHub `ubuntu-latest` runner. Memory and disk are billed on what a
-container is given, used or not.
+That is as many vCPUs as a public GitHub `ubuntu-latest` runner has. Their speed depends on the
+machine Cloudflare picks. Memory and disk are billed on what a container is given, used or not.
 
 A check that needs more asks for it on its step:
 
@@ -505,7 +505,9 @@ export const lint = CI.step("lint", function* () {
 A receipt counts for one commit: its merge-queue run writes it, and the default
 branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
-the CLI that reports it, so a branch could forge it; the queue runs every check.
+the CLI that reports it, so a branch could forge it. The queue therefore runs every
+check again, unless an earlier commit that landed passed it there with the same inputs: a
+pass on a branch doesn't count.
 The Vite+ remote task cache is one run's own: its checks share what they build.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
@@ -514,7 +516,8 @@ leave B live.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
-commit the branch ran since then.
+commit the branch ran since then. A check that reads which commit it is, such as a
+build that reports it, runs on every commit.
 
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
