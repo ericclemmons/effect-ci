@@ -278,6 +278,7 @@ interface PlanNodeShape {
   readonly rollbackFor?: string;
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
+  readonly kind?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
@@ -613,10 +614,14 @@ export const sharedSecrets = (planned: unknown, event?: CI.Event): PlanFailed | 
   if (!split) return new PlanFailed({ message: `no check ran: this host can't read the workflow's plan, and its steps declare secrets (${secrets.join(", ")}). Update the host: ci setup` });
   const nodes = (planned as { readonly plan: { readonly plan: { readonly nodes: ReadonlyArray<PlanNodeShape> } } }).plan.plan.nodes;
   const holders = nodes.filter(node => !isSkipped(node, event) && node.secrets?.length).map(({ id }) => id);
-  const why = split.made.length
-    ? `The workflow makes ${quoted(split.made)} while it runs, so ${split.made.length > 1 ? "they" : "it"} can't run in a Container of ${split.made.length > 1 ? "their" : "its"} own. ` +
-      `Make ${split.made.length > 1 ? "each" : "it"} at the top of ci.ts and export it: export const ${identifier(split.made[0]!)} = CI.step(${JSON.stringify(split.made[0]!)}, …)`
-    : `${quoted(split.circle)} wait for each other. Ask for the steps they share first, in the same order everywhere`;
+  const asks = split.made.filter(id => nodes.some(node => node.id === id && node.kind === "approval")), made = split.made.filter(id => !asks.includes(id));
+  const why = [
+    ...asks.length ? ["The approval in the workflow itself may show what an earlier step returned, which only a run knows. Ask in a step of its own that yields that step: " +
+      "export const approve = CI.step(\"approve\", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })"] : [],
+    ...made.length ? [`The workflow makes ${quoted(made)} while it runs, so ${made.length > 1 ? "they" : "it"} can't run in a Container of ${made.length > 1 ? "their" : "its"} own. ` +
+      `Make ${made.length > 1 ? "each" : "it"} at the top of ci.ts and export it: export const ${identifier(made[0]!)} = CI.step(${JSON.stringify(made[0]!)}, …)`] : [],
+    ...split.made.length ? [] : [`${quoted(split.circle)} wait for each other. Ask for the steps they share first, in the same order everywhere`],
+  ].join(" ");
   return new PlanFailed({ message: `no check ran: they would share one Container, where each could read what ${quoted(holders)} declare${holders.length > 1 ? "" : "s"} (${secrets.join(", ")}). ${why}` });
 };
 const identifier = (id: string) => id.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? "").replace(/^(?![a-zA-Z])/, "step");

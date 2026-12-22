@@ -1238,6 +1238,38 @@ ${body(title)}
   }
 });
 
+// The plan runs no command: there `version` gives nothing, and the person would be asked to ship "undefined".
+test("an approval is asked only with the text the run gives it", async () => {
+  const head = `import * as CI from "@effect-ci/ci"
+const deploy = CI.step("deploy", function* () { SECRET; const source = yield* CI.Source; yield* (yield* source.checkout()).exec("echo shipped") })
+const version = CI.step("version", function* () { const source = yield* CI.Source; const work = yield* (yield* source.checkout()).exec("printf 1.2.3 > VERSION"); return yield* work.readFile("VERSION") })
+const tests = CI.step("tests", function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec("true") })
+`;
+  const flow = (body: string) => `export default CI.workflow("ci", function* () { ${body}; yield* deploy })\n`;
+  const real = "Ship 1.2.3?", cases: Record<string, readonly [code: string, title: string, splits: boolean]> = {
+    "a step's value": [flow("const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` })"), real, false],
+    "a choice by it": [flow('const v = yield* version; yield* CI.approval({ title: v ? "Ship 1.2.3?" : "Nothing new?" })'), real, false],
+    "a stand-in": [flow('const v = yield* version.pipe(CI.whenPlanning(() => "0.0.0")); yield* CI.approval({ title: `Ship ${v}?` })'), real, false],
+    "plain text": [flow('yield* tests; yield* CI.approval({ title: "Ship 1.2.3?" })'), real, true],
+    "a second one": [flow('yield* tests; yield* CI.approval({ title: "Ship 1.2.3?" }); yield* CI.approval({ title: "Sure?" })'), `${real},Sure?`, true],
+    "its own step": ['const approve = CI.step("approve", function* () { const v = yield* version; yield* CI.approval({ title: `Ship ${v}?` }) })\n' + flow("yield* approve"), real, true],
+  };
+  for (const [name, [code, title, splits]] of Object.entries(cases)) for (const secret of [true, false]) {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-text-"));
+    try {
+      mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
+      writeFileSync(join(project, ".agents/ci.ts"), head.replace("SECRET", secret ? 'yield* CI.env("LP_TOKEN")' : "") + code);
+      const { commands, failure, asked } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+      const where = `${name}, ${secret ? "with" : "without"} a secret`, refused = secret && !splits, ran = commands.filter(({ command }) => command.includes("$r run"));
+      if (refused) assert.match(String(failure), /no check ran: .*The approval in the workflow itself may show .* CI\.step\("approve"/, where);
+      else assert.equal(failure, undefined, `${where}: ${failure}`);
+      assert.equal(asked.join(), refused ? "" : title, where);
+      assert.equal(new Set(ran.map(({ stepId }) => stepId)).size > 1, splits, where);
+      if (refused) assert.deepEqual([ran, commands.flatMap(({ secrets }) => secrets)], [[], []], where);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
 // A step runs when one use of it holds: all the gates around that use, and what uses it runs.
 test("a plan's gates decide as `effect-ci run` does, and a step nothing runs gets no secret", async () => {
   const main = CI.Condition.ref("refs/heads/main"), push = CI.Condition.event("Push"), queue = CI.Condition.event("MergeQueue");

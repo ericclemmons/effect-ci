@@ -426,6 +426,8 @@ export interface RuntimeShape {
   readonly readEvent: (stepId: string, field: string) => void
   /** A step, or the workflow, got `value` from the step or question `from`. */
   readonly receive: (stepId: string, from: string, value: unknown) => void
+  /** A plan's: `absent`, a step looked for a file that isn't there yet; `given`, the workflow's own code holds a value a run may change. */
+  readonly guess: { absent: boolean; given: boolean }
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
     primaryId: string,
@@ -524,7 +526,10 @@ export const whenPlanning: {
   <A2>(value: () => A2): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A | A2, E, R | Runtime>
   <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime>
 } = dual(2, <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime> =>
-  Effect.flatMap(executionMode, (mode): Effect.Effect<A | A2, E, R> => mode === "plan" ? Effect.sync(value) : self))
+  Effect.flatMap(Runtime, (runtime): Effect.Effect<A | A2, E, R> => runtime.mode !== "plan" ? self : Effect.map(Effect.serviceOption(CurrentStep), step => {
+    if (step._tag === "Some" && step.value === "$workflow") runtime.guess.given = true
+    return value()
+  })))
 
 /** Whether this run skips cache reuse, so toolchains can bypass their own caches too. */
 export const forced = Effect.gen(function* () {
@@ -2052,6 +2057,7 @@ const runStep = <A>(
     if (replay?.touched && value instanceof Workspace && installs)
       for (const file of ["package.json", ...Object.values(lockfileNames).flat()]) yield* readByCode(value, file, undefined)
     runtime.receive(parent, id, value)
+    if (parent === "$workflow" && !(value instanceof Workspace) && (value === undefined ? runtime.guess.absent : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given = true
     return value
     // One it goes on without gave it the failure.
   }).pipe(Effect.tapError(error => Effect.gen(function* () { (yield* Runtime).receive(yield* CurrentStep, id, failureValue(error)) })))
@@ -2636,6 +2642,8 @@ const makeRuntime = (
     }
     /** What each step, and the workflow, got from other steps so far. */
     const received = new Map<string, Map<string, unknown>>()
+    const guess = { absent: false, given: false }
+    const guessed = (stepId: string, found: boolean) => { if (!found) guess.absent = true; if (stepId === "$workflow") guess.given = true }
     const demanders = new Map<string, Set<string>>()
     /** What a step may hold of that: its own, and for one made while others ran, theirs. */
     const givenValues = (stepId: string): Record<string, unknown> => {
@@ -3158,6 +3166,7 @@ const makeRuntime = (
       bodies,
       settleOrder: () => { for (const all of skippedOrder.values()) for (const [id, before] of all) if (order.mark(id)) for (const other of before) afterEdges.add(`${id}->${other}`) },
       root: order.root,
+      guess,
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
       },
@@ -3416,8 +3425,8 @@ const makeRuntime = (
         return cacheOrElse(() => workspaceChanges.changed({ workflowId, stepId, workspace, patterns })
           .pipe(Effect.timeout("30 seconds")), undefined).pipe(Effect.map(value => value !== false))
       }),
-      readFile: (stepId, workspace, path) => workspaceFileSystem.readFile(workspace, path, stepId),
-      exists: (stepId, workspace, path) => workspaceFileSystem.exists(workspace, path, stepId),
+      readFile: (stepId, workspace, path) => workspaceFileSystem.readFile(workspace, path, stepId).pipe(Effect.tap(content => Effect.sync(() => guessed(stepId, content !== undefined)))),
+      exists: (stepId, workspace, path) => workspaceFileSystem.exists(workspace, path, stepId).pipe(Effect.tap(exists => Effect.sync(() => guessed(stepId, exists)))),
       checkpoint: (stepId, workspace, name) => {
         if (mode === "plan") {
           return Effect.succeed(new WorkspaceCheckpoint(
@@ -3887,9 +3896,12 @@ const interpret = <A>(
         // In a workflow body the approval is its own node: what the workflow yielded before
         // it comes first, and what it yields after waits for the answer.
         workflowApprovals++
+        // A plan runs no command, so this text may not be what a run would ask: then only a whole run may ask it.
+        const inline = currentRuntime.mode === "plan" && (currentRuntime.guess.given || /undefined|\[object Object\]/.test(Object.values(request).flat().join("\n")))
         const id = workflowApprovals === 1 ? `${workflowDefinition.id} approval` : `${workflowDefinition.id} approval ${workflowApprovals}`
         return yield* runStep<ApprovalResult>({
           id,
+          ...(inline ? { inline } : {}),
           options: {},
           body: Effect.gen(function* () {
             const ownRuntime = yield* Runtime
