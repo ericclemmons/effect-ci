@@ -727,7 +727,7 @@ const eventRuns = [
   .row small { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .row small em { font-style: normal; font-size: .74rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); }
   @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .row.head { display: none; } }
-  .dashboard { display: block; width: auto; max-width: calc(100% - 1.6rem); height: auto; margin: .8rem auto; border-radius: 10px; border: 1px solid var(--nb-border); }
+  .dashboard { display: block; width: auto; max-width: min(20rem, calc(100% - 1.6rem)); height: auto; margin: .8rem auto; border-radius: 10px; border: 1px solid var(--nb-border); }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
   .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: #f38020; font-weight: 700; }
