@@ -1,14 +1,15 @@
+import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 
-const cache = new URL("./.cache/build/output.txt", import.meta.url)
+const input = await readFile(new URL("./src/input.txt", import.meta.url), "utf8")
+const key = createHash("sha256").update(input).digest("hex")
+const cache = new URL(`./.cache/build/${key}.txt`, import.meta.url)
 let output: string
 
 try {
   output = await readFile(cache, "utf8")
   console.log("cache hit")
 } catch {
-  const input = await readFile(new URL("./src/input.txt", import.meta.url), "utf8")
-
   output = input.toUpperCase()
   await mkdir(new URL("./.cache/build/", import.meta.url), { recursive: true })
   await writeFile(cache, output)

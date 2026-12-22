@@ -230,9 +230,6 @@ Proven on a deployed host: the same, with `git push` to a feature branch:
 
 Not yet:
 
-- A check the host runs must be exported from the workflow (`effect-ci run`
-  selects actions by export name). If one isn't, the host runs the whole
-  workflow in one Container, as before.
 - On the host, a check runs traced, so the CLI inside it runs its commands
   untraced. Such a check reports no input evidence for the host's signed
   receipts. The branch coordinator's reuse covers it on that branch.
