@@ -153,6 +153,20 @@ test("a Vite+ project and no CI file: an empty commit and a README change start 
   assert.deepEqual(await push(change("vite.config.ts", "// changed\n")), ["build", "lint", "plan"]);
 });
 
+test("a run plans beside its own first steps, and once", async t => {
+  const { commit, artifacts } = repository(t), { plan } = plannedSteps([{ id: "check-a", target: "check-a", dependencies: [], after: [] }]), revision = commit(files);
+  for (const ref of ["refs/heads/feature", "refs/heads/main"]) {
+    let asked = () => {}, plans = 0;
+    const planning = new Promise<void>(resolve => { asked = resolve; }), late: string[] = [];
+    const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async () => { plans++; asked(); return { needed: [], refusals: [], planned: JSON.stringify({ plan: { plan } }) }; } }) }) };
+    // Each step waits for the plan: one that must end before the run plans never gets it.
+    const onStep = async (name: string) => { if (await Promise.race([planning, new Promise(resolve => setTimeout(resolve, 2_000, "late"))]) === "late") late.push(name); };
+    const { started, failure } = await run({ repository: url, ref, revision }, { environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, LOADER }, onStep });
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual([late, plans, started], [[], 1, ["run-1:step=check-a"]], ref);
+  }
+});
+
 const files: Files = { ".agents/ci.ts": "export default 1", "README.md": "1", "a/input.txt": "1", "b/input.txt": "1" };
 
 for (const container of [false, true]) test(`planned in ${container ? "a Container" : "the sandbox"}: an empty commit and a README change start no run; a changed input or ci.ts does`, async t => {
