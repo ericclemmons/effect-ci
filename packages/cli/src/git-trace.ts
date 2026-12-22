@@ -23,7 +23,8 @@ export interface GitTrace {
 export const traceGit = async (root: string, env: NodeJS.ProcessEnv, take: (line: string) => void): Promise<GitTrace | undefined> => {
   if (process.platform === "win32" || Object.keys(env).some(name => /^GIT_(TRACE|CURL_VERBOSE)/.test(name))) return undefined
   const folder = mkdtempSync(join(tmpdir(), "effect-ci-push-")), path = join(folder, "trace")
-  const remove = () => rmSync(folder, { recursive: true, force: true })
+  const remove = () => { process.removeListener("exit", remove); rmSync(folder, { recursive: true, force: true }) }
+  process.on("exit", remove)
   try {
     if (!await new Promise<boolean>(done => { execFile("/bin/sh", ["-c", prepare, path], { cwd: root }, error => done(!error)) })) { remove(); return undefined }
     const from = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
