@@ -466,6 +466,9 @@ export class PlanImageRequired extends Data.TaggedError("PlanImageRequired")<{ r
 export interface ImageAsk { readonly message: string; readonly checked: ReadonlyArray<string>; readonly replaced: Replaced }
 /** Checks a run left to a commit that landed later and passed them first, each with that commit. */
 export type Replaced = Readonly<Record<string, string>>
+/** The commit that replaced `stepId`. A step may be called `constructor`, which every object has. */
+export const replacedCommit = (replaced: Replaced | undefined, stepId: string): string | undefined =>
+  replaced && Object.hasOwn(replaced, stepId) ? replaced[stepId] : undefined;
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
 /** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
@@ -831,7 +834,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     let action = checks.get(check.stepId);
     if (action) return action;
     const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
-      const already = options.alreadyReplaced?.[check.stepId];
+      const already = replacedCommit(options.alreadyReplaced, check.stepId);
       if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
         const previous = all.get(before);
@@ -892,7 +895,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const planning = (yield* CI.executionMode) === "plan";
       yield* Effect.forEach(checks, check => Effect.exit(checkAction(check, all)).pipe(Effect.tap(exit => Effect.sync(() => {
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
-        if (planning || options.alreadyReplaced?.[check.stepId]) return;
+        if (planning || replacedCommit(options.alreadyReplaced, check.stepId)) return;
         // An optional check that failed ends with no value.
         const value = Exit.isSuccess(exit) ? exit.value as { readonly replaced?: string } | undefined : undefined;
         const { result, ...what } = seen.get(check.stepId) ?? {};
@@ -902,7 +905,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
       const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, any>;
       const replaced: Replaced = Object.fromEntries(checks.flatMap((check, index) => results[index]?.replaced ? [[check.stepId, results[index].replaced]] : []));
-      if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !(stepId in replaced)), replaced);
+      if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !replacedCommit(replaced, stepId)), replaced);
       options.onReplaced?.(replaced);
     }),
   };
