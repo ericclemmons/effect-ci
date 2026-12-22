@@ -4,10 +4,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, dependencyBase, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
-import { dependencyMarker, dependencyScripts, imageNeeds, projectInstall, standaloneSetup } from "./standalone-program.ts";
+import { dependencyMarker, dependencyScripts, imageNeeds, managedImage, projectInstall, standaloneSetup, systemRelease } from "./standalone-program.ts";
 
 const lock = (extra = "") => `---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\n  'packages/@scope/lib': {}\n\n  packages/app:\n    dependencies:\n      lib:\n        specifier: workspace:*\n        version: link:../@scope/lib\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-${extra}}\n`;
 const project = (): Record<string, string> => ({
@@ -230,6 +230,8 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   const older = await dependencyImageName("app", dependencies, { effect: "0.0.1" });
   assert.notEqual(older, name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, false), { key, made, imageRef: "ref-a" });
+  // So does a base image built again with security patches: the key, and with it every pass, stays.
+  assert.notEqual(await dependencyImageName("app", dependencies, undefined, ["node:24.20.1-trixie-slim@sha256:new"]), name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, true), { key, made, imageRef: "ref-a", build: { name, dependencies } });
 });
 
@@ -529,4 +531,10 @@ test("an image no check can run in fails its setup with one line that says what 
   assert.equal(setup("root", "apt-get"), "this image can't run checks: it lacks Node.js with npm, a user named node. Start its Dockerfile FROM node:24-trixie-slim and end it as root, or add what it lacks.\n");
   assert.match(setup(...node, "curl"), /lacks git, python3\. /);
   assert.match(setup("node", "npm", "user", "apt-get"), /lacks root as its last USER\. /);
+});
+
+test("the host's own images are the release a pass counts for", () => {
+  // Another release (debian-forky) is another `systemRelease`: every check then runs again once.
+  assert.equal(managedImage, `cloudflare/${systemRelease}`);
+  assert.match(dependencyBase, new RegExp(`^node:[\\d.]+-${systemRelease.replace("debian-", "")}-slim@sha256:`));
 });

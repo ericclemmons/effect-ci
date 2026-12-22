@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type RunPlan } from "./standalone-program.ts";
+import { systemRelease, checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type RunPlan } from "./standalone-program.ts";
 import { answers, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
@@ -145,12 +145,13 @@ const imageContents = (parameters: GitHubCloudflare.WorkflowParameters): string 
 
 /** An image is known by what went into it, so rebuilding the same one reruns nothing. The project's dependencies are
  * known by what their install depends on, whether they come from its image or from an install in the check. One the host
- * can't tell is this run's alone. Cloudflare names its own managed image and says no more about it. */
+ * can't tell is this run's alone. Of the host's own images only their release counts, and an Effect CI update always runs
+ * every check again: a new version may check differently. */
 const identifyContents = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string): Promise<string> => {
   const dependencies = runDependencies(parameters);
   const image = GitHubCloudflare.runImage(parameters) ? (parameters as { readonly imageName?: string }).imageName : await hostImage(environment);
-  return hex(JSON.stringify(["image-contents", "v1", image ?? `unknown in ${instanceId}`, dependencies?.key ?? (dependencies?.imageRef ? `unknown in ${instanceId}` : null),
-    selfHostContainerOptions(undefined, environment.EFFECT_CI_CLI_VERSION || undefined).setupCommand, environment.EFFECT_CI_CLI_PACKAGE ?? null]));
+  return hex(JSON.stringify(["image-contents", "v2", image === managedImage ? systemRelease : image ?? `unknown in ${instanceId}`, dependencies?.key ?? (dependencies?.imageRef ? `unknown in ${instanceId}` : null),
+    environment.EFFECT_CI_CLI_VERSION || "latest", environment.EFFECT_CI_CLI_PACKAGE ?? null]));
 };
 /** The host's default image: Cloudflare's, by name, or the operator's own, by the digest its deploy bound. */
 const hostImage = async (environment: Environment): Promise<string | undefined> => {
@@ -466,6 +467,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     mainRun: async (run, commit) => run === landedRunId(repo, defaultBranch || "main", commit) && !!await runIndex(exports).landed?.(repo, defaultBranch || "main", commit),
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
     ...(dependencies?.key ? { installed: { key: dependencies.key, made: dependencies.made ?? {} } } : {}),
+    ...(host.EFFECT_CI_CLI_VERSION ? { version: host.EFFECT_CI_CLI_VERSION } : {}),
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
   });
 };

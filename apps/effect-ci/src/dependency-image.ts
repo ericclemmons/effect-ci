@@ -14,7 +14,7 @@ import { MissingObject, readEntries, readObject } from "./read-object.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { nodeFiles, projectNodeHome } from "@effect-ci/ci/project-node";
-import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, managedImage, needsInstall, standaloneSetup, useProjectNode } from "./standalone-program.ts";
+import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, managedImage, needsInstall, standaloneSetup, systemRelease, useProjectNode } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
 export const dependencyBase = "node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600";
@@ -407,8 +407,8 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
     ...(await Promise.all(keyed.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [[`${path}/package.json`, manifest] as const]), ...(npmrc === null ? [] : [[`${path}/.npmrc`, npmrc] as const])])
       .map(async ([path, value]) => [normalize(path), await short(value)] as const))),
     ...files.flatMap(([path, hash]) => hash === null ? [] : [[path, hash.slice(0, 12)] as const])]);
-  // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v7", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, unlisted, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
+  // Not the base image's digest or the setup script: they build a new image (dependencyImageName), and make nothing run again.
+  return { key: await hex(JSON.stringify(["v8", systemRelease, manager, lockfile, locked, keyed, unlisted, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
     manager, lockfile, scripts, builtPrograms, made, copies: local.directories.length > 0, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
@@ -418,8 +418,9 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
 /** The image's name and registry tag, one per repository, key and set of CLI dependencies: repositories never share an image.
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
  * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
-export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, ...(base ? [base.name, base.path] : [])])));
+export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies,
+  tools: ReadonlyArray<string> = [dependencyBase, standaloneSetup("any")]) =>
+  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, cliDependencies, tools, ...(base ? [base.name, base.path] : [])])));
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */

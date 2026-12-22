@@ -62,6 +62,8 @@ export interface CheckAttempt {
   readonly tools?: Readonly<Record<string, string>>
   /** What an install of its commit's dependencies depends on. */
   readonly installed?: InstalledFrom
+  /** The Effect CI version of the host that ran it. */
+  readonly version?: string
   /** Why it ran, for people: what changed since the check's run before it (`pnpm-lock.yaml changed`). Absent on its first. */
   readonly because?: string
   /** Absent: it was given none, or it ran before the host kept them. */
@@ -478,6 +480,8 @@ export interface SupersedeOptions {
    * any file of it, so a pass counts only in the same one. */
   readonly environment: string
   readonly installed?: InstalledFrom
+  /** The host's Effect CI version, part of `environment`, to say when it changed. */
+  readonly version?: string
   /** What the host gives this run's checks: `given` has the values of `secrets`, null for one it gets
    * none of, and `plain` everything else it gives them. A check's CLI reports which plain variables
    * it read (`hostVariablesName`). A pass counts for another run only when that run is given the same. */
@@ -540,6 +544,8 @@ export const branchSupersede = (options: {
   readonly changes: SupersedeOptions["changes"]
   readonly environment: string
   readonly installed?: InstalledFrom
+  /** The host's Effect CI version, part of `environment`, to say when it changed. */
+  readonly version?: string
   readonly variables?: SupersedeOptions["variables"]
   readonly forced?: boolean
   readonly tracer?: string
@@ -563,6 +569,7 @@ export const branchSupersede = (options: {
     // Every checkout on a host is detached, with the run's own repository as its origin.
     changes: async (from, to) => ({ ...await options.changes(from, to), answers: { "its origin": options.repository, "its branch": "HEAD" } }), environment: options.environment,
     ...(options.installed ? { installed: options.installed } : {}),
+    ...(options.version ? { version: options.version } : {}),
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
     ...(options.alive ? { alive: options.alive } : {}),
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
@@ -766,14 +773,15 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<st
   const step = checkStep(check), before = await options.coordinator.previous(step, check.run) ?? await options.fallback?.previous(step, check.run)
   if (!before) return undefined
   const was = before.installed, now = options.installed
+  const updated = before.version && options.version && before.version !== options.version ? `effect-ci ${before.version} → ${options.version}` : undefined
   // It had none, or ran before the host kept it: not known.
-  if (now && !was) return undefined
+  if (now && !was) return updated
   if (was?.key !== now?.key) {
     const file = was && now && Object.keys({ ...now.made, ...was.made }).find(path => was.made[path] !== now.made[path])
-    return `${file ?? "what its dependencies are installed from"} changed`
+    return file || !updated ? `${file ?? "what its dependencies are installed from"} changed` : updated
   }
   const [, environment, , command] = JSON.parse(before.key) as ReadonlyArray<string>
-  if (environment !== options.environment) return "the host's base image, its setup or its Effect CI version changed"
+  if (environment !== options.environment) return updated ?? "the host's image or its Effect CI version changed"
   if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return "its command changed"
   if (before.state !== "passed") return endedBefore(before)
   const input = changedRead(before.reads, await options.changes(before.commit, check.commit)) ?? await changedVariable(options, before, check)
@@ -958,7 +966,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
-  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
   if (inTurn) {
     await turn(options, check, id, say)
     // Its own run was stopped while it waited: it ships nothing. (No answer: it has its turn, so it runs.)

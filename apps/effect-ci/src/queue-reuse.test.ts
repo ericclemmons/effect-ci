@@ -739,7 +739,7 @@ test("a pass counts whether the project's dependencies came from its image or an
     assert.equal(await run({ "package.json": JSON.stringify({ name: "app", engines: { node: "26" } }) }), "package.json changed");
     assert.equal(await run({ "yarn.lock": "" }), "what its dependencies are installed from changed");
     assert.equal(await run({ "app.txt": "2" }), "app.txt changed");
-    assert.equal(await run({}, { version: "1.2.4" }), "the host's base image, its setup or its Effect CI version changed");
+    assert.equal(await run({}, { version: "1.2.4" }), "effect-ci 1.2.3 → 1.2.4");
   });
   await t.test("another CLI, --force, and CI.always run", async () => {
     const { commit, queue, land, ready } = project(), first = commit(files), next = () => commit({ ...files, "readme.txt": "2" });
