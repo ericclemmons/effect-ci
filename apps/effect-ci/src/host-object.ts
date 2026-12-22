@@ -5,6 +5,7 @@ import { addUsage, budgetNotice, budgetStatus, currentSpend, parseBudget, type S
 import type { BudgetStatus } from "../budget.ts";
 import type { ContainerUsage } from "@effect-ci/cloudflare/container-meter";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import type { KeptPlan } from "./kept-plan.ts";
 import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
@@ -44,6 +45,14 @@ export class Host extends DurableObject<HostEnvironment> {
   }
   async setRunFor(repo: string, revision: string, instanceId: string): Promise<void> {
     await this.ctx.storage.put(`#run-commit/${repo}/${revision}`, instanceId);
+  }
+
+  /** How the last green run of a repository's `ref` was planned and what it asked (kept-plan.ts). */
+  async keptPlan(repo: string, ref: string): Promise<KeptPlan | undefined> {
+    return this.ctx.storage.get<KeptPlan>(`#kept-plan/${repo}/${ref}`);
+  }
+  async keepPlan(repo: string, ref: string, plan: KeptPlan): Promise<void> {
+    await this.ctx.storage.put(`#kept-plan/${repo}/${ref}`, plan);
   }
 
   // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.

@@ -33,9 +33,11 @@ export const passedSteps = (root: string, environment: NodeJS.ProcessEnv): CI.Wo
   if (environment.EFFECT_CI_HOSTED_APPROVALS !== "1") return undefined
   let text: string | undefined
   try { text = readFileSync(file(root), "utf8") } catch { /* None passed. */ }
-  rmSync(file(root), { force: true })
+  // After a no, each rollback is a command of its own.
+  const undoing = environment[CIInternal.undoVariable] === "1"
+  if (!undoing) rmSync(file(root), { force: true })
   // The first attempt has no answer yet: what is there, a commit brought.
-  if (!text || !Object.keys(environment).some((name) => name.startsWith(CIInternal.approvedRequestPrefix))) return undefined
+  if (!text || !undoing && !Object.keys(environment).some((name) => name.startsWith(CIInternal.approvedRequestPrefix))) return undefined
   const { outputs, variables, ...attempt } = JSON.parse(text) as Omit<CI.WorkflowAttempt, "outputs"> & { readonly outputs: Readonly<Record<string, Packed>>; readonly variables: ReadonlyArray<string> }
   // The pass depends on what they read too. Their files a host knows from its trace of that attempt.
   for (const name of variables) CIInternal.readVariables.add(name)
@@ -50,4 +52,9 @@ export const keepPassedSteps = (root: string, attempt: CI.WorkflowAttempt): void
   } catch { return [] } }))
   mkdirSync(dirname(file(root)), { recursive: true })
   writeFileSync(file(root), JSON.stringify({ ...attempt, plan: { ...attempt.plan, nodes: attempt.plan.nodes.filter(({ id }) => Object.hasOwn(outputs, id)) }, outputs, variables: [...CIInternal.readVariables] }), { mode: 0o600 })
+}
+/** The rollbacks of the steps that passed, last first: what a no to the question undoes. */
+export const rollbacksOf = (plan: CI.WorkflowPlan): ReadonlyArray<string> => {
+  const passed = plan.nodes.filter(({ status }) => status === "complete" || status === "reused" || status === "verified").map(({ id }) => id).reverse()
+  return passed.flatMap((id) => plan.nodes.filter(({ rollbackFor }) => rollbackFor === id).map(({ id }) => id))
 }

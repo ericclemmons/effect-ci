@@ -24,18 +24,18 @@ export const stage = CI.step("stage", function* () {
   const workspace = yield* pack
 
   yield* CI.env("NPM_TOKEN")
-  return yield* workspace.exec("npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json")
+  return yield* workspace.exec("node scripts/stage.mjs > stage.json")
 })
 
-// npm prints the staged packages by name.
-const Staged = Schema.Record(Schema.String, Schema.Struct({ id: Schema.String, stageId: Schema.String }))
+const Stage = Schema.Struct({ id: Schema.String, stageId: Schema.optional(Schema.String) })
 
 export const approve = CI.step("approve", function* () {
   const workspace = yield* stage
-  const staged = yield* workspace.readJson("stage.json", Staged).pipe(
-    CI.whenPlanning(() => ({ package: { id: "<package>", stageId: "<stage ID>" } })),
+  const { id, stageId } = yield* workspace.readJson("stage.json", Stage).pipe(
+    CI.whenPlanning(() => ({ id: "<package>", stageId: "<stage ID>" })),
   )
-  const [{ id, stageId }] = Object.values(staged)
+  // Without a stage, npm already published it.
+  if (!stageId) return
 
   yield* CI.approval({
     title: "Publish to npm?",

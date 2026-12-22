@@ -28,7 +28,7 @@ await build({
     ` });
   } }],
 });
-const { EffectCIWorkflow, WorkspaceContainer } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
+const { EffectCIWorkflow, WorkspaceContainer, answered } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const example = new URL("../../../examples/supersede-by-inputs/", import.meta.url);
@@ -49,7 +49,11 @@ export interface Platform {
   /** The Object of `exports[name]` called `id`, when it isn't `store`. */
   readonly object?: (name: string, id: string) => object | undefined;
   /** What a check's Container does with the check it was handed, and the supersession its Object gives it; its result, unless it just passes. */
-  readonly onLaunch?: (launch: any, supersede: SupersedeOptions) => Promise<object | void>;
+  readonly onLaunch?: (launch: any, supersede: SupersedeOptions, name: string) => Promise<object | void>;
+  /** `onLaunch` gets the plan too, which is traced as a check is. Otherwise it just passes. */
+  readonly tracesPlan?: boolean;
+  /** What Container `name` has at a path of the checkout. Without it, only a plan and evidence. */
+  readonly files?: (name: string, path: string) => Promise<string | undefined>;
   /** Answers an approval the run asks for. */
   readonly onApproval?: (name: string) => string;
   /** Every command, and the Container it runs in. */
@@ -57,7 +61,7 @@ export interface Platform {
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, files, tracesPlan }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
   const results = new Map<string, object>();
   const images = new Map<string, string | undefined>();
@@ -70,13 +74,13 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       if (options) images.set(name, options.image);
       const command = method === "launchCheck" ? args[0].command : method === "execute" ? args[0] : undefined;
       if (command) onCommand?.(name, command);
-      if (method === "launchCheck") { const result = await onLaunch?.(args[0], args[0].supersede && await WorkspaceContainer.supersedeWith({ ...env, ...objectEnvironment }, { exports, parameters: args[0].supersede.context })); if (result) results.set(`check-${args[0].id}`, result); }
+      if (method === "launchCheck") { const result = !tracesPlan && args[0].stepId === "project workflow" ? undefined : await onLaunch?.(args[0], args[0].supersede && await WorkspaceContainer.supersedeWith({ ...env, ...objectEnvironment }, { exports, parameters: args[0].supersede.context }), name); if (result) results.set(`check-${args[0].id}`, result); }
     }
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage" || method === "exists") return true;
     if (method === "checkpoint") return { id: `snapshot:${args[0]}`, name: args[0], size: 0 };
     if (method === "execute") return { exitCode: 0, stdout: "", stderr: "" };
-    if (method === "readFile") return String(args[0]).includes("effect-ci-plan") ? plan(name) : String(args[0]).includes("host-evidence") ? report : undefined;
+    if (method === "readFile") return files ? files(name, args[0]) : String(args[0]).includes("effect-ci-plan") ? plan(name) : String(args[0]).includes("host-evidence") ? report : undefined;
     return undefined;
   } });
   const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => method === "acquire" ? true : undefined) });
@@ -101,4 +105,11 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
   } catch (error) { failure = error; }
   await Promise.all(background);
   return { output, started: [...started].sort(), released: [...released].sort(), failure, calls, images, ends };
+};
+
+/** The green run the host answers `pushed` with, starting none. */
+export const answer = async (pushed: { readonly repository: string; readonly ref: string; readonly revision: string }, { environment = {}, store = {}, object: named }: Platform): Promise<string | undefined> => {
+  const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => undefined) });
+  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => named?.(name, id) ?? object, idFromName: (id: string) => id }) });
+  return answered({ EFFECT_CI_CLI_VERSION: "1.2.3", ...environment }, exports)(pushed);
 };

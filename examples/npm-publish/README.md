@@ -12,7 +12,11 @@ so npm's own 2FA prompt is the approval.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-`ci.npmrc` gives the token to `npm stage publish` only. Your own `npm login`
+The stage step first asks npm for this version, so it stages it once:
+
+[`scripts/stage.mjs`](./scripts/stage.mjs "source {13,19-20}")
+
+`ci.npmrc` gives the token to that script's npm commands only. Your own `npm login`
 approves:
 
 [`ci.npmrc`](./ci.npmrc "source")
@@ -29,7 +33,7 @@ $ ci plan
   $ npm pack
 ○ stage depends on pack
   secrets: NPM_TOKEN
-  $ npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json
+  $ node scripts/stage.mjs > stage.json
 ⏸ Publish to npm? depends on stage
 ○ approve if approved
   if: ref in [refs/heads/main]
@@ -90,21 +94,20 @@ Staged package fead18df-2316-468e-a3fb-adc9ac6415fd approved and published succe
 ✓ approve if approved
 ```
 
-`n` or Enter leaves the version staged and fails the run. The next run replays
-stage with the same stage id and asks again:
+`n` or Enter leaves the version staged and fails the run. The next run finds that
+stage and asks again:
 
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
 ⏸ Approval requested: Publish to npm?
-Approve? [y/N]
+  Approving runs: npm stage approve 86924a69-524a-4361-8478-e690f056b704
+Approve? [y/N] n
 Error [CI_APPROVAL_REJECTED]: approve was rejected
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
 ⏸ Approval requested: Publish to npm?
-  Approving runs: npm stage approve 70e9642e-b214-4de1-8da2-4a68b708b0ae
+  Approving runs: npm stage approve 86924a69-524a-4361-8478-e690f056b704
 Approve? [y/N] y
-Staged package 70e9642e-b214-4de1-8da2-4a68b708b0ae approved and published successfully.
-✓ stage ⚡ reused depends on pack
-✓ Publish to npm? depends on stage
+Staged package 86924a69-524a-4361-8478-e690f056b704 approved and published successfully.
 ```
 
 Or approve it later with `npm stage approve <id>` or on npmjs.com.
@@ -122,26 +125,23 @@ Error [CI_APPROVAL_UNAVAILABLE]: Publish to npm? npm staged @acme/greet@1.0.0. A
 
 ## Run it again
 
-Nothing changed, so every step replays and the approval shows as previously
-approved. `npm stage approve` doesn't run again:
+Once published, a run stages nothing and asks nothing. The stage step always
+runs: what a command with a secret writes is never kept for reuse.
 
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
-✓ Publish to npm? ⚡ previously approved
 ✓ build ⚡ reused
 ✓ test ⚡ reused depends on build
 ✓ pack ⚡ reused depends on test
-✓ stage ⚡ reused depends on pack
-✓ Publish to npm? ⚡ previously approved depends on stage
-✓ approve if approved
+✓ stage depends on pack
+✓ approve depends on stage
 ```
 
-`--force` runs every step. npm refuses to stage a version twice:
+Change the code without a new version, and npm refuses it:
 
 ```console
-$ EFFECT_CI_ENV=NPM_TOKEN ci run --force
+$ EFFECT_CI_ENV=NPM_TOKEN ci run
 npm error You cannot publish over the previously published versions: 1.0.0.
-Error [CI_COMMAND_FAILED]: Command failed (1): npm stage publish *.tgz --userconfig ci.npmrc --json > stage.json
 ```
 
 Bump the version (`npm version patch`) to publish again.

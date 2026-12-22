@@ -28,6 +28,9 @@ publish:
 
 [`.agents/ci/actions.ts`](./.agents/ci/actions.ts#symbol=deploy "source '--dry-run'")
 
+Calling a deploy hook means "deploy now", so `CI.always` runs the deploy every
+time, even when the code hasn't changed and the build is reused.
+
 ## Define the workflow
 
 Create `.agents/ci.ts`. The `requested` condition matches both

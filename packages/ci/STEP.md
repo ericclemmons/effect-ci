@@ -41,7 +41,8 @@ traced inputs are unchanged. See [CI.always](./ALWAYS.md).
 ## rollback
 
 `.pipe(CI.rollback(undo))` gives a step a step that reverses it. The undo step
-runs once if the step fails after its retries, or a later step fails. Earlier
+runs once if the step fails after its retries, a later step fails or an approval
+is refused. Earlier
 rollbacks unwind in reverse completion order, and the run still reports the
 original failure:
 

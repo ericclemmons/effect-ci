@@ -3,8 +3,8 @@ import type { HostedCheckIdentity } from "../../../../packages/cloudflare/src/ch
 
 export const repository = "https://github.com/ericclemmons/effect-ci"
 export const fixtureRoot = "examples/release-flywheel"
-export const command = "env -i PATH=/usr/local/bin:/usr/bin:/bin node --test worker.test.mjs"
-export const runtimeCommand = "env -i PATH=/usr/local/bin:/usr/bin:/bin node -p 'JSON.stringify({node:process.versions.node,v8:process.versions.v8})'"
+export const command = 'env -i PATH="$PATH" node --test worker.test.mjs'
+export const runtimeCommand = "env -i PATH=\"$PATH\" node -p 'JSON.stringify({node:process.versions.node,v8:process.versions.v8})'"
 export const files = ["worker.mjs", "worker.test.mjs"] as const
 // Host-owned eligibility for one bounded, dependency-free demo. Changes require reenrollment.
 const policy = { version: 1, repository, workflow: "release-flywheel", check: "worker-tests", command,

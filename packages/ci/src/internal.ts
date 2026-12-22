@@ -192,6 +192,9 @@ export const approvedRequestPrefix = "EFFECT_CI_APPROVED_REQUEST_"
 export const hostedApprovals = new WeakSet<object>()
 /** The stderr line a hosted workspace run writes when it stops for approval. */
 export const approvalRequestMarker = "::effect-ci-approval-request::"
+/** After the request: the rollbacks of what passed before it, in order. The host runs them if the answer is no. */
+export const approvalUndoMarker = "::effect-ci-approval-undo::"
+export const undoVariable = "EFFECT_CI_UNDO"
 
 /** The `git push` progress line a host writes when the pushed run waits for
  * approval; `effect-ci push` reads it to ask in the terminal. */
@@ -333,6 +336,9 @@ export const tracerCannotStart = "the tracer can't start in this image"
 /** In a host check's command: a command it runs can't run under a tracer (`trace: false`), so the
  * host runs the check untraced (packages/cloudflare branch-supersede.ts). */
 export const untracedCheckMarker = "EFFECT_CI_UNTRACED_CHECK=1"
+
+/** In the host's plan command: a later run may use what it answered, but where it was already asked for, it runs. */
+export const planCheckMarker = "EFFECT_CI_PLAN_CHECK=1"
 
 /** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
 export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"

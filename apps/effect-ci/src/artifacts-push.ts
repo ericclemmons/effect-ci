@@ -15,9 +15,8 @@ export interface ArtifactsEnvironment {
 }
 
 /** Which run answers a pushed commit. A failed commit pushed again gets a new attempt.
- * Every commit runs: a new commit never borrows another's run, even with the same files,
- * because a workflow's steps can depend on anything (the ref, the event, the date).
- * Checks replay per step from signed receipts instead. */
+ * Another commit never borrows its run, even with the same files: a workflow's steps can depend on anything
+ * (the ref, the event, the date). A branch's commit starts none when every check would be reused (kept-plan.ts). */
 export interface RunIndex {
   /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run) or `pushedBranchKey(commit)`. */
   runFor(repo: string, key: string): Promise<string | undefined>;
@@ -289,6 +288,7 @@ export async function dispatchArtifactsPush(
   environment: ArtifactsEnvironment,
   workflow: Workflow<WorkflowParameters>,
   index?: RunIndex,
+  answered?: Answered,
 ): Promise<{ readonly instanceId: string; readonly started: boolean } | { readonly skipped: string }> {
   let event: PushedEvent | undefined;
   try { event = pushedEvent(body); } catch { event = undefined; }
@@ -301,6 +301,8 @@ export async function dispatchArtifactsPush(
   const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch);
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
+  const earlier = existing.state ? undefined : await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
+  if (earlier) return { skipped: `no check would run: ${earlier} answers it` };
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
@@ -400,11 +402,16 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
   return false;
 };
 
-/** A pushed branch commit's run. */
+/** The green run that answers a branch's commit, when no check would run for it (kept-plan.ts). */
+export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string }) => Promise<string | undefined>;
+
+/** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
-  index: RunIndex | undefined, repo: string, ref: string, revision: string) => {
+  index: RunIndex | undefined, repo: string, ref: string, revision: string, answered?: Answered) => {
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
+  const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
+  if (earlier) return { instanceId: earlier, started: false, answered: true };
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
   return "retry" in result ? undefined : result;
 };

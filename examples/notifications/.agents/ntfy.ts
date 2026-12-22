@@ -12,7 +12,7 @@ const ntfy = CI.notifier("ntfy", async (event) => {
     Finished: ({ workflow, conclusion }) => `${workflow}: ${conclusion}`,
   })
 
-  if (text) {
+  if (text && process.env.NTFY_TOPIC) {
     await fetch(`https://ntfy.sh/${process.env.NTFY_TOPIC}`, { method: "POST", body: text })
   }
 })
