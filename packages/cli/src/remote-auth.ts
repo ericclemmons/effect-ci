@@ -104,7 +104,7 @@ const writeSignIns = (path: string, signIns: Record<string, unknown>) => {
 }
 
 /** The session `cf access token` would answer with, read from the login tool's own file: starting `cf` takes
- * half a second. The token has no second copy, so signing out, which deletes that file, ends it here too. */
+ * half a second. The token has no second copy: deleting that file signs this machine out, here too. */
 export const storedAccessToken = (origin: string, files = signInFiles()): string | undefined => {
   const name = readSignIns(files.signIns)[origin]
   if (typeof name !== "string" || basename(name) !== name) return undefined
