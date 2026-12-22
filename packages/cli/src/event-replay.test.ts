@@ -41,7 +41,7 @@ const asks: Readonly<Record<string, string>> = {
   "the event in the step": step('const event = yield* CI.WorkflowEvent; yield* w.exec(event.ref === "refs/heads/main" ? "cat app.txt; echo quick" : "cat app.txt; echo full")'),
   "all of the event": step('yield* w.exec(`cat app.txt; echo ${(JSON.stringify(yield* CI.WorkflowEvent)).length > 0}`)'),
   "a condition in the step": `const more = CI.step("more", function* () { const w = yield* CI.workspace; yield* w.exec("cat app.txt; echo more") })
-${step('const ran = yield* CI.when(CI.Condition.ref("refs/heads/main"), more); yield* w.exec(`cat app.txt; echo ${ran ? "quick" : "full"}`)')}`,
+${step('const ran = yield* CI.when(more, CI.Condition.ref("refs/heads/main")); yield* w.exec(`cat app.txt; echo ${ran ? "quick" : "full"}`)')}`,
   "a step it depends on": `const kind = CI.step("kind", function* () { const event = yield* CI.WorkflowEvent; return event.ref === "refs/heads/main" ? "quick" : "full" })
 ${step('const which = yield* kind; yield* w.exec(`cat app.txt; echo ${which}`)')}`,
   "a declared variable": step('yield* CI.env("GITHUB_REF"); yield* w.exec("sh ref.sh")'),
