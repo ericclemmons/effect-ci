@@ -318,19 +318,26 @@ const traceInstall = [
   "traced() {",
   "  o=$(mktemp -d $t/run-XXXXXX) || return 1",
   "  pwd > $o/cwd; [ -z \"${h:-}\" ] || : > $o/branch",
-  "  if [ -x /usr/local/bin/effect-ci-trace ]; then",
-  "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $o/trace.json /bin/sh -c \"$1\"; c=$?",
+  // Only Linux, where a host's installs run, can end all an install left.
+  "  e=; [ ! -d /proc/self ] || e=--end-leftovers",
+  // Whether it starts here is known first, so a tracer that is gone afterwards was ended by the install.
+  "  if [ -x /usr/local/bin/effect-ci-trace ] && EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $e $o/probe /bin/sh -c : >/dev/null 2>&1; then",
+  "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $e $o/trace.json /bin/sh -c \"$1\"; c=$?",
   // `dependencyScripts` ran to its end and asks for an install after it.
   `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
-  // What it left running may still write, and its trace is over.
-  "      if [ -d /proc/self ]; then ! grep -qs \"EFFECT_CI_INSTALL=$o\" /proc/[0-9]*/environ",
-  "      else ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F'; fi || touch $o/running",
+  // On Linux the tracer ended everything it left. Elsewhere that may still write, and its trace is over.
+  "      [ -d /proc/self ] || ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F' || touch $o/running",
   "      return $c",
   "    fi",
+  // The tracer was killed, or couldn't end all the install left: that could change the next try's record.
+  "    if [ $c -ge 127 ]; then echo \"the install ended with $c while it was traced: not run again, as something it started may still run\" >&2; return $c; fi",
   // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
   "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
   "  fi",
-  "  /bin/sh -c \"$1\"",
+  // Nothing it left may live on beside the check, whose record of what it read it could change.
+  "  if [ -d /proc/self ] && [ -x /usr/local/bin/effect-ci-trace ] && /usr/local/bin/effect-ci-trace --untraced /bin/sh -c : 2>/dev/null; then",
+  "    /usr/local/bin/effect-ci-trace --untraced /bin/sh -c \"$1\"",
+  "  else /bin/sh -c \"$1\"; fi",
   "}",
 ].join("\n");
 

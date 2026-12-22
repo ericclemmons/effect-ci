@@ -276,6 +276,7 @@ name = "effect-ci-trace"
 version = "0.0.0"
 dependencies = [
  "fspy",
+ "libc",
  "serde_json",
  "tokio",
 ]
