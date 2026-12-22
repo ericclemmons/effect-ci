@@ -551,8 +551,8 @@ export interface SupersededCommand {
   /** The secrets the host gives its command, sealed by whoever gives them (`sealedVariables`). Read again
    * elsewhere, a secret changed meanwhile would be recorded as shipped. */
   readonly variables?: CheckVariables | undefined
-  /** Runs a shell command in the check's Container. */
-  readonly execute: (command: string) => Promise<CheckResult>
+  /** Runs a shell command in the check's Container. `attempt`: this check's on the branch, for `recordStoredResult`. */
+  readonly execute: (command: string, attempt: string) => Promise<CheckResult>
   /** Reads a file relative to `cwd`, or undefined when it is missing. */
   readonly readFile: (path: string) => Promise<string | undefined>
   /** The Object whose Container runs it. */
@@ -679,6 +679,16 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? "it read too many files to record" : reads
+}
+
+/** Writes the result of a command that ended, whose Object was reset or failed before it recorded that: a later deploy
+ * of an older commit must see that this one passed. Without what it read or printed, it counts for no other commit. */
+export const recordStoredResult = async (coordinator: BranchCoordinatorApi, id: string, exitCode: number): Promise<void> => {
+  const attempt = await coordinator.attempt(id)
+  if (!attempt || attempt.state === "passed" || attempt.state === "cancelled") return
+  const state = exitCode === 0 ? "passed" : "failed"
+  await coordinator.update(id, { state })
+  await coordinator.log(`${short(attempt.commit)} ${attempt.label}: ${state}; the host lost what it read, so it counts for no other commit`).catch(() => undefined)
 }
 
 /** How soon to ask again after no answer; twice as long each time. */
@@ -1030,7 +1040,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     }
     return undefined
   })()
-  const running = check.execute(traced)
+  const running = check.execute(traced, id)
   const outcome = await Promise.race([
     running.then(result => ({ result }), (error: unknown) => ({ error })),
     watching.then(superseded => superseded ? { superseded } : new Promise<never>(() => {})),
