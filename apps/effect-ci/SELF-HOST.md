@@ -432,6 +432,9 @@ replaced, with a link to the newer commit's run. Declare a deploy step's credent
 never waits. If two runs of it overlapped, the next commit
 runs it again.
 
+Stopping a run, from the dashboard or with `cf`, stops its running commands too, a
+deploy included, within about a minute.
+
 A check that is granted a secret also runs again when the secret's value changed, or
 the account it deploys to. The host compares hashes made with a key that never
 leaves its own storage; no container, log or run page gets one.
