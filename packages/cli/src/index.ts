@@ -59,6 +59,10 @@ export const ExitCode = {
   usage: 2,
   providerUnavailable: 3,
   approval: 4,
+  /** On a host: the step asked for failed itself. What it needs passed, so an optional one may fail like this. */
+  ownFailure: 5,
+  /** On a host: a step the workflow asks for before this one failed (`--needs`). */
+  neededFailure: 6,
 } as const
 
 type ExitCode = typeof ExitCode[keyof typeof ExitCode]
@@ -426,6 +430,8 @@ interface ParsedInvocation {
   readonly targets: ReadonlyArray<string>
   /** One step of the workflow, by its id: it needs no export. */
   readonly step?: string
+  /** Steps the run fails with, even where the one asked for goes on without them. */
+  readonly needs: ReadonlyArray<string>
   /** Number of `-v` flags: 1 logs step details, 2 or more also logs debug details. */
   readonly verbose: number
   readonly force: boolean
@@ -484,6 +490,7 @@ const parseInvocation = (
         force: { type: "boolean" },
         log: { type: "string" },
         step: { type: "string" },
+        needs: { type: "string", multiple: true },
       },
       strict: true,
     })
@@ -528,6 +535,7 @@ const parseInvocation = (
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to ci run")
 
   const step = parsed.values.step as string | undefined
+  if (parsed.values.needs !== undefined && step === undefined) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--needs only applies to ci run --step <id>")
   if (step !== undefined && (command !== "run" || !step))
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--step takes the id of a step to run: ci run --step <id>")
 
@@ -552,6 +560,7 @@ const parseInvocation = (
     log,
     ...(target ? { target } : {}),
     ...(step === undefined ? {} : { step }),
+    needs: (parsed.values.needs as ReadonlyArray<string> | undefined) ?? [],
   }
 }
 
@@ -573,7 +582,7 @@ Usage:
   ci                            Show this help and project targets
   ci --version [-v]             Print the running effect-ci version (-v: which install runs)
   ci run [targets...] [--force] [--log=prefixed|grouped] [--format=text|json]
-  ci run --step <id>            Run one step by its id, exported or not
+  ci run --step <id> [--needs <id>]  Run one step by its id, exported or not; fail when a needed one does
   ci plan [targets...] [--format=text|json|mermaid|dot]
   ci list [--format=text|json]
   ci doctor [--format=text|json]  Check host access without starting a run
@@ -1026,19 +1035,31 @@ const selectedWorkflow = (
     .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
+/** On a host: the run's checks that failed so far. The workflow may ask for a step only then. */
+const failedChecks = (): ReadonlyArray<CIInternal.FailedCheck> | undefined => {
+  const text = process.env.EFFECT_CI_FAILED_CHECKS
+  return text === undefined ? undefined : JSON.parse(text) as ReadonlyArray<CIInternal.FailedCheck>
+}
+
 /** The workflow's own step `id`, for this run's event: found by planning it, so it needs no export, and
- * another step with that id, or the step before a `CI.rollback` was added, never stands in for it. */
-const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
+ * another step with that id, or the step before a `CI.rollback` was added, never stands in for it.
+ * `needs` are steps the workflow asks for that `id` runs too: one it didn't get to runs after it. */
+const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: ReadonlyArray<string>, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
   const asked = new Map<string, CIInternal.AskedStep>()
-  await CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
+  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
-  }).catch((error: unknown) => { if (!asked.has(id)) throw error })
+  }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()))).catch((error: unknown) => { if (!asked.has(id)) throw error })
   const found = asked.get(id)
   if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
   // Planned, it holds what an earlier step returns in a plan, not what it really returned.
   if (found.inline)
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
-  return CI.workflow(`${workflow.id}/${id}`, found.step).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
+  const others = needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] })
+  return CI.workflow(`${workflow.id}/${id}`, function* () {
+    const value = yield* found.step
+    for (const other of others) yield* other
+    return value
+  }).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
 }
 
 const list = (program: Program, format: OutputFormat): void => {
@@ -1072,6 +1093,8 @@ export const main = async (
   const logs: StepLog[] = []
   // What a failed run reports beside its error: the plan as far as it got, and the question it stopped on.
   let failedPlan: CI.WorkflowPlan | undefined
+  // On a host: the one step asked for, and whether it failed itself.
+  let only: string | undefined, ownFailure = false, neededFailure = false
   const asked = new Map<string, CI.ApprovalRequest>()
 
   try {
@@ -1124,7 +1147,9 @@ export const main = async (
       ? program.local({ root, workflowPath })
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
-    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, configured)
+    if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE === "1")
+      only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
+    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, configured)
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)
@@ -1147,10 +1172,11 @@ export const main = async (
     )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
     const result = await (async () => {
       try {
-        return await CI.runPromise(localWorkflow, {
+        return await Effect.runPromise(CI.run(localWorkflow, {
           ...configured,
           onEvent: (event) => {
             if (event.type === "workflow.plan") failedPlan = event.plan
+            if (event.type === "step.status" && event.stepId === only) ownFailure = event.status === "failed"
             if (event.type === "approval.requested") asked.set(event.stepId, event.approval)
             return configured.onEvent?.(event)
           },
@@ -1162,7 +1188,7 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        })
+        }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } finally {
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }
@@ -1218,7 +1244,8 @@ export const main = async (
       console.error(`Error [${failure.code}]: ${failure.message}`)
     }
 
-    return failure.exitCode
+    if (failure.exitCode !== ExitCode.workflowFailure) return failure.exitCode
+    return neededFailure ? ExitCode.neededFailure : ownFailure ? ExitCode.ownFailure : failure.exitCode
   }
 }
 

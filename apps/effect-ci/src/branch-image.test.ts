@@ -1,5 +1,6 @@
 // A CI.image is started for its content, which the host reads from the run's own commit. The name a
 // workflow gives it is a label any branch can choose (REVIEW-1's finding 4).
+import { plannedSteps } from "./plan.test-support.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -143,7 +144,7 @@ const host = (t: TestContext) => {
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 const passed = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "a", command: "node a.mjs", scope: "inputs" },
   evidence: { root: ".", inputs: {}, env: {}, set: [] } });
-const checksPlan = JSON.stringify({ plan: { plan: { nodes: [{ id: "check-a", target: "checkA", dependencies: [], after: [] }] } } });
+const checksPlan = JSON.stringify({ plan: plannedSteps([{ id: "check-a", target: "checkA", dependencies: [], after: [] }]) });
 
 test("a branch that builds its own image under the name of main's never gives main that image", async t => {
   const { repo, push, is } = host(t);
@@ -276,7 +277,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${path}), not "default"`;
   // The plan sandbox's answer (plan-runtime.ts), in the image it is asked about.
   const sandbox = (after = nodes) => ({ load: () => ({ getEntrypoint: () => ({ plan: async (_goals: unknown, _cwd: unknown, _event: unknown, image: string) => ({ needed: [], refusals: [],
-    planned: JSON.stringify(image === label ? { plan: { plan: { nodes: after } } } : { plan: { plan: { nodes: after }, error: { message } }, imaged: ["ship"] }) }) }) }) });
+    planned: JSON.stringify(image === label ? { plan: plannedSteps(after) } : { plan: { ...plannedSteps(after), error: { message } }, imaged: ["ship"] }) }) }) }) });
   const run = (revision: string, LOADER = sandbox(), queue = false) => push("app", revision, label, path, "refs/heads/main", undefined, { LOADER }, queue);
   const first = await run(commit(project));
   assert.deepEqual(Object.keys(first.steps).filter(step => step === "check-a" || step === "ship"), ["check-a", "ship"]);
@@ -410,7 +411,7 @@ for (const imaged of [false, true]) test(`nothing after a deploy that a newer co
   const nodes = [{ id: "ship", target: "ship", dependencies: [], after: [], secrets: ["TOKEN"] }, { id: "publish", target: "publish", dependencies: [], after: ["ship"] }, { id: "announce", target: "announce", dependencies: [], after: ["ship", "publish"] }];
   const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${path}), not "default"`;
   const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async (_goals: unknown, _cwd: unknown, _event: unknown, image: string) => ({ needed: [], refusals: [],
-    planned: JSON.stringify(!imaged || image === label ? { plan: { plan: { nodes } } } : { plan: { plan: { nodes }, error: { message } }, imaged: ["publish"] }) }) }) }) };
+    planned: JSON.stringify(!imaged || image === label ? { plan: plannedSteps(nodes) } : { plan: { ...plannedSteps(nodes), error: { message } }, imaged: ["publish"] }) }) }) }) };
   const start = (revision: string) => push("app", revision, imaged ? label : undefined, path, "refs/heads/main", undefined, { LOADER, EFFECT_CI_SECRET_TOKEN: "x" }, false, undefined, true);
   const files = { ...main, ".agents/ci.ts": "export default 1\n" }, older = commit(files), newer = commit({ ...files, "app.txt": "2" });
   landings.push(newer, older);

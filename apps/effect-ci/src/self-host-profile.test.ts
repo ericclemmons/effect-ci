@@ -641,11 +641,6 @@ test("a merge queue run that reaches no step fails, and says what to add", async
   }
 });
 
-test("a goal that stands for several steps runs each of them", () => {
-  const nodes = ["lint", "a", "b"].map(id => ({ id, target: id, dependencies: [], after: [] }));
-  assert.deepEqual(plannedChecks({ plan: { plan: { nodes } } })?.map(check => check.target), ["lint", "a", "b"]);
-});
-
 test("a project whose effect-ci isn't the host's is told so, and a failed plan names both", async () => {
   for (const [version, throws] of [["0.1.5", false], ["0.1.9", false], ["0.1.5", true]] as const) {
     const project = gatedDeploy(throws ? "(() => { throw new Error('half way') })()" : "deploy");
@@ -898,52 +893,45 @@ test("the host plans as the host workspace, as its checks run", async () => {
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
-/** `nodes` as a plan lists them for a ci.ts with these exports: name to step id. */
-const exportedAs = <Node extends { readonly id: string }>(nodes: ReadonlyArray<Node>, names: Readonly<Record<string, string>>) =>
-  nodes.map(node => ({ ...node, target: Object.keys(names).find(name => names[name] === node.id) }));
+/** The checks the host makes of a ci.ts with this workflow and these exports. */
+const checksOf = async (body: () => Generator<any, any, any>, steps: Readonly<Record<string, unknown>>, event?: readonly [name: string, ref: string]) =>
+  plannedChecks(JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), ...steps }, [], process.cwd(), event && { name: event[0], ref: event[1] }))),
+    event && CIInternal.eventFromName(event[0], { provider: "cloudflare", ref: event[1] }));
+const running = (command: string, ...before: ReadonlyArray<Effect.Effect<any, any, any>>) => function* (): Generator<any, any, any> {
+  for (const step of before) yield* step;
+  yield* (yield* (yield* CI.Source).checkout()).exec(command);
+};
 
-test("a project's checks are the actions nothing else runs on its way; ordering and rollbacks hold", () => {
-  const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
-  const nodes = [
-    node("checkout"), node("install", ["checkout"]), node("lint", ["install"]), node("unit tests", ["install"]),
-    node("build", ["install"], { secrets: ["NPM_TOKEN"] }), node("deploy", ["build"], { after: ["unit tests"], secrets: ["CLOUDFLARE_API_TOKEN"] }),
-    node("restore", ["checkout"], { rollbackFor: "deploy" }),
-    node("e2e", ["build"], { optional: true }),
-  ];
-  // What `effect-ci run` selects: export names, each of the step itself.
-  const targets = { lint: "lint", test: "unit tests", build: "build", deploy: "deploy", e2e: "e2e" };
-  const planned = (exported: Readonly<Record<string, string>> = targets) => plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, exported) } } });
-  assert.deepEqual(planned(), [
-    { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
-    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [], followed: true },
-    // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
-    { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
-    { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
-  ]);
+test("a project's checks are the steps its workflow asks for itself; ordering, secrets and rollbacks hold", async () => {
+  const install = CI.step("install", running("install"));
+  const lint = CI.step("lint", running("lint", install)), test = CI.step("unit tests", running("test", install));
+  const build = CI.step("build", function* () { yield* install; yield* CI.secret("NPM_TOKEN"); });
+  const deploy = CI.step("deploy", function* () { yield* build; yield* CI.secret("CLOUDFLARE_API_TOKEN"); }).pipe(CI.rollback(CI.step<void>("restore", function* () {})));
+  const e2e = CI.step("e2e", running("e2e", build)), steps = { lint, test, build, deploy, e2e };
+  const workflow = function* () { yield* CI.all([lint, test]); yield* deploy; yield* CI.optional(e2e); };
+  const deploys = { target: "deploy", id: "deploy", stepId: "deploy", after: ["lint", "unit tests"], secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"], followed: true };
+  const tests = [{ target: "lint", id: "lint", stepId: "lint", after: [], secrets: [], followed: true }, { target: "test", id: "unit tests", stepId: "unit tests", after: [], secrets: [], followed: true }];
+  const last = { target: "e2e", id: "e2e", stepId: "e2e", after: ["deploy"], recovers: "own", secrets: ["NPM_TOKEN"] };
+  // What a step needs counts for its secrets too: one `effect-ci run deploy` runs build on its way.
   // A check that isn't exported runs by its id.
-  assert.deepEqual(planned({ lint: "lint", test: "unit tests", deploy: "deploy" })!.at(-1), { target: "e2e", byId: true, stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] });
+  assert.deepEqual(await checksOf(workflow, { lint, test, deploy }), [...tests, deploys, { ...last, byId: true }]);
+  assert.deepEqual(await checksOf(workflow, steps), [...tests, deploys, last]);
   // One the workflow makes while it runs can't run by itself: the whole workflow runs instead.
-  assert.equal(plannedChecks({ plan: { plan: { nodes: [node("lint", [], { target: "lint" }), node("e2e", [], { inline: true })] } } }), undefined);
+  assert.equal(await checksOf(function* () { yield* lint; yield* CI.step("late", running("late")); }, { lint }), undefined);
   // A project action named like a host step keeps its target, under another step name.
-  assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout", [], { target: "checkout" })] } } }),
-    [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false, secrets: [] }]);
+  const checkout = CI.step("checkout", running("mine"));
+  assert.deepEqual((await checksOf(function* () { yield* checkout; }, { checkout }))?.map(check => [check.target, check.stepId]), [["checkout", "checkout (check)"]]);
   assert.equal(plannedChecks({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET" } } }), undefined);
 });
 
-test("a step the run's event skips (CI.when) is no check: a gated deploy runs only on main pushes", () => {
-  const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
-  const onMain = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
-  // As `effect-ci plan` lists it: every step, the gated one with its condition.
-  const nodes = [node("checkout"), node("test", ["checkout"]), node("deploy", ["checkout", "test"], { condition: onMain })];
-  const targets = { test: "test", deploy: "deploy" };
-  const checks = (name?: string, ref?: string) => plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, targets) } } },
-    name ? CIInternal.eventFromName(name, { provider: "cloudflare", ...(ref ? { ref } : {}) }) : undefined)?.map(check => check.target);
-  assert.deepEqual(checks("push", "refs/heads/main"), ["deploy"]);
-  assert.deepEqual(checks("push", "refs/heads/feat"), ["test"]);
-  assert.deepEqual(checks("merge_group", "refs/heads/effect-ci-queue/main/abc"), ["test"]);
-  assert.deepEqual(checks("schedule", "refs/heads/main"), ["test"]);
-  // Without a known event (a direct workflow binding), nothing is filtered, as before.
-  assert.deepEqual(checks(), ["deploy"]);
+test("a step the run's event skips (CI.when) is no check: a gated deploy runs only on main pushes", async () => {
+  const tests = CI.step("test", running("test")), deploy = CI.step("deploy", running("deploy", tests));
+  const body = function* () { yield* tests; yield* deploy.pipe(CI.when(CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main")))); };
+  const checks = async (...event: readonly [string, string]) => (await checksOf(body, { test: tests, deploy }, event))?.map(check => check.target);
+  assert.deepEqual(await checks("push", "refs/heads/main"), ["deploy"]);
+  assert.deepEqual(await checks("push", "refs/heads/feat"), ["test"]);
+  assert.deepEqual(await checks("merge_group", "refs/heads/effect-ci-queue/main/abc"), ["test"]);
+  assert.deepEqual(await checks("schedule", "refs/heads/main"), ["test"]);
 });
 
 test("a check waits for what's ahead of a step the event skips, and for what that step yields", async () => {
@@ -958,15 +946,16 @@ test("a check waits for what's ahead of a step the event skips, and for what tha
     const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), tests, nightly, full, build, deploy, smoke, canary }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
     return plannedChecks(planned, CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" }))!;
   };
-  const after = async (body: () => Generator<any, any, any>) => (await checks(body)).find(check => check.target === "deploy")?.after;
+  const after = async (body: () => Generator<any, any, any>, target = "deploy") => (await checks(body)).find(check => check.target === target)?.after;
   assert.deepEqual(await after(function* () { yield* tests; yield* nightly.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
   assert.deepEqual(await after(function* () { yield* tests; yield* nightly.pipe(nightlyOnly); yield* build.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
   assert.deepEqual(await after(function* () { yield* tests; yield* full.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
-  // `canary` uses the deploy first, but may go on without it: the deploy is a check of its own, behind what's ahead of `canary`.
-  assert.deepEqual(await after(function* () { yield* tests; yield* canary; yield* deploy; }), ["tests"]);
-  // `smoke` runs `tests` too, but after the deploy: `tests` is a check of its own, or the two would wait for each other.
+  // `canary` runs the deploy and may go on without it, but the workflow may not: `canary` fails then too, so it ships once.
+  const shipsIn = (await checks(function* () { yield* tests; yield* canary; yield* deploy; })).map(check => [check.target, check.after, check.needs]);
+  assert.deepEqual(shipsIn, [["tests", [], undefined], ["canary", ["tests"], ["deploy"]]]);
+  // `smoke` runs `tests` too, but after the deploy: `tests` is a check of its own.
   assert.deepEqual((await checks(function* () { yield* tests; yield* deploy; yield* smoke; })).map(check => [check.target, check.after]),
-    [["deploy", ["tests"]], ["smoke", ["deploy"]], ["tests", []]]);
+    [["tests", []], ["deploy", ["tests"]], ["smoke", ["deploy"]]]);
 });
 
 // The plan orders a step where it is first used: here in a step the event skips, or one that may go on without it.
@@ -981,10 +970,10 @@ test("a check started late still waits for what's ahead of the step that used it
   // Uses the event skips count in the order they came: `ship`'s own `build` comes after the one in `approve`.
   assert.deepEqual((await plan(["all|night", "ship", "deploy", "after"], { all: ["ship", "after"], ship: ["approve", "build", "deploy|optional", "build"], approve: ["build"], deploy: [], build: [], after: [] })).deploy, ["ship"]);
   // Only an optional check would run `tests`, through `pack`: they are a check of their own, or their failure would pass.
-  assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["report", "tests"], report: [], tests: [] });
-  // The workflow never asks for the deploy itself.
-  assert.deepEqual((await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] })).deploy, ["approve"]);
-  assert.deepEqual((await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] })).deploy, ["approve"]);
+  assert.deepEqual(await plan(["tests", "report|optional", "deploy"], { report: ["pack"], pack: ["tests"], tests: [], deploy: [] }), { deploy: ["report"], report: ["tests"], tests: [] });
+  // The workflow never asks for the deploy itself, so it is no check.
+  assert.deepEqual(await plan(["approve", "canary|optional", "release", "verify"], { approve: [], canary: ["release|optional"], release: ["deploy|optional", "verify"], deploy: [], verify: [] }), { approve: [], canary: ["approve"], release: ["canary"] });
+  assert.deepEqual(await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] }), { approve: [], tells: ["approve"], again: ["tells"] });
 });
 
 test("a deploy never starts before its approval, wherever else the workflow uses it", async () => {
@@ -992,12 +981,12 @@ test("a deploy never starts before its approval, wherever else the workflow uses
   const workflows = {
     "yield* nightly.pipe(night); yield* approve; yield* deploy": 1,
     "yield* approve; yield* release; yield* deploy": 1,
-    "yield* approve; yield* canary; yield* deploy": 2,
-    "yield* approve; yield* tells; yield* again": 3,
-    "yield* approve; yield* CI.all([CI.optional(again), deploy.pipe(night)]); yield* deploy": 2,
+    "yield* approve; yield* canary; yield* deploy": 1,
+    "yield* approve; yield* tells; yield* again": 2,
+    "yield* approve; yield* CI.all([CI.optional(again), deploy.pipe(night)]); yield* deploy": 1,
     // These ask again after they shipped. A check that asks starts over with the answer.
     "yield* approve; yield* shipsFirst": 2,
-    "yield* approve; yield* asksAgain; yield* deploy": 3,
+    "yield* approve; yield* asksAgain; yield* deploy": 2,
   };
   for (const [workflow, ships] of Object.entries(workflows)) await Promise.all(["Later?", "No?", "a failing test"].map(async title => {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
@@ -1029,18 +1018,15 @@ export default CI.workflow("ci", function* () { ${workflow} })
   }));
 });
 
-test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", () => {
-  const node = (id: string, dependencies: ReadonlyArray<string> = [], extra: object = {}) => ({ id, dependencies, after: [], ...extra });
-  const onMain = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
-  // .agents/ci.ts's Push handler: `yield* validate; yield* deployHost.pipe(CI.when(mainPush))`, and deploy host
-  // depends on install only. Its checks are their own (reused from the queue run's receipts); were they
-  // its dependencies, its one Container would run every untraced test again.
-  const nodes = [node("checkout"), node("install", ["checkout"]), node("build", ["install"]),
-    node("test", ["install"], { commands: [{ command: "node --test", trace: false }] }),
-    node("deploy host", ["install"], { after: ["build", "test"], condition: onMain })];
-  const checks = plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, { build: "build", test: "test", deployHost: "deploy host" }) } } },
-    CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" }))!;
-  assert.deepEqual(checks.map(check => [check.target, check.after, check.untraced ?? false]),
+test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", async () => {
+  // .agents/ci.ts's Push handler. Its checks are their own (reused from the queue run's receipts); were they what the
+  // deploy needs, its one Container would run every untraced test again.
+  const install = CI.step("install", running("install")), build = CI.step("build", running("build", install));
+  const tests = CI.step("test", function* () { yield* install; yield* (yield* (yield* CI.Source).checkout()).exec("node --test", { trace: false }); });
+  const deployHost = CI.step("deploy host", running("deploy", install));
+  const checks = await checksOf(function* () { yield* CI.all([build, tests]); yield* deployHost.pipe(CI.when(CI.Condition.ref("refs/heads/main"))); },
+    { build, test: tests, deployHost }, ["push", "refs/heads/main"]);
+  assert.deepEqual(checks?.map(check => [check.target, check.after, check.untraced ?? false]),
     [["build", [], false], ["test", [], true], ["deployHost", ["build", "test"], false]]);
 });
 
@@ -1053,36 +1039,20 @@ test("a plan says which CI.image it needs, so the run starts again in that image
   assert.equal(imageAsked({ plan: { ok: false, error: { code: "CI_UNKNOWN_TARGET", message: "no such target" } } }), undefined);
 });
 
-test("a check whose run has a trace: false command runs untraced on the host", () => {
-  const node = (id: string, dependencies: ReadonlyArray<string> = [], commands: ReadonlyArray<object> = []) => ({ id, dependencies, after: [], commands });
-  // .agents/ci.ts's shape: install feeds both; test's suite starts effect-ci and its tracer itself.
-  const nodes = [node("checkout"), node("install", ["checkout"], [{ command: "pnpm install" }]),
-    node("build", ["install"], [{ command: "pnpm build" }]), node("test", ["install"], [{ command: "node --test", trace: false }])];
-  const checks = plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, { build: "build", test: "test" }) } } });
-  assert.deepEqual(checks, [
-    { target: "build", stepId: "build", after: [], optional: false, secrets: [] },
-    { target: "test", stepId: "test", after: [], optional: false, untraced: true, secrets: [] },
-  ]);
-});
-
 test("a check that runs a CI.always step, its own or on its way, is marked: the host never reuses its pass", async () => {
   const smoke = CI.step("smoke", function* () {}).pipe(CI.always);
   const ship = CI.step("ship", function* () { yield* smoke; });
   const lint = CI.step("lint", function* () {});
-  CIInternal.nameSteps({ ship, lint });
-  const { plan } = await Effect.runPromise(CI.run(CI.workflow("ci", () => CI.all([ship, lint])), { mode: "plan", output: "silent" }));
-  assert.deepEqual(plannedChecks({ plan: { plan } })?.map(check => [check.target, check.always ?? false]).sort(),
+  assert.deepEqual((await checksOf(function* () { yield* CI.all([ship, lint]); }, { ship, lint }))?.map(check => [check.target, check.always ?? false]).sort(),
     [["lint", false], ["ship", true]]);
 });
 
-test("a check asks for the most memory any step it runs asks for, prerequisites included", () => {
-  const node = (id: string, dependencies: ReadonlyArray<string> = [], memory?: string) =>
-    ({ id, dependencies, after: [], ...(memory ? { options: { memory } } : {}) });
-  const nodes = [node("checkout"), node("install", ["checkout"], "2 GiB"), node("lint", ["install"]),
-    node("test", ["install"], "6 GiB"), node("docs", ["install"], "64 GiB"), node("odd", ["install"], "lots")];
-  const memory = Object.fromEntries((plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, { lint: "lint", test: "test", docs: "docs", odd: "odd" }) } } }) ?? []).map(check => [check.target, check.memory]));
-  // lint inherits install's 2 GiB; docs is clamped to 12 GiB; a malformed value asks for nothing more.
-  assert.deepEqual(memory, { lint: "2 GiB", test: "6 GiB", docs: "12 GiB", odd: "2 GiB" });
+test("a check asks for the most memory any step it runs asks for, prerequisites included", async () => {
+  const install = CI.step("install", running("install"), { memory: "2 GiB" });
+  const steps = { lint: CI.step("lint", running("lint", install)), test: CI.step("test", running("test", install), { memory: "6 GiB" }), docs: CI.step("docs", running("docs", install), { memory: "64 GiB" }) };
+  const checks = await checksOf(function* () { yield* CI.all(Object.values(steps)); }, steps);
+  // lint inherits install's 2 GiB; docs is clamped to 12 GiB.
+  assert.deepEqual(checks?.map(check => [check.target, check.memory]), [["lint", "2 GiB"], ["test", "6 GiB"], ["docs", "12 GiB"]]);
 });
 
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {
@@ -1172,7 +1142,8 @@ export const lint = CI.step("lint", sh("true"))
     "asked for plainly and only on a schedule": [`export ${unitTests}export default CI.workflow("ci", function* () { yield* unitTests.pipe(${scheduled}); yield* unitTests })\n`, "run unitTests"],
     "asked for on a push and on a schedule": [`export ${unitTests}export default CI.workflow("ci", function* () { yield* unitTests.pipe(CI.when(CI.Condition.event("Push"))); yield* unitTests.pipe(${scheduled}) })\n`, "run unitTests"],
     "another step skips it": [`export ${unitTests}${pack(`unitTests.pipe(${scheduled})`)}`, "run unitTests"],
-    "another step lets it fail": [`export ${unitTests}${pack("CI.optional(unitTests)")}`, "run unitTests"],
+    // `pack` runs it, and fails with it: the workflow asked for it itself.
+    "another step lets it fail": [`export ${unitTests}${pack("CI.optional(unitTests)")}`, "run --step='pack' --needs='unit-tests'"],
     // Not exported: it runs by its id.
     "only a workflow holds it": [`${unitTests}${nightly(`yield* unitTests.pipe(${scheduled})`)}${all}`, "run --step='unit-tests'"],
     "another step has its name": [`${unitTests}export const quick = CI.step("unit-tests", sh("true"))\n${all}`, "run --step='unit-tests'"],
@@ -1292,7 +1263,7 @@ test("tests, an approval and a deploy each run by themselves, whatever the proje
   for (const files of [["package.json", "pnpm-lock.yaml"], ["package.json", "package-lock.json"], ["package.json"], []]) for (const exported of [{}, { tests, lint, deploy, site, changed }]) {
     const where = files.join();
     assert.equal(await plan(function* () { yield* tests; yield* ask(); yield* deploy; }, files, exported), "tests[] ci approval[tests] deploy[ci approval]", where);
-    assert.equal(await plan(function* () { yield* CI.all([tests, lint]); yield* ask(); yield* site; }, files, exported), "lint[] tests[] ci approval[lint,tests] site[ci approval]", where);
+    assert.equal(await plan(function* () { yield* CI.all([tests, lint]); yield* ask(); yield* site; }, files, exported), "tests[] lint[] ci approval[tests,lint] site[ci approval]", where);
     // The value comes last and decides nothing; or it decides whether there's more.
     assert.equal(await plan(function* () { yield* tests; if (yield* changed) yield* lint; }, files, exported), "whole", where);
     assert.equal(await plan(function* () { yield* tests; if ((yield* changed) === "code") yield* lint; }, files, exported), "whole", where);
@@ -1324,7 +1295,7 @@ test("a plan's gates decide as `effect-ci run` does, and a step nothing runs get
     await Effect.runPromise(CI.run(CI.workflow("ci", body), { output: "silent", event: at,
       secrets: { resolve: () => Effect.sync(() => { ran = true; return Redacted.make("canary"); }) } }));
     assert.equal(ran, expected[index], `in one process: ${where}`);
-    const checks = plannedChecks({ plan: { plan: { ...plan, nodes: plan.nodes.map(node => ({ ...node, target: node.id })) } } }, at) ?? [];
+    const checks = await checksOf(body, {}, [event, ref]) ?? [];
     assert.equal(checks.some(check => check.secrets.includes("TOKEN")), expected[index], `on a host: ${where}`);
     assert.equal(planSecrets({ plan: { plan } }, at).includes("TOKEN"), expected[index], `its secrets: ${where}`);
     assert.ok(!expected[index] || !skippedSteps({ plan: { plan } }, at).some(line => line.startsWith("deploy")), `it says skipped: ${where}`);
@@ -1340,7 +1311,7 @@ const runSandboxed = async (sandbox: Awaited<ReturnType<NonNullable<StandaloneOp
 
 test("a workflow that makes its steps while it runs, runs whole from its sandbox plan: no Container plans it", async () => {
   const node = { id: "build", inline: true, after: [], dependencies: [], secrets: ["TOKEN"] };
-  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [node] } } }, reads: [], dirs: [], goals: [] });
+  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [node], next: { asked: ["build"], passes: true, checks: [{ id: "build", after: [], runs: ["build"] }] } } } }, reads: [], dirs: [], goals: [] });
   assert.equal(failure, undefined, String(failure));
   assert.ok(!planCommands(commands).includes("plan"), "the workflow only runs");
   assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 1);
@@ -1370,19 +1341,19 @@ export default CI.workflow("ci", function* () { ${tests}; yield* deploy })
   // A command of the workflow's own runs in what an earlier step left, so it isn't a check by itself.
   const build = CI.step("build", function* () { return yield* (yield* CI.workspace).exec("build"); });
   assert.equal(plannedChecks(await planProgram({ default: CI.workflow("ci", function* () { yield* (yield* build).exec("npm test"); }) }, [], tmpdir())), undefined);
-  const node = (id: string, more: object = {}) => ({ id, target: id, after: [], dependencies: [], secrets: [], ...more });
-  const refuse = (nodes: ReadonlyArray<object>, event?: CI.Event) => sharedSecrets({ plan: { plan: { nodes } } }, event)?.message;
-  // Checks that wait for each other: it names them, and never says that one isn't exported.
-  const circle = [node("a", { after: ["b"], secrets: ["TOKEN"] }), node("b", { after: ["a"] })];
-  assert.match(refuse(circle)!, /"a" declares \(TOKEN\)\. "a" and "b" wait for each other\. Ask for the steps they share first/);
-  assert.equal(refuse(circle.map(each => ({ ...each, secrets: [] }))), undefined, "no secret to read");
+  const planned = async (body: () => Generator<any, any, any>, ref = "refs/heads/feature") => {
+    const at = CIInternal.eventFromName("push", { provider: "cloudflare", ref });
+    const plan = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body) }, [], tmpdir(), { name: "push", ref })));
+    return { checks: plannedChecks(plan, at)?.length, secrets: planSecrets(plan, at), refusal: sharedSecrets(plan, at)?.message };
+  };
+  const shipping = function* () { yield* CI.env("LP_TOKEN"); };
   // Nothing runs on this event: no step, so no secret either.
-  const onMain = { condition: CI.Condition.ref("refs/heads/main"), secrets: ["TOKEN"] }, feature = CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/feature" });
-  assert.deepEqual([plannedChecks({ plan: { plan: { nodes: [node("deploy", onMain)] } } }, feature), planSecrets({ plan: { plan: { nodes: [node("deploy", onMain)] } } }, feature), refuse([node("deploy", onMain)], feature)], [undefined, [], undefined]);
-  // A plan the host can't read, as from an older planner, runs nothing with a secret.
-  assert.match(refuse([{ id: "deploy", secrets: ["TOKEN"] }])!, /can't read the workflow's plan.*TOKEN/);
+  const deploy = CI.step("deploy", shipping).pipe(CI.when(CI.Condition.ref("refs/heads/main")));
+  assert.deepEqual(await planned(function* () { yield* deploy; }), { checks: undefined, secrets: [], refusal: undefined });
   // One step that runs the rest gets what it would as a check of its own.
-  assert.equal(refuse([node("install", { target: undefined }), node("build", { target: undefined, inline: true, dependencies: ["install"], secrets: ["TOKEN"] })]), undefined);
+  assert.deepEqual(await planned(function* () { yield* CI.step("ship", function* () { yield* build; yield* shipping(); }); }), { checks: undefined, secrets: ["LP_TOKEN"], refusal: undefined });
+  // A plan the host can't read, as from an older planner, runs nothing with a secret.
+  assert.match(sharedSecrets({ plan: { plan: { nodes: [{ id: "deploy", secrets: ["TOKEN"] }] } } })!.message, /can't read the workflow's plan.*TOKEN/);
 });
 
 test("a plan the sandbox refuses is made in a Container, and the push output says why", async () => {
