@@ -359,10 +359,10 @@ test("ci push ends with what its checks did, from the run's own events: the wate
     step("step_started", 'start:"test"-1', 1000), step("step_completed", 'start:"test"-1', 1500),
     step("step_started", 'command:["test",1]:launch-1', 1500), step("wait_started", 'command:["test",1]:result-1', 1600), step("wait_completed", 'command:["test",1]:result-1', 3000),
     step("wait_started", 'command:["test",2]:result-1', 3000), step("wait_completed", 'command:["test",2]:result-1', 9000),
-    step("step_completed", 'check:"test"-1', 9000, failing ? { check: "test", result: "failed", failure: { exitCode: 1, lines: ["src/a.test.ts:3 is wrong"], target: "test" } } : { check: "test", result: "passed" }),
+    step("step_completed", 'check:"test"-1', 9000, failing ? { check: "test", result: "failed", failure: { exitCode: 1, lines: ["src/a.test.ts:3 is wrong"], target: "test" } } : { check: "test", result: "passed", because: { reason: "inputs-changed", files: ["src/a.ts"] } }),
     // In a project's own image, after waiting for a free Container.
     step("wait_started", 'image-1:slot:"e2e":granted-1', 1000), step("wait_completed", 'image-1:slot:"e2e":granted-1', 3000), step("wait_started", 'image-1:command:["e2e",1]:result-1', 3500),
-    step("step_completed", 'image-1:check:"e2e"-1', 5000, { check: "e2e", result: "passed" }),
+    step("step_completed", 'image-1:check:"e2e"-1', 5000, { check: "e2e", result: "passed", because: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } }),
     ...(failing ? [step("step_completed", 'check:"deploy"-1', 9000, { check: "deploy", result: "cancelled", why: "test failed" })] : []),
   ];
   let failing = false;
@@ -390,8 +390,8 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   const passed = await ci("json"), said = JSON.parse(passed.output.slice(passed.output.indexOf("{")));
   assert.deepEqual([said.schemaVersion, said.ok, said.command, said.branch, said.run.where, said.containers, said.longest, said.reused], [2, true, "push", "feature", "host", 1, "test", ["lint"]], passed.output);
   assert.deepEqual(said.steps, [
-    { id: "test", status: "ran", durationMs: 8000, timeMs: { machine: 2000, exec: 6000 } },
-    { id: "e2e", status: "ran", durationMs: 4000 },
+    { id: "test", status: "ran", durationMs: 8000, why: { reason: "inputs-changed", files: ["src/a.ts"] }, timeMs: { machine: 2000, exec: 6000 } },
+    { id: "e2e", status: "ran", durationMs: 4000, why: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } },
   ]);
   assert.ok(said.pushMs > 0 && said.ciMs >= 0 && said.more === `ci profile ${said.run.id} --format=json`);
   assert.equal(said.lines, undefined, "small: the run's output isn't in it");
@@ -414,7 +414,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal(red.status, 1, red.output);
   assert.deepEqual([failure.schemaVersion, failure.ok, failure.error.code], [2, false, "CI_WORKFLOW_FAILED"]);
   assert.deepEqual(failure.steps.map((step: { id: string; status: string; why?: object }) => [step.id, step.status, step.why]),
-    [["test", "failed", undefined], ["e2e", "ran", undefined], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
+    [["test", "failed", undefined], ["e2e", "ran", { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
   assert.ok(failure.error.details.lines.some((line: string) => line.includes("src/a.test.ts:3 is wrong")), red.output);
 });
 
