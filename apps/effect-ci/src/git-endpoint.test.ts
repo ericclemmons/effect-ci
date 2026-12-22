@@ -315,7 +315,27 @@ test("ten agents push at once: all land in the order they queued, a broken one i
   assert.deepEqual(history(), ["agent 9", "agent 8", "agent 7", "agent 6", "agent 5", "agent 3", "agent 2", "agent 1", "agent 0", "base"]);
   // The ones stacked on the broken commit were rebuilt without it.
   assert.ok(results[5]!.progress.filter(line => line.includes("rebased")).length >= 2, results[5]!.progress.join("\n"));
+  // And told so, once, by the name its own output gave that commit.
+  const failed = /(\w{7}) did not pass/.exec(results[4]!.progress.join("\n"))![1];
+  for (const [n, result] of results.entries())
+    assert.deepEqual(result.progress.filter(line => line.includes("did not land")),
+      n > 4 && n < 8 ? [`effect-ci: ${failed} ahead did not land; checking ${agents[n]!.slice(0, 7)} again without it`] : [], result.progress.join("\n"));
   assert.equal([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")).length, 0, "no candidate refs left");
+});
+
+test("a push on top of a commit that fails ahead of it is not told it is checked without that commit", async t => {
+  const { commit, push, holdRuns, release, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const broken = commit(base, { "broken.txt": 1 }, "broken"), top = commit(broken, { "top.txt": 2 }, "top");
+  const first = push("refs/heads/main", base, broken);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = push("refs/heads/main", base, top);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [, { progress }] = await Promise.all([first, second]);
+  const [a, b] = [broken.slice(0, 7), top.slice(0, 7)];
+  assert.ok(progress.includes(`effect-ci: ${a} ahead did not land; ${b} contains it: checking ${b} again`), progress.join("\n"));
 });
 
 test("a run waiting for approval at the front: pushes behind it hear why they wait, and a re-push joins its entry", async t => {
