@@ -658,7 +658,7 @@ test("git push to main of a commit that fails while its run streams: Git hears w
   await new Promise(resolve => setTimeout(resolve, 50));
   release();
   // The queue looks up the run's state, and knows before the run's own events say it.
-  while (await queue("walkthrough", "main").pending()) await new Promise(resolve => setTimeout(resolve, 5));
+  while (await (queue("walkthrough", "main") as BranchQueue).pending()) await new Promise(resolve => setTimeout(resolve, 5));
   setTimeout(() => { ended = true; }, 100);
   const { progress } = await pushed;
   const refused = progress.findIndex(line => line.includes("was not updated"));
