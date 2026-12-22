@@ -7,7 +7,7 @@ import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type RunPlan } from "./standalone-program.ts";
-import { answers, samePlan, type KeptPlan } from "./kept-plan.ts";
+import { answers, askedKey, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type Answer, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -600,15 +600,34 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
     const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
     const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
-    const by = question && await answers(kept, check => calls.time("worker", "reuse question", () => question.ask(check)), question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
+    const refused: AskedCommand[] = [];
+    const by = question && await answers(kept, async check => {
+      const earlier = await calls.time("worker", "reuse question", () => question.ask(check));
+      if (!earlier && kept.checks.includes(check)) refused.push(check);
+      return earlier;
+    }, question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     const own = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { ...by, why: passedInQueue } : by;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
-    return own;
+    return own ?? { mustRun: { at: started, checks: await Promise.all(refused.map(askedKey)) } };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
 };
 Branch.answered = answered as unknown as NonNullable<typeof Branch.answered>;
+
+/** The goals a run was started for; none means the project's own default. */
+const runTargets = (parameters: GitHubCloudflare.WorkflowParameters): ReadonlyArray<string> => parameters.trigger === "remote"
+  ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
+/** What every run needs and none of its steps decide: its first plan and the CLI versions. */
+const planAhead = (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const project = projectSelection(parameters);
+  const plan = (project?.root ?? projectRoot(environment)) === "." ? isolatePlanner(environment, parameters)?.(runTargets(parameters), project?.workflow ?? ".agents/ci.ts") : undefined;
+  const versions = cliVersions(environment, parameters);
+  for (const early of [plan, versions]) early?.catch(() => undefined);
+  return { plan, versions };
+};
+/** `planAhead` by the run's instance, from the run's start until its program takes it. */
+const plannedAhead = new Map<string, ReturnType<typeof planAhead>>();
 
 const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
   (environment, parameters, exports, instanceId) => {
@@ -623,11 +642,21 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     const workspace = GitHubCloudflare.runWorkspaceId(parameters, instanceId);
     const root =
       (environment as unknown as { EFFECT_CI_PROJECT_ROOT?: string }).EFFECT_CI_PROJECT_ROOT ?? ".";
-    const targets = parameters.trigger === "remote"
-      ? parameters.targets ?? (parameters.target ? [parameters.target] : []) : [];
+    const targets = runTargets(parameters);
     const project = projectSelection(parameters);
     const remote = parameters.trigger === "remote" ? parameters : undefined;
-    const planInIsolate = isolatePlanner(environment as unknown as Environment, parameters);
+    const planner = isolatePlanner(environment as unknown as Environment, parameters);
+    const { plan, versions } = plannedAhead.get(instanceId) ?? planAhead(environment as unknown as Environment, parameters);
+    // Once: the run again in a CI.image plans in that image.
+    plannedAhead.delete(instanceId);
+    let first = plan;
+    const planInIsolate: typeof planner = planner && ((...asked) => {
+      // The program's first question is this one; those after it name what failed or an image.
+      const early = asked.length === 2 ? first : undefined;
+      first = undefined;
+      return early ?? planner(...asked);
+    });
+    const mustRun = remote?.mustRun;
     return standaloneProgram(project?.root ?? root, targets, project?.workflow, remote?.verbose, remote?.force,
       async () => {
         const namespaces = await reuseNamespaces(environment as unknown as Environment, exports, parameters);
@@ -657,7 +686,13 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         },
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
-          return !!await (await reuseQuestion(environment as unknown as Environment, exports, parameters, instanceId))?.ask(check);
+          // The push that started this run just asked. In a CI.image it is another question, and a check that waited for
+          // others asks again: an earlier commit's run may have passed it since.
+          if (mustRun && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
+          const started = Date.now(), calls = new Cloudflare.SpanLog();
+          const earlier = await (await reuseQuestion(environment as unknown as Environment, exports, parameters, instanceId, calls))?.ask(check);
+          console.info("[phase] reuse question", { revision: parameters.revision, check: check.stepId, reused: !!earlier, ms: Date.now() - started, calls: callLines(calls.take(), started) });
+          return !!earlier;
         },
         planned: plan => { const run = plans.get(parameters); if (run) run.plan = plan; },
         keptPlan: async () => {
@@ -682,7 +717,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           const { calls: spans, because } = checksRan.get(parameters)?.get(end.check) ?? {};
           checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
         },
-        versions: () => cliVersions(environment as unknown as Environment, parameters),
+        versions: () => versions,
         planInIsolate }).workflow;
   },
   {
@@ -972,6 +1007,8 @@ export class EffectCIWorkflow extends RunWorkflow {
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
           () => this.#attempt(event, prefixedSteps(step, "build: ")));
       }
+      // Beside the steps before the plan, not after them.
+      plannedAhead.set(event.instanceId, planAhead(environment, event.payload));
       const on = artifactsRepoName(environment, event.payload.repository), { ref } = event.payload;
       if (on && ref && ref === await defaultRef(environment, event.payload)) {
         main = ref;
@@ -1001,6 +1038,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       return result;
     }
     finally {
+      plannedAhead.delete(event.instanceId);
       const environment = this.env as unknown as Environment;
       // A merge-queue run ended, passed or not: its queue moves on now rather than on its next alarm.
       // One that passed says so once its credentials are revoked; its instance reads complete only after it returns.

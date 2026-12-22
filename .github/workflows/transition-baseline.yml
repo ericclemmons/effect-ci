@@ -44,7 +44,8 @@ jobs:
         {"mode":"execute","group":"test sdk","actions":"[\"testSdk\"]"},
         {"mode":"execute","group":"test host","actions":"[\"testHost\"]"},
         {"mode":"execute","group":"test apps","actions":"[\"testApps\"]"},
-        {"mode":"execute","group":"test setup","actions":"[\"testSetup\"]"}
+        {"mode":"execute","group":"test setup","actions":"[\"testSetup\"]"},
+        {"mode":"execute","group":"test package","actions":"[\"testPackage\"]"}
         ]}
     secrets: inherit
 

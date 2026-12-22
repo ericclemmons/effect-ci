@@ -6,8 +6,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const run = (input: object) => {
-  const { PATH, HOME } = process.env;
-  const done = spawnSync(process.execPath, [fileURLToPath(new URL("./host-record.fixture.ts", import.meta.url)), JSON.stringify(input)], { env: { PATH, HOME }, encoding: "utf8", timeout: 180_000 });
+  const { PATH, HOME, SETUP_CODE } = process.env;
+  const done = spawnSync(process.execPath, [fileURLToPath(new URL("./host-record.fixture.ts", import.meta.url)), JSON.stringify(input)], { env: { PATH, HOME, ...(SETUP_CODE ? { SETUP_CODE } : {}) }, encoding: "utf8", timeout: 180_000 });
   assert.equal(done.status, 0, done.stderr);
   return JSON.parse(done.stdout.trim().split("\n").at(-1)!) as { done?: { removed: boolean; plan: { action: string; resource: string }[] }; error?: string; changes: string[]; envFile: boolean };
 };

@@ -427,6 +427,24 @@ const isIndex = (path: string) => path === ".git/index"
 /** A path as a record names it: from the root, or absolute outside the checkout. */
 const recordPath = (root: string, path: string) => path.startsWith(".git/") ? gitPaths(root).path(path) : isAbsolute(path) ? path : join(root, path)
 
+/**
+ * Where Vite+'s `node` keeps the version it picked for every folder on this machine. It rewrites the
+ * file whenever `node` runs in a new folder, so a record holds only the versions of its own checkout.
+ */
+const isVitePlusNodes = (path: string): boolean => {
+  if (!path.endsWith("/cache/resolve_cache.json")) return false
+  const home = process.env.VP_HOME || join(homedir(), ".vite-plus")
+  const real = (at: string) => { try { return realpathSync(at) } catch { return resolve(at) } }
+  return real(dirname(dirname(path))) === real(home)
+}
+const vitePlusNodes = (root: string, path: string): string | undefined => {
+  try {
+    const entries = Object.entries<{ version: string }>(JSON.parse(readFileSync(path, "utf8")).entries)
+    const own = [root, realpathSync(root)]
+    return [...new Set(entries.filter(([folder]) => own.some(at => `${folder}/`.startsWith(`${at}/`))).map(([, { version }]) => version))].sort().join(" ")
+  } catch { return undefined }
+}
+
 export const fileDigest = (root: string, path: string): string | null => {
   if (isIndex(path)) return indexDigest(root)
   if (path === wholeCheckout) return checkoutDigest(root)
@@ -435,6 +453,8 @@ export const fileDigest = (root: string, path: string): string | null => {
     const stat = statSync(at)
     if (!stat.isFile()) return "dir"
     if (!isAbsolute(path)) return contentDigest(at, stat.mode)
+    const nodes = isVitePlusNodes(at) ? vitePlusNodes(root, at) : undefined
+    if (nodes !== undefined) return `node ${nodes}`
     // One that may hold secrets gets this machine's keyed hash, never a plain one.
     if (variablesFile(at)) return contentDigest(at, stat.mode)
     return fileHash(at, stat, known => known.ino === stat.ino && known.ctimeMs === stat.ctimeMs) + (stat.mode & 0o100 ? "x" : "")
@@ -801,7 +821,7 @@ const inputDigest = (root: string, path: string): string | null =>
 export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "files" | "outputs">, before: Before): string | undefined => Object.keys(record.files).find(path => {
   if (isIndex(path)) return record.files[path] !== before.index
   // The run changed it itself.
-  if (path in record.outputs) return false
+  if (path in record.outputs || isVitePlusNodes(path)) return false
   try {
     const stat = statSync(recordPath(root, path))
     return !stat.isDirectory() && stat.ctimeMs > before.at

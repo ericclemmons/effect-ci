@@ -23,6 +23,9 @@ export type Ask = (check: AskedCommand) => Promise<{ readonly stderr: string } |
 const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
   .map(byte => byte.toString(16).padStart(2, "0")).join("");
 
+/** One check's question, as a push hands its "no" to the run it starts. */
+export const askedKey = ({ stepId, command, cwd, secrets }: AskedCommand) => digest(JSON.stringify([stepId, command, cwd, secrets]));
+
 /** Whether another commit is planned the same: nothing the plan read differs. A plan's own clock and `Math.random` don't count. */
 export const samePlan = async (kept: KeptPlan, ask: Ask, changes: (from: string) => Promise<CommitChanges>): Promise<boolean> => {
   const { plan } = kept;

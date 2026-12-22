@@ -73,7 +73,8 @@ if (input.record) {
     yield* Effect.forEach(rows, value => state.set({ stack: "EffectCI", stage: "effect-ci", fqn: value.fqn, value: value as never }));
   }).pipe(Effect.provide(localState().pipe(Layer.provide(passphraseEncryption()), Layer.provideMerge(Alchemist.layer()))), Effect.scoped) as Effect.Effect<void>);
 }
-const { deployHost, destroyHost } = await import("../infrastructure.ts");
+/** `SETUP_CODE`: a release's bundle of it (packages/effect-ci `test:setup`). */
+const { deployHost, destroyHost } = await import(process.env.SETUP_CODE || "../infrastructure.ts") as typeof import("../infrastructure.ts");
 const source = { kind: "prebuilt", template: fileURLToPath(new URL("..", import.meta.url)), cliVersion: "99.0.0" } as const;
 const result = await (input.op === "teardown" ? destroyHost(source, { confirm: input.confirm ?? true }) : deployHost(source, { plan: false }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));

@@ -5,10 +5,13 @@ import test from "node:test";
 import * as Effect from "effect/Effect";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
+import { checkNames, platformApps } from "../../../.agents/ci.ts";
 import workflow from "../../../.agents/ci/app-cd.ts";
 
 // As monorepo-workflow.ts names it.
 CIInternal.nameWorkflow(workflow, "effect-ci-monorepo");
+/** checkout, install, the checks, deploy (the oracles run after a release). On main, a deploy of each app too. */
+const onBranch = 3 + checkNames.length, onMain = onBranch + platformApps.length;
 import { RunCard } from "../../../packages/github-cloudflare/src/run-card.ts";
 
 // Capture the actual host's presentation options, without starting a Workflow.
@@ -50,10 +53,9 @@ test("native install uses the recovery-aware single-command boundary with its or
 
 test("monorepo parent keeps its segmented bar for validation and actual main deployment steps", async () => {
   for (const [trigger, ref, total] of [
-    // checkout, install, check, 8 test steps, build, tutorial, deploy (the oracles run after a release) (+ 2 app deploys on main).
-    ["github", "refs/heads/feature/demo", 14],
-    ["github", "refs/heads/main", 16],
-    ["remote", "refs/heads/main", 14],
+    ["github", "refs/heads/feature/demo", onBranch],
+    ["github", "refs/heads/main", onMain],
+    ["remote", "refs/heads/main", onBranch],
   ] as const) {
     const steps = progressSteps({ trigger, ref });
     const card = new RunCard({ instanceId: "fixture", repository: "owner/repo", revision: "a".repeat(40) }, { progressSteps: steps });
@@ -101,7 +103,7 @@ test("failed monorepo validation retains the bar without claiming a successful d
   }), /Command failed/);
   const parent = card.render({ statusOnly: true }).text;
   assert.match(parent, /^✗ effect-ci-monorepo/);
-  assert.match(parent, /[▰▱].*\/16$/);
+  assert.match(parent, new RegExp(`[▰▱].*/${onMain}$`));
   assert.doesNotMatch(parent, /steps? done/);
   assert.ok(commands.every(command => !command.includes("cf deploy")));
 });

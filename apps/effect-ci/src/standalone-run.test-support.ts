@@ -1,3 +1,4 @@
+import type { Answered } from "./artifacts-push.ts";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -61,12 +62,14 @@ export interface Platform {
   readonly onApproval?: (name: string) => string;
   /** Resolves when the run gets the event that a Container slot is its own. Without it, at once. */
   readonly onSlot?: (type: string) => Promise<void>;
+  /** Before each of the Workflow's steps, which waits for it. */
+  readonly onStep?: (name: string) => Promise<void> | void;
   /** Every command, and the Container it runs in. */
   readonly onCommand?: (name: string, command: string) => void;
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, files, tracesPlan, onSlot }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, files, tracesPlan, onSlot, onStep }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
   const results = new Map<string, object>();
   const images = new Map<string, string | undefined>();
@@ -95,6 +98,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
   /** How each check ended, by its step's name. */
   const ends: Record<string, unknown> = {};
   const step = { do: async (name: string, a: any, b?: any) => {
+      await onStep?.(name);
       const value = await (b ?? a)({ attempt: 1 });
       if (/(?:^|:)check:"/.test(name)) ends[name] = value;
       return value;
@@ -114,7 +118,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
 };
 
 /** The green run the host answers `pushed` with, starting none. */
-export const answer = async (pushed: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }, { environment = {}, store = {}, object: named }: Platform): Promise<{ readonly run: string; readonly commit: string } | undefined> => {
+export const answer = async (pushed: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }, { environment = {}, store = {}, object: named }: Platform): ReturnType<Answered> => {
   const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => undefined) });
   const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => named?.(name, id) ?? object, idFromName: (id: string) => id, get: (store as any).get }) });
   return answered({ EFFECT_CI_CLI_VERSION: "1.2.3", ...environment }, exports)(pushed);
