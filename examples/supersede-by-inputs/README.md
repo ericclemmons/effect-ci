@@ -149,6 +149,9 @@ a new commit left alone is reused.
 Same files, same build: a reused build keeps the commit id it was built with, and
 the push says so, as in `reused from 7ffcb8d: only the commit id changed`.
 
+Turborepo asks Git about the whole repository, so a change in one package also
+reruns the steps that run `turbo` for another.
+
 [Host program](../../apps/effect-ci/src/standalone-program.ts#symbol=standaloneProgram "source")
 
 The host's own program and supersession, on this machine. Each host step runs in
