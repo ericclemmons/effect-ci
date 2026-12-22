@@ -14,7 +14,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "first-run": return "first run"
     case "failed-before": return "failed before"
     case "forced": return "--force"
-    case "always": return "always runs"
+    case "always": return `always runs${why.name ? `: ${why.name}` : ""}`
     case "replaced": return cut(why.name, 40)
     case "not-reusable": return cut(why.name, 40)
   }
@@ -50,13 +50,13 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const folded = timed.filter(step => !kept.includes(step)), rows = timed.filter(step => kept.includes(step)).sort((a, b) => a.startMs! - b.startMs!)
   const names = Math.min(24, Math.max(6, ...rows.map(step => nameOf(step).length))), times = Math.max(5, ...rows.map(step => seconds(step.durationMs ?? 0).length))
   const left = 2 + names + 2 + times + 2, mark = "← longest"
-  const allFirst = rows.every(step => step.why?.reason === "first-run")
-  const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst ? "" : whyText(step.why) ?? ""
+  const allFirst = rows.every(step => step.why?.reason === "first-run" || step.why?.reason === "always")
+  const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst && step.why?.reason === "first-run" ? "" : whyText(step.why) ?? ""
   const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   if (!rows.length) return `${lines[0]}${about}`
-  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(30, behind(why(rows[0]!))) : 0, 0)
+  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(42, behind(why(rows[0]!))) : 0, 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
   if (reused.length) {
     const text = `  ⚡ ${reused.length} reused  `

@@ -4249,7 +4249,11 @@ const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
   manager === "npm" && !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE)
 
 /** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
-const keptInstall = (install: string): ExecOptions => install === lockedInstall.npm ? {} : { [uncached]: true }
+const runInstall = (workspace: Workspace, install: string) => Effect.gen(function* () {
+  if (install === lockedInstall.npm) return yield* workspace.exec(install)
+  if ((yield* executionMode) === "execute") recordWhy(yield* CurrentStep, { reason: "always", name: "checks installed packages" })
+  return yield* workspace.exec(install, { [uncached]: true })
+})
 
 /**
  * The install a ready workspace runs: the manager's locked install when the project has
@@ -4275,7 +4279,7 @@ export const workspace: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>
   const checkout = yield* source.checkout()
   const install = yield* installCommand(checkout)
   if (install) {
-    return yield* checkout.exec(install, keptInstall(install))
+    return yield* runInstall(checkout, install)
   }
   return checkout
 })
@@ -4338,7 +4342,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const workspace = yield* checkout
     if (yield* installsNothing(workspace)) return workspace
     const manager = yield* packageManagerOf(workspace)
-    return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], keptInstall(lockedInstall[manager]))
+    return npmInstalled(manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.

@@ -52,15 +52,14 @@ $ ci run lint build
 ✓ passed in 2.1 s                                               ran 3 · reused 1
 
   ⚡ 1 reused  checkout
-  install   0.1 s                ██
-  lint      0.4 s                          ██████████
-  build     0.9 s                             ███████████████████████  ← longest
+  install   0.1 s               ██  always runs: checks installed packages
+  lint      0.4 s                          ██████████  src/port.ts changed
+  build     0.9 s        src/port.ts changed  ███████████████████████  ← longest
 
 ci profile · every call
 ```
 
-It ends with what ran and when. A step of your own `ci.ts` also says why, when there
-is room: `src/port.ts changed`. A run that had nothing to do says so in one line,
+It ends with what ran, when, and why, when there is room: `src/port.ts changed`. A run that had nothing to do says so in one line,
 `✓ nothing they read changed · 0.5 s`. [`ci profile`](#reference) shows every call.
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
@@ -82,7 +81,8 @@ failed one `× <step>  <time>  failed`.
   "reused": ["install", "lint"],
   "steps": [
     { "id": "test", "status": "ran", "durationMs": 963,
-      "why": { "reason": "inputs-changed", "files": ["src/b.ts"], "fileCount": 1 } },
+      "why": { "reason": "inputs-changed", "files": ["src/b.ts"], "fileCount": 1 },
+      "timeMs": { "exec": 951, "notCovered": 12 } },
     { "id": "build", "status": "ran", "durationMs": 1448,
       "why": { "reason": "dependency-ran", "step": "test" },
       "timeMs": { "exec": 1426, "notCovered": 22 } }
@@ -95,9 +95,9 @@ failed one `× <step>  <time>  failed`.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
-  `not-reusable` (`name`: why its last pass doesn't count), `always`, `forced`, `waits-for` (it didn't run),
+  `not-reusable` (`name`: why its last pass doesn't count), `always` (`name`: what for, where effect-ci runs it itself), `forced`, `waits-for` (it didn't run),
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
-- `timeMs` is where the longest step's time went. On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
+- `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
   sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered. `notes`: what the host said about the push.
 - A failed run has `error`, with the command, its exit code and the end of its output.
@@ -117,7 +117,7 @@ $ ci run lint build
 ✓ passed in 1.3 s                                               ran 1 · reused 3
 
   ⚡ 3 reused  checkout, build, lint
-  install  0.1 s                                ███
+  install  0.1 s             ███  always runs: checks installed packages
 ```
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
@@ -166,7 +166,7 @@ $ vp lint ⚡ cached
 ✓ passed in 1.1 s                                               ran 1 · reused 2
 
   ⚡ 2 reused  checkout, lint
-  install  0.1 s                                ███
+  install  0.1 s             ███  always runs: checks installed packages
 ```
 
 A run without a name runs your workflow's default export. A project without a

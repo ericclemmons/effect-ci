@@ -338,7 +338,8 @@ export type Why =
   /** No pass of this step, with this code and these settings, is kept. */
   | { readonly reason: "no-earlier-pass" }
   | { readonly reason: "not-reusable"; readonly name: string }
-  | { readonly reason: "always" }
+  /** `name`: what for, where effect-ci itself runs it every time. */
+  | { readonly reason: "always"; readonly name?: string }
 const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void; why?: (stepId: string, why: Why) => void; notKept?: (stepId: string, reason: string) => void }
 /** Beside a file the host already reads them from. */
 export const recordCalls = (write: (line: string) => void) => { const before = calls.write; calls.write = before ? line => { before(line); write(line) } : write }

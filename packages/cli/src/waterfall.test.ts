@@ -63,7 +63,7 @@ export default CI.on(["Push"], ship)\n`)
   assert.deepEqual(step("lint").why, { reason: "inputs-changed", files: ["src/a.txt"], fileCount: 1 })
   // Its last run failed, but the pass before that is kept: what changed since then is why.
   assert.deepEqual(step("build").why, { reason: "inputs-changed", files: ["src/a.txt"], fileCount: 1 })
-  assert.ok(step("build").timeMs.exec >= 1000 && step("lint").timeMs === undefined)
+  assert.ok(step("build").timeMs.exec >= 1000 && step("lint").timeMs.exec > 0)
   assert.equal(small.more, `ci profile ${small.run.id} --format=json`)
   const whole = json("profile", small.run.id)
   assert.equal(whole.run.id, small.run.id); assert.ok(whole.steps.find((each: { id: string }) => each.id === "build").calls.some((call: { name: string }) => call.name.startsWith("$ sleep 1; ")))

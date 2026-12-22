@@ -391,7 +391,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.deepEqual([said.schemaVersion, said.ok, said.command, said.branch, said.run.where, said.containers, said.longest, said.reused], [2, true, "push", "feature", "host", 1, "test", ["lint"]], passed.output);
   assert.deepEqual(said.steps, [
     { id: "test", status: "ran", durationMs: 8000, why: { reason: "inputs-changed", files: ["src/a.ts"] }, timeMs: { machine: 2000, exec: 6000 } },
-    { id: "e2e", status: "ran", durationMs: 4000, why: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } },
+    { id: "e2e", status: "ran", durationMs: 4000, why: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }, timeMs: { waiting: 2000, machine: 500, exec: 1500 } },
   ]);
   assert.ok(said.pushMs > 0 && said.ciMs >= 0 && said.more === `ci profile ${said.run.id} --format=json`);
   assert.equal(said.lines, undefined, "small: the run's output isn't in it");

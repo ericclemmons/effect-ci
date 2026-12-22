@@ -210,10 +210,10 @@ export const runJson = (run: EndedRun, detail = false) => {
   const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet)
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
-  const steps = run.steps.filter(step => detail || step.status !== "reused").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, thenMs }) => ({
+  const steps = run.steps.filter(step => detail || step.status !== "reused").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, thenMs, waitMs, machineMs }) => ({
     id, ...(title === undefined ? {} : { title }), status, ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
     ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
-    ...(id === longest?.id ? { timeMs: timeOf(run, longest) } : {}),
+    ...(startMs === undefined || durationMs === undefined ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
   const { host } = run
@@ -225,10 +225,10 @@ export const runJson = (run: EndedRun, detail = false) => {
 /** What a step's time went into: its own commands, and what no call covers. */
 const timeOf = (run: EndedRun, step: StepTime) => {
   if (run.host) {
-    const { waitMs = 0, machineMs = 0 } = step, exec = step.durationMs! - waitMs - machineMs
-    return { ...(waitMs ? { waiting: waitMs } : {}), ...(machineMs ? { machine: machineMs } : {}), ...(exec > 0 ? { exec } : {}) }
+    const { waitMs, machineMs } = step
+    return { ...(waitMs === undefined ? {} : { waiting: waitMs }), ...(machineMs === undefined ? {} : { machine: machineMs }), exec: Math.max(0, step.durationMs! - (waitMs ?? 0) - (machineMs ?? 0)) }
   }
   const own = localTimeline({ id: "", totalMs: step.startMs! + step.durationMs!, calls: [{ name: "", startMs: 0, endMs: step.startMs! }, ...run.calls.filter(call => call.step === step.id && call.name.startsWith("$ "))] })
   const exec = step.durationMs! - Math.min(step.durationMs!, own.uncoveredMs)
-  return { ...(exec ? { [step.id === "install" ? "install" : "exec"]: exec } : {}), ...(own.uncoveredMs ? { notCovered: own.uncoveredMs } : {}) }
+  return { exec, notCovered: step.durationMs! - exec }
 }
