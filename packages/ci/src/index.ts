@@ -29,7 +29,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  exportNames, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -215,6 +215,8 @@ export interface PlanNode {
   readonly dependencies: ReadonlyArray<string>
   readonly commands: ReadonlyArray<PlannedCommand>
   readonly condition?: Condition
+  /** Only steps this event skips use it: the condition is theirs. */
+  readonly unused?: true
   /** This node runs only after the referenced node exhausts its retry policy. */
   readonly rollbackFor?: string
   /** Each approval splits the step: work before it, the approval, then the rest. */
@@ -227,6 +229,12 @@ export interface PlanNode {
     readonly paths: ReadonlyArray<string>
   }>
   readonly optional: boolean
+  /** The workflow asks for it itself, and so does a step that may go on without it. */
+  readonly required?: true
+  /** The dependencies it may skip for this event (`CI.when`), or go on without (`CI.optional`). */
+  readonly loose?: ReadonlyArray<string>
+  /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
+  readonly target?: string
   /** `CI.always`: it runs every time. */
   readonly always?: true
   readonly options: InternalStepOptions
@@ -388,6 +396,8 @@ export interface RuntimeShape {
   readonly afterEdges: Set<string>
   readonly edges: Set<string>
   readonly optionalSteps: Set<string>
+  /** While planning: how each step is asked for, by who asks. */
+  readonly asks: Map<string, Map<string, Array<Ask>>>
   readonly outputs: Map<string, unknown>
   readonly cache: Cache.Cache<string, unknown, unknown, Runtime>
   readonly addDependency: (parent: string, child: string) => Effect.Effect<void>
@@ -505,6 +515,16 @@ export const forced = Effect.gen(function* () {
   return (yield* Runtime).force
 })
 class PolicyBody extends Context.Service<PolicyBody, boolean>()("@effect-ci/PolicyBody") {}
+
+/** How a step is asked for, while planning: `CI.when` and `CI.optional` around it. One step may be asked for in several ways. */
+interface Ask {
+  readonly conditions: ReadonlyArray<Condition>
+  /** This run's event meets the conditions. */
+  readonly live: boolean
+  readonly optional: boolean
+}
+const plainAsk: Ask = { conditions: [], live: true, optional: false }
+const Asking = Context.Reference<Ask>("@effect-ci/Asking", { defaultValue: () => plainAsk })
 
 export interface ActionExecutionResult {
   readonly value: unknown
@@ -1984,6 +2004,10 @@ const runStep = <A>(
     const runtime = yield* Runtime
     registerDefinition(runtime, definition)
     const parent = yield* CurrentStep
+    if (runtime.mode === "plan") {
+      const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
+      runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
+    }
     yield* runtime.demand(parent, id)
     for (const dependency of dependencies) {
       yield* runtime.addDependency(id, dependency)
@@ -1992,7 +2016,7 @@ const runStep = <A>(
     // Before it runs: one that fails, and that the step goes on without, counts too.
     const installs = definition === actionDefinitions.get(workspace as object)
     if (replay?.touched && !installs) replay.later.add(id)
-    const value = (yield* Cache.get(runtime.cache, id)) as A
+    const value = (yield* Cache.get(runtime.cache, id).pipe(Effect.provideService(Asking, plainAsk))) as A
     // An install does what these files say; what the step's commands read of it is recorded as ever.
     if (replay?.touched && value instanceof Workspace && installs)
       for (const file of ["package.json", ...Object.values(lockfileNames).flat()]) yield* readByCode(value, file, undefined)
@@ -2082,6 +2106,7 @@ export const optional = <A, E, R>(
     const runtime = yield* Runtime
     yield* runtime.markOptional(stepId)
     return yield* effect.pipe(
+      Effect.provideService(Asking, { ...(yield* Asking), optional: true }),
       Effect.catch((error) => runtime.recoverOptional(stepId).pipe(
         Effect.flatMap((recovered) => recovered
           ? Effect.undefined
@@ -2120,11 +2145,10 @@ export const when: {
     if (runtime.mode === "plan") {
       // This event skips it, so an image only it runs in doesn't move the run there.
       const event = EventInputs.unwatched(yield* WorkflowEvent)
-      const value = yield* matchesCondition(condition, event) ? effect
+      const matches = matchesCondition(condition, event), outer = yield* Asking
+      return yield* (matches ? effect
         : effect.pipe(Effect.catchIf(error => error instanceof ImageRequiredError, () => Effect.undefined))
-      const node = runtime.nodes.get(stepId)
-      if (node) node.condition = condition
-      return value
+      ).pipe(Effect.provideService(Asking, { ...outer, conditions: [...outer.conditions, condition], live: outer.live && matches }))
     }
 
     const event = EventInputs.unwatched(yield* WorkflowEvent)
@@ -2242,7 +2266,7 @@ export const step = <A>(
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
     ...(typeof body === "function" ? { source: body.toString() } : {}), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
-  stepDefinitions.set(effect, id)
+  stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
   return effect
 }
 
@@ -2259,7 +2283,7 @@ export const rollback: {
   const undoId = actionIds.get(undo as object)
   if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
   const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
-  stepDefinitions.set(effect, definition.id)
+  stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
   return effect
 })
 
@@ -2272,7 +2296,7 @@ export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>
   const definition = actionDefinitions.get(self as object)
   if (!definition || !stepDefinitions.has(self)) throw new Error("CI.always expects a CI step")
   const effect = runStep<A>({ ...definition, always: true })
-  stepDefinitions.set(effect, definition.id)
+  stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
   return effect
 }
 
@@ -3059,6 +3083,7 @@ const makeRuntime = (
       afterEdges,
       edges,
       optionalSteps,
+      asks: new Map(),
       outputs,
       cache,
       addDependency: (parent, child) => Effect.gen(function* () {
@@ -3519,6 +3544,50 @@ const toPlan = (
     dependencies.set(parent, children)
   }
 
+  // Each use of a step holds when all its gates do and what uses it runs. A step runs when one use holds,
+  // and may fail only if every use that holds lets it.
+  const usesOf = (id: string) => [...runtime.asks.get(id) ?? []].flatMap(([by, asks]) => asks.map((ask) => ({ by, ask })))
+  const runs = new Set<string>()
+  const reach = (by: string) => {
+    for (const [id, asks] of runtime.asks) if (!runs.has(id) && asks.get(by)?.some((ask) => ask.live)) { runs.add(id); reach(id) }
+    // A prerequisite the step's definition names, not its body.
+    for (const id of dependencies.get(by) ?? []) if (!runs.has(id) && !runtime.asks.get(id)?.has(by)) { runs.add(id); reach(id) }
+  }
+  for (const by of ["$workflow", "$rollback"]) reach(by)
+  const holds = ({ by, ask }: { readonly by: string; readonly ask: Ask }) => ask.live && (by.startsWith("$") || runs.has(by))
+  const asksOf = (id: string): ReadonlyArray<Ask> => {
+    const uses = usesOf(id), held = uses.filter(holds)
+    return (held.length ? held : uses).map(({ ask }) => ask)
+  }
+  const conditionOf = (node: RuntimeNode, seen: ReadonlySet<string> = new Set()): Condition | undefined => {
+    const uses = usesOf(node.id)
+    if (!uses.length || runtime.mode !== "plan") return node.condition
+    const held = uses.filter(holds)
+    const gates = held.length ? held.map(({ ask }) => ask.conditions) : uses.filter(({ by }) => !seen.has(by)).map(({ by, ask }) => {
+      // What uses it is skipped too: its gates are this step's.
+      const outer = by.startsWith("$") || runs.has(by) ? undefined : conditionOf(runtime.nodes.get(by) ?? node, new Set([...seen, node.id]))
+      return outer ? [outer, ...ask.conditions] : ask.conditions
+    }).filter((conditions) => conditions.length > 0)
+    if (held.length && gates.some((conditions) => !conditions.length)) return undefined
+    // Nothing that runs uses it.
+    if (!gates.length) return Condition.any()
+    const conditions = [...new Map(gates.map((all) => all.length === 1 ? all[0]! : Condition.all(...all))
+      .map((condition) => [JSON.stringify(condition), condition] as const)).values()]
+    return conditions.length === 1 ? conditions[0] : Condition.any(...conditions)
+  }
+  /** Only steps this event skips use it. */
+  const isUnused = (id: string) => usesOf(id).length > 0 && usesOf(id).every(({ by, ask }) => ask.live && !by.startsWith("$") && !runs.has(by))
+  const isOptional = (id: string) => runtime.optionalSteps.has(id) && asksOf(id).every((ask) => ask.optional)
+  /** `parent` may skip `id` here, or go on when it fails: its pass says nothing about `id`. */
+  const mayMiss = (parent: string, id: string) => {
+    const asks = runtime.asks.get(id)?.get(parent) ?? []
+    return asks.length > 0 && asks.every((ask) => ask.optional || !ask.live)
+  }
+  const loose = (id: string) => (dependencies.get(id) ?? []).filter((dependency) => mayMiss(id, dependency)).sort()
+  const anyLoose = [...runtime.nodes.keys()].some((id) => isOptional(id) || loose(id).length > 0)
+  const isRequired = (id: string) => anyLoose && (runtime.asks.get(id)?.size ?? 0) > 1 &&
+    (runtime.asks.get(id)!.get("$workflow") ?? []).some((ask) => ask.live && !ask.optional)
+
   const after = new Map<string, Array<string>>()
   for (const edge of runtime.afterEdges) {
     const [parent, child] = edge.split("->") as [string, string]
@@ -3543,27 +3612,32 @@ const toPlan = (
   for (const id of [...runtime.nodes.keys()].sort()) visit(id)
 
   // An ordering edge that a dependency or another path already implies adds nothing.
-  const before = (id: string) => [...(dependencies.get(id) ?? []), ...(after.get(id) ?? [])]
+  const firm = new Map([...dependencies].map(([id, all]) => [id, all.filter((dependency) => !mayMiss(id, dependency))] as const))
+  const before = (id: string) => [...(firm.get(id) ?? []), ...(after.get(id) ?? [])]
   const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
     from === to || (!seen.has(from) && seen.add(from) && before(from).some((next) => reaches(next, to, seen)))
-  const implied = (id: string, target: string) => (dependencies.get(id) ?? []).includes(target) ||
+  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) ||
     before(id).some((other) => other !== target && reaches(other, target))
 
   return {
     workflowId,
     environment,
     mode: runtime.mode,
-    nodes: ordered.map((node) => ({
+    nodes: ordered.map((node) => ({ node, condition: conditionOf(node) })).map(({ node, condition }) => ({
       id: node.id,
       after: [...(after.get(node.id) ?? [])].filter((id) => !implied(node.id, id)).sort(),
       dependencies: [...(dependencies.get(node.id) ?? [])].sort(),
       commands: [...node.commands],
       artifacts: [...node.artifacts],
-      ...(node.condition ? { condition: node.condition } : {}),
+      ...(condition ? { condition } : {}),
+      ...(condition && isUnused(node.id) ? { unused: true as const } : {}),
       ...(node.rollbackFor ? { rollbackFor: node.rollbackFor } : {}),
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),
-      optional: runtime.optionalSteps.has(node.id),
+      optional: isOptional(node.id),
+      ...(isRequired(node.id) ? { required: true as const } : {}),
+      ...(loose(node.id).length ? { loose: loose(node.id) } : {}),
+      ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
