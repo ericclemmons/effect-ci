@@ -179,10 +179,30 @@ const hex = (value: ArrayBuffer): string => Array.from(new Uint8Array(value))
   .map((byte) => byte.toString(16).padStart(2, "0"))
   .join("")
 
-/** The Workflow event that answers this request and no other: "deploy web" and "deploy-web" are two. A hash, as
+/** The Workflow event that answers this request and no other of its run: `approve-<step>-<hash>`, as people read it on
+ * the run's page in Cloudflare's dashboard. Other runs use the same type; an event goes to one run. The hash tells "deploy web" from "deploy-web", and one step's questions apart.
  * Workflows allows only letters, digits, - and _ in an event's type, and at most 100 of them. */
-export const approvalEventType = async (requestId: string): Promise<string> =>
-  `approval-${hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(requestId)))}`
+export const approvalEventType = async (requestId: string): Promise<string> => {
+  // `<workflow>:<step>:<id or position>`, or `<workflow>:<id or position>` when the workflow itself asks.
+  const asked = requestId.replace(/:\d+$/, "").replace(/^[^:]*:/, "").replace(/^(.+):\1(?: .*)?$/, "$1")
+  const readable = asked.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 80).replace(/^-|-$/g, "")
+  const hash = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(requestId))).slice(0, 8)
+  return ["approve", ...(readable ? [readable] : []), hash].join("-")
+}
+
+/** What an approval's event says. Its type already says what it approves, so sent with nothing in it, it is a yes; `"no"`
+ * is a no. Anything else is no answer, and never a yes. `actor` is what the sender wrote: a label, not proof. */
+export const approvalAnswer = (payload: unknown): { readonly decision: "approved" | "rejected"; readonly actor: string } | undefined => {
+  const record = payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Record<string, unknown> : undefined
+  const said = record ? Object.keys(record).length ? record.decision : "" : payload ?? ""
+  if (typeof said !== "string") return undefined
+  const word = said.trim().toLowerCase()
+  if (record && !word && Object.keys(record).length) return undefined
+  const decision = ["", "yes", "approved"].includes(word) ? "approved" : ["no", "rejected"].includes(word) ? "rejected" : undefined
+  if (!decision) return undefined
+  const actor = typeof record?.actor === "string" ? record.actor.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 100) : ""
+  return { decision, actor: actor || "Cloudflare dashboard" }
+}
 
 export const approvalToken = async (
   secret: string,
@@ -431,12 +451,13 @@ const resolveApproval = async (
   if (status === "complete" || status === "errored" || status === "terminated") {
     return new Response(`This run already ended (${status}); the approval was not recorded.\n`, { status: 409 })
   }
-  const actor = request.headers.get("cf-access-authenticated-user-email")
+  // Always named: an answer with no name is one sent from the dashboard (approvalAnswer).
+  const actor = request.headers.get("cf-access-authenticated-user-email") ?? "the host's API"
   const sent = await instance.sendEvent({
     type: await approvalEventType(requestId),
     payload: {
       decision,
-      ...(actor ? { actor } : {}),
+      actor,
     },
   }).then(() => undefined, (error: unknown) => String(error))
   if (sent !== undefined) return new Response(`Could not record the decision: ${sent}\n`, { status: 503 })

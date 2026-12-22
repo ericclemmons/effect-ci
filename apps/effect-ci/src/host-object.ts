@@ -6,6 +6,7 @@ import type { BudgetStatus } from "../budget.ts";
 import type { ContainerUsage } from "@effect-ci/cloudflare/container-meter";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { KeptPlan } from "./kept-plan.ts";
+import type { AnsweredBy } from "./artifacts-push.ts";
 import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
@@ -52,8 +53,26 @@ export class Host extends DurableObject<HostEnvironment> {
     return this.ctx.storage.get<KeptPlan>(`#kept-plan/${repo}/${ref}`);
   }
   async keepPlan(repo: string, ref: string, plan: KeptPlan): Promise<void> {
-    await this.ctx.storage.put(`#kept-plan/${repo}/${ref}`, plan);
+    const last = (await this.#planRuns(repo, ref)).last;
+    if (last === undefined || last === plan.run) await this.ctx.storage.put(`#kept-plan/${repo}/${ref}`, plan);
   }
+  /** The default branch's runs: the last one started, and those still going, which may still ship. */
+  async #planRuns(repo: string, ref: string): Promise<{ readonly last?: string; readonly going: ReadonlyArray<string> }> {
+    return await this.ctx.storage.get(`#plan-runs/${repo}/${ref}`) ?? { going: [] };
+  }
+  async startPlan(repo: string, ref: string, run: string): Promise<void> {
+    const { going } = await this.#planRuns(repo, ref);
+    if (going.includes(run)) return;
+    await this.ctx.storage.put(`#plan-runs/${repo}/${ref}`, { last: run, going: [...going, run] });
+    await this.ctx.storage.delete(`#kept-plan/${repo}/${ref}`);
+  }
+  async endPlan(repo: string, ref: string, run: string): Promise<void> {
+    const runs = await this.#planRuns(repo, ref);
+    if (runs.going.includes(run)) await this.ctx.storage.put(`#plan-runs/${repo}/${ref}`, { ...runs, going: runs.going.filter(other => other !== run) });
+  }
+  async plansGoing(repo: string, ref: string): Promise<ReadonlyArray<string>> { return (await this.#planRuns(repo, ref)).going; }
+  async answeredBy(run: string): Promise<AnsweredBy | undefined> { return this.ctx.storage.get<AnsweredBy>(`#answered/${run}`); }
+  async setAnswered(run: string, by: AnsweredBy): Promise<void> { await this.ctx.storage.put(`#answered/${run}`, by); }
 
   // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.
   async recordHostMove(repo: string, branch: string, before: string, after: string): Promise<void> {
@@ -81,6 +100,9 @@ export class Host extends DurableObject<HostEnvironment> {
     return (await this.ctx.storage.get<number>(`#landed/${repo}/${branch}/${revision}`)) !== undefined;
   }
   async setLanded(repo: string, branch: string, revision: string): Promise<void> {
+    // Only now may its queue run answer the next commit in the queue (queueRef's key, in artifacts-push.ts).
+    const kept = `#kept-plan/${repo}/refs/effect-ci/queue/${branch}/`, plan = await this.ctx.storage.get<KeptPlan>(kept + revision);
+    if (plan) { await this.ctx.storage.put(kept + "landed", plan); await this.ctx.storage.delete(kept + revision); }
     const landings = `#landings/${repo}/${branch}`;
     await this.ctx.storage.put({ [`#landed/${repo}/${branch}/${revision}`]: Date.now(),
       [landings]: [revision, ...(await this.landings(repo, branch)).filter(other => other !== revision)].slice(0, 100) });

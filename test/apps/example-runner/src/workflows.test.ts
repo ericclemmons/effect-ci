@@ -25,8 +25,8 @@ import projectChecks from "../../../../examples/dynamic-project-checks/.agents/c
 import portableArtifacts from "../../../../examples/portable-artifacts/.agents/ci.ts"
 
 for (const [name, workflow, expected] of [
-  ["npm", nodeNpm, ["checkout", "install", "lint", "test", "build"]],
-  ["pnpm", nodePnpm, ["checkout", "install", "lint", "test", "build"]],
+  ["npm", nodeNpm, ["install", "lint", "test", "build"]],
+  ["pnpm", nodePnpm, ["install", "lint", "test", "build"]],
   ["optional checks", optionalChecks, ["checkout", "install", "lint", "format"]],
   ["workspace", workspace, ["checkout", "install", "build"]],
   ["python toolchain", pythonToolchain, ["checkout", "build python package"]],

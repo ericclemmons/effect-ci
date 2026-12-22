@@ -16,7 +16,7 @@ test("owned showcase execution drops capabilities before entering the project sh
       Object.defineProperties(host,{ctx:{value:{storage:{get:async k=>stored.get(k),put:async(k,v)=>stored.set(k,v)},container:{running:false,images:{showcase:'fixture',ci:'fixture'},start(){this.running=true},exec:async command=>{
         commands.push(command);return{output:async()=>({exitCode:0,stdout:new Uint8Array(),stderr:new Uint8Array()})};
       }}}},env:{value:{}},queue:{value:Promise.resolve(),writable:true}});
-      await host.execute('node project.mjs','/workspace/repository/examples/demo','test',undefined,[],undefined,{image,loginShell:false,readyCommand:showcaseReadyCommand});
+      await host.execute('node project.mjs','/workspace/repository/examples/walkthrough','test',undefined,[],undefined,{image,loginShell:false,readyCommand:showcaseReadyCommand});
       return Response.json(commands);
     }};
   ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] });

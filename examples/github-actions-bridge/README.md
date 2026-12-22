@@ -110,7 +110,7 @@ zero-config project (scripts, no `.agents/ci.ts`) gets no receipts and reruns.
 
 - `fetch-depth: 0`: the host's repository needs history; a shallow tip is not
   pushed.
-- Approvals: a run that asks for one waits; answer it from the run page.
+- Approvals: a run that asks for one waits; answer it from the link the job log prints.
 - effect-ci 0.1.95 and older refuse the service token inside GitHub Actions and
   ask for `id-token: write`. Until the fix ships, the workflow runs the CLI with
   `GITHUB_ACTIONS=false`; GitHub does not let `env:` override `GITHUB_*`.

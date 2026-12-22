@@ -1,6 +1,6 @@
 # Ecosystem
 
-Keep the tools you already use. Start with [the walkthrough](./demo/README.md).
+Keep the tools you already use. Start with [the walkthrough](./walkthrough/README.md).
 
 | Tool | Try it | Who owns what |
 | --- | --- | --- |

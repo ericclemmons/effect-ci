@@ -37,7 +37,7 @@ const host = () => {
     pendingMerge: async (_r: string, rev: string) => kv.get(`pending:${rev}`) as push.PendingMerge | undefined,
     takePendingMerge: async (_r: string, rev: string) => { const m = kv.get(`pending:${rev}`); kv.delete(`pending:${rev}`); return m as push.PendingMerge | undefined; },
     landed: async (_r: string, b: string, rev: string) => kv.get(`landed:${b}:${rev}`) === true,
-    setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); }, landings: async () => [], budgetNotice: async () => ({ lines: [] }),
+    setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); }, landings: async () => [], answeredBy: async () => undefined, setAnswered: async () => {}, startPlan: async () => {}, budgetNotice: async () => ({ lines: [] }),
   };
   const ARTIFACTS = {
     get: async () => ({

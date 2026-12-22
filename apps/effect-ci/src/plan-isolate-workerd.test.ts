@@ -2,7 +2,7 @@
 // own .agents/ci.ts and every example must plan there. One that doesn't costs its host a plan
 // Container and a checkout on every push (4-9 s, #889), so it fails here instead.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { realpath } from "node:fs/promises";
@@ -353,4 +353,9 @@ for (const name of examples)
     const asked = /CI_IMAGE_REQUIRED: .*"(image-[a-f0-9]+)"/.exec(result.planned!.plan.error?.message ?? "")?.[1];
     const planned = asked ? await plan(join(repository, "examples", name), { event: push, image: asked }) : result;
     assert.equal(planned.planned?.plan.error, undefined);
+    // A check's own Container finds its step by the name in this plan, so it has to be the CLI's.
+    const folder = join(repository, "examples", name), { stdout, stderr } = spawnSync(process.execPath, [join(repository, "packages/cli/src/hosted.ts"), "plan", ...planned.goals, "--format=json"], { cwd: folder, encoding: "utf8", maxBuffer: 1e8,
+      env: { PATH: process.env.PATH, HOME: tmpdir(), EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_EVENT: push.name, GITHUB_REF: push.ref, ...(asked ? { EFFECT_CI_IMAGE: asked } : {}) } });
+    assert.ok(stdout.startsWith("{"), stderr);
+    assert.deepEqual(planned.planned!.plan.plan.nodes.map(({ id }) => id), (JSON.parse(stdout) as { plan: { nodes: ReadonlyArray<{ id: string }> } }).plan.nodes.map(({ id }) => id));
   });

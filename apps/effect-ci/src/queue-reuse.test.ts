@@ -486,7 +486,7 @@ const landing = () => {
       return created.length > before ? execute(created.at(-1)!, options) : [];
     },
     queue: async (revision: string, options?: Options) => { await startQueueRun(environment, workflow, store as never, "app", "main", revision); return execute(created.at(-1)!, options); },
-    land: async (revision: string, options?: Options) => { landed.unshift(revision); await startLandedRun(environment, workflow, "app", "main", revision); return execute(created.at(-1)!, options); },
+    land: async (revision: string, options?: Options) => { landed.unshift(revision); await startLandedRun(environment, workflow, store as never, "app", "main", revision); return execute(created.at(-1)!, options); },
     /** `POST /runs`: whoever starts it chooses its ref. */
     byHand: async (name: string, revision: string, options?: Options) => execute({ id: "7d1f6c1e-1111-4222-8333-444455556666", params: { trigger: "remote", repository: url, ref: `refs/heads/${name}`, revision } }, options),
   };

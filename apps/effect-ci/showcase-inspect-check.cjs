@@ -7,7 +7,7 @@ if (process.argv.length !== 2 && !(process.argv.length === 3 && process.argv[2] 
   throw Error("Invalid showcase inspector mode");
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const root = fs.realpathSync(".");
-if (root !== "/workspace/repository/examples/demo" || process.getuid() !== 1000)
+if (root !== "/workspace/repository/examples/walkthrough" || process.getuid() !== 1000)
   throw Error("Untrusted showcase workspace");
 // A parent package-manager hook must not run before the source is enrolled.
 // Check presence only: never read or reflect configuration or credentials.
