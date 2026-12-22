@@ -662,7 +662,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
-        ended: end => checkEnds.get(parameters)?.({ ...end, spans: checkCalls.get(parameters)?.get(end.check) }),
+        ended: end => {
+          const spans = checkCalls.get(parameters)?.get(end.check);
+          checkEnds.get(parameters)?.(spans ? { ...end, spans } : end);
+        },
         versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
   },
