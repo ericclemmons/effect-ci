@@ -19,8 +19,6 @@ const plain = ["EFFECT_CI_INSTANCE_TYPE", "EFFECT_CI_RUN_CONTAINERS", "EFFECT_CI
   "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_STATE_STORE"]
 
 export interface LiveHost {
-  /** The account has a Worker of the host's name, whether or not it still says it is a host. */
-  readonly worker: boolean
   /** The variables setup reads. */
   readonly settings: Readonly<Record<string, string>>
   /** The effect-ci version that deployed it. */
@@ -95,11 +93,11 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
       throw Error(`${damaged ? `Worker ${name} has lost the settings that say it is an Effect CI host` : `Host ${name}'s Worker is gone, and its settings with it`}. Nothing was changed.\n` +
         `What remains:\n${[...(worker ? [`Worker ${name}`] : []), ...later, ...(named ? [`Access application ${named.name}`] : [])].map(part => `  ${part}`).join("\n")}\n` +
         `Remove it, then set the host up again with the settings you want (repositories stay):\n  ci teardown${flags} --yes\n  ci setup${flags}\n` +
-        `If it deployed itself from main, put EFFECT_CI_STATE_STORE=cloudflare before both.\nIf teardown finds nothing to remove, set it up over what remains: ci setup${flags} --adopt`)
+        `If it deployed itself from main, put EFFECT_CI_STATE_STORE=cloudflare before both.\nIf teardown finds no state for it, delete by hand what you know is the host's, then run ci setup${flags}`)
     }
     // Something of the host is left, but not who could sign in: never guess.
     const access: SignIn | undefined = named ? signIn(named) : later.length || damaged ? { unkept: "its Access application wasn't found" } : undefined
-    return { worker: !!worker, settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
+    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(named?.id && named.name !== name ? { applicationId: named.id } : {}) }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
   const images = await liveImages(parseImageList(text("EFFECT_CI_IMAGES")), name, get)
@@ -118,7 +116,7 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     ...(deploysItself ? { EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" } : {}),
   }).filter((entry): entry is [string, string] => entry[1] !== undefined))
   // A host deployed before EFFECT_CI_HOST_VERSION names only the CLI its checks run.
-  return { worker: true, settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION") ?? "",
+  return { settings, version: text("EFFECT_CI_HOST_VERSION") ?? text("EFFECT_CI_CLI_VERSION") ?? "",
     access: signIn(applications?.find(application => audience ? application.aud === audience : application.name === name)), images, containersToken: bindings.has("CLOUDFLARE_CONTAINERS_TOKEN") }
 }
 

@@ -9,17 +9,16 @@ const run = (input: object) => {
   const { PATH, HOME } = process.env;
   const done = spawnSync(process.execPath, [fileURLToPath(new URL("./host-record.fixture.ts", import.meta.url)), JSON.stringify(input)], { env: { PATH, HOME }, encoding: "utf8", timeout: 180_000 });
   assert.equal(done.status, 0, done.stderr);
-  return JSON.parse(done.stdout.trim().split("\n").at(-1)!) as { done?: { recorded: boolean; removed: boolean; plan: { action: string; resource: string }[] }; error?: string; changes: string[]; envFile: boolean };
+  return JSON.parse(done.stdout.trim().split("\n").at(-1)!) as { done?: { removed: boolean; plan: { action: string; resource: string }[] }; error?: string; changes: string[]; envFile: boolean };
 };
 const untouched = (result: ReturnType<typeof run>, message: RegExp) => {
   assert.match(result.error ?? JSON.stringify(result), message);
   assert.deepEqual([result.changes, result.envFile], [[], true]);
 };
 
-test("teardown on a computer without the host's record deletes nothing, listing or not", () => {
+test("teardown without the host's state deletes nothing, listing or not, and names what is there", () => {
   for (const confirm of [true, false])
-    untouched(run({ op: "teardown", signedIn: 1, worker: 1, images: 1, confirm }), /^Worker effect-ci is in Cloudflare account 1+, but this computer has no record of setting it up\. Nothing was deleted\.\n[^]*ci setup --adopt\n {2}ci teardown$/);
-  untouched(run({ op: "teardown", signedIn: 1, worker: 1, images: 1, record: "without Worker" }), /has no record of setting it up/);
+    untouched(run({ op: "teardown", signedIn: 1, worker: 1, images: 1, confirm }), /^There is no state for host effect-ci \(on this computer\), so nothing shows whose these are in Cloudflare account 1+\. Nothing was deleted\.\n {2}Worker effect-ci\n {2}Access application effect-ci\n[^]*delete by hand what you know is the host's\.$/);
 });
 
 test("signed in to another account, teardown and setup name both accounts and change nothing", () => {
@@ -39,14 +38,14 @@ test("teardown with the State Store never makes one in an account without it", (
 test("teardown in the host's account removes it", () => {
   const { done, error, changes, envFile } = run({ op: "teardown", signedIn: 1, worker: 1, images: 1, record: "whole" });
   assert.equal(error, undefined);
-  assert.deepEqual([done!.recorded, done!.removed, envFile], [true, true, false]);
+  assert.deepEqual([done!.removed, envFile], [true, false]);
   for (const change of [/^DELETE one\/workers\/scripts\/effect-ci/, /^DELETE one\/access\/apps\//, /^DELETE \/v2\/one\/effect-ci-ci-images\/manifests\//]) assert.ok(changes.some(line => change.test(line)), `${change} in ${changes}`);
   assert.ok(changes.every(line => !line.includes("two")));
 });
 
-test("a name with nothing to it removes nothing; images left of a host that is gone still go", () => {
-  const nothing = run({ op: "teardown", signedIn: 1 });
-  assert.deepEqual([nothing.error, nothing.done!.removed, nothing.done!.plan, nothing.changes], [undefined, false, [], []]);
-  const left = run({ op: "teardown", signedIn: 1, images: 1 });
-  assert.deepEqual([left.done!.recorded, left.done!.removed, left.done!.plan], [false, true, [{ action: "delete", resource: "image effect-ci-ci-images" }]]);
+test("a name with nothing to it removes nothing, and says so; images by that name stay", () => {
+  for (const images of [undefined, 1]) {
+    const nothing = run({ op: "teardown", signedIn: 1, ...(images ? { images } : {}) });
+    assert.deepEqual([nothing.error, nothing.done!.removed, nothing.done!.plan, nothing.changes], [undefined, false, [], []]);
+  }
 });

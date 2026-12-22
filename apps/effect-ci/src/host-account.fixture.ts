@@ -1,0 +1,139 @@
+// One real `ci setup` (deployHost) or `ci teardown` (destroyHost) on a fake Cloudflare account that keeps what is written to it:
+// the next command, in a process of its own, finds the account and this computer's record as the last one left them.
+// argv: the folder both live in, and what to run. Prints what it said, what it changed and what the account then has.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const directory = process.argv[2]!, saved = join(directory, "account.json");
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "adopt" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "other"> };
+const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
+for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
+Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
+const project = join(directory, "project"), template = join(directory, "template");
+if (!existsSync(project)) {
+  mkdirSync(project, { recursive: true }); mkdirSync(template);
+  execFileSync("git", ["init", "-q", project]);
+  writeFileSync(join(template, "index.js"), "export default { fetch() { return new Response() } }");
+}
+process.chdir(project);
+
+// By API path; a list's items are also under their own path.
+const kept: Record<string, any> = existsSync(saved) ? JSON.parse(readFileSync(saved, "utf8")) : {
+  "/client/v4/user": { id: "1".repeat(32), email: "a@example.invalid" }, "/client/v4/user/tokens": [],
+  ...Object.fromEntries(["/client/v4/user/tokens/permission_groups", `${A}/tokens/permission_groups`].map(path => [path, ["API Tokens Write", "Workers Containers Write", "Workers Scripts Write", "Cloudchamber Write",
+    "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write", "Workers R2 Storage Write", "Account Settings Read"]
+    .map((group, index) => ({ id: String(index).padStart(32, "0"), name: group, scopes: ["com.cloudflare.api.user", "com.cloudflare.api.account"] }))])),
+  [`${A}/tokens`]: [], [`${A}/r2/buckets`]: { buckets: [] }, [`${A}/access/apps`]: [], [`${A}/access/service_tokens`]: [], [`${A}/access/organizations`]: { auth_domain: "t.cloudflareaccess.com", name: "t" },
+  [`${A}/workers/durable_objects/namespaces`]: [], [`${A}/containers/applications`]: [], [`${A}/containers/snapshots`]: [], [`${A}/workers/subdomain`]: { subdomain: "t" }, registry: {},
+};
+const listAt = (path: string): any[] | undefined => Array.isArray(kept[path]) ? kept[path] : path.endsWith("/r2/buckets") ? kept[path]?.buckets : undefined;
+const add = (list: string, item: any, id = item.id) => { listAt(list)!.push(item); kept[`${list}/${id}`] = item; };
+let ids = Date.now() % 1e8;
+const newId = () => `${String(++ids).padStart(8, "0")}-0000-4000-8000-000000000000`;
+const theirs = {
+  worker: () => { const at = `${A}/workers/scripts/${name}`; Object.assign(kept, { [`${at}/settings`]: { bindings: [{ name: "GREETING", type: "plain_text", text: "my own app" }], tags: [] }, [`${at}/script-settings`]: { tags: [] },
+    [`${at}/subdomain`]: { enabled: true, previews_enabled: true }, [`${at}/versions`]: { items: [{ id: "v1", number: 1 }] }, [`${at}/deployments`]: { deployments: [] }, [`${at}/secrets`]: [] }); },
+  bucket: () => add(`${A}/r2/buckets`, { name: `${name}-cache` }, `${name}-cache`),
+  token: () => add(`${A}/access/service_tokens`, { id: "77777777-0000-4000-8000-000000000000", name: `${name}-agents`, client_id: "theirs.access" }),
+  // The rules setup writes: emails, and one service token.
+  app: () => add(`${A}/access/apps`, { id: "88888888-0000-4000-8000-000000000000", name, aud: "theirs", type: "self_hosted", domain: "admin.example.invalid", policies: [
+    { id: "p1", name: "operators", decision: "allow", include: [{ email: { email: "a@example.invalid" } }] }, { id: "p2", name: "agents", decision: "non_identity", include: [{ service_token: { token_id: "66666666-0000-4000-8000-000000000000" } }] }] }),
+  workflow: () => { kept[`${A}/workflows/${name}`] = { id: "w", name, class_name: "Orders", script_name: "orders" }; },
+  push: () => { kept[`${A}/workflows/${name}-push`] = { id: "w", name: `${name}-push`, class_name: "Orders", script_name: "orders" }; },
+  bypass: () => add(`${A}/access/apps`, { id: "55555555-0000-4000-8000-000000000000", name: "Git", aud: "theirs", type: "self_hosted", domain: `${name}.t.workers.dev/git`, policies: [] }),
+  // Names a host called this doesn't use.
+  other: () => { add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
+};
+for (const thing of input.theirs ?? []) theirs[thing]();
+
+const changes: string[] = [];
+const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result, result_info: { page: 1, per_page: 1000, count: 1, total_count: 1, total_pages: 1 } });
+const script = (path: string, body: any): unknown => {
+  const [, worker, rest] = /workers\/scripts\/([^/]+)(\/.*)?$/.exec(path) ?? [], at = `${A}/workers/scripts/${worker}`;
+  if (!worker) return undefined;
+  if (!rest || rest === "/versions") {
+    const version = { id: newId(), number: 2 }, namespaces = listAt(`${A}/workers/durable_objects/namespaces`)!;
+    for (const binding of body.bindings ?? []) if (binding.type === "durable_object_namespace" && !namespaces.some(each => each.script === worker && each.class === binding.class_name))
+      namespaces.push({ id: `ns${newId()}`, name: `${worker}_${binding.class_name}`, script: worker, class: binding.class_name });
+    const bindings = (body.bindings ?? []).filter((binding: any) => binding.type !== "inherit").map((binding: any) => binding.type === "durable_object_namespace"
+      ? { ...binding, namespace_id: namespaces.find(each => each.script === worker && each.class === binding.class_name).id } : binding);
+    Object.assign(kept, { [`${at}/script-settings`]: { tags: body.tags ?? [], logpush: false }, [`${at}/versions`]: { items: [version] }, [`${at}/deployments`]: { deployments: [{ id: newId(), versions: [{ version_id: version.id, percentage: 100 }] }] },
+      [`${at}/settings`]: { bindings, tags: body.tags ?? [], compatibility_date: body.compatibility_date } });
+    kept[`${at}/secrets`] ??= []; kept[`${at}/subdomain`] ??= { enabled: true, previews_enabled: true };
+    return { ...version, id: worker, startup_time_ms: 1, deployment_id: "d", etag: "e", entry_point: "index.js", tags: body.tags };
+  }
+  if (rest === "/secrets") { if (!kept[`${at}/secrets`].some((secret: any) => secret.name === body.name)) kept[`${at}/secrets`].push({ name: body.name, type: "secret_text" }); return body; }
+  if (["/subdomain", "/event-triggers", "/schedules"].includes(rest)) return kept[path] = body;
+  return undefined;
+};
+const bodyOf = async (request: Request): Promise<any> => {
+  const type = request.headers.get("content-type") ?? "";
+  if (type.includes("json")) return request.json().catch(() => ({}));
+  if (!type.includes("form")) return {};
+  const form = await request.formData(), metadata = form.get("metadata") ?? form.get("settings");
+  return metadata ? JSON.parse(typeof metadata === "string" ? metadata : await metadata.text()) : {};
+};
+const read = (path: string): Response => {
+  if (path.startsWith(`${A}/triggers/`)) return ok({ triggers: Array.isArray(kept[path]) ? kept[path] : kept[path]?.triggers ?? [] });
+  const [, namespace] = /containers\/applications\/(ns.+)$/.exec(path) ?? [], application = namespace && listAt(`${A}/containers/applications`)!.find(each => each.durable_objects?.namespace_id === namespace);
+  if (application) return ok(application);
+  if (path in kept) return ok(kept[path]);
+  const [, bucket] = /^(.*\/r2\/buckets\/[^/]+)\//.exec(path) ?? [];
+  if (bucket && bucket in kept) return ok({ domains: [], rules: [], enabled: false, domain: "x", bucketId: "b" });
+  if (path === `${A}/workers/scripts`) return ok(Object.keys(kept).flatMap(key => /scripts\/([^/]+)\/settings$/.exec(key)?.[1] ?? []).map(id => ({ id, tag: "0".repeat(32), tags: kept[`${A}/workers/scripts/${id}/settings`].tags })));
+  if (/\/(schedules|domains|routes|queues|consumers)$/.test(path)) return ok(path.endsWith("schedules") ? { schedules: [] } : []);
+  const [, workflow] = /^(.*\/workflows\/[^/]+)\/versions$/.exec(path) ?? [];
+  if (workflow && workflow in kept) return ok([{ id: "v", concurrency: kept[workflow].concurrency ?? { limit: 20 }, limits: kept[workflow].limits }]);
+  const code = path.includes("/r2/") ? 10006 : path.includes("/workflows/") ? 10200 : path.includes("/tokens/") ? 1003 : path.includes("/access/apps") ? 11021 : path.includes("/service_tokens/") ? 12135 : path.includes("/containers/") ? 1609 : 10007;
+  return Response.json({ success: false, errors: [{ code, message: path.includes("/access/apps") ? "access.api.error.unknown_application" : path.includes("/containers/") ? "Container application not found" : "not found" }] }, { status: 404 });
+};
+globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) => {
+  const request = new Request(asked, init), url = new URL(request.url), path = url.pathname.replaceAll("%2F", "/"), { method } = request;
+  if (url.hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: "99.0.0" });
+  if (path.endsWith("/credentials")) return ok({ username: "u", password: "p" });
+  if (url.hostname.endsWith(".workers.dev")) return new Response(null, { status: 302, headers: { location: "https://t.cloudflareaccess.com/cdn-cgi/access/login/x" } });
+  if (url.hostname === "registry.cloudflare.com") {
+    const [, repository = "", tag = ""] = /^\/v2\/(.+)\/(?:manifests|tags)\/(.+)$/.exec(path) ?? [];
+    if (path.endsWith("_catalog")) return Response.json({ repositories: Object.keys(kept.registry) });
+    if (path.endsWith("/tags/list")) return Response.json({ tags: kept.registry[repository] ?? [] });
+    if (method === "DELETE") { changes.push(`DELETE image ${repository.slice(account.length + 1)}:${tag}`); kept.registry[repository] = kept.registry[repository].filter((each: string) => each !== tag); }
+    return new Response(null, { status: method === "DELETE" ? 202 : 200, headers: { "docker-content-digest": `sha256:${"a".repeat(64)}` } });
+  }
+  if (url.hostname !== "api.cloudflare.com") throw new Error(`no network: ${url.hostname}`);
+  if (method === "GET") return read(path);
+  const list = path.slice(0, path.lastIndexOf("/")), last = path.slice(path.lastIndexOf("/") + 1), body = method === "DELETE" ? {} : await bodyOf(request);
+  changes.push(`${method} ${path.replace(A, "").replace("/client/v4", "")}${body?.name ? ` (${body.name})` : ""}`);
+  if (method === "DELETE") {
+    delete kept[path];
+    const items = listAt(list), index = items?.findIndex(each => each.id === last || each.name === last) ?? -1;
+    if (index >= 0) items!.splice(index, 1);
+    if (/workers\/scripts\/[^/]+$/.test(path)) for (const key of Object.keys(kept)) if (key.startsWith(`${path}/`)) delete kept[key];
+    return ok({ id: last });
+  }
+  if (/service_tokens\/[^/]+\/rotate$/.test(path)) return ok({ ...kept[path.replace(/\/rotate$/, "")], client_secret: "rotated" });
+  const uploaded = script(path, body);
+  if (uploaded !== undefined) return ok(uploaded);
+  if (method === "POST" && listAt(path)) {
+    const made = { id: newId(), ...body, ...(path.endsWith("/service_tokens") ? { client_id: `${newId()}.access`, client_secret: "s3cret" } : path.endsWith("/tokens") ? { value: "tokenvalue", status: "active" } : path.endsWith("/apps") ? { aud: `aud-${newId()}` } : path.endsWith("/applications") ? { account_id: account } : {}) };
+    add(path, made, path.endsWith("/buckets") ? body.name : made.id);
+    return ok(made);
+  }
+  const now = kept[path] = { ...kept[path], ...body, ...(path.includes("/workflows/") ? { name: last } : {}), id: kept[path]?.id ?? last };
+  const items = listAt(list), index = items?.findIndex(each => each.id === last) ?? -1;
+  if (index >= 0) items![index] = now;
+  return ok(now);
+}) as typeof fetch;
+
+const { deployHost, destroyHost } = await import("../infrastructure.ts");
+const source = { kind: "prebuilt", template, cliVersion: "99.0.0" } as const, said: string[] = [], log = console.error;
+console.error = (line: string) => { said.push(String(line)); };
+const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown" }) : deployHost(source, { plan: input.op === "plan", adopt: input.op === "adopt" }))
+  .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
+console.error = log;
+const has = [...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),
+  ...listAt("/client/v4/user/tokens")!.map(each => `user token ${each.name}`), ...listAt(`${A}/r2/buckets`)!.map(each => `bucket ${each.name}`), ...Object.keys(kept).flatMap(key => /scripts\/([^/]+)\/settings$/.exec(key)?.[1] ?? []).map(each => `worker ${each}`),
+  ...Object.keys(kept).flatMap(key => /workflows\/([^/]+)$/.exec(key)?.[1] ?? []).map(each => `workflow ${each}`), ...Object.entries(kept.registry as Record<string, string[]>).flatMap(([repository, tags]) => tags.map(tag => `image ${repository.slice(account.length + 1)}:${tag}`))].sort();
+writeFileSync(saved, JSON.stringify(kept));
+console.log(`\n${JSON.stringify({ ...result, said, changes, has })}`);
+process.exit(0);

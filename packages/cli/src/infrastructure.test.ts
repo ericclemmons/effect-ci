@@ -135,8 +135,6 @@ test("teardown lists what setup created and deletes it only with --yes", async (
     assert.equal(calls.length, 2)
   } finally { if (previous === undefined) delete process.env.EFFECT_CI_WORKER_NAME; else process.env.EFFECT_CI_WORKER_NAME = previous }
   assert.equal(teardownText({ host: "effect-ci", removed: false, plan: [] }), "Nothing recorded for host effect-ci in ~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account).")
-  assert.equal(teardownText({ host: "gone", recorded: false, removed: true, plan: [{ action: "delete", resource: "image gone-ci-images" }] }).split("\n")[0],
-    "Removed what is left of host gone, which has no record and no Worker:")
 })
 
 test("teardown names the Artifacts commands for the repositories it keeps", () => {
