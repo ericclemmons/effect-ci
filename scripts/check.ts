@@ -39,5 +39,7 @@ const runTask = ([name, command]: readonly [string, string]) => new Promise<bool
   })
 })
 
+// The host's own install leaves the plan sandbox's SDK out, and several of these read it.
+if (!(await runTask(["plan sandbox SDK", "node apps/effect-ci/scripts/plan-sdk.mjs"]))) process.exit(1)
 const results = await Promise.all(tasks.map(run))
 if (results.includes(false)) process.exitCode = 1
