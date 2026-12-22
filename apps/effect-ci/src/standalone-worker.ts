@@ -9,7 +9,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, landedRun, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -396,6 +396,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     ...(queue ? { queue } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
+    alive: async run => !await runEnded(effectCIWorkflow({ exports }) as unknown as Parameters<typeof runEnded>[0], run.replace(/:.*$/, "")),
     landed: async () => await runIndex(exports).landings?.(repo, defaultBranch || "main") ?? [],
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
@@ -492,7 +493,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         reuse: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
-            { ...check, run: instanceId, commit: parameters.revision });
+            { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: instanceId, commit: parameters.revision });
         },
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
         planInIsolate }).workflow;

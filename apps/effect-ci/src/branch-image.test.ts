@@ -77,12 +77,12 @@ const host = (t: TestContext) => {
   t.after(() => { globalThis.fetch = realFetch; });
   let runs = 0;
   /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
-  const push = async (name: string, revision: string, label: string | undefined, dockerfile = path, ref = "refs/heads/main", images?: string, environment: object = {}) => {
+  const push = async (name: string, revision: string, label: string | undefined, dockerfile = path, ref = "refs/heads/main", images?: string, environment: object = {}, queue = false) => {
     const { git, source } = repo(name);
     let built: string | undefined, receipts: number | undefined;
     keys.length = 0;
     const before = builds.length;
-    const result = await run({ repository: `https://${account}.artifacts.cloudflare.net/git/acme/${name}.git`, revision, ref }, {
+    const result = await run({ repository: `https://${account}.artifacts.cloudflare.net/git/acme/${name}.git`, revision, ...(queue ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref }) }, {
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers",
         ...(images ? { EFFECT_CI_IMAGES: images } : {}), EFFECT_CI_RECEIPT_KEY: receiptKey, ...environment,
         ARTIFACTS: { get: async () => ({ ...source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } },
@@ -190,7 +190,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   // The plan sandbox's answer (plan-runtime.ts), in the image it is asked about.
   const sandbox = (after = nodes) => ({ load: () => ({ getEntrypoint: () => ({ plan: async (_goals: unknown, _cwd: unknown, _event: unknown, image: string) => ({ needed: [], refusals: [],
     planned: JSON.stringify(image === label ? { plan: { plan: { nodes: after } }, targets } : { plan: { plan: { nodes: after }, error: { message } }, imaged: ["ship"], targets }) }) }) }) });
-  const run = (revision: string, LOADER = sandbox()) => push("app", revision, label, path, "refs/heads/main", undefined, { LOADER });
+  const run = (revision: string, LOADER = sandbox(), queue = false) => push("app", revision, label, path, "refs/heads/main", undefined, { LOADER }, queue);
   const first = await run(commit(project));
   assert.deepEqual(Object.keys(first.steps).filter(step => step === "check-a" || step === "ship"), ["check-a", "ship"]);
   assert.equal(first.steps["check-a"], "cloudflare/debian-trixie", "installs, as nothing is built yet");
@@ -198,7 +198,9 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   const next = await run(commit({ ...project, "app.txt": "2" }));
   assert.equal(next.steps["check-a"], bakedRef, "and then starts from the project's dependency image");
   assert.ok(is(next.steps.ship as string, main[path] as string));
-  assert.equal((await run(commit({ ...project, "app.txt": "3" }))).receipts, 1, "what passed in that image counts, though the deploy has its own");
+  const queued = commit({ ...project, "app.txt": "3" });
+  await run(queued, undefined, true);
+  assert.equal((await run(queued)).receipts, 1, "what its merge-queue run passed in that image counts, though the deploy has its own");
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
   assert.ok(is(together.steps["check-a"] as string, main[path] as string));
@@ -220,26 +222,37 @@ test("a step's pass is reused only in the image it passed in: its CI.image, its 
   const { commit } = repo("app");
   const label = "image-0123456789ab", branch = "refs/heads/feature";
   const node24: Files = { [path]: "FROM node:24\n", "app.txt": "1" };
+  // Its records, by which a later commit of the branch reuses it, name the image's content.
   const first = await push("app", commit(node24), label, path, branch);
-  assert.equal(first.receipts, 0);
-  const again = await push("app", commit({ ...node24, "app.txt": "2" }), label, path, branch);
-  assert.deepEqual([again.receipts, again.record], [1, first.record], "the same image");
-  const changed = await push("app", commit({ ...node24, [path]: "FROM node:26\n" }), label, path, branch);
-  assert.equal(changed.receipts, 0, "FROM node:26: nothing that passed in node:24 counts");
-  assert.notEqual(changed.record, first.record, "in the branch's check records either");
+  assert.equal((await push("app", commit({ ...node24, "app.txt": "2" }), label, path, branch)).record, first.record, "the same image");
+  const node26 = commit({ ...node24, [path]: "FROM node:26\n", "other/Dockerfile": "FROM node:24\n" });
+  const changed = await push("app", node26, label, path, branch);
+  assert.notEqual(changed.record, first.record, "FROM node:26: nothing that passed in node:24 counts");
   // Built again from the same Dockerfile, by a host deploy this time.
-  const content = await deployedContent({ name: "x", dockerfile: join(repo("app").root, path) });
-  const rebuilt = await push("app", repo("app").git("rev-parse", "HEAD"), label, path, branch, `image-aaaaaaaaaaaa=${content}`);
-  assert.equal(rebuilt.image, "image-aaaaaaaaaaaa");
-  assert.deepEqual([rebuilt.receipts, rebuilt.record], [1, changed.record], "the same Dockerfile, built again");
+  const content = await deployedContent({ name: "x", dockerfile: join(repo("app").root, path) }), deployed = `image-aaaaaaaaaaaa=${content}`;
+  const rebuilt = await push("app", node26, label, path, branch, deployed);
+  assert.deepEqual([rebuilt.image, rebuilt.record], ["image-aaaaaaaaaaaa", changed.record], "the same Dockerfile, built again");
 
-  // The host's default image, and what a host update installs in it.
-  const plain = (revision: string, environment = {}) => push("app", revision, undefined, path, branch, undefined, environment);
-  const inDefault = await plain(commit({ "app.txt": "1" }));
-  assert.equal(inDefault.receipts, 0, "not what passed in a CI.image");
-  assert.equal((await plain(commit({ "app.txt": "2" }))).receipts, 1);
-  assert.equal((await plain(commit({ "app.txt": "3" }), { EFFECT_CI_CLI_VERSION: "1.2.4" })).receipts, 0, "a host update");
+  // Its receipts, by which main reuses what the commit's merge-queue run passed, count in that image only.
+  /** The receipts main's run of a new commit gets, after its merge-queue run: each in its own image. */
+  const landed = async (queued: Parameters<typeof push> extends [any, any, ...infer Rest] ? Partial<Rest> : never, main: typeof queued) => {
+    const revision = commit({ [path]: "FROM node:26\n", "other/Dockerfile": "FROM node:24\n", "app.txt": `${++commits}` });
+    const [label, file = path, , images, environment = {}] = queued;
+    await push("app", revision, label, file, undefined, images, environment, true);
+    const [mainLabel, mainFile = path, , mainImages, mainEnvironment = {}] = main;
+    return (await push("app", revision, mainLabel, mainFile, "refs/heads/main", mainImages, mainEnvironment)).receipts;
+  };
+  let commits = 10;
+  assert.equal(await landed([label], [label]), 1, "the same CI.image");
+  assert.equal(await landed([label], [label, path, undefined, deployed]), 1, "the same Dockerfile, built again");
+  assert.equal(await landed([label, "other/Dockerfile"], [label]), 0, "another Dockerfile under the same name");
+  assert.equal(await landed([label], [undefined]), 0, "the host's default image, not the CI.image");
+  assert.equal(await landed([undefined], [undefined]), 1, "the default image");
+  assert.equal(await landed([undefined], [undefined, path, undefined, undefined, { EFFECT_CI_CLI_VERSION: "1.2.4" }]), 0, "a host update");
   // An image the host can't tell is this run's alone.
   const unknown = { EFFECT_CI_WORKSPACE_IMAGE: "workspace" };
-  assert.deepEqual([(await plain(commit({ "app.txt": "4" }), unknown)).receipts, (await plain(commit({ "app.txt": "5" }), unknown)).receipts], [0, 0]);
+  assert.equal(await landed([undefined, path, undefined, undefined, unknown], [undefined, path, undefined, undefined, unknown]), 0);
+  // A branch never supplies main: not a later commit, and not the very same one.
+  await push("app", node26, label, path, branch);
+  assert.equal((await push("app", node26, label)).receipts, 0, "a branch's pass");
 });

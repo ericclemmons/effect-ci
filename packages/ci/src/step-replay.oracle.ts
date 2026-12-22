@@ -229,6 +229,9 @@ const owed = (h: ReplayHistory): Owed => {
   // before its run: build may have read or added to what it found, so it counts as an input.
   let dist: number | undefined
   const replaced: Record<string, boolean> = {}
+  // What build found in dist/, when it read it. Linux traces the look `rm` and `cp` take at the files there as a
+  // read, so they must be as build found them. macOS hides that look, so they must be as build left them.
+  const found: Record<string, number | undefined> = {}
   // Per deploy record: the secrets as its run printed them.
   const printed: Record<string, string> = {}
   // The gated workflow: fetch's records (keyed by the checkout too) and the approvals remembered.
@@ -263,8 +266,8 @@ const owed = (h: ReplayHistory): Owed => {
     // A failed command is never cached, so a step that ran one (and tolerated it) never replays or records.
     const cacheable = (step: StepId) => step !== "install" && !(step === "check" && r.tolerate)
     const replaysWhole = (step: StepId) => cacheable(step) && !r.force && identity !== undefined && record[key[step]] === inputs[step] &&
-      // dist/ holds what that run left, or nothing, as before it.
-      (step !== "build" || dist === files.a || (dist === undefined && !replaced[key.build]))
+      // dist/ holds what that run left (and found, if it read it), or nothing, as before it.
+      (step !== "build" || (dist === files.a && (found[key.build] ?? files.a) === files.a) || (dist === undefined && !replaced[key.build]))
     const executed: Array<string> = []
     const statuses = {} as Record<StepId, string>
     const output: Record<string, string> = {}
@@ -293,7 +296,10 @@ const owed = (h: ReplayHistory): Owed => {
         // An install writes node_modules: never recorded. Nor is a step whose trace was incomplete.
         if (cacheable(step) && identity !== undefined && !r.incomplete) {
           record[key[step]] = inputs[step]
-          if (step === "build") replaced[key.build] = dist !== undefined
+          if (step === "build") {
+            replaced[key.build] = dist !== undefined
+            found[key.build] = process.platform === "darwin" ? undefined : dist
+          }
           if (step === "deploy") printed[key[step]] = printedKeys(r.secret)
         }
       }
