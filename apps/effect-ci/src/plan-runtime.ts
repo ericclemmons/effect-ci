@@ -58,15 +58,16 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
   const targets = runTargets(module);
   CIInternal.nameSteps(module);
-  const { plan, error } = await planOf(selected(workflow as CI.Workflow<unknown>, targets, goals), cwd, event);
+  const steps = new Map<string, CIInternal.AskedStep>(), whole = selected(workflow as CI.Workflow<unknown>, targets, goals);
+  const { plan, error } = await planOf(CI.workflow(whole.id, Effect.provideService(whole.effect, CIInternal.StepsAsked, steps)), cwd, event);
   // Another CI.image is an answer: the host runs again in it (host-images.ts). Any other failure isn't a plan.
   const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
   if (message !== undefined && !message.includes("CI_IMAGE_REQUIRED:")) throw error;
-  // Only some steps ask for another image: the targets that do, each planned on its own. The host runs the others in this one.
+  // Only some steps ask for another image: those that do, by id, each planned on its own. The host runs the others in this one.
   const asks = error instanceof AggregateError ? error.errors : [error];
   const imaged = message === undefined || !asks.every(ask => ask instanceof CIInternal.ImageRequiredError && ask.step !== undefined) ? undefined
-    : (await Promise.all(Object.keys(targets).map(async name =>
-      await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd, event).then(planned => planned.error !== undefined, () => true) ? [name] : []))).flat();
+    : (await Promise.all([...steps].map(async ([id, { step }]) =>
+      await planOf(CI.workflow(id, step), cwd, event).then(planned => planned.error !== undefined, () => true) ? [id] : []))).flat();
   // Which events each exported workflow handles (EVENTS-1 routing): its CI.on keys, or every event.
   const on = Object.fromEntries(Object.entries(module).flatMap(([name, value]) => CIInternal.isWorkflow(value)
     ? [[name, CIInternal.routesOf(value as CI.Workflow<unknown>).length ? [...CIInternal.routesOf(value as CI.Workflow<unknown>)] : "all"] as const] : []));
