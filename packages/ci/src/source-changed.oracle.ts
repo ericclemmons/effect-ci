@@ -162,7 +162,7 @@ const driver = async (plan: Plan, observe: (checkpoint: string, value: unknown) 
       observe("asked", asked)
       observe("reference", value.reference)
       observe("workspace", value.workspace)
-    } else if (plan.query === "changes") observe("changes", result.value)
+    } else if (plan.query === "changes") observe("changes", { ...result.value as object })
     else observe("answer", { kind: "answer", value: result.value })
   } catch (error) {
     observe("answer", { kind: "fails", message: String((error as Error)?.message ?? error).split("\n")[0] })

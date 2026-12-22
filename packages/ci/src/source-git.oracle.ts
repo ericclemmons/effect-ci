@@ -387,7 +387,8 @@ const driveGit = async (plan: GitPlan, observe: (checkpoint: string, value: unkn
         ...(plan.history.executor === "validated" ? { executor } : {}),
         source: { checkout: Effect.sync(() => ci.Workspace.local(dir)), reference: plan.history.reference === "git"
           ? { kind: "git", repository: dir, revision: last[current]! } : { kind: "local", path: dir } } })
-      observe("report", result.value)
+      // `base` and `head` note that they were read, so they are getters: copy what they hold.
+      observe("report", { ...result.value })
     } catch (error) { observe("report", `throws: ${String(error)}`) }
     observe("status unchanged", status() === before && !existsSync(join(dir, "injected")))
   } finally {
