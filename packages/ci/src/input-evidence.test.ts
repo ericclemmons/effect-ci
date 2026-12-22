@@ -71,3 +71,11 @@ test("an installed file counts by content, with the lockfile and package manager
   const { filesCompared: _, ...older } = evidence.lockfile!
   assert.equal(inputEvidenceMismatchAt(cwd, { ...evidence, lockfile: older }), "recorded before installed files were compared")
 })
+
+test("an input of a type this version doesn't know never matches", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-unknown-input-"))
+  try {
+    const evidence = { root: ".", inputs: { "a.txt": { type: "link" } }, env: {}, set: [] } as unknown as InputEvidence
+    assert.match(inputEvidenceMismatchAt(root, evidence) ?? "", /can't compare/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

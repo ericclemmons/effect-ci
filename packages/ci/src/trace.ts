@@ -673,23 +673,26 @@ export const changedWhileRunning = (root: string, record: Pick<TraceRecord, "fil
   }
 })
 
-/** Files a command given a secret wrote in this run, and what later commands made from them. */
-const secretFiles = new Set<string>()
-/** A command given a secret ran without a record of its writes: any file Git doesn't track may hold it. */
-let unseenWrites = false
-export const secretWritesUnseen = (): void => { unseenWrites = true }
+/** Where secrets may be in one run's checkout. Each run has its own: another run in this process says nothing about it. */
+export interface SecretWrites {
+  /** Files a command given a secret wrote, and what later commands made from them. */
+  readonly files: Set<string>
+  /** A command given a secret ran without a record of its writes: any file Git doesn't track may hold it. */
+  unseen: boolean
+}
+export const secretWrites = (): SecretWrites => ({ files: new Set(), unseen: false })
 
 /** Whether a record would keep a secret: it names a file that may hold one. Its files aren't stored, so it must not be either. */
-export const holdsSecret = (root: string, record: Pick<TraceRecord, "files" | "outputs">): boolean =>
-  [...Object.keys(record.files), ...Object.keys(record.outputs)].some(path => secretFiles.has(join(root, path)))
+export const holdsSecret = (secrets: SecretWrites, root: string, record: Pick<TraceRecord, "files" | "outputs">): boolean =>
+  [...Object.keys(record.files), ...Object.keys(record.outputs)].some(path => secrets.files.has(join(root, path)))
 
 /**
  * The record for a finished run, or undefined when it can't be cached: see `uncacheable`, or it
  * read nothing in the checkout (so there is nothing to invalidate it).
  */
-export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, bound = false): TraceRecord | undefined => {
+export const recordRun = (root: string, cwd: string, command: string, trace: RawTrace, before: Before, secrets: SecretWrites, bound: boolean): TraceRecord | undefined => {
   if (uncacheable(root, trace, before)) {
-    if (bound) secretWritesUnseen()
+    if (bound) secrets.unseen = true
     return undefined
   }
   const inputs = tracedInputs(root, cwd, trace, before)
@@ -705,9 +708,9 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   for (const path of inputs.outside) files[path] = fileDigest(root, path)
   for (const path of inputs.outsideDirs) dirs[path] = listing(root, path)
   // What a command given a secret wrote may hold it, and so may what a later command makes of that.
-  if (unseenWrites) for (const path of Object.keys(files))
-    if (files[path] !== null && !isAbsolute(path) && !path.startsWith(".git/") && !before.tracked.has(path)) secretFiles.add(join(root, path))
-  const secret = bound || Object.keys(files).some(path => secretFiles.has(join(root, path)))
+  if (secrets.unseen) for (const path of Object.keys(files))
+    if (files[path] !== null && !isAbsolute(path) && !path.startsWith(".git/") && !before.tracked.has(path)) secrets.files.add(join(root, path))
+  const secret = bound || Object.keys(files).some(path => secrets.files.has(join(root, path)))
   const outputs: Record<string, string> = {}
   const folders: Array<string> = []
   const blobs = join(ensureCacheDirectory(root), "blobs")
@@ -725,7 +728,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
     if (lstatSync(absolute).isDirectory()) folders.push(path)
     if (!lstatSync(absolute).isFile()) continue
     const digest = contentDigest(absolute, lstatSync(absolute).mode)
-    if (secret) secretFiles.add(absolute)
+    if (secret) secrets.files.add(absolute)
     else {
       mkdirSync(blobs, { recursive: true })
       if (!existsSync(join(blobs, digest))) copyFileSync(absolute, join(blobs, digest))

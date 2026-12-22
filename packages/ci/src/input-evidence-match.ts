@@ -125,7 +125,10 @@ export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileS
             return `${path} entries changed (+${added.join(",")} -${removed.join(",")})`
           }
         }
+        break
       }
+      default:
+        return `${path} was recorded as something this version can't compare`
     }
   }
   // An older version recorded a hash of a value, or no names: neither counts.
