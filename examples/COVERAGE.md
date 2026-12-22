@@ -46,7 +46,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Run package scripts without writing a workflow](./zero-config) | Choose test and build by name to run them together with one shared install. | ✅ | ✅ | ✅ | ✅ |
 | [Test and build an npm project](./node-npm) | Use the runner’s Node.js and npm to install, lint, test and build without a separate setup step. | ✅ | ✅ | ✅ | ✅ |
 | [Test and build a pnpm project](./node-pnpm) | Install with a frozen lockfile, then lint, test and build without letting CI change the locked versions. | ✅ | ✅ | ✅ | ✅ |
-| [Check a React app locally before you push](./demo) | Catch errors in your working copy before anyone else pulls the change. | ✅ | ✅ | ✅ | — |
+| [Check a React app locally before you push](./walkthrough) | Catch errors in your working copy before anyone else pulls the change. | ✅ | ✅ | ✅ | — |
 | [Run one check from the terminal](./exported-actions) | Select one check by name to debug it without running the whole workflow. | ✅ | ✅ | ✅ | ✅ |
 | [Run CI locally without installing its tools](./local-container) | Use a Docker container to match the CI environment without changing your machine. | ✅ | ✅ | ✅ | — |
 | [Test every combination of locale and currency](./matrix) | Try each currency in each locale to catch formatting errors specific to one pairing. | ✅ | ✅ | ✅ | ✅ |

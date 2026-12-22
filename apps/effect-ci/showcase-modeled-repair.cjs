@@ -24,7 +24,7 @@ module.exports = { prepareModeledGreeting };
 if (require.main === module) {
   try {
     if (process.argv.length !== 2 && !(process.argv.length === 3 && process.argv[2] === "--verify")) throw reject();
-    const root = "/workspace/repository/examples/demo";
+    const root = "/workspace/repository/examples/walkthrough";
     if (process.getuid() !== 1000 || fs.realpathSync(".") !== root) throw reject();
     for (const name of ["packages", "packages/greeting"]) {
       const stat = fs.lstatSync(name);

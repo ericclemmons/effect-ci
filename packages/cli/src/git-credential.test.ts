@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -16,7 +16,7 @@ const sources = (overrides: Partial<TokenSources> & { session?: string[] } = {})
   const logins: string[] = []
   const sessions = overrides.session ?? [valid]
   return {
-    env: {}, configured: () => origin, now: () => now, interactive: true,
+    files: { signIns: "/nonexistent/sign-ins.json", sessions: "/nonexistent" }, env: {}, configured: () => origin, now: () => now, interactive: true,
     accessToken: () => sessions.length > 1 ? sessions.shift() : sessions[0],
     login: value => { logins.push(value) },
     fetch: (async () => { throw new Error("no network") }) as unknown as typeof fetch,
@@ -46,11 +46,57 @@ test("get refreshes an expired session with a login, once", async () => {
   assert.deepEqual(unattended.logins, [], "no terminal (or CI): never open a browser login")
 })
 
-test("store and erase do nothing: the Access session owns the token", async () => {
+test("store and erase never sign in: the Access session owns the token", async () => {
   const fake = sources()
   assert.equal(await runGitCredential("store", `${ask()}username=effect-ci\npassword=${valid}\n`, fake), "")
   assert.equal(await runGitCredential("erase", `${ask()}username=effect-ci\npassword=${valid}\n`, fake), "")
   assert.deepEqual(fake.logins, [])
+})
+
+test("a session is read from the login tool's own file from the second push on, until sign-out", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-sign-in-"))
+  const files = { signIns: join(directory, "config", "sign-ins.json"), sessions: directory }
+  const file = join(directory, "abc-token")
+  let session: string | undefined = valid, asked = 0
+  const real = { ...sources(), files, interactive: false, accessToken: () => { asked++; return session } }
+  const get = () => runGitCredential("get", ask(), real)
+  const answer = (token: string, exp: number) => `username=effect-ci\npassword=${token}\npassword_expiry_utc=${exp}\n`
+  try {
+    writeFileSync(join(directory, "other-token"), jwt(now + 99), { mode: 0o600 })
+    writeFileSync(file, `${valid}\n`, { mode: 0o600 })
+    assert.equal(await get(), answer(valid, now + 3600))
+    assert.equal(await get(), answer(valid, now + 3600))
+    assert.equal(asked, 1)
+    assert.equal(statSync(files.signIns).mode & 0o777, 0o600)
+    assert.deepEqual(JSON.parse(readFileSync(files.signIns, "utf8")), { [origin]: "abc-token" }, "a file name, never the token")
+    await runGitCredential("get", ask("other.example"), { ...real, accessToken: () => undefined })
+    assert.equal(asked, 1, "another host never gets this one's session")
+
+    // The tool's own refresh of the same file is seen.
+    session = jwt(now + 7200)
+    writeFileSync(file, session, { mode: 0o600 })
+    assert.equal(await get(), answer(session, now + 7200))
+    assert.equal(asked, 1)
+
+    // Refused by the host: the login tool is asked again.
+    await runGitCredential("erase", `${ask()}password=${session}\n`, real)
+    assert.deepEqual(JSON.parse(readFileSync(files.signIns, "utf8")), {})
+    await get()
+    assert.equal(asked, 2)
+
+    // Others may read it, it expired, or it is gone after sign-out: never used.
+    chmodSync(file, 0o644)
+    await get()
+    assert.equal(asked, 3)
+    chmodSync(file, 0o600)
+    writeFileSync(file, expired)
+    await get()
+    assert.equal(asked, 4)
+    rmSync(file)
+    session = undefined
+    assert.equal(await get(), "", "signed out")
+    assert.equal(existsSync(file), false)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
 test("env credentials go only to the configured host; plain http only for localhost", async () => {

@@ -15,10 +15,11 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {SpanLog} from './spans.ts';
     import {checkFailure} from '../../../apps/effect-ci/src/check-failure.ts';
     // The real launchCheck, over a simulated process: the Workflow, RPCs, events and SQLite are real.
     export class WorkspaceContainer extends DurableObject {
-      launching=new Set();launchHeartbeat=60000;
+      launching=new Set();spans=new SpanLog();launchHeartbeat=60000;
       alarm(){return Real.prototype.alarm.call(this);}
       async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
@@ -115,9 +116,10 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {SpanLog} from './spans.ts';
     const push=async(storage,key,value)=>{const list=await storage.get(key)??[];list.push(value);await storage.put(key,list);};
     export class WorkspaceContainer extends DurableObject {
-      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.spans=new SpanLog();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
       async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
@@ -218,9 +220,10 @@ test("event-driven checks: a deploy that restarts the Object while its Container
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {SpanLog} from './spans.ts';
     const bytes=text=>new TextEncoder().encode(text).buffer;
     export class WorkspaceContainer extends DurableObject {
-      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.spans=new SpanLog();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
       async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
@@ -290,9 +293,10 @@ test("event-driven checks: an Object reset while it reads what a finished comman
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {SpanLog} from './spans.ts';
     const bytes=text=>new TextEncoder().encode(text).buffer;
     export class WorkspaceContainer extends DurableObject {
-      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.branchListeners=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
+      constructor(ctx,env){super(ctx,env);this.launching=new Set();this.spans=new SpanLog();this.branchListeners=new Set();this.launchHeartbeat=500;this.resumed=Real.prototype.resumeLaunches.call(this);}
       alarm(){return Real.prototype.alarm.call(this);}
       async runOver(){return false;}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}
@@ -353,8 +357,9 @@ test("event-driven checks: a run stopped from outside takes its running command 
     import * as Effect from 'effect/Effect';
     import * as CI from '@effect-ci/ci';
     import {makeRunner,WorkspaceContainer as Real} from './index.ts';
+    import {SpanLog} from './spans.ts';
     export class WorkspaceContainer extends DurableObject {
-      launching=new Set();launchHeartbeat=300;stopTimeout=5000;running=true;beats=0;log=[];
+      launching=new Set();spans=new SpanLog();launchHeartbeat=300;stopTimeout=5000;running=true;beats=0;log=[];
       async alarm(){this.beats++;return Real.prototype.alarm.call(this);}
       async runOver(instance){return(await(await this.ctx.exports.Native.get(instance)).status()).status==='terminated';}
       launchCheck(...args){return Real.prototype.launchCheck.apply(this,args);}

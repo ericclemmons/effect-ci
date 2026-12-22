@@ -255,11 +255,12 @@ test("setup waits until the new host answers Git instead of workers.dev's 404", 
 })
 
 test("teardown removes only the torn-down host's workers.dev credential helpers", () => {
-  const calls: string[][] = []
+  const calls: string[][] = [], forgotten: string[] = []
   const removed = removeGitCredentialHelpers("effect-ci-fresh9", args => {
     calls.push([...args])
     return args.includes("--get-regexp") ? "credential.https://effect-ci-fresh9.me.workers.dev.helper\ncredential.https://effect-ci-fresh9.me.workers.dev.helper\n" : ""
-  })
+  }, origin => { forgotten.push(origin) })
+  assert.deepEqual(forgotten, ["https://effect-ci-fresh9.me.workers.dev"], "its sign-in is looked up again")
   assert.deepEqual(removed, ["credential.https://effect-ci-fresh9.me.workers.dev.helper"])
   assert.equal(calls[0]!.at(-1), "^credential\\.https://effect-ci-fresh9\\.[a-z0-9-]+\\.workers\\.dev\\.helper$")
   assert.deepEqual(calls[1], ["config", "--global", "--unset-all", "credential.https://effect-ci-fresh9.me.workers.dev.helper"])

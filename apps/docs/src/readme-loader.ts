@@ -23,7 +23,6 @@ export function readmes(): Loader {
         for (const page of documents) {
           const data = await parseData({ id: page.id, data: {
             title: page.id === "install" ? "Install" : page.title,
-            searchable: page.id !== "examples/demo",
             // The homepage is a landing page: full width, no sidebar; the docs sit behind it.
             ...(page.id === "index" ? { mode: "custom" } : { banner: { content: "Prototype. CI experiments by Eric Clemmons." } }),
             sourceUrl: `${repository}/edit/main/${page.path}`,

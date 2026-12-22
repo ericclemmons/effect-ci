@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
-import { createDemoProgram } from "../../../examples/demo/tutorial/program.ts";
+import { createDemoProgram } from "../../../examples/walkthrough/tutorial/program.ts";
 import { showcaseProgram } from "./showcase-program.ts";
 import { demoSite, demoSiteUrl, type DemoAssets } from "@effect-ci/cloudflare/demo-site";
 import { showcaseTestCommand } from "./showcase-check-policy.ts";
@@ -14,7 +14,7 @@ test("hosted source enrollment fails before any project installation or script r
   const program = showcaseProgram({ revision: "a".repeat(40), publish: async () => { publications++; return {}; } });
   await assert.rejects(CI.runPromise(program.workflow, {
     output: "silent", ci: true,
-    source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace/repository/examples/demo")) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local("/workspace/repository/examples/walkthrough")) },
     workspaceFileSystem: {
       readFile: () => Effect.succeed('{"packageManager":"pnpm@12.8.1"}'),
       exists: (_, path) => Effect.succeed(path === "pnpm-lock.yaml"),

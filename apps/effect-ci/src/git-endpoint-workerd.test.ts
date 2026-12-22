@@ -68,7 +68,8 @@ export class Run extends WorkflowEntrypoint {
     await step.do("event", async () => ({ stdout: seen }));
     if (!event.payload.revision.startsWith("d")) return { seen };
     await step.do("approval:request:deploy", async () => ({ approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?",
-      summary: "Lint and build passed.", path: "runs/" + event.instanceId + "/approvals/deploy-request" } }));
+      summary: "Lint and build passed.", path: "runs/" + event.instanceId + "/approvals/deploy-request",
+      detailsUrl: "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/" + event.instanceId } }));
     const answer = await step.waitForEvent("approval:deploy", { type: "approval-deploy-request", timeout: "1 minute" });
     await step.do("deploy", async () => ({ stdout: "deploy " + answer.payload.decision }));
   }
@@ -188,10 +189,10 @@ test("in workerd, a run that waits for approval streams the request; its answer 
   assert.ok(shown.includes([
     "effect-ci: ⏸ Approval requested: Ship it?",
     "effect-ci:   Lint and build passed.",
-    `effect-ci:   Run: https://host.invalid/runs/${id}`,
-    `effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://host.invalid/runs/${id}/approvals/deploy-request`,
+    `effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/${id}`,
+    "effect-ci: ::effect-ci-push-approval::{",
   ].join("\n")), shown);
-  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed$/, shown);
+  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed\neffect-ci: CI [\d.]+ s · ci profile$/, shown);
 });
 
 test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, then starts main's own Push run", { timeout: 60_000 }, async t => {
@@ -206,7 +207,7 @@ test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, 
   assert.ok(landing > 0, shown);
   assert.doesNotMatch(shown.slice(0, landing), /Push on refs\/heads\/main/, "nothing ran as main before it landed");
   // Then the push follows main's own run, so what only runs on main (a deploy, its approvals) shows here.
-  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed$`), shown);
+  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed\neffect-ci: CI [\\d.]+ s · ci profile$`), shown);
   const landed = landedRunId("app", "main", after);
   let status: { status: string; output?: { seen?: string } } = { status: "missing" };
   for (let tries = 0; tries < 100 && status.status !== "complete"; tries++) {

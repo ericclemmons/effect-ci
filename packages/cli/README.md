@@ -389,6 +389,7 @@ remote: effect-ci: ✓ main → 99e6ae4 (<seconds>)
 remote: effect-ci: 99e6ae4 on main: run https://<host>/runs/artifacts-my-app-99e6ae4…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/artifacts-my-app-99e6ae4…-main
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ 99e6ae4 on main: checks passed
@@ -403,9 +404,17 @@ Push: function* () {
 },
 ```
 
-Enter leaves the run waiting: answer later on its run page, from another
-terminal, or in Slack. The push keeps following it; main already moved, so
-Ctrl-C undoes nothing.
+Enter leaves the run waiting. The link opens the run in Cloudflare's dashboard, on
+a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
+No payload approves, `"no"` rejects, and anything else leaves it waiting. The push
+keeps following it; main already moved, so Ctrl-C undoes nothing.
+
+Scripts send the same event, or `POST {"decision":"approved"}` or
+`{"decision":"rejected"}` to the host's address that `ci push --format=json` prints:
+
+```sh
+cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+```
 
 Main doesn't ask again while nothing changed: the same question, already approved,
 and the same files, image and secrets as when the step last ran. A run you start by hand always asks.
@@ -525,7 +534,8 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci profile <run> [<after run>]` | Show where a host run's time went: checkout, plan, and each check's preparation and its own command. Give two runs to compare them before → after. A run is its id or the URL `ci push` prints. |
+| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, your last push from this checkout, with all its runs. A run is its id or the URL `ci push` prints. |
+| `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |
 | `ci oidc [--service <url>]` | Enroll this repository for deploy credentials. |

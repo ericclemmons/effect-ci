@@ -13,7 +13,7 @@ test("native showcase checkpoints authored actions, consumes the checked build a
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {DurableObject,WorkerEntrypoint} from 'cloudflare:workers';
     import {demoSite,demoSiteUrl} from '@effect-ci/cloudflare/demo-site';
-    import manifest from '../../../examples/demo/package.json';
+    import manifest from '../../../examples/walkthrough/package.json';
     import {ShowcaseCIWorkflow as ActualShowcase} from './showcase-workflow.ts';
     import {hmdSlackInteraction} from './hmd-slack.ts';
     export {HmdApprovals} from './hmd-approval.ts';
@@ -50,7 +50,7 @@ test("native showcase checkpoints authored actions, consumes the checked build a
       async getCachedSnapshot(){throw Error('No whole-container cache is enrolled')}
       async putCachedSnapshot(){throw Error('No whole-container cache is enrolled')}
       async readFile(path,cwd,_step,revision){
-        if(cwd!=='/workspace/repository/examples/demo')throw Error('Wrong app root');
+        if(cwd!=='/workspace/repository/examples/walkthrough')throw Error('Wrong app root');
         reads.push({path,snapshot:revision?.id});
         if(path==='package.json')return JSON.stringify(manifest);
         if(path.startsWith('dist/')){
@@ -60,7 +60,7 @@ test("native showcase checkpoints authored actions, consumes the checked build a
       }
       async exists(path,cwd){return path==='.'||path==='pnpm-lock.yaml'}
       async execute(command,cwd,step){
-        if(cwd!=='/workspace/repository/examples/demo')throw Error('Wrong command root');
+        if(cwd!=='/workspace/repository/examples/walkthrough')throw Error('Wrong command root');
         commands.push({command,step});return{exitCode:0,stdout:'completed '+step,stderr:''};
       }
     }

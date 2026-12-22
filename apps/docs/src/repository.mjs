@@ -17,14 +17,14 @@ export const patterns = [
 // the repository (links go to GitHub) and off the docs site.
 const unpublished = new Set(["effect-replay", "turbo-split-bench", "fanout-reuse-bench"])
 
-export const documentationId = (path) => path === "apps/docs/ABOUT.md" ? "index" : path === "README.md" ? "install" : path === "examples/demo/README.md" ? "walkthrough" : path.replace(/(^|\/)README\.md$/, "").replace(/\.md$/, "").toLowerCase() || "index"
+export const documentationId = (path) => path === "apps/docs/ABOUT.md" ? "index" : path === "README.md" ? "install" : path === "examples/walkthrough/README.md" ? "walkthrough" : path.replace(/(^|\/)README\.md$/, "").replace(/\.md$/, "").toLowerCase() || "index"
 
 export function pages() {
   return [...new Set(globSync(patterns, { cwd: root }))].filter(path => !path.endsWith("/AGENTS.md") && !unpublished.has(path.split("/")[1])).sort().map((path) => {
     const body = readFileSync(resolve(root, path), "utf8")
     const id = documentationId(path)
     return { path, id, body, title: body.match(/^# (.+)$/m)?.[1] ?? path }
-  }).flatMap(page => page.id === "walkthrough" ? [{ ...page, id: "examples/demo" }, page] : [page])
+  })
 }
 
 export const href = (id) => id === "index" ? "/" : `/${id}/`

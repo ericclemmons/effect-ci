@@ -172,6 +172,7 @@ catalogs:
       version: 1.11.1
 
 overrides:
+  '@effect/platform-cloudflare>@alchemy.run/cloudflare': '-'
   '@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9>miniflare': 5.20261023.1-beta
   cf@1.0.0-beta.12>miniflare: 5.20261023.1-beta
   miniflare: 5.20261201.0-beta
@@ -727,7 +728,7 @@ importers:
         specifier: ^7.1.12
         version: 7.3.6(@types/node@26.6.3)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  examples/demo:
+  examples/walkthrough:
     dependencies:
       '@cloudflare/kumo':
         specifier: 2.14.0
@@ -1709,6 +1710,9 @@ importers:
       '@effect-ci/ci':
         specifier: workspace:*
         version: link:../ci
+      '@effect/platform-cloudflare':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -3131,6 +3135,11 @@ packages:
     resolution: {integrity: sha512-MC6TRQH5lgMXpcN+Vku2WMI2T8BsiUPzMQHGo81uqFZD3/9O79WWJAysEDGuzduP6R4tvtgwMLwmqIxynM10JQ==}
     engines: {node: '>=22.19.0'}
 
+  '@effect/platform-cloudflare@4.2.1':
+    resolution: {integrity: sha512-8prl3MPeI9rhCS3/7qagfcsV5+MOV/D42lRR5sckTzoQ5byoU++0W6ZK1LqhBwVYOB2xhbYj5wbOJmfIOOjeGw==}
+    peerDependencies:
+      effect: ^4.2.1
+
   '@effect/platform-node-shared@4.2.1':
     resolution: {integrity: sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ==}
     engines: {node: '>=22.19.0'}
@@ -3146,6 +3155,11 @@ packages:
 
   '@effect/sql-d1@4.2.1':
     resolution: {integrity: sha512-zZY9r3Maefehz3ZmauZNrczJyXpHO+hp4/lqhKw5nvEZ3DG0aelVuoFV0vCUna2+DfeKCR1LUWKfbcYqYd3bnw==}
+    peerDependencies:
+      effect: ^4.2.1
+
+  '@effect/sql-sqlite-do@4.2.1':
+    resolution: {integrity: sha512-ZtD6B4ngY0szcvwuwKVAdvdegIyHJTUMz4YD/N3nVRL4pCPhBcgN8jArNcIZt/ke08RpSEdxUaXPWWP3xi5vOg==}
     peerDependencies:
       effect: ^4.2.1
 
@@ -9768,6 +9782,12 @@ snapshots:
 
   '@earendil-works/pi-telemetry@0.87.1': {}
 
+  '@effect/platform-cloudflare@4.2.1(effect@4.2.1)':
+    dependencies:
+      '@cloudflare/workers-types': 5.20261203.1
+      '@effect/sql-sqlite-do': 4.2.1(effect@4.2.1)
+      effect: 4.2.1
+
   '@effect/platform-node-shared@4.2.1(effect@4.2.1)':
     dependencies:
       '@types/ws': 8.18.2
@@ -9790,6 +9810,10 @@ snapshots:
   '@effect/sql-d1@4.2.1(effect@4.2.1)':
     dependencies:
       '@cloudflare/workers-types': 5.20261203.1
+      effect: 4.2.1
+
+  '@effect/sql-sqlite-do@4.2.1(effect@4.2.1)':
+    dependencies:
       effect: 4.2.1
 
   '@effect/tsgo-darwin-arm64@0.79.0':

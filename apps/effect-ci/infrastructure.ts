@@ -395,6 +395,9 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_IMAGES: imageList([...placed.declared, ...held]),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
+      // A run's page in Cloudflare's dashboard, where its approvals can be answered. The dashboard fills in the account:
+      // no account id in anyone's terminal.
+      EFFECT_CI_DETAILS_URL: `https://dash.cloudflare.com/?to=/:account/workers/workflows/${profile.name}/instance/{id}`,
       // Testing an unreleased CLI: runs use this npm spec (a tarball URL) instead of the published release.
       ...(process.env.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: process.env.EFFECT_CI_CLI_PACKAGE } : {}),
       EFFECT_CI_ARTIFACTS_NAMESPACE: profile.artifactsNamespace, ...(profile.deployRefs ? { EFFECT_CI_DEPLOY_REFS: profile.deployRefs } : {}), EFFECT_CI_DEPLOY_ACCOUNT_ID: accountId,

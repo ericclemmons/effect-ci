@@ -2,7 +2,7 @@
 
 > **Prototype.** I'm using this to try out CI ideas.
 
-[Walkthrough](./examples/demo/README.md) · [Ecosystem](./examples/ECOSYSTEM.md) ·
+[Walkthrough](./examples/walkthrough/README.md) · [Ecosystem](./examples/ECOSYSTEM.md) ·
 [Examples](./examples/README.md) · [Reference](./packages/ci/README.md)
 
 ## Features
@@ -10,8 +10,8 @@
 | Feature | Try it |
 | --- | --- |
 | ✅ Existing package scripts | [Run without a workflow](./examples/zero-config) |
-| ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/demo/README.md#3-zero-config-tasks) |
-| ✅ Local and remote execution | [Choose where checks run](./examples/demo/README.md#5-self-host) |
+| ✅ Human and agent output | [Text, JSON, and Mermaid](./examples/walkthrough/README.md#3-zero-config-tasks) |
+| ✅ Local and remote execution | [Choose where checks run](./examples/walkthrough/README.md#5-self-host) |
 | ✅ Self-host in your Cloudflare account | [One command, behind Access](./apps/effect-ci/SELF-HOST.md) |
 | ✅ Task caching | [Vite+](./examples/vite-plus-cache) · [Turborepo](./examples/turborepo-cache) |
 | ✅ Signed check reuse | [Reuse verified checks](./examples/verification-evidence) |
@@ -77,7 +77,7 @@ ci push                      # in your app's Git repository
 
 To update the host, run the install again, then `ci setup`. See the self-hosting guide for backups and teardown.
 
-[Start the walkthrough](./examples/demo/README.md). No accounts needed for the local steps.
+[Start the walkthrough](./examples/walkthrough/README.md). No accounts needed for the local steps.
 Starting fresh? Scaffold [the walkthrough's app](./examples/vite-react-cloudflare/README.md):
 
 ```sh

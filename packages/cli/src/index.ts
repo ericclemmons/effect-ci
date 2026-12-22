@@ -1,10 +1,10 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
+import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -267,6 +267,8 @@ const pushThroughHost = async (options: {
     format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
   })))
+  // Also of a push that failed.
+  await rememberPush(root, revision, result.lines)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
@@ -325,15 +327,71 @@ const projectBudgets = async (path: string) => {
   catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${path}: ${error instanceof Error ? error.message : String(error)}`) }
 }
 
+/** The runs a push followed, as the host named them in its output. */
+const runsIn = async (lines: ReadonlyArray<string>) => {
+  const { runIdOf } = await import("./profile.ts")
+  return [...new Set(lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []).map(runIdOf))]
+}
+
+/** The last `ci push` of this checkout: the runs it followed, and CI's time by the host's clock. */
+interface LastPush { readonly revision: string; readonly at: number; readonly runs: ReadonlyArray<string>; readonly ciSeconds?: number }
+const lastPushFile = (root: string) => resolve(root, git(root, "rev-parse", "--git-path", "effect-ci-last-push.json"))
+const rememberPush = async (root: string, revision: string, lines: ReadonlyArray<string>) => {
+  try {
+    const ci = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
+    // An earlier run that answered the push isn't where this push's time went.
+    const runs = await runsIn(lines.filter(line => !line.includes("nothing they read changed")))
+    writeFileSync(lastPushFile(root), JSON.stringify({ revision, at: Date.now(), runs, ...(ci ? { ciSeconds: Number(ci) } : {}) } satisfies LastPush))
+  } catch { /* Only `ci profile` reads it. */ }
+}
+
+/** The newest push Git itself recorded here, `ci push` or `git push`: the commit a remote branch moved to. */
+const pushedByGit = (root: string): { readonly revision: string; readonly at: number } | undefined => {
+  const refs = gitOptional(root, "for-each-ref", "--format=%(refname)", "refs/remotes")?.split("\n").filter(Boolean) ?? []
+  const pushes = refs.flatMap(ref => {
+    const [, revision, at] = /^([0-9a-f]{40}) .*@\{(\d+)\} update by push$/.exec(gitOptional(root, "log", "-g", "-1", "--date=unix", "--format=%H %gd %gs", ref, "--") ?? "") ?? []
+    return revision ? [{ revision, at: Number(at) * 1000 }] : []
+  })
+  return pushes.sort((a, b) => b.at - a.at)[0]
+}
+
+/** The events of a commit's own runs: its push's, the merge queue's, and the branch's it landed on. */
+const commitRuns = async (connection: ReturnType<typeof hostConnection>, root: string, revision: string) => {
+  const { artifactsRunId, landedRunId, queueRunId } = await import("@effect-ci/app/run-ids")
+  const repo = hostRemote(root, hostRemoteName(root, connection), new URL(connection.remoteUrl).origin)?.repo ?? projectRemote(root, new URL(connection.remoteUrl).origin).repo
+  const branches = new Set(["main", clonedDefaultBranch(root), gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")])
+  const ids = [artifactsRunId(repo, revision), queueRunId(repo, revision), ...[...branches].flatMap(branch => branch ? [landedRunId(repo, branch, revision)] : [])]
+  return (await Promise.all(ids.map(async id => ({ id, events: await runEvents(connection, id, AbortSignal.timeout(10_000)).catch(() => []) })))).filter(run => run.events.length)
+}
+
+const inColour = () => !!process.stdout.isTTY && process.env.NO_COLOR === undefined && process.env.FORCE_COLOR !== "0"
+
+/** What `ci profile [<run or commit>]` shows: that run, that commit's runs, or this checkout's last push. */
+const profiledRuns = async (connection: ReturnType<typeof hostConnection>, cwd: string, asked: string | undefined) => {
+  const { runIdOf } = await import("./profile.ts")
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  const commit = asked === undefined || asked.includes("/runs/") || !root ? undefined : gitOptional(root, "rev-parse", "--verify", "--quiet", "--end-of-options", `${asked}^{commit}`)
+  if (asked !== undefined && !commit) return { runs: [{ id: runIdOf(asked), events: await runEvents(connection, runIdOf(asked)) }] }
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Not in a Git repository: use ci profile <run>")
+  if (commit) return { revision: commit, runs: await commitRuns(connection, root, commit) }
+  let last: LastPush | undefined
+  try { last = JSON.parse(readFileSync(lastPushFile(root), "utf8")) as LastPush } catch { /* No `ci push` here yet. */ }
+  const byGit = pushedByGit(root)
+  // A plain `git push` after it is the last one. Git writes its own down in whole seconds, before `ci push` ends.
+  if (last && !(byGit && byGit.at > last.at))
+    return { revision: last.revision, ciSeconds: last.ciSeconds, runs: await Promise.all(last.runs.map(async id => ({ id, events: await runEvents(connection, id) }))) }
+  const revision = byGit?.revision ?? git(root, "rev-parse", "HEAD")
+  return { revision, runs: await commitRuns(connection, root, revision) }
+}
+
 /** After a push: the runs it followed against the project's budgets. Said, never fatal: the commit
  * already landed, and one run's times are noisy. `ci profile <runs> --budgets` is the check that fails. */
 const budgetsAfterPush = async (root: string, connection: ReturnType<typeof hostConnection>, lines: ReadonlyArray<string>) => {
   try {
     const budgets = await projectBudgets(join(root, budgetsFile))
     if (!budgets) return undefined
-    const { runIdOf } = await import("./profile.ts")
     const { checkBudgets, phasesOf } = await import("./budgets.ts")
-    const ids = [...new Set(lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []).map(runIdOf))]
+    const ids = await runsIn(lines)
     const failures: string[] = []
     for (const id of ids) {
       // A run still going (its event stream stays open), or one the host can't read: not judged.
@@ -352,18 +410,20 @@ const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: O
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci profile supports --format=text or --format=json")
   const format: OutputFormat = requested ?? detected
   const runs = input.filter(arg => !arg.startsWith("-"))
-  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile <run> [<after run>] [--format=text|json]
+  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile [<run or commit>] [--format=text|json]
+       ci [--env-file <path>] profile <run> <after run> [--format=text|json]
        ci [--env-file <path>] profile <run>... --budgets[=<file>] [--format=text|json]
 
-Show where a host run's time went: checkout, plan, and each check's preparation
-(its Container's start, clone and install) and its own command. A run is its id
-or its URL (ci push prints it). With two runs, compare them before → after.
+Show where CI's time went: every call with its start and its time, and the time
+none of them covers. Without a run, that is this checkout's last push, with all its
+runs. A run is its id or its URL; a commit is anything Git can name. With two runs,
+compare their phases before → after.
 --budgets fails when the runs' median time in a phase is over its budget in
 .agents/budgets.json. Give three runs, so one slow Container fails nothing.
 A Container start over 2 s is cold: listed apart, not counted.`)
   const budgetsFlag = input.find(arg => arg === "--budgets" || arg.startsWith("--budgets="))
-  if (runs.length < 1 || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile <run> [<after run>], or ci profile <run>... --budgets")
-  const { profileOf, renderProfile, runIdOf } = await import("./profile.ts")
+  if ((budgetsFlag && runs.length < 1) || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile [<run or commit>], ci profile <run> <after run>, or ci profile <run>... --budgets")
+  const { profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } = await import("./profile.ts")
   if (budgetsFlag) {
     const path = budgetsFlag.includes("=") ? resolve(cwd, budgetsFlag.slice("--budgets=".length)) : join(gitOptional(cwd, "rev-parse", "--show-toplevel") ?? cwd, budgetsFile)
     const budgets = await projectBudgets(path)
@@ -377,6 +437,15 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     return
   }
   const connection = hostConnection(cwd)
+  if (runs.length < 2) {
+    const { runs: found, revision, ciSeconds } = await profiledRuns(connection, cwd, runs[0])
+    const timeline = timelineOf(found)
+    const commit = revision ? { revision } : {}, ci = ciSeconds === undefined ? {} : { ciSeconds }
+    if (format === "json") return console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", ...commit, ...ci, runs: found.map(({ id, events }) => profileOf(id, events)), timeline }))
+    if (!timeline.runs.length && ciSeconds === undefined) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `The host has no run of ${revision?.slice(0, 7)}`)
+    if (revision) console.log(`commit ${revision.slice(0, 7)}${ciSeconds === undefined ? "" : `: CI ${ciSeconds.toFixed(1)} s after the code was stored`}`)
+    return console.log(timeline.runs.length ? renderTimeline(timeline, { colour: inColour() }) : "No run: earlier results answered it.")
+  }
   const profiles = await Promise.all(runs.map(async run => profileOf(runIdOf(run), await runEvents(connection, runIdOf(run)))))
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
   else console.log(renderProfile(profiles[0]!, profiles[1]))

@@ -485,8 +485,7 @@ remote: effect-ci: ✓ main → 543ab1d
 remote: effect-ci: 543ab1d on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Run: https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…
-remote: effect-ci:   Answer: POST {"decision":"approved"} or {"decision":"rejected"} to https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…/approvals/hosted-ci%3Adeploy%3Adeploy
+remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/effect-ci-walkthrough/instance/artifacts-landed-walkthrough-543ab1d…
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ 543ab1d on main: checks passed

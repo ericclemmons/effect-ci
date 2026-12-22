@@ -61,7 +61,7 @@ ci push        # in your app
 To update the host, run the install again, then `ci setup`.
 
 The host is one Worker with one container application. Each push runs your
-project's checks in a fresh container: its [workflow](../../examples/demo/README.md)
+project's checks in a fresh container: its [workflow](../../examples/walkthrough/README.md)
 if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 
 ## Before you start
@@ -392,8 +392,8 @@ the host's Artifacts namespace and adds `cloudflare` → `https://<host>/git/my-
 Each push streams the commit's run back as `remote:` lines until it finishes, and
 the default branch moves only to a commit that passed (see
 [Push to your host](../../packages/cli/README.md#push-to-your-host)). A run that
-reaches `approval.request(…)` prints the request and its approval URL on the
-push; `effect-ci push` asks in the terminal (see
+reaches `approval.request(…)` prints the request and a link to answer it in Cloudflare's dashboard;
+`effect-ci push` also asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
 
 A new repository protects your project's default branch, whichever branch you push
@@ -678,6 +678,10 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw
 environment variable, as on a GitHub runner, for what isn't HTTPS (an SSH key, a
 database password): any code in that check's Container can read it.
+
+Setup leaves the host Worker's traces off. If you turn them on in Cloudflare's
+dashboard, they show the host's calls, and also the full address of every request
+it makes, with any secret that is part of one (a Discord webhook, a Telegram bot token).
 
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.

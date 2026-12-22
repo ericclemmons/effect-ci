@@ -41,6 +41,8 @@ minimumReleaseAgeExclude:
 # The beta cf and Vite plugin that Flue 2.2.2 needs import getNodeCompat, which 5.20261201 dropped. The
 # versions everything else uses need 5.20261201 (resolveLocalBindings), so only the betas get the older one.
 overrides:
+  # Its optional peer, for parts we do not use: with it, examples resolve a second copy of alchemy.
+  "@effect/platform-cloudflare>@alchemy.run/cloudflare": "-"
   "@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9>miniflare": 5.20261023.1-beta
   "cf@1.0.0-beta.12>miniflare": 5.20261023.1-beta
   miniflare: 5.20261201.0-beta
