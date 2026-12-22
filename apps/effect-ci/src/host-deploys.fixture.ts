@@ -1,18 +1,16 @@
 // Deploys on the compiled stack, from a fake Cloudflare that answers as the live one does (kept-settings.fixture.ts).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { setup as run, type Setup as Host } from "./kept-settings.fixture.ts";
 
-export interface Host { readonly images: Record<string, string>; readonly built: ReadonlyArray<string>; readonly settings: Record<string, any>; readonly live: any; readonly stderr: string }
-export const deploy = (project: string, live?: unknown, env: Record<string, string> = {}): Host => {
-  const { PATH, HOME } = process.env;
-  const run = spawnSync(process.execPath, [fileURLToPath(new URL("./kept-settings.fixture.ts", import.meta.url))],
-    { cwd: fileURLToPath(new URL("../../..", import.meta.url)), env: { PATH, HOME, SETUP_VERSION: "99.0.0", SETUP_PROJECT: project, ...env }, input: live === undefined ? "" : JSON.stringify(live), encoding: "utf8", timeout: 180_000 });
-  assert.equal(run.status, 0, run.stderr);
-  return { ...JSON.parse(run.stdout.trim().split("\n").at(-1)!), stderr: run.stderr };
+export type { Host };
+export const deploy = async (project: string, live?: unknown, env: Record<string, string> = {}): Promise<Host> => {
+  const host = await run({ SETUP_VERSION: "99.0.0", SETUP_PROJECT: project, ...env }, live);
+  assert.equal(host.status, 0, host.stderr);
+  return host;
 };
 /** A run of `name`'s landed main that deploys the host, as the host starts it (standalone-worker.ts). */
 export const land = (project: string, name: string, live: unknown, env: Record<string, string> = {}) => deploy(project, live, { CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare",
