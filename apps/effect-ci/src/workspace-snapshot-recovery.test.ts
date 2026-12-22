@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { renderTimeline, timelineOf } from "../../../packages/cli/src/profile.ts";
+import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { makeCommandStepExecutor } from "../../../packages/cloudflare/src/command-step.ts";
 
 // Exercise the actual provider class. Only the platform container/storage are
@@ -80,6 +82,47 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   assert.deepEqual(names(), ["machine start (includes image pull)"]);
   assert.deepEqual(names(), []);
   await Promise.all(background);
+});
+
+test("a check's machine start, setup items and Git commands each have a time in ci push --profile, and none holds an address, a token or output", async t => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-check-times-")), source = join(root, "source"), workspace = join(root, "workspace"), bin = join(root, "bin");
+  const stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: source, encoding: "utf8" }).trim();
+  await mkdir(source); await mkdir(bin);
+  // GNU date, which a Mac hasn't.
+  await writeFile(join(bin, "date"), `#!/bin/sh\necho "\${1#+}" | sed "s/%s%3N/$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')/"\n`, { mode: 0o755 });
+  git("init", "-q"); await writeFile(join(source, "a.txt"), "a"); git("add", "."); git("commit", "-qm", "first");
+  const container = { running: false, images: {}, start() { this.running = true; },
+    exec: async (argv: string[], options: { cwd?: string; env?: Record<string, string> } = {}) => {
+      const output = new Promise<any>((resolve, reject) => {
+        const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: { ...process.env, ...options.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
+        const out: Buffer[] = [], err: Buffer[] = [];
+        child.stdout.on("data", bytes => out.push(bytes)); child.stderr.on("data", bytes => err.push(bytes));
+        child.on("error", reject); child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+      });
+      return { output: () => output };
+    } };
+  const fork = new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); } async notifyRun() {} })({ container, exports: {},
+    waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+    storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, sync: async () => {}, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
+      put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } }) as any;
+  try {
+    const options = { loginShell: false, setupCommand: timedSetup([["git", "sleep 0.2; echo SECRET"], ["pnpm", "sleep 0.3"]]) }, began = Date.now();
+    await fork.startFork("live:1", source, git("rev-parse", "HEAD"), options);
+    await fork.checkoutFork("live:1", source, git("rev-parse", "HEAD"), workspace, options);
+    const spans = await fork.launchCheck({ id: "one", instance: "run-1", command: "echo SECRET", cwd: workspace, stepId: "test", root: workspace }, undefined, undefined, options);
+    const launched = Date.now();
+    await Promise.all(background);
+    assert.equal(await readFile(join(workspace, "a.txt"), "utf8"), "a");
+    for (const name of ["machine start (includes image pull)", "setup: git", "setup: pnpm", "git init", "git fetch", "git checkout", "git clean"])
+      assert.equal(spans.filter((span: any) => span.name === name).length, 1, `${name} in ${JSON.stringify(spans)}`);
+    assert.ok(!JSON.stringify(spans).includes("SECRET") && !JSON.stringify(spans).includes(root));
+    const timeline = timelineOf("run-1", [{ type: "step_started", timestamp: began, stepName: 'file:["test",1,"read"]-1' },
+      { type: "step_completed", timestamp: launched, stepName: 'command:["test",1]:launch-1', output: { spans } }]);
+    t.diagnostic(renderTimeline(timeline, 10));
+    // How much of it a loaded machine leaves uncovered varies; that most of it isn't, doesn't.
+    assert.ok(timeline.uncoveredMs < timeline.totalMs / 2, renderTimeline(timeline, 0));
+  } finally { await Promise.all(background); await rm(root, { recursive: true, force: true }); }
 });
 
 // A Container nobody stops bills on and holds back the host's cap.
