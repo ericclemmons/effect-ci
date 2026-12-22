@@ -84,8 +84,11 @@ for (const [name, { files, input, manager, unknown }] of Object.entries(cases)) 
     const { exitCode } = await runSuperseded(options, { stepId: "test", command: "node check.mjs", root: "/workspace/repository", cwd: "/workspace/repository", run: id, commit: revision, interrupt: async () => {},
       execute: async command => {
         ran = true;
-        const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));
-        assert.equal(install.exitCode, 0, install.stdout + install.stderr);
+        // Twice, as when a run installs again in its Container: pnpm then runs no script.
+        for (const _ of [1, 2]) {
+          const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));
+          assert.equal(install.exitCode, 0, install.stdout + install.stderr);
+        }
         return shell(command);
       },
       readFile: async path => existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined });
