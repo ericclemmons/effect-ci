@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -410,6 +410,37 @@ test("a check in its project's image installs nothing and runs the project's scr
     // A script that fails fails the check, as a failed install does.
     writeFileSync(dependencyScripts.replace("/workspace", root), "set -e\nfalse\n");
     assert.notEqual(run({ EFFECT_CI_DEPENDENCY_KEY: "key-1" }).status, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("an install runs on the project's Node.js, drops what another one installed, and stops when it can't be had", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-install-node-"));
+  try {
+    const repository = join(root, "workspace/repository"), bin = join(root, "bin"), home = join(root, "home/.effect-ci-node");
+    // The CLI's own file, which installs what `.node-version` names (project-node.test.ts): here, a stand-in for 99.1.0.
+    write(root, { "bin/effect-ci": "", "bin/project-node-main.js": `const fs = require("node:fs"), [, , , folder, home] = process.argv
+      if (fs.readFileSync(folder + "/.node-version", "utf8") !== "99") { console.error("node: no such version"); process.exit(76) }
+      fs.mkdirSync(home + "/99.1.0/bin", { recursive: true }); fs.writeFileSync(home + "/99.1.0/bin/node", "#!/bin/sh\\necho v99.1.0\\n", { mode: 0o755 })
+      fs.rmSync(home + "/current", { force: true }); fs.symlinkSync("99.1.0", home + "/current")` });
+    write(repository, { ".node-version": "99", "node_modules/addon.node": "built on the host's" });
+    chmodSync(join(bin, "effect-ci"), 0o755);
+    execFileSync("git", ["init", "-q"], { cwd: repository });
+    const run = () => spawnSync("/bin/sh", ["-c", local(root, projectInstall("node --version > installed"))],
+      { cwd: repository, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(root, "home") } });
+    const first = run();
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(readFileSync(join(repository, "installed"), "utf8"), "v99.1.0\n");
+    assert.equal(existsSync(join(repository, "node_modules")), false);
+    assert.ok(existsSync(home));
+    write(repository, { "node_modules/addon.node": "built on 99.1.0" });
+    assert.equal(run().status, 0);
+    assert.ok(existsSync(join(repository, "node_modules/addon.node")), "the same Node.js keeps its own");
+    write(repository, { ".node-version": "98" });
+    rmSync(join(repository, "installed"));
+    const none = run();
+    assert.equal(none.status, 76);
+    assert.equal(none.stderr.match(/no such version/g)?.length, 1, none.stderr);
+    assert.equal(existsSync(join(repository, "installed")), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
