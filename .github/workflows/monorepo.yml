@@ -2,7 +2,7 @@ name: Effect CI / Monorepo
 
 # Dogfood: this repository's checks run on our own Effect CI host, not on this
 # runner. The job pushes the commit to the host (examples/github-actions-bridge),
-# which runs .agents/ci.ts (check, test, oracles, build, tutorial) and streams the
+# which runs .agents/ci.ts (check, tests, build, tutorial; the oracles after a release) and streams the
 # run back; `effect-ci push` exits 1 when a check failed. Keep the name: docs.yml
 # publishes after this workflow completes on main.
 # On demand only (2026-12-21 wrap-up): dogfooding on the host was a one-time measurement

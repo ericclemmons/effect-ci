@@ -116,12 +116,13 @@ jobs:
           done
           exit 1
       # A release made with GITHUB_TOKEN starts no `release` workflows; a dispatch does. These run
-      # at release, not on every main push, so the runner queue stays free for this one.
+      # at release, not on every main push, so the runner queue stays free for this one. The two
+      # examples only: every example (e2e.yml) runs when someone starts it.
       - name: Run the release-time workflows
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for workflow in transition-baseline.yml e2e.yml; do
+          for workflow in transition-baseline.yml examples.yml; do
             gh workflow run "$workflow" --ref main
           done
           # A release never runs the recipes on the live host; only a dispatch by hand does.
