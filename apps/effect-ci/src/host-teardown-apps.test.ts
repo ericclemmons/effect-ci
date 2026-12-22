@@ -42,5 +42,5 @@ test("--apps deletes only the sites it proved, before the host, and names the re
   assert.deepEqual([...gone.done.appsDeleted].sort(), ["docs", "walkthrough"]);
   assert.deepEqual(workers(gone.has), ["worker admin", "worker blog"]);
   const deletes = gone.changes.filter(change => change.startsWith("DELETE /workers/scripts/"));
-  assert.deepEqual(deletes.slice(0, 2).sort(), ["DELETE /accounts/" + "0".repeat(32) + "/workers/scripts/docs", "DELETE /accounts/" + "0".repeat(32) + "/workers/scripts/walkthrough"]);
+  assert.deepEqual(deletes.slice(0, 2).sort(), ["DELETE /workers/scripts/docs", "DELETE /workers/scripts/walkthrough"]);
 });
