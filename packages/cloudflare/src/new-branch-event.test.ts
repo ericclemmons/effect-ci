@@ -60,6 +60,8 @@ export default CI.workflow("w", function* () { yield* verify })\n`)
 const quickOnMain = (isMain: string) => `yield* w.exec(${isMain} ? "echo quick" : "echo full")`
 for (const [name, body, onMain, onBranch] of [
   ["reads the event in its body", `const event = yield* CI.WorkflowEvent; ${quickOnMain('event.ref === "refs/heads/main"')}`, "quick", "full"],
+  // No field is read by its name here.
+  ["looks at a field without reading it by name", `const event = yield* CI.WorkflowEvent; ${quickOnMain('Object.getOwnPropertyDescriptor(event, "ref").value === "refs/heads/main"')}`, "quick", "full"],
   ["runs a step only on main", `yield* quick.pipe(CI.when(CI.Condition.ref("refs/heads/main"))); yield* w.exec("echo rest")`, "rest", "rest"],
   ["gives a command GITHUB_REF", `yield* CI.env("GITHUB_REF"); yield* w.exec('[ "$GITHUB_REF" = refs/heads/main ] && echo quick || echo full')`, "quick", "full"],
   // Hidden from both, so it does the same on both: the pass is of the same thing.

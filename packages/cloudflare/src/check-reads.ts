@@ -113,7 +113,10 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     const read = tracedInputs(root, script.cwd, script)
     return script.branch ? { ...read, files: read.files.filter(path => path !== ".git/HEAD") } : read
   })]
-  const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
+  // `tracedInputs` leaves Git's objects out, as what points at them counts. Git reads that itself; another program may not.
+  const objects = [trace, ...before.earlier ?? [], ...(install?.scripts ?? []).filter(script => !script.branch)]
+    .some(({ reads, readDirs }) => [...reads, ...readDirs].some(path => /^\/\.git\/objects(\/|$)/.test(path.startsWith(root) ? path.slice(root.length) : "")))
+  const inputs = { files: [...objects ? [".git/objects"] : [], ...all.flatMap(({ files }) => files)], dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
     writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
   // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
   // change below one the check read or wrote in is an input. What was installed there is in no commit:

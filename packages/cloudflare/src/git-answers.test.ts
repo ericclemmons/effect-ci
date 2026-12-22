@@ -157,5 +157,20 @@ const changed: Record<string, readonly [string, Host?]> = {
 for (const [name, [check, host]] of Object.entries(changed))
   test(`a check that asks Git ${name} runs again`, { skip: linux }, async t => assert.equal(await reuses(t, `set -e\n${check}`, host), false))
 
+// Programs that open Git's files themselves. Git always reads HEAD first; these don't.
+const program = (code: string) => `'${process.execPath}' -e 'const fs = require("fs"); ${code}'`
+for (const [name, code, host] of [
+  ["HEAD", 'fs.readFileSync(".git/HEAD")', {}],
+  ["the commits a shallow checkout ends at", 'fs.readFileSync(".git/shallow")', {}],
+  ["the commits a checkout from a baseline ends at", 'fs.readFileSync(".git/shallow")', { fetch: "baseline" }],
+  ["which objects there are", 'fs.readdirSync(".git/objects")', {}],
+  ["the names of the packs", 'fs.readdirSync(".git/objects/pack")', {}],
+  ["the objects", 'for (const file of fs.readdirSync(".git/objects", { recursive: true, withFileTypes: true })) if (file.isFile()) fs.readFileSync(file.parentPath + "/" + file.name)', { fetch: "whole" }],
+  ["the objects through a link", 'fs.mkdirSync(".effect-ci", { recursive: true }); fs.symlinkSync(process.cwd() + "/.git/objects", ".effect-ci/link"); fs.readdirSync(".effect-ci/link/pack")', {}],
+] as ReadonlyArray<readonly [string, string, Host]>) test(`a program that reads ${name} without Git runs again on another commit`, async t =>
+  assert.equal(await reuses(t, program(code), { next: empty, ...host }), false))
+test("a program that reads neither the commit nor what changed doesn't run again", async t =>
+  assert.equal(await reuses(t, program('fs.readFileSync(".git/config"); fs.readdirSync(".git")'), { next: empty }), true))
+
 test("a check that asks Git runs again when a file it read changed", { skip: linux }, async t =>
   assert.equal(await reuses(t, `${origin}; ${branch}; cat README.md`), false))
