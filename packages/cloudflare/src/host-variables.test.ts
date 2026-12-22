@@ -112,6 +112,7 @@ test("a check that read too many files to compare passes with its own exit code,
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-large-trace-"))), tracer = join(root, "tracer")
   t.after(() => rmSync(root, { recursive: true, force: true }))
   assert.equal(spawnSync("git", ["init", "-q", root]).status, 0)
+  assert.equal(spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one", "--allow-empty"]).status, 0)
   // $SIZE bytes of paths.
   writeFileSync(tracer, `#!/bin/sh\nout=$1; shift; "$@"; code=$?\n${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ exitCode: +process.argv[2], incomplete: null, reads: ["${root}/" + "a".repeat(+process.env.SIZE)], readDirs: [], writes: [] }))' "$out" $code; exit $code\n`, { mode: 0o755 })
   let ran = 0, crash = false, died = false
