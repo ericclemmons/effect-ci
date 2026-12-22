@@ -30,13 +30,12 @@ jobs:
       # Every trigger runs all the checks and never deploys. .agents/ci.ts handles no dispatch or
       # release, so those would run nothing and pass; its push to main also deploys the host.
       event: pull_request
-      # Four runners by weight (one took 22-31 minutes); each runs its exports, under the same check names.
+      # The oracles on a runner of their own (one runner for all took 22-31 minutes); each job runs its
+      # exports, under the same check names.
       matrix: >-
         {"include":[
         {"mode":"plan"},
-        {"mode":"execute","group":"1","actions":"[\"test1\",\"check\",\"build\",\"tutorial\"]"},
-        {"mode":"execute","group":"2","actions":"[\"test2\",\"testSetup\",\"testSmall\"]"},
-        {"mode":"execute","group":"3","actions":"[\"oracles1\",\"oracles2\"]"},
-        {"mode":"execute","group":"4","actions":"[\"oraclesTraced\",\"testSdk\",\"testHost\",\"testApps\"]"}
+        {"mode":"execute","group":"tests","actions":"[\"test1\",\"test2\",\"check\",\"build\",\"tutorial\",\"testSetup\",\"testSmall\",\"testSdk\",\"testHost\",\"testApps\"]"},
+        {"mode":"execute","group":"oracles","actions":"[\"oracles1\",\"oracles2\",\"oraclesTraced\"]"}
         ]}
     secrets: inherit
