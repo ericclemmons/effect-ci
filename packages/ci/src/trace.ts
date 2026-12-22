@@ -10,7 +10,7 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
-  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
@@ -49,20 +49,19 @@ export interface TraceRecord {
   readonly folders?: ReadonlyArray<string>
 }
 
-const fileHashes = new Map<string, { readonly stamp: string; readonly digest: string }>()
-/** A file's hash, remembered while its size and modification time stay the same. */
+interface FileHash { readonly size: number; readonly mtimeMs: number; readonly ctimeMs: number; readonly ino: number; readonly digest: string }
+const fileHashes = new Map<string, FileHash>()
+/** The hash of a file outside the checkout (a program, a runtime's binary), read again only when `same` says it may have changed. */
+const fileHash = (path: string, stat: Stats, same: (known: FileHash) => boolean): string => {
+  const known = fileHashes.get(path)
+  if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs && same(known)) return known.digest
+  const digest = sha256(readFileSync(path))
+  fileHashes.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino, digest })
+  return digest
+}
+/** A program's hash, remembered while its size and modification time stay the same. */
 const binaryHash = (path: string): string | undefined => {
-  try {
-    const stat = statSync(path)
-    const stamp = `${stat.size} ${stat.mtimeMs}`
-    const known = fileHashes.get(path)
-    if (known?.stamp === stamp) return known.digest
-    const digest = sha256(readFileSync(path))
-    fileHashes.set(path, { stamp, digest })
-    return digest
-  } catch {
-    return undefined
-  }
+  try { return fileHash(path, statSync(path), () => true) } catch { return undefined }
 }
 
 /**
@@ -358,9 +357,6 @@ const isIndex = (path: string) => path === ".git/index"
 /** A path as a record names it: from the root, or absolute outside the checkout. */
 const recordPath = (root: string, path: string) => path.startsWith(".git/") ? gitPaths(root).path(path) : isAbsolute(path) ? path : join(root, path)
 
-/** Digests of big files outside the checkout (a runtime's binary), kept while the file is untouched. */
-const outsideDigests = new Map<string, string>()
-
 export const fileDigest = (root: string, path: string): string | null => {
   if (isIndex(path)) return indexDigest(root)
   const at = recordPath(root, path)
@@ -368,10 +364,9 @@ export const fileDigest = (root: string, path: string): string | null => {
     const stat = statSync(at)
     if (!stat.isFile()) return "dir"
     if (!isAbsolute(path)) return contentDigest(at, stat.mode)
-    const stamp = `${at} ${stat.ino} ${stat.mode} ${stat.size} ${stat.mtimeMs} ${stat.ctimeMs}`
-    const digest = outsideDigests.get(stamp) ?? contentDigest(at, stat.mode)
-    outsideDigests.set(stamp, digest)
-    return digest
+    // One that may hold secrets gets this machine's keyed hash, never a plain one.
+    if (variablesFile(at)) return contentDigest(at, stat.mode)
+    return fileHash(at, stat, known => known.ino === stat.ino && known.ctimeMs === stat.ctimeMs) + (stat.mode & 0o100 ? "x" : "")
   } catch (error) {
     // There, but not readable by this user: it never matches.
     return (error as NodeJS.ErrnoException).code === "EACCES" ? `unreadable ${randomUUID()}` : null
