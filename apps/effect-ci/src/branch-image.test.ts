@@ -124,7 +124,7 @@ const host = (t: TestContext) => {
 };
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 const passed = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "a", command: "node a.mjs", scope: "inputs" },
-  evidence: { root: ".", inputs: {}, env: {} } });
+  evidence: { root: ".", inputs: {}, env: {}, set: [] } });
 const checksPlan = JSON.stringify({ plan: { plan: { nodes: [{ id: "check-a", dependencies: [], after: [] }] } }, targets: { checkA: "check-a" } });
 
 test("a branch that builds its own image under the name of main's never gives main that image", async t => {

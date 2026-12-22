@@ -54,7 +54,8 @@ receipts. Build-output caching and PR approval are separate decisions.
 
 Commit evidence stops matching once a PR is rebased or squashed. Input evidence
 reuses a check run through Vite+ (a package.json script) when the files its
-trace saw are unchanged, on any commit. A check whose Vite+ task declares an env
+trace saw are unchanged and no env var is set that wasn't when it passed, on any
+commit. The notes list the names of the runner's env vars, never their values. A check whose Vite+ task declares an env
 var that is set, or that reads an untracked `.env` file, leaves no evidence.
 
 [Source](./.agents/ci/actions.ts#symbol=inputsLint "source")

@@ -8,7 +8,7 @@ import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
 import {
-  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledInput, writesNothing,
+  canonical, inputEvidenceMismatch, isInstalledDependency, lockfiles, notInstalledInput, setVariables, writesNothing,
   type EvidenceFileSystem, type InputEvidence, type LockfileEvidence, type PathEvidence, type SignedInputEvidence,
 } from "./input-evidence-match.ts"
 
@@ -199,7 +199,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   // Vite+ reports a resolved root, as macOS /private/var for /var.
   const directory = relative(realpathSync(plan.workspaceRoot), realpathSync(cwd))
   return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", ...(directory ? { directory } : {}),
-    inputs, env, ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
+    inputs, env, set: setVariables(process.env), ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
 }
 
 /** A local checkout as the matcher sees it. */
@@ -214,7 +214,7 @@ export const localEvidenceFileSystem = (root: string): EvidenceFileSystem => ({
   },
   sha256: path => digestFile(resolve(root, path)),
   entries: path => readdirSync(resolve(root, path)),
-  env: name => process.env[name] !== undefined,
+  set: setVariables(process.env),
   packageManager: () => packageManager(root),
 })
 
@@ -260,8 +260,8 @@ export const writeInputEvidenceRecords = (
 }
 
 /**
- * Reuses a passing Vite+ check when every file it read is unchanged and no env var it
- * declares is set, on any commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
+ * Reuses a passing Vite+ check when every file it read is unchanged and no env var is set that
+ * wasn't when it passed, on any commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
  * Commands without a Vite+ trace always run.
  */
 export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
