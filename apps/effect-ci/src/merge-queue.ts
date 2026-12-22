@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { branchHead, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
+import { branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { rebase, writePack } from "./rebase.ts";
 
@@ -72,6 +72,8 @@ export interface QueueDependencies {
   readonly depth?: number;
   /** Where a run's page is, for the pushers waiting behind it. */
   readonly runUrl?: (instanceId: string) => string;
+  /** Keeps the queue's Object alive for what a landed push doesn't wait for. */
+  readonly later?: Later | undefined;
   /** How often a pusher's poll may also move the queue. Default 1 s (local hosts have nothing else). */
   readonly pollTickMs?: number;
 }
@@ -146,21 +148,27 @@ export class BranchQueue implements MergeQueue {
     await this.#exclusive(state => this.#advance(state));
   }
 
-  async #advance(state: QueueState) {
-    const { environment, workflow, index, repo, branch, answered } = this.#dependencies;
+  /** `at`: what the pass before this one just read. The branch only moves from the head it is said to be at, so an old one moves nothing. */
+  async #advance(state: QueueState, at?: { readonly remote: string; readonly head: string }) {
+    const { environment, workflow, index, repo, branch, answered, later } = this.#dependencies;
     if (!state.entries.length) return;
-    let head = await branchHead(environment, repo, branch);
+    const known = at ?? await repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`);
+    let head = known.head ?? zero;
     // Candidate refs that have done their job, dropped before anyone hears the outcome.
     const cleanup: Promise<unknown>[] = [];
-    const drop = (revision: string) => cleanup.push(dropCandidate(environment, repo, branch, revision).catch(() => undefined));
+    // The ones of a commit that landed go at once too, but nobody waits: its commit is on the branch, or was rebased onto it.
+    const drop = (revision: string, landed = false) => {
+      const dropped = dropCandidate(environment, repo, branch, revision).catch(() => undefined);
+      if (landed && later) later(dropped); else cleanup.push(dropped);
+    };
     const finish = (entry: QueueEntry, outcome: QueueOutcome) => {
       entry.done = outcome;
       if (entry.runId) this.#passed.delete(entry.runId);
       state.entries.splice(state.entries.indexOf(entry), 1);
       state.done.unshift(entry);
       state.done.splice(200);
-      drop(entry.after);
-      if (entry.built && entry.built !== entry.after) drop(entry.built);
+      drop(entry.after, "landed" in outcome);
+      if (entry.built && entry.built !== entry.after) drop(entry.built, "landed" in outcome);
     };
 
     // Land from the front, in order. A pushed commit already on the branch is done.
@@ -182,17 +190,18 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!);
+      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, later);
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
       entry.lines.push(`✓ ${branch} → ${short(head)} (${since(moving)})`);
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
-      const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered);
+      const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered, known);
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
-      const same = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
-      if (same) entry.lines.push(`✓ ${short(head)} on ${branch}: nothing to run, same as ${short(same.commit)} (${since(asked)}): ${this.#dependencies.runUrl?.(same.run) ?? same.run}`);
-      finish(entry, { landed: head, ...(same ? { answered: true as const } : {}) });
+      const none = landedRun && "answered" in landedRun;
+      // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
+      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? "checks passed, nothing they read changed" : "already checked in the queue"} (${since(asked)})`);
+      finish(entry, { landed: head, ...(none ? { answered: true as const } : {}) });
     }
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.
@@ -228,7 +237,7 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { landed: head });
         continue;
       }
-      const asked = Date.now(), run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered);
+      const asked = Date.now(), run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered, known);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
       delete entry.answered;
@@ -243,7 +252,7 @@ export class BranchQueue implements MergeQueue {
     }
     await Promise.all(cleanup);
     // Nothing to wait for: it lands now.
-    if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state);
+    if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state, { remote: known.remote, head });
   }
 
   /** The commit to check for `entry` on top of `onto`: the pushed commit itself when
