@@ -4008,10 +4008,10 @@ export const packageManagerOf = (
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
 })
 
-/** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again;
- * every other manager's install finds them there. */
-const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
-  manager === "npm" && !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE)
+/** On a host, the dependencies are installed before the check starts. A second install would run the project's scripts
+ * again, where they see the check's variables and what they read counts as the check's; `npm ci` would also download everything. */
+const hostInstalled = (): boolean =>
+  !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE)
 
 /**
  * The install a ready workspace runs: the manager's locked install when the project has
@@ -4019,9 +4019,8 @@ const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
  */
 const installCommand = (workspace: Workspace): Effect.Effect<string | undefined, unknown, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    if (!(yield* workspace.exists("package.json"))) return undefined
+    if (hostInstalled() || !(yield* workspace.exists("package.json"))) return undefined
     const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
-    if (npmInstalled(manager)) return undefined
     for (const file of lockfileNames[manager]) {
       if (yield* workspace.exists(file)) return lockedInstall[manager]
     }
@@ -4094,8 +4093,8 @@ export const fromPackageJson = (manifest: {
     return yield* source.checkout()
   })
   const install = step(privateName("install"), function* () {
-    const workspace = yield* checkout, manager = yield* packageManagerOf(workspace)
-    return npmInstalled(manager) ? workspace : yield* workspace.exec(lockedInstall[manager], { [uncached]: true })
+    const workspace = yield* checkout
+    return hostInstalled() ? workspace : yield* workspace.exec(lockedInstall[yield* packageManagerOf(workspace)], { [uncached]: true })
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.

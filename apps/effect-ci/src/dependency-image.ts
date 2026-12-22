@@ -375,12 +375,15 @@ const installs: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm inst
 /** What `dependencyScripts` holds: the project's own install scripts, run from its checkout. A program one
  * of them built isn't linked in the image: exit 75, and the check installs. */
 export const projectScripts = ({ manager, scripts, builtPrograms, copies }: Pick<Dependencies, "manager" | "scripts" | "builtPrograms" | "copies">): string => ["set -e",
+  // Not relative to the folder of the script it runs: npm keeps its logs there.
+  ...(manager === "npm" ? [`export npm_config_cache="$PWD/${packageCacheEnvironment.npm_config_cache}"`] : []),
   // pnpm 11 runs a new checkout's scripts in the first `pnpm install`, though everything is there; pnpm 12 runs none.
-  // After this one, a check's own runs none in either: what a script reads of Git's HEAD would count as the check's,
-  // and no other commit could reuse its pass. Not with a `file:` directory: it would lose what its scripts built.
-  ...(manager === "pnpm" && scripts.length && !copies ? [`${installs.pnpm} --ignore-scripts`] : []),
+  // After this one, a `pnpm run` in a check installs nothing, so it runs none either: what a script reads of Git's
+  // HEAD would count as the check's, and no other commit could reuse its pass. With a `file:` directory, every
+  // install copies it again, builds it and runs all of the project's scripts: here, that one install is the step.
+  ...(manager === "pnpm" && (scripts.length || copies) ? [copies ? installs.pnpm : `${installs.pnpm} --ignore-scripts`] : []),
   // Each script alone: the list already has its pre and post scripts.
-  ...scripts.map(({ directory, script }) => `(cd './${directory}' && ${manager === "pnpm" ? "pnpm --config.verify-deps-before-run=false --config.enable-pre-post-scripts=false" : "npm --ignore-scripts"} run '${script}')`),
+  ...(manager === "pnpm" && copies ? [] : scripts).map(({ directory, script }) => `(cd './${directory}' && ${manager === "pnpm" ? "pnpm --config.verify-deps-before-run=false --config.enable-pre-post-scripts=false" : "npm --ignore-scripts"} run '${script}')`),
   ...(scripts.length ? builtPrograms.map(path => `[ ! -e './${path}' ] || exit ${needsInstall}`) : [])].join("\n");
 
 /** The image: the host's tools, then one layer with the commit's node_modules. The key's inputs, all
