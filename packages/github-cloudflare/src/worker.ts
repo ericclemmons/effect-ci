@@ -175,12 +175,14 @@ const credentials = (environment: WorkerEnvironment): GitHub.GitHubAppCredential
 export const detailsUrl = (template: string | undefined, instanceId: string) =>
   template?.replaceAll("{id}", encodeURIComponent(instanceId))
 
-export const approvalEventType = (requestId: string): string =>
-  `approval-${requestId.replaceAll(/[^a-zA-Z0-9_-]/g, "-")}`
-
 const hex = (value: ArrayBuffer): string => Array.from(new Uint8Array(value))
   .map((byte) => byte.toString(16).padStart(2, "0"))
   .join("")
+
+/** The Workflow event that answers this request and no other: "deploy web" and "deploy-web" are two. A hash, as
+ * Workflows allows only letters, digits, - and _ in an event's type, and at most 100 of them. */
+export const approvalEventType = async (requestId: string): Promise<string> =>
+  `approval-${hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(requestId)))}`
 
 export const approvalToken = async (
   secret: string,
@@ -431,7 +433,7 @@ const resolveApproval = async (
   }
   const actor = request.headers.get("cf-access-authenticated-user-email")
   const sent = await instance.sendEvent({
-    type: approvalEventType(requestId),
+    type: await approvalEventType(requestId),
     payload: {
       decision,
       ...(actor ? { actor } : {}),
@@ -532,7 +534,7 @@ export const worker = (options: WorkerOptions = {}) => {
           const instance = await workflow.get(decision.instanceId)
           const status = await instance.status()
           if (status.status !== "running" && status.status !== "waiting") return false
-          await instance.sendEvent({ type: approvalEventType(decision.requestId), payload: { decision: decision.decision, actor: decision.actor } })
+          await instance.sendEvent({ type: await approvalEventType(decision.requestId), payload: { decision: decision.decision, actor: decision.actor } })
 
           return true
         })

@@ -112,6 +112,35 @@ test("a branch push that skips the step with an image plans its checks in the de
   assert.ok(checks.includes("check") && !checks.includes("deploy host"), checks.join(", "));
 });
 
+test("checks that share the install, which ci.ts doesn't export, are each planned as their own in the merge queue", async () => {
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-shared-install-"));
+  try {
+    mkdirSync(join(project, ".agents"));
+    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "shared", private: true, dependencies: {} }));
+    writeFileSync(join(project, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from 'effect-ci'
+function check(name: string, ...commands: ReadonlyArray<string>) {
+  return CI.step(name, function* () {
+    const workspace = yield* CI.workspace
+    for (const command of commands) yield* workspace.exec(command)
+  })
+}
+export const typecheck = check('typecheck', 'vp run typecheck')
+export const deadCode = check('dead code', 'pnpm generate', 'vp run dead-code')
+export const build = check('build', 'vp run build')
+const checks = CI.all([typecheck, deadCode, build])
+export default CI.on(['Push', 'PullRequest', 'MergeQueue'], () => checks)
+`);
+    const queue = { name: "merge_group", ref: `refs/effect-ci/queue/main/${"a".repeat(40)}` };
+    const result = await plan(project, { event: queue });
+    assert.equal(result.refused, undefined);
+    assert.ok(JSON.stringify(result.planned).includes('"id":"install"'), "they share an install");
+    const checks = plannedChecks(result.planned, CIInternal.eventFromName(queue.name, { provider: "cloudflare", ref: queue.ref }));
+    assert.deepEqual(checks?.map(({ stepId, target, after }) => [stepId, target, after]),
+      [["build", "build", []], ["dead code", "deadCode", []], ["typecheck", "typecheck", []]]);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 /** A Git repository with this one's own `.agents`, and what each push to it plans. */
 const history = () => {
   const repo = mkdtempSync(join(tmpdir(), "effect-ci-plan-history-"));

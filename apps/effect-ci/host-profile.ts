@@ -22,7 +22,8 @@ export interface StandaloneProfile {
   /** Check Containers all runs use at once: the bill's hard ceiling. */
   readonly maxContainers: number;
   /** Space-separated refs whose runs may receive deploy credentials. */
-  readonly deployRefs: string;
+  /** Undefined: each repository's default branch. */
+  readonly deployRefs?: string;
 }
 
 /** Deployment-time choices only. No credentials here. `standalone` (the
@@ -67,12 +68,12 @@ export function hostProfile(env: Environment): { profile: "demo" } | StandaloneP
   const maxContainers = Number(env.EFFECT_CI_MAX_CONTAINERS || "20");
   if (!Number.isInteger(maxContainers) || maxContainers < 1 || maxContainers > 1000)
     throw Error("EFFECT_CI_MAX_CONTAINERS must be an integer from 1 to 1000");
-  const deployRefs = env.EFFECT_CI_DEPLOY_REFS || "refs/heads/main";
-  if (!deployRefs.split(/\s+/).filter(Boolean).every(ref => /^refs\/heads\/[^\s]{1,200}$/.test(ref)))
+  const deployRefs = env.EFFECT_CI_DEPLOY_REFS?.trim();
+  if (deployRefs && !deployRefs.split(/\s+/).filter(Boolean).every(ref => /^refs\/heads\/[^\s]{1,200}$/.test(ref)))
     throw Error("EFFECT_CI_DEPLOY_REFS must be space-separated refs/heads/<branch> refs");
   const dockerfile = env.EFFECT_CI_DOCKERFILE;
   const image = env.EFFECT_CI_WORKSPACE_IMAGE;
   if (dockerfile && image) throw Error("Set EFFECT_CI_DOCKERFILE or EFFECT_CI_WORKSPACE_IMAGE, not both");
-  return { profile, name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, maxContainers, deployRefs,
+  return { profile, name, root, artifactsNamespace, ...(instance ? { instance } : {}), maxRuns, runContainers, maxContainers, ...(deployRefs ? { deployRefs } : {}),
     ...(image ? { image } : {}), ...(dockerfile ? { dockerfile } : {}) };
 }

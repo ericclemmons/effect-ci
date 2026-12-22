@@ -29,7 +29,7 @@ test("ci profile --budgets fails on the recorded slow push and passes the fast o
   mkdirSync(join(root, ".agents")); mkdirSync(join(root, "bin")); mkdirSync(join(root, "home"))
   copyFileSync(new URL("../../../.agents/budgets.json", import.meta.url), join(root, ".agents/budgets.json"))
   // Git, except that `git push` says what the host streams back.
-  writeFileSync(join(root, "bin/git"), `#!/bin/sh\nif [ "$1" = push ]; then echo "remote: effect-ci: main 6971038: run ${origin}/runs/$PUSHED" >&2; exit 0; fi\nexec ${git} "$@"\n`)
+  writeFileSync(join(root, "bin/git"), `#!/bin/sh\ncase " $* " in *" push "*) echo "remote: effect-ci: main 6971038: run ${origin}/runs/$PUSHED" >&2; exit 0;; esac\nexec ${git} "$@"\n`)
   chmodSync(join(root, "bin/git"), 0o755)
   const ci = (args: string[], pushed = "") => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), ...args], { cwd: root,
