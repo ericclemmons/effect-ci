@@ -95,8 +95,11 @@ failed one `× <step>  <time>  failed`.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
-  `not-reusable` (`name`: why its last pass doesn't count), `always`, `forced`, `waits-for` (it didn't run), or `unknown`.
-- `timeMs` is where the longest step's time went.
+  `not-reusable` (`name`: why its last pass doesn't count), `always`, `forced`, `waits-for` (it didn't run),
+  `replaced` (a newer commit's run cancelled it), or `unknown`.
+- `timeMs` is where the longest step's time went. On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
+- `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
+  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered. `notes`: what the host said about the push.
 - A failed run has `error`, with the command, its exit code and the end of its output.
 - `more` prints the same with every call and its time.
 

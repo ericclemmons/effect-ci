@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import type { RunRecord, StepTime, StepWhy } from "./run-record.ts"
+import type { EndedRun, StepTime, StepWhy } from "./run-record.ts"
 
 const seconds = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round(ms % 60_000 / 1000)} s`
 const cut = (text: string, width: number) => text.length > width ? `${text.slice(0, Math.max(0, width - 1))}…` : text
@@ -15,6 +15,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "failed-before": return "failed before"
     case "forced": return "--force"
     case "always": return "always runs"
+    case "replaced": return cut(why.name, 40)
     case "not-reusable": return cut(why.name, 40)
   }
 }
@@ -25,7 +26,7 @@ const nameOf = (step: StepTime) => step.title ?? step.id
 const most = 12, widest = 80
 
 /** The end of a run in a terminal: what took how long, and which was longest. A row per step that ran; the bar says when. */
-export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">, { colour = false, columns = widest } = {}): string => {
+export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" | "host">, { colour = false, columns = widest } = {}): string => {
   const width = Math.min(widest, Math.max(40, columns))
   const paint = (code: string, text: string) => colour && text ? `\x1b[${code}m${text}\x1b[39m` : text
   const orange = (text: string) => paint("38;5;208", text), grey = (text: string) => paint("90", text)
@@ -33,11 +34,14 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
   const ran = of("ran"), reused = of("reused"), failed = of("failed"), waiting = of("waiting"), idle = of("skipped")
   const all = [...ran, ...failed, ...of("cancelled"), ...waiting].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
   const timed = loud.length || reused.length ? loud : all
-  if (run.ok && !timed.length) return `✓ ${reused.length ? "nothing they read changed" : "nothing to run"} · ${seconds(run.totalMs)}`
+  // Two totals, never one sum: CI's begins when the host has the code.
+  const { host } = run, took = host ? `${host.pushMs === undefined ? "" : `push ${seconds(host.pushMs)}, then `}CI ${seconds(run.totalMs)}` : seconds(run.totalMs)
+  const about = host ? `\n${[host.url, grey("ci profile · every call")].filter(Boolean).join("\n")}` : ""
+  if (run.ok && !timed.length) return `✓ ${reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
   const longest = timed.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, timed[0]!)
   const counts = [["ran", timed.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
-  const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${seconds(run.totalMs)}` : run.ok ? `✓ passed in ${seconds(run.totalMs)}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"} in ${seconds(run.totalMs)}`
+  const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
   // Room for the reused row, the idle one and the folded one.
@@ -51,6 +55,7 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
   const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
+  if (!rows.length) return `${lines[0]}${about}`
   const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(30, behind(why(rows[0]!))) : 0, 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
   if (reused.length) {
@@ -59,7 +64,9 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
   }
   for (const step of rows) {
     const start = Math.min(scale(step.startMs!), bars - 1), length = Math.max(1, Math.min(bars, scale(step.startMs! + (step.durationMs ?? 0))) - start)
-    const bar = "█".repeat(length), failedHere = step.status === "failed", isLongest = step === longest && rows.length > 1
+    // On a host, lighter until its own command began.
+    const before = Math.min(length - 1, Math.max(0, scale(step.startMs! + (step.waitMs ?? 0) + (step.machineMs ?? 0)) - start))
+    const bar = "░".repeat(before) + "█".repeat(length - before), failedHere = step.status === "failed", isLongest = step === longest && rows.length > 1
     const end = left + start + length
     const note = noteOf(step)
     const says = why(step), after = says.length > 0 && says.length <= width - end - (note ? note.length + 2 : 0) - 2
@@ -69,5 +76,6 @@ export const renderWaterfall = (run: Pick<RunRecord, "ok" | "totalMs" | "steps">
   }
   if (folded.length) lines.push(grey(`  ${folded.length} others  under ${seconds(Math.ceil(Math.max(...folded.map(step => step.durationMs ?? 0)) / 100) * 100)} each`))
   if (idle.length) lines.push(grey(cut(`  – ${idle.map(step => `${nameOf(step)}${step.why ? ` ${whyText(step.why)}` : ""}`).join(", ")}`, width)))
-  return [...lines, "", grey("ci profile · every call")].join("\n")
+  const lighter = rows.some(step => step.waitMs || step.machineMs) ? [grey("  ░ before its command: its Container, the checkout and the install")] : []
+  return [...lines, ...lighter, "", host?.url, grey("ci profile · every call")].filter(line => line !== undefined).join("\n")
 }

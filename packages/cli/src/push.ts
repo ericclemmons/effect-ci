@@ -6,7 +6,7 @@ import { parseEnv } from "node:util"
 import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 import { traceGit, type GitTrace } from "./git-trace.ts"
-import { callsHeader, callsLine, PushClock, type PushTimes } from "./push-times.ts"
+import { callsHeader, callsLine, PushClock, type PushedChecks, type PushTimes } from "./push-times.ts"
 import { cloneHost, hostRepoName, projectHost } from "./project-host.ts"
 
 /** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
@@ -121,6 +121,8 @@ export interface PushResult {
   readonly approvals: ReadonlyArray<PushApproval>
   /** Where the push's own time went. A host that is older than this CLI doesn't say. */
   readonly times?: PushTimes
+  /** What its checks did. An older host doesn't say. */
+  readonly checks?: PushedChecks
 }
 
 /** The project's default branch, which a host's new repository protects for good. Origin is asked: a clone keeps the
@@ -190,7 +192,8 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     if (line?.startsWith(callsLine)) return clock.host(line.slice(callsLine.length))
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
-      if (show) process.stderr.write(segment)
+      // The waterfall says it (index.ts).
+      if (show && !(line?.startsWith("CI ") && clock.checks())) process.stderr.write(segment)
       shown++
       if (line !== undefined) lines.push(line)
       return
@@ -219,8 +222,8 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     if (buffer) read(buffer)
     stop.abort()
     await trace?.close()
-    const times = clock.times(before)
-    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(times ? { times } : {}), ...(notFound ? { notFound } : {}) }))
+    const times = clock.times(before), checks = clock.checks()
+    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(times ? { times } : {}), ...(checks ? { checks } : {}), ...(notFound ? { notFound } : {}) }))
   })
 })
 

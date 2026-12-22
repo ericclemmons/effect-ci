@@ -1,3 +1,4 @@
+import type { HostStep } from "@effect-ci/app/run-steps"
 import type { Where } from "./profile.ts"
 
 /** One call of a push, in ms from when the host had the code: before it is PUSH, after it CI. */
@@ -10,7 +11,19 @@ export interface PushTimes {
   readonly hostOnly?: true
 }
 
-interface HostCalls { readonly received: number; readonly answered: number; readonly calls: ReadonlyArray<{ readonly where: Where; readonly name: string; readonly start: number; readonly end: number }> }
+interface HostCalls { readonly received: number; readonly answered: number; readonly calls: ReadonlyArray<{ readonly where: Where; readonly name: string; readonly start: number; readonly end: number }>
+  readonly ended?: number; readonly ran?: PushedChecks["ran"]; readonly notes?: ReadonlyArray<string>; readonly earlier?: string }
+
+/** What the host's runs of a push did (apps/effect-ci/src/run-steps.ts), on its clock. */
+export interface PushedChecks {
+  readonly stored: number
+  readonly ended: number
+  readonly ran: { readonly runs: ReadonlyArray<string>; readonly containers: number; readonly steps: ReadonlyArray<HostStep> }
+  /** What it said about the push itself. */
+  readonly notes?: ReadonlyArray<string>
+  /** The earlier run that answered the push: nothing ran. */
+  readonly earlier?: string
+}
 interface Request { readonly name: string; readonly post: boolean; readonly sent: number; status?: string; answered?: number; host?: HostCalls }
 
 /** `ci push` asks the host for its part with this header (apps/effect-ci/src/timed-calls.ts). */
@@ -19,8 +32,8 @@ export const callsLine = "calls "
 
 const hostCalls = (text: string): HostCalls | undefined => {
   try {
-    const { received, answered, calls } = JSON.parse(text) as HostCalls
-    return typeof received === "number" && typeof answered === "number" && Array.isArray(calls) ? { received, answered, calls } : undefined
+    const said = JSON.parse(text) as HostCalls
+    return typeof said.received === "number" && typeof said.answered === "number" && Array.isArray(said.calls) ? said : undefined
   } catch { return undefined }
 }
 
@@ -80,6 +93,12 @@ export class PushClock {
 
   /** The host's line about the push itself. */
   host(text: string): void { this.#host = hostCalls(text) }
+
+  /** Undefined from a host that is older than this. */
+  checks(): PushedChecks | undefined {
+    const { answered, ended, ran, notes, earlier } = this.#host ?? {}
+    return answered !== undefined && ended !== undefined && Array.isArray(ran?.steps) ? { stored: answered, ended, ran, ...(notes ? { notes } : {}), ...(earlier ? { earlier } : {}) } : undefined
+  }
 
   /** Undefined when the host never said it has the code. `before`: an earlier try of the same push. */
   times(before?: PushClock): PushTimes | undefined {

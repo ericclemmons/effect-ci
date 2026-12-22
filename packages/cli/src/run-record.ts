@@ -1,6 +1,7 @@
 import type * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { ensureCacheDirectory } from "@effect-ci/ci/trace"
+import type { HostStep } from "@effect-ci/app/run-steps"
 import { randomUUID } from "node:crypto"
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -11,6 +12,8 @@ export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pas
   | { readonly reason: "first-run" | "failed-before" | "forced" }
   /** It didn't run: this step it needs failed. */
   | { readonly reason: "waits-for"; readonly step: string }
+  /** The host cancelled it, in its words: `1a2b3c4 landed later`. */
+  | { readonly reason: "replaced"; readonly name: string }
 
 export interface StepTime {
   readonly id: string
@@ -22,6 +25,9 @@ export interface StepTime {
   /** From when `ci` started. Absent for a step that never started. */
   readonly startMs?: number
   readonly durationMs?: number
+  /** On a host, before its own command: waiting for a free Container, then starting it, the checkout and the install. */
+  readonly waitMs?: number
+  readonly machineMs?: number
   /** It ran no command and was done at once: a checkout, or a step that only names others. */
   readonly quiet?: true
   readonly why?: StepWhy
@@ -35,19 +41,36 @@ export interface StepTime {
   readonly thenMs?: number
 }
 
-/** One local run, for its waterfall and `ci profile`: names and times only. */
-export interface RunRecord {
+/** A run that ended, here or on a host: names and times only. */
+export interface EndedRun {
+  /** Absent when nothing ran and the host names no earlier run. */
+  readonly id?: string
+  readonly ok: boolean
+  /** CI's own time. On a host, from when it had the code. */
+  readonly totalMs: number
+  readonly host?: { readonly url?: string; readonly pushMs?: number; readonly containers?: number
+    /** Nothing ran: this earlier run, or what the queue already checked, answered. */
+    readonly earlier?: true }
+  readonly steps: ReadonlyArray<StepTime>
+  /** Each call's step; none for what `ci` did for the whole run. */
+  readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number }>
+}
+
+/** One local run, kept for `ci profile`. */
+export interface RunRecord extends EndedRun {
   readonly version: 1
   readonly id: string
   readonly at: number
   /** What was asked for: `ci run build`. */
   readonly command: string
-  readonly ok: boolean
-  readonly totalMs: number
-  readonly steps: ReadonlyArray<StepTime>
-  /** Each call's step; none for what `ci` did for the whole run. */
-  readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number }>
 }
+
+/** The checks of a push, from when the host had the code. */
+export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, waitsFor, why }) => {
+  const durationMs = start === undefined ? undefined : Math.max(0, (end ?? start) - start), before = start === undefined || own === undefined ? 0 : Math.max(0, own - start - (waitMs ?? 0))
+  return { id, status, ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}),
+    ...(waitsFor ? { why: { reason: "waits-for" as const, step: waitsFor } } : why ? { why: { reason: "replaced" as const, name: why } } : {}) }
+})
 
 const kept = 20
 const folder = (root: string) => ensureCacheDirectory(root, "runs")
@@ -149,7 +172,7 @@ const reaches = (plan: CI.WorkflowPlan, from: string, to: string, seen = new Set
 }
 
 /** A kept run as `ci profile` draws it: every call, and what none of them covers. */
-export const localTimeline = (run: RunRecord): Timeline => {
+export const localTimeline = (run: Pick<RunRecord, "id" | "totalMs" | "calls">): Timeline => {
   const rows: TimelineRow[] = run.calls.map(({ step, name, startMs, endMs }) => ({ runId: run.id, lane: step ?? "ci", where: name.startsWith("$ ") ? "exec" : "mac", name, startMs, endMs }))
   const gaps: TimelineRow[] = []
   let at = 0
@@ -163,7 +186,7 @@ export const localTimeline = (run: RunRecord): Timeline => {
 const uncovered = (runId: string, startMs: number, endMs: number): TimelineRow => ({ runId, lane: "ci", where: "mac", name: "not covered", uncovered: true, startMs, endMs })
 
 /** A run for a program to read: `ci run --format=json`, and with every call `ci profile --format=json` (packages/cli/README.md). */
-export const runJson = (run: RunRecord, detail = false) => {
+export const runJson = (run: EndedRun, detail = false) => {
   const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet)
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
@@ -173,13 +196,19 @@ export const runJson = (run: RunRecord, detail = false) => {
     ...(id === longest?.id ? { timeMs: timeOf(run, longest) } : {}),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
-  return { run: { id: run.id, where: "local" as const }, ciMs: run.totalMs, ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), steps,
+  const { host } = run
+  return { run: { ...(run.id === undefined ? {} : { id: run.id }), where: host ? "host" as const : "local" as const, ...(host?.url ? { url: host.url } : {}), ...(host?.earlier ? { earlier: true as const } : {}) },
+    ...(host?.pushMs === undefined ? {} : { pushMs: host.pushMs }), ciMs: run.totalMs, ...(host?.containers ? { containers: host.containers } : {}), ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), steps,
     ...(detail ? { calls: run.calls.filter(call => call.step === undefined) } : {}) }
 }
 
 /** What a step's time went into: its own commands, and what no call covers. */
-const timeOf = (run: RunRecord, step: StepTime) => {
-  const own = localTimeline({ ...run, totalMs: step.startMs! + step.durationMs!, calls: [{ name: "", startMs: 0, endMs: step.startMs! }, ...run.calls.filter(call => call.step === step.id && call.name.startsWith("$ "))] })
+const timeOf = (run: EndedRun, step: StepTime) => {
+  if (run.host) {
+    const { waitMs = 0, machineMs = 0 } = step, exec = step.durationMs! - waitMs - machineMs
+    return { ...(waitMs ? { waiting: waitMs } : {}), ...(machineMs ? { machine: machineMs } : {}), ...(exec > 0 ? { exec } : {}) }
+  }
+  const own = localTimeline({ id: "", totalMs: step.startMs! + step.durationMs!, calls: [{ name: "", startMs: 0, endMs: step.startMs! }, ...run.calls.filter(call => call.step === step.id && call.name.startsWith("$ "))] })
   const exec = step.durationMs! - Math.min(step.durationMs!, own.uncoveredMs)
   return { ...(exec ? { [step.id === "install" ? "install" : "exec"]: exec } : {}), ...(own.uncoveredMs ? { notCovered: own.uncoveredMs } : {}) }
 }

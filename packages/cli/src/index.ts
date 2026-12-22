@@ -1,6 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { followRun, localRuns, localTimeline, runJson, type RunRecord } from "./run-record.ts"
+import { followRun, hostSteps, localRuns, localTimeline, runJson, type EndedRun, type RunRecord } from "./run-record.ts"
 import { renderWaterfall } from "./waterfall.ts"
 import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote, type PushResult } from "./push.ts"
 import type { PushTimes } from "./push-times.ts"
@@ -80,14 +80,18 @@ class CliFailure extends Error {
   readonly code: string
   readonly exitCode: ExitCode
   readonly details?: unknown
+  /** What the command got to, beside its error: `runJson` of a push's run. */
+  readonly result?: Readonly<Record<string, unknown>> | undefined
 
   constructor(
     code: string,
     exitCode: ExitCode,
     message: string,
     details?: unknown,
+    result?: Readonly<Record<string, unknown>>,
   ) {
     super(message)
+    this.result = result
     this.code = code
     this.exitCode = exitCode
     this.details = details
@@ -247,6 +251,16 @@ const hostConnection = (cwd: string) => {
   return { ...remote, remoteUrl: remote.remoteUrl.replace(/\/+$/, "") + "/" }
 }
 
+/** A push's runs as they ended, by the host's own clock. A host older than this CLI says only CI's time. */
+const pushedRun = async ({ lines, checks }: PushResult, ok: boolean, tookMs: number): Promise<EndedRun> => {
+  const urls = lines.flatMap(line => line.match(/https?:\/\/\S+\/runs\/[^\s/)]+/g) ?? []), said = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
+  // Without a word of CI, all of it was the push.
+  const totalMs = checks ? checks.ended - checks.stored : Math.round(Number(said ?? 0) * 1000), pushMs = Math.max(0, tookMs - totalMs)
+  const followed = checks?.ran.runs ?? await runsIn(lines), id = followed[0] ?? checks?.earlier ?? (await runsIn(lines))[0], url = urls.find(url => id && url.endsWith(`/${id}`))
+  return { ...(id ? { id } : {}), ok, totalMs, steps: checks ? hostSteps(checks.ran.steps, checks.stored) : [], calls: [],
+    host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(ok && checks && !followed.length ? { earlier: true } : {}) } }
+}
+
 /** Push through the host and report what it said. A push to the default branch
  * succeeds only when the host moved it, after the commit passed. A branch push
  * fails when its run failed (the branch itself moved). */
@@ -273,17 +287,19 @@ const pushThroughHost = async (options: {
   // Also of a push that failed.
   await rememberPush(root, revision, result)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
-  const timings = { totalMs: Date.now() - began }
+  const ok = result.status === 0 && !failed, run = await pushedRun(result, ok, Date.now() - began)
+  // One that never reached a run is only Git's answer.
+  if (format === "text" && run.id) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+  const facts = { command, branch, revision, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   if (result.status !== 0 || failed) {
     const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
-      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { revision, branch, lines: result.lines, ...approvals, timings })
+      result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { lines: result.lines, ...approvals }, { ...facts, ...more })
   }
   const overBudget = await budgetsAfterPush(root, connection, result.lines)
   if (format === "text") for (const failure of overBudget ?? []) console.error(`effect-ci: ✗ budget: ${failure}`)
-  if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command, branch, revision,
-    timings, lines: result.lines, ...approvals, ...(overBudget ? { overBudget } : {}) }))
+  if (format === "json") console.log(JSON.stringify({ schemaVersion: 2, ok: true, ...facts, ...approvals, ...(overBudget?.length ? { overBudget } : {}), ...more }))
 }
 
 /** `ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
@@ -1477,7 +1493,8 @@ export const runCli = async (
   } catch (error) {
     const failure = classifyFailure(error)
     if (format === "json") {
-      printJson({ schemaVersion: 1, ok: false, error: {
+      const result = error instanceof CliFailure ? error.result : undefined
+      printJson({ schemaVersion: result ? 2 : 1, ok: false, ...result, error: {
         code: failure.code, message: failure.message,
         ...(failure.details === undefined ? {} : { details: failure.details }),
       } })

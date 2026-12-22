@@ -58,6 +58,8 @@ export interface StorageOptions {
   readonly holdMs?: number;
   /** The host times its calls, as standalone-worker.ts does. */
   readonly calls?: boolean;
+  /** What a run's Workflow says it did, before how it ended. */
+  readonly told?: (id: string) => ReadonlyArray<object>;
   /** The password a Git request needs. Default: none is asked. */
   readonly signIn?: string;
   /** Runs a run's checks for real: whether they passed. Default: red when a text file says "broken". */
@@ -178,6 +180,7 @@ export const setup = async (options: StorageOptions = {}) => {
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
   const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+    if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
     if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed",
       stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
         path: `runs/${id}/approvals/deploy-request` } } })}\n`));

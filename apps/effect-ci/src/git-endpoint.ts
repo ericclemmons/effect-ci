@@ -17,6 +17,7 @@ import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
+import { RunSteps } from "./run-steps.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
 const zero = "0".repeat(40);
@@ -165,6 +166,8 @@ export interface GitHost {
   readonly pollMs?: number;
   /** How long a Container may take to start before the push says so. */
   readonly containerWaitMs?: number;
+  /** What this push's runs did, as it follows them. */
+  readonly ran?: RunSteps;
 }
 
 const untimed: Calls = { time: (_where, _name, work) => work() };
@@ -332,7 +335,7 @@ async function forward(context: Pick<GitHost, "calls"> & { readonly repo: string
   return { unpack: answer.unpack, errors };
 }
 
-async function forwardPush(body: Uint8Array, context: GitHost & {
+async function forwardPush(body: Uint8Array, given: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
   readonly budget?: ReturnType<typeof refusedByBudget>;
@@ -343,6 +346,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   /** What the pusher's project calls its default branch, in a repository that exists. */
   readonly project?: string;
 }): Promise<Response> {
+  const ran = new RunSteps(), context = { ...given, ran };
   const { repo, defaultBranch } = context;
   const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
@@ -383,10 +387,13 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   const stored = Date.now();
 
   const finish = async (progress: (line: string) => void) => {
-    budget.lines.forEach(progress);
+    // What it says about the push, not about a run: an agent that gets only the result reads it too.
+    const notes: string[] = [], note = (line: string) => { notes.push(line); progress(line); };
+    let earlier: string | undefined;
+    budget.lines.forEach(note);
     if (context.made) {
-      progress(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
-      if (context.made.guessed) progress(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
+      note(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
+      if (context.made.guessed) note(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
         : `If your project's main branch is ${context.made.other ? `${context.made.other}, as this clone says` : "another, such as master"}, push that one first, to a new repository name`}`);
     }
     // Beside the run's start, not before it: the pusher's checks don't wait on it.
@@ -407,6 +414,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
+        if ("answered" in run) earlier = run.instanceId;
         if ("answered" in run) return progress(`✓ ${label}: checks passed, nothing they read changed: ${context.runUrl(run.instanceId)}`);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
@@ -420,9 +428,9 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     const theirs = context.project !== defaultBranch && branches.some(({ ref }) => ref === `refs/heads/${context.project}`);
     if (branches.length && (!gated.length || theirs) && !context.made?.guessed) tasks.push((async () => {
       if (gated.length || await branchHead(context.environment, repo, defaultBranch) !== zero)
-        return theirs ? progress(`${context.project} isn't protected, so failing commits move it too: this repository's protected branch is ${defaultBranch}, and that can't be changed later. To protect ${context.project}, push it first, to a new repository name`) : undefined;
+        return theirs ? note(`${context.project} isn't protected, so failing commits move it too: this repository's protected branch is ${defaultBranch}, and that can't be changed later. To protect ${context.project}, push it first, to a new repository name`) : undefined;
       const pushed = branches[0]!.ref.slice(11);
-      progress(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
+      note(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
     })().catch(error => console.warn("[git] default branch not read", String(error))));
     // `ci setup`: start the build of the project's image. Nothing waits for it.
     for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
@@ -455,9 +463,12 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     }
     await Promise.all(tasks);
     // From where the code is stored: the push before it is Git's and the network's.
-    if (checked) progress(`CI ${((Date.now() - stored) / 1000).toFixed(1)} s · ci profile`);
+    const ended = Date.now(), took = ran.take(), run = took.runs[0] ?? earlier;
     const made = context.calls?.log("POST git-receive-pack", { stored: stored - received });
-    if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200) } satisfies RequestCalls)}`);
+    // First: a `ci push` that has it shows its own end.
+    if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200), ended,
+      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier } : {}) } satisfies RequestCalls)}`);
+    if (checked) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 
@@ -570,6 +581,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
 /** Stream a run's output on Git's progress channel until it ends. */
 async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal, waiting?: () => Promise<ReadonlyArray<string>>) {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
+  context.ran?.follow(instanceId);
   let cursor: number | undefined;
   const asked = new Set<string>();
   // An error's lines already shown: a check's error comes again in the run's (#839).
@@ -621,6 +633,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
         waits.saw(event);
+        context.ran?.saw(instanceId, event);
         if (/^workflow_(completed|errored|terminated)$/.test(event.type ?? "")) ended = event;
         const end = checkEndOf(event);
         if (end) {
