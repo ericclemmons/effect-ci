@@ -18,7 +18,7 @@ import * as Redacted from "effect/Redacted"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
-import { execLine, setupSpans, type TimedSpan } from "./setup-times.ts"
+import { execLine, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
 export { span, SpanLog, spanSteps, type SpanAttributes } from "./spans.ts"
 export type { TimedSpan, Where } from "./setup-times.ts"
@@ -2180,7 +2180,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
+      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2243,8 +2243,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
-                const exec = execLine(command)
-                return { ...(exec ? { exec } : {}), spans: spans ?? [] }
+                return { exec: execLine(command) ?? shownLine(shown ?? command, CI.scrubSecrets), spans: spans ?? [] }
               })
               try {
                 return (await options.step.waitForEvent<CheckOutcome>(`${at}:result`,

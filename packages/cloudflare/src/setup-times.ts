@@ -29,8 +29,13 @@ export const setupSpans = (stdout: string, end: number): ReadonlyArray<TimedSpan
   return marks.slice(0, -1).map((mark, index) => ({ where: "exec" as const, name: mark.item, start: end - (last.at - mark.at), end: end - (last.at - marks[index + 1]!.at) }))
 }
 
-/** What `--profile` calls a command: its real line, when the host wrote it. A project's own command is only
- * counted: by now its line holds the values `ci.ts` put in it, and one can be a secret. */
+/** The line of a project's own command, as the run's output shows it (`$ pnpm run build`): `redact` takes out secrets. */
+export const shownLine = (shown: string, redact: (text: string) => string): string => {
+  const [first = "", ...more] = redact(shown).trim().split("\n")
+  return `$ ${first.slice(0, 200)}${more.length || first.length > 200 ? " …" : ""}`
+}
+
+/** The real line of a command the host itself wrote, without what it puts around it. */
 export const execLine = (command: string): string | undefined => {
   const own = /^# effect-ci ((?:run|plan)\b[^\n]*)\n/.exec(command)
   if (own) return `ci ${own[1]}`

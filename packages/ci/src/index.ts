@@ -1821,6 +1821,8 @@ export interface CommandExecutionRequest {
   /** The host's secrets this command is granted, by name. An executor gives it no other. */
   readonly secrets?: ReadonlyArray<string>
   readonly command: string
+  /** What the run's output shows for it, when `command` is wrapped. */
+  readonly shown?: string
   /** Position in the action, including commands reused by a check-cache layer. */
   readonly commandIndex?: number
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void
@@ -3534,6 +3536,7 @@ const makeRuntime = (
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
               command,
+              ...(execOptions?.[displayedCommand] ? { shown: execOptions[displayedCommand] } : {}),
               commandIndex,
               onOutput: (stream, text) => {
                 if (render) return render.output(stepId, stream, presentCacheHits(text))

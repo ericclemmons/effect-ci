@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import test from "node:test"
+import * as CI from "@effect-ci/ci"
 import { machineFacts, machineScript } from "./machine-facts.ts"
 import { projectInstall } from "../../../apps/effect-ci/src/standalone-program.ts"
-import { execLine, setupSpans, timedSetup } from "./setup-times.ts"
+import { execLine, setupSpans, shownLine, timedSetup } from "./setup-times.ts"
 
 // GNU `date`, for a Mac: each call is a second after the last.
 const date = `echo 1700000000 > "$CLOCK"; date() { now=$(( $(cat "$CLOCK") + 1 )); echo "$now" > "$CLOCK"; echo "\${1#+}" | sed "s/%s%3N/\${now}000/"; }`
@@ -38,4 +39,11 @@ test("a command is shown by its real line only when the host wrote it", () => {
   assert.equal(execLine(projectInstall("npm ci && (cd './app' && npm install)", "app")), "npm ci")
   for (const theirs of ["curl -H 'authorization: SECRET' https://example.invalid", "TOKEN=SECRET pnpm install --frozen-lockfile", "echo SECRET\n# effect-ci run SECRET\n", "cat > /tmp/SECRET <<'E'"])
     assert.equal(execLine(theirs), undefined, theirs)
+})
+
+test("a project's own command is the line the run's output shows, without a secret", () => {
+  const redact = (text: string) => CI.scrubSecrets(text, ["SECRET-VALUE"])
+  assert.equal(shownLine("pnpm run build", redact), "$ pnpm run build")
+  assert.equal(shownLine("curl -H 'authorization: SECRET-VALUE' https://example.invalid\necho two", redact), "$ curl -H 'authorization: [redacted]' https://example.invalid …")
+  assert.ok(!shownLine(`${"x".repeat(195)}SECRET-VALUE`, redact).includes("SECRET"), "cut only after it is redacted")
 })
