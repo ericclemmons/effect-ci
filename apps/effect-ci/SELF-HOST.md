@@ -654,6 +654,13 @@ in the named image. When only a later step asks for it, the checks before that s
 host's image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
+Repositories that share a host keep their own images. One goes when its repository lands a
+commit without it, or at `ci teardown`. `ci setup` removes none, and lists those it kept:
+
+```console
+Kept on effect-ci, though this repository doesn't declare them: image-8df00dd04e81 (my-app)
+```
+
 A host deploy (Docker required) builds every `CI.image` named in the project's
 `.agents/` source files. When a run needs an image the host lacks, such as a pull
 request's changed Dockerfile, the run builds it itself, so that pull request
