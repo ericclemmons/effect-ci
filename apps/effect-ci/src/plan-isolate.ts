@@ -100,9 +100,8 @@ for (const method of ["debug", "error", "info", "log", "trace", "warn"]) console
 export class Planner extends WorkerEntrypoint {
   async plan(goals, cwd, event, image, files) {
     provide(cwd, files);
-    // The variables a plan Container has (deploy-credentials.ts runEnvironment).
-    enter(cwd, { EFFECT_CI_IMAGE: image, ...(event ? { EFFECT_CI_EVENT: event.name } : {}), ...(event?.ref ? { GITHUB_REF: event.ref } : {}),
-      ...(event?.payload !== undefined ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(event.payload) } : {}) });
+    // What started the run is hidden from ci.ts, as the CLI hides it: planProgram gets it instead.
+    enter(cwd, { EFFECT_CI_IMAGE: image });
     let answer;
     try {
       ${project}
