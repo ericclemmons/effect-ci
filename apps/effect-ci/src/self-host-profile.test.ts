@@ -962,7 +962,8 @@ test("a check started late still waits for what's ahead of the step that used it
 });
 
 test("a deploy never starts before its approval, wherever else the workflow uses it", async () => {
-  const workflows = ["yield* nightly.pipe(night); yield* approve; yield* deploy", "yield* approve; yield* release; yield* deploy", "yield* approve; yield* canary; yield* deploy", "yield* approve; yield* tells; yield* again"];
+  const workflows = ["yield* nightly.pipe(night); yield* approve; yield* deploy", "yield* approve; yield* release; yield* deploy", "yield* approve; yield* canary; yield* deploy", "yield* approve; yield* tells; yield* again",
+    "yield* approve; yield* CI.all([CI.optional(again), deploy.pipe(night)]); yield* deploy"];
   for (const workflow of workflows) for (const title of ["Later?", "No?", "a failing test"]) {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
     try {
@@ -986,7 +987,7 @@ export default CI.workflow("ci", function* () { ${workflow} })
       assert.equal(failure === undefined, title === "Later?", `${workflow}, ${title}: ${failure}`);
       const times = existsSync(shipped) ? readFileSync(shipped, "utf8").trim().split("\n").map(Number) : [];
       // Each check that uses the deploy runs it again in its own Container.
-      assert.equal(times.length, title !== "Later?" ? 0 : workflow.includes("tells") ? 3 : workflow.includes("canary") ? 2 : 1, `${workflow}, ${title}`);
+      assert.equal(times.length, title !== "Later?" ? 0 : workflow.includes("tells") ? 3 : /canary|optional/.test(workflow) ? 2 : 1, `${workflow}, ${title}`);
       assert.ok(times.every(time => time >= Math.floor(answered[0]! / 1000)), `${workflow}: shipped before the yes`);
     } finally { rmSync(project, { recursive: true, force: true }); rmSync(shipped, { force: true }); }
   }

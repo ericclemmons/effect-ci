@@ -407,6 +407,8 @@ export interface RuntimeShape {
   readonly addDependency: (parent: string, child: string) => Effect.Effect<void>
   /** Records that `parent`'s current sequence yields `child`: a dependency, and an order after what it yielded before. */
   readonly demand: (parent: string, child: string, live?: boolean) => Effect.Effect<void>
+  /** What first asked for each step that runs. */
+  readonly firstBy: ReadonlyMap<string, string>
   /** Gives each step no use reached the order its skipped uses had. */
   readonly settleOrder: () => void
   /** Runs the workflow body as the root sequence of demands. */
@@ -2649,6 +2651,7 @@ const makeRuntime = (
     const order = makeDemandOrder()
     /** By what asked: what a use the event skips would have started after. It counts only when no use holds. */
     const skippedOrder = new Map<string, Map<string, ReadonlyArray<string>>>()
+    const firstBy = new Map<string, string>()
     const completedRollbacks: Array<{
       readonly primaryId: string
       readonly rollbackId: string
@@ -3107,20 +3110,22 @@ const makeRuntime = (
         })
       }),
       demand: (parent, child, live = true) => order.demand(child, live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
-        Effect.tap(({ before, holds }) => Effect.sync(() => {
+        Effect.tap(({ before, holds, first }) => Effect.sync(() => {
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
             return void skippedOrder.set(parent, all.has(child) ? all : all.set(child, before))
           }
+          if (first) firstBy.set(child, parent)
           for (const id of before) afterEdges.add(`${child}->${id}`)
           // Its body ran when a skipped use asked for it: what it demanded counts from here.
           const reach = (from: string) => { for (const [id, all] of skippedOrder.get(from) ?? [])
-            if (runtime.asks.get(id)?.get(from)?.some((ask) => ask.live) && order.mark(id)) { for (const other of all) afterEdges.add(`${id}->${other}`); reach(id) } }
+            if (runtime.asks.get(id)?.get(from)?.some((ask) => ask.live) && order.mark(id)) { firstBy.set(id, from); for (const other of all) afterEdges.add(`${id}->${other}`); reach(id) } }
           reach(child)
         })),
         Effect.andThen(runtime.addDependency(parent, child)),
       ),
+      firstBy,
       settleOrder: () => { for (const all of skippedOrder.values()) for (const [id, before] of all) if (order.mark(id)) for (const other of before) afterEdges.add(`${id}->${other}`) },
       root: order.root,
       receive: (stepId, from, value) => {
@@ -3611,11 +3616,9 @@ const toPlan = (
     (runtime.asks.get(id)!.get("$workflow") ?? []).some((ask) => ask.live && !ask.optional)
 
   runtime.settleOrder()
-  /** Who asks for it first in this run, of the steps and workflow that run. */
-  const firstBy = (id: string) => [...runtime.asks.get(id) ?? []].find(([by, asks]) => asks.some((ask) => holds({ by, ask })))?.[0]
   const within = (id: string): ReadonlyArray<string> => {
     const found: Array<string> = []
-    for (let by = firstBy(id); by && !by.startsWith("$") && !found.includes(by); by = firstBy(by)) found.push(by)
+    for (let by = runtime.firstBy.get(id); by && !by.startsWith("$") && !found.includes(by); by = runtime.firstBy.get(by)) found.push(by)
     return found
   }
 

@@ -84,7 +84,7 @@ export const makeDemandOrder = () => {
      * completes before the sequence's next demand. Every demand runs inside
      * `root`, so its fiber has a sequence.
      */
-    demand: (id: string, live = true, reached: () => boolean = () => true): Effect.Effect<{ readonly before: ReadonlyArray<string>; readonly holds: boolean }> => Effect.yieldNow.pipe(
+    demand: (id: string, live = true, reached: () => boolean = () => true): Effect.Effect<{ readonly before: ReadonlyArray<string>; readonly holds: boolean; readonly first: boolean }> => Effect.yieldNow.pipe(
       // A branch that demands always waits once, so its parent waits for it and
       // resumes before the next `Effect.all`, even when no action waits.
       Effect.andThen(Effect.withFiber((fiber) => {
@@ -94,13 +94,13 @@ export const makeDemandOrder = () => {
           // A use the event skips orders nothing: what comes next still waits for what came before it.
           // In a body only a skipped use asked for, the order of its own steps stands.
           if (live) { sequence.frontier = [...new Set([...before, id])]; sequence.forks.length = 0 }
-          return Effect.succeed({ before: before.filter((other) => other !== id), holds: false })
+          return Effect.succeed({ before: before.filter((other) => other !== id), holds: false, first: false })
         }
         const first = !demanded.has(id)
         demanded.add(id)
         sequence.frontier = first ? [id] : [...new Set([...before, id])]
         sequence.forks.length = 0
-        return Effect.succeed({ before: first ? before : [], holds: true })
+        return Effect.succeed({ before: first ? before : [], holds: true, first })
       })),
     ),
     demanded: (id: string): boolean => demanded.has(id),
