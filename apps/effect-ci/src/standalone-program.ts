@@ -6,7 +6,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
-import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
+import { linkFollowerSource, movedFilesSource } from "../../../packages/cloudflare/src/trace-links.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -306,7 +306,7 @@ export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
  * manager reads: the trace does. */
 const traceInstall = [
   // An install that finds the tree up to date runs no script: what an earlier one here read still counts.
-  "t=/workspace/.effect-ci-install; h=; rm -f $t.json; mkdir -p $t",
+  "t=/workspace/.effect-ci-install; h=; rm -f $t.json; mkdir -p $t; [ -e $t/start ] || : > $t/start",
   // Git reads HEAD whenever it looks for the repository (`git config`, as husky runs it), and a detached HEAD
   // is the commit. On a branch, only a script that asks for the commit reads the branch.
   "b=refs/heads/effect-ci-install",
@@ -339,6 +339,7 @@ const [folder, out] = process.argv.slice(2), read = file => { try { return fs.re
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim()
 // A workspace package linked into node_modules is the package. One path stands for all else in a node_modules folder.
 ${linkFollowerSource}
+${movedFilesSource}
 const follow = linkFollower(fs), own = file => file === root || file.startsWith(root + "/")
 // Every path as the real one it led to, and each link on the way.
 const led = list => { const links = [], real = []
@@ -357,6 +358,11 @@ for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"
+else {
+  const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30 }).split("\\0").filter(Boolean)
+  const moved = movedFiles(fs, path, git, root, folder + "/start", new Set(scripts.flatMap(script => script.writes)))
+  scripts[0].reads.push(...moved.files); scripts[0].readDirs.push(...moved.dirs)
+}
 const link = file => { try {
   if (!fs.lstatSync(file).isSymbolicLink()) return
   const real = path.relative(root, fs.realpathSync(file))

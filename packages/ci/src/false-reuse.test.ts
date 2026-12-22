@@ -321,6 +321,20 @@ test("a file a step removes stays removed: a tracked one ends its reuse, its own
   assert.equal(own.run().reused, false)
 })
 
+test("a file a step reads under another name, moved or hard-linked there, is an input", { skip }, () => {
+  // Git tracks neither: another step made it.
+  using moved = project(["mv dist/a.txt b.txt && cat b.txt"], { "in.txt": "in\n", ".gitignore": "dist\nb.txt\n.effect-ci\n" })
+  mkdirSync(join(moved.root, "dist"))
+  moved.write("dist/a.txt", "one")
+  moved.run()
+  moved.write("dist/a.txt", "two")
+  const second = moved.run()
+  assert.equal(second.reused, false, second.output)
+  assert.match(second.output, /two/)
+  using linked = project(["ln in.txt out.txt && cat out.txt && rm out.txt"], { "in.txt": "one" })
+  assert.match(linked.run().output, /not cached: 'in\.txt' changed while it ran/)
+})
+
 for (const folder of [".client", ".cache/client"]) test(`a file an install script generated into node_modules/${folder} is an input; the package manager's notes are not`, { skip }, () => {
   using at = project(["node check.mjs"], { "check.mjs": `import { fields } from './node_modules/${folder}/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)` })
   mkdirSync(join(at.root, `node_modules/${folder}`), { recursive: true })

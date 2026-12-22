@@ -601,6 +601,32 @@ export interface Before {
   readonly index: string | null
   /** The file system's time then, in ms. */
   readonly at: number
+  /** Each file by what stays the same when it is moved. */
+  readonly identities: ReadonlyMap<string, string>
+}
+
+const identity = (stats: Stats) => `${stats.dev} ${stats.ino} ${stats.birthtimeMs}`
+
+/**
+ * Files that were there before and that the trace doesn't name: moved, hard-linked or given other rights by the run (their
+ * status changed, their content didn't). It may have read one under its new name. Someone's edit meanwhile isn't one.
+ */
+const movedFiles = (root: string, before: Before, writes: ReadonlySet<string>): ReadonlyArray<string> => {
+  const found = new Set<string>()
+  for (const path of before.files.keys()) if (!writes.has(path)) try {
+    const now = lstatSync(join(root, path))
+    if (now.ctimeMs > before.at && now.mtimeMs <= before.at) found.add(path)
+  } catch { /* Gone: found below, where it went. */ }
+  const look = (path: string): void => {
+    try {
+      const now = lstatSync(join(root, path))
+      if (now.isDirectory()) return readdirSync(join(root, path)).forEach(name => look(`${path}/${name}`))
+      const was = before.identities.get(identity(now))
+      if (was !== undefined && was !== path) found.add(was)
+    } catch { /* The run removed it again. */ }
+  }
+  for (const path of writes) look(path)
+  return [...found]
 }
 
 /** Every file and folder of the checkout, without installed dependencies, Git's and Effect CI's own state. */
@@ -645,11 +671,13 @@ export const beforeRun = (root: string): Before => {
   // file isn't recorded. Without Git nothing says which files are the project's, so the limit holds for all.
   let unread = 256 * 1024 * 1024
   for (const path of found) files.set(path, (staged && tracked.has(path)) || (unread -= sizeOf(join(root, path))) > 0 ? remembered(root, path) : `unread ${randomUUID()}`)
+  const identities = new Map<string, string>()
+  for (const path of found) try { identities.set(identity(lstatSync(join(root, path))), path) } catch { /* Gone since. */ }
   const clock = join(ensureCacheDirectory(root), `clock-${randomUUID()}`)
   writeFileSync(clock, "")
   const at = statSync(clock).ctimeMs
   rmSync(clock)
-  return { files, folders, tracked, index: staged && sha256(staged), at }
+  return { files, folders, tracked, index: staged && sha256(staged), at, identities }
 }
 
 /** Whether a path is there, a dangling link too. */
@@ -935,7 +963,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   // One the run rewrote or removed is what it was before.
-  for (const path of inputs.files) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
+  for (const path of new Set([...inputs.files, ...movedFiles(root, before, writes)])) files[path] = before.files.has(path) && (writes.has(path) || !isPresent(join(root, path))) ? before.files.get(path)! : inputDigest(root, path)
   for (const path of inputs.dirs) dirs[path] = listing(root, path)
   for (const path of inputs.lockfiles) if (existsSync(join(root, path))) files[path] = fileDigest(root, path)
   // A run's own writes outside the checkout aren't restored; what it read there must hold what it left.

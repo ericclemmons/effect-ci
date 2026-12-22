@@ -112,6 +112,11 @@ const cases: Readonly<Record<string, { readonly files: Files; readonly check: st
   "a link outside the checkout, back into it": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.symlinkSync(process.cwd() + "/config", made); if (fs.readFileSync(made + "/limits.json", "utf8").includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a link the check makes, writes below and removes": { files: {}, check: `import fs from "node:fs"; fs.symlinkSync("config", "made"); fs.writeFileSync("made/tmp", ""); const text = fs.readFileSync("made/limits.json", "utf8"); fs.unlinkSync("made/tmp"); fs.unlinkSync("made"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
   "a file the check moves": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config/limits.json", "moved"); ${reads("moved").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a file the check deletes": { files: {}, check: `import fs from "node:fs"; fs.unlinkSync("config/limits.json")`, breaks: { "config/limits.json": null } },
+  "a folder the check moves, then lists": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config", "moved"); if (fs.readdirSync("moved").length > 1) process.exit(1)`, breaks: { "config/new.json": "" } },
+  "a folder the check moves away and back": { files: {}, check: `import fs from "node:fs"; fs.renameSync("config", "moved"); const text = fs.readFileSync("moved/limits.json", "utf8"); fs.renameSync("moved", "config"); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
+  "a file the check hard-links": { files: {}, check: `import fs from "node:fs"; fs.linkSync("config/limits.json", "linked"); ${reads("linked").slice(24)}`, breaks: { "config/limits.json": "bad" } },
+  "a file the check hard-links outside, and removes": { files: {}, check: `import fs from "node:fs"; import os from "node:os"; const made = fs.mkdtempSync(os.tmpdir() + "/link-") + "/made"; fs.linkSync("config/limits.json", made); const text = fs.readFileSync(made, "utf8"); fs.unlinkSync(made); if (text.includes("bad")) process.exit(1)`, breaks: { "config/limits.json": "bad" } },
 }
 for (const [name, { files, check, breaks }] of Object.entries(cases)) test(`${name}: a commit that breaks what it leads to never lands on an earlier pass`, skip, async t => {
   const { first, commit, queue } = project(t, { ...base, ...files, "a.test.mjs": check })
@@ -188,4 +193,21 @@ test("a deploy that reads through a link asks again, and deploys, when what it l
   assert.equal(await deploy(first), "asked, shipped ok")
   assert.equal(await deploy(commit({ "readme.md": "2" })), "approved before")
   assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
+})
+
+for (const [name, script] of Object.entries({
+  "moves": `fs.renameSync("config/limits.json", "used.json")`,
+  "hard-links": `fs.linkSync("config/limits.json", "used.json")`,
+  "copies through a hard link": `fs.linkSync("config/limits.json", "link"); fs.copyFileSync("link", "used.json"); fs.unlinkSync("link")`,
+})) test(`a file an install script ${name} is an input of every check`, skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "build.mjs": `import fs from "node:fs"; ${script}`, "a.test.mjs": reads("used.json") }, "node build.mjs")
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
+  assert.equal(await queue(commit({ "config/limits.json": "bad" })), "failed")
+})
+
+test("a check that moves, deletes, links and changes the rights of files is reused while they are unchanged", skip, async t => {
+  const { first, commit, queue } = project(t, { ...base, "a.txt": "1", "b.txt": "1", "tool.sh": "", "a.test.mjs": `import fs from "node:fs"; fs.renameSync("config", "moved"); fs.unlinkSync("a.txt"); fs.linkSync("b.txt", "c.txt"); fs.chmodSync("tool.sh", 0o755)` })
+  assert.equal(await queue(first), "passed")
+  assert.equal(await queue(commit({ "readme.md": "2" })), "reused")
 })
