@@ -52,7 +52,7 @@ interface Example {
 
 const examples: Readonly<Record<string, Example>> = {
   "zero-config": { names: ["lint", "test", "build"] },
-  "vite-react-cloudflare": { names: ["lint", "build"] },
+  "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "export const changed = true\n"], checks: ["build", "lint"] }] },
   "turborepo-cache": {},
   "turbo-ci": { then: [{ what: "one source change reruns the check", edit: ["app/packages/core/src/index.ts", "", "export const changed = true\n"], checks: ["Turbo CI"] }] },
   "node-npm": {},
