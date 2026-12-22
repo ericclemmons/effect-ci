@@ -384,7 +384,9 @@ for (const name of fs.readdirSync(folder)) if (name.startsWith("run-")) {
     if (to === undefined || made.has(to + file.slice(at.length))) at = path.dirname(at)
     else at = file = to + file.slice(at.length)
   }
-  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), writes: inside(writes.real),
+  scripts.push({ cwd: read(folder + "/" + name + "/cwd").trim(), reads: inside([...reads.real, ...reads.links, ...readDirs.links, ...writes.links]), readDirs: inside([...readDirs.real, ...moved]), 
+    // Git itself is the one thing outside the checkout that matters: what a check asks it (gitQuestions).
+    writes: [...inside(writes.real), ...trace.writes.filter(file => !trace.folders?.includes(file)).flatMap(file => moves(file).paths).filter(file => "/usr/bin/git/".startsWith(file + "/"))],
     ...(fs.existsSync(folder + "/" + name + "/branch") ? { branch: true } : {}) })
 }
 if (!scripts.length) untraced ??= "the install couldn't be traced"

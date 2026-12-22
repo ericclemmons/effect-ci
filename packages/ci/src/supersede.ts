@@ -13,10 +13,10 @@
  */
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
-import { namesCommit } from "./git-inputs.ts"
+import { gitQuestions, namesCommit, type GitAnswers } from "./git-inputs.ts"
 import { neverListed } from "./input-evidence-match.ts"
 
-export { namesCommit }
+export { gitQuestions, namesCommit, type GitAnswers }
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try {
@@ -48,6 +48,8 @@ export interface CommitChanges {
   readonly dirs: ReadonlySet<string>
   /** Those of `files` that are only a folder, that appeared or went. */
   readonly folders?: ReadonlySet<string>
+  /** What Git answers in a checkout of `to`. A question that isn't here counts as changed. */
+  readonly answers?: GitAnswers
   /** The diff couldn't be read: anything may have changed. */
   readonly unknown?: true
 }
@@ -90,6 +92,8 @@ export interface TracedPaths {
   readonly dirs: Readonly<Record<string, unknown>>
   /** Files it wrote: one a commit changes was there first, so the check may have read it. */
   readonly outputs?: Readonly<Record<string, unknown>>
+  /** What it asked Git, and Git's answers. */
+  readonly answers?: GitAnswers
 }
 
 /**
@@ -102,6 +106,8 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
   const tree = changes.files.size > 0
   for (const path of changes.files) if (neverListed(path)) return path
+  for (const [question, answer] of Object.entries(record.answers ?? {}))
+    if (changes.answers?.[question as keyof GitAnswers] !== answer) return `.git, asked for ${question}`
   // The path itself, or one above it that isn't just a folder: a link that came, went or leads elsewhere
   // changes everything below it, and what a check looked for there in vain may be there now.
   const changed = (path: string): boolean => {
