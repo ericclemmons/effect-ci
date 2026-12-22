@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 import { budgetCommand } from "@effect-ci/app/budget-change"
 import type { HostBudget } from "@effect-ci/app/budget"
 import { removeGitCredentialHelpers } from "./git-credential.ts"
 import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, type SetupDependencies } from "./infrastructure.ts"
+import { hostRepository } from "./push.ts"
 
 const url = "https://effect-ci.example.workers.dev"
 const credentialsFile = "/home/me/.config/effect-ci/effect-ci.env"
@@ -32,7 +37,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, { ask, ...flags }) => { asks.push(ask !== undefined); deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
-    login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, pushUrl: () => `${url}/git/my-app.git`,
+    login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, repository: () => undefined, pushUrl: () => `${url}/git/my-app.git`,
     budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
@@ -230,4 +235,18 @@ test("--email, --members and --no-members say what setup may change; it asks onl
   assert.deepEqual(await chosen(["--no-members", "--email", "a@example.invalid", "--email", "b@example.invalid"]), ["emails,members", "a@example.invalid,b@example.invalid", "0"])
   await assert.rejects(setup(["--members", "--no-members"]), /not both/)
   assert.deepEqual([(await setup([])).asks, (await setup([], { interactive: false })).asks, (await setup(["--format=json"])).asks], [[true], [false], [false]])
+})
+
+test("setup names the project by the remote it has on that host, or by its own name", t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-names-"))), project = join(root, "My App"), before = process.env.XDG_CONFIG_HOME
+  t.after(() => { rmSync(root, { recursive: true, force: true }); if (before === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = before })
+  process.env.XDG_CONFIG_HOME = root
+  mkdirSync(join(root, "effect-ci")); mkdirSync(project)
+  assert.equal(hostRepository(project, "shop"), undefined)
+  execFileSync("git", ["init", "-q", project])
+  execFileSync("git", ["-C", project, "remote", "add", "cloudflare", "https://shop.example.invalid/git/storefront.git"])
+  assert.equal(hostRepository(project, "shop"), "my-app", "a host this computer doesn't know")
+  writeFileSync(join(root, "effect-ci/shop.env"), "EFFECT_CI_REMOTE_URL=https://shop.example.invalid\n")
+  writeFileSync(join(root, "effect-ci/other.env"), "EFFECT_CI_REMOTE_URL=https://other.example.invalid\n")
+  assert.deepEqual([hostRepository(project, "shop"), hostRepository(project, "other")], ["storefront", "my-app"])
 })

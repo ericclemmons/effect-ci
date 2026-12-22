@@ -18,8 +18,8 @@ const deploy = (project: string, live?: unknown, env: Record<string, string> = {
   return { ...JSON.parse(run.stdout.trim().split("\n").at(-1)!), stderr: run.stderr };
 };
 /** A run of `name`'s landed main that deploys the host, as the host starts it (standalone-worker.ts). */
-const land = (project: string, name: string, live: unknown) => deploy(project, live, { CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare",
-  EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "login@example.invalid", EFFECT_CI_WORKER_NAME: "effect-ci", EFFECT_CI_HOST_REPOSITORY: name });
+const land = (project: string, name: string, live: unknown, env: Record<string, string> = {}) => deploy(project, live, { CI: "true", EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare",
+  EFFECT_CI_TOKEN_ISSUER: "issuer", EFFECT_CI_OPERATOR_EMAILS: "login@example.invalid", EFFECT_CI_WORKER_NAME: "effect-ci", EFFECT_CI_HOST_REPOSITORY: name, ...env });
 
 const repositories = (t: { after: (clean: () => void) => void }) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-shared-host-"));
@@ -38,7 +38,10 @@ const repositories = (t: { after: (clean: () => void) => void }) => {
 };
 const without = (all: Record<string, string>, ...gone: string[]) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.includes(id)));
 
-test("setup from either repository, and a landing in either, keeps the other's images as they are", t => {
+/** `ci setup` in `project`, which is `name` on the host. */
+const setup = (project: string, name: string, live?: unknown, env: Record<string, string> = {}) => deploy(project, live, { EFFECT_CI_HOST_REPOSITORY: name, ...env });
+
+test("a deploy that doesn't say whose it is, and a landing in either repository, keep the other's images as they are", t => {
   const repository = repositories(t);
   const a = repository("a", { one: "FROM a1\n", two: "FROM a2\n" }), b = repository("b", { tools: "FROM b1\n" }), none = repository("none", {});
 
@@ -64,7 +67,7 @@ test("setup from either repository, and a landing in either, keeps the other's i
   assert.match(landedB.stderr, /image-[0-9a-f]{12} \(a\), image-[0-9a-f]{12} \(a\)\n/);
   assert.equal(Object.keys(landedB.images).length, 3);
 
-  // Only a's landing removes a's: not setup, not even from a, and not b's landing.
+  // Only a's deploys remove a's: not one that doesn't say whose it is, and not b's landing.
   const smaller = repository("a", { one: "FROM a1\n" });
   assert.equal(Object.keys(deploy(smaller, landedB.live).images).length, 3);
   assert.equal(Object.keys(land(b, "b", landedB.live).images).length, 3);
@@ -75,16 +78,41 @@ test("setup from either repository, and a landing in either, keeps the other's i
   assert.deepEqual(Object.keys(land(none, "a", deploy(none, removed.live).live).images), [tools]);
 });
 
-test("a landing never removes an image whose owner isn't recorded, or that another repository also has", t => {
+test("an update removes what its project no longer needs, unless a run in progress may use it", t => {
+  const repository = repositories(t);
+  const a = repository("a", { one: "FROM a1\n", two: "FROM a2\n" }), first = setup(a, "a");
+  const edited = repository("a", { one: "FROM a1\n" }), removed = setup(edited, "a", first.live);
+  const [gone] = Object.keys(first.images).filter(id => !(id in removed.images)) as [string];
+  const left = Object.keys(removed.images);
+  assert.deepEqual(left, Object.keys(without(first.images, gone)));
+
+  const busy = setup(edited, "a", first.live, { SETUP_RUNS: "1" });
+  assert.deepEqual([Object.keys(busy.images).sort(), busy.images[gone]], [Object.keys(first.images).sort(), first.images[gone]]);
+  assert.match(busy.stderr, new RegExp(`a run in progress may use them: ${gone}\\.`));
+  assert.deepEqual(Object.keys(setup(edited, "a", busy.live).images), left, "the next update removes it");
+  // A host's own deploy runs in one.
+  assert.equal(land(edited, "a", first.live, { EFFECT_CI_IMAGE: gone }).images[gone], first.images[gone]);
+});
+
+test("an image whose content is recorded in an older form starts for no run, so an update removes it, whoever had it", t => {
+  const repository = repositories(t);
+  const a = repository("a", { one: "FROM a1\n" }), first = setup(a, "a"), [id] = Object.keys(first.images) as [string];
+  for (const text of [id, `${id}=${"a".repeat(64)}`, `${id}=${"a".repeat(64)}=b`]) {
+    const older = structuredClone(first.live) as any;
+    older.worker.bindings.find((binding: { name: string }) => binding.name === "EFFECT_CI_IMAGES").text = text;
+    assert.deepEqual(setup(repository("empty", {}), "c", older).images, {}, text);
+    const again = setup(a, "a", older);
+    assert.deepEqual([again.built.length, again.built.includes(id)], [1, false], "built again, under another name");
+    assert.deepEqual(Object.keys(again.images), again.built);
+  }
+});
+
+test("a deploy never removes an image whose owner isn't recorded, or that another repository also has", t => {
   const repository = repositories(t);
   const a = repository("a", { one: "FROM a1\n" }), empty = repository("empty", {});
-  // Deployed by a release that recorded no owner, and one that recorded no content either.
+  // Nor one a deploy that doesn't say whose it is also declared, before or after: it may have been from another repository.
   const { live, images } = deploy(a);
-  const older = structuredClone(live) as any;
-  older.worker.bindings.find((binding: { name: string }) => binding.name === "EFFECT_CI_IMAGES").text = Object.keys(images)[0];
-  for (const host of [live, older]) assert.deepEqual(land(empty, "a", host).images, images);
-
-  // Nor one a setup also declared, before or after the landing: it may have been from another repository.
+  assert.deepEqual(land(empty, "a", live).images, images);
   assert.deepEqual(land(empty, "a", land(a, "a", live).live).images, images);
   assert.deepEqual(land(empty, "a", deploy(repository("c", { one: "FROM a1\n" }), land(a, "a", undefined).live).live).images, images);
 

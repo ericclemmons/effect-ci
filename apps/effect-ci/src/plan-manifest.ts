@@ -2,6 +2,7 @@ import { planInIsolate, type IsolatePlan, type PlanRefused } from "./plan-isolat
 import type { CommitEntry } from "./plan-files.ts";
 import { runEventName, type RunEventSource } from "./deploy-credentials.ts";
 import type { EventSpec } from "./plan-runtime.ts";
+import { projectCliVersion } from "./standalone-program.ts";
 
 /**
  * A commit's workflow manifest: what its `.agents/ci.ts` plans and handles, made with no Container
@@ -64,6 +65,18 @@ const artifactsFiles = async (repository: ArtifactsRepo, revision: string) => {
   };
 };
 const maxFileBytes = 4 * 1024 * 1024;
+
+/** The effect-ci the commit installs, from its package.json and lockfile. */
+export const commitCliVersion = async (options: { readonly artifacts: Artifacts; readonly repo: string; readonly revision: string }): Promise<string | undefined> => {
+  using repository = await options.artifacts.get(options.repo);
+  const read = await artifactsFiles(repository, options.revision);
+  const text = async (path: string) => { const found = await read(path); return "file" in found ? new TextDecoder().decode(found.file) : undefined; };
+  const manifest = await text("package.json");
+  if (!manifest?.includes('"effect-ci"')) return undefined;
+  // A lockfile that is too large to read here is like none: package.json may still say.
+  const locks = await Promise.all(["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock"].map(path => text(path).catch(() => undefined)));
+  return projectCliVersion(manifest, locks.find(lock => lock !== undefined));
+};
 
 /** The commit's manifest for `goals` and `workflowPath`, or why it can't be made with no Container
  * (an npm import, a command, the limits). */

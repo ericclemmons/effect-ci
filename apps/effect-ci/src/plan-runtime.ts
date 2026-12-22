@@ -85,7 +85,10 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
       for (const node of plan.nodes) if (node.rollbackFor && own.has(node.rollbackFor)) visit(node.id);
       return [name, rootOf([...own])] as const;
     }
-    const planned = (await planOf(target as CI.Workflow<unknown>, cwd, event)).plan.nodes;
+    const own = await planOf(target as CI.Workflow<unknown>, cwd, event);
+    // One that throws partway only lists what it reached.
+    if (own.error !== undefined) return [name, undefined] as const;
+    const planned = own.plan.nodes;
     const consumed = new Set(planned.flatMap(node => node.dependencies));
     const ends = planned.filter(node => !consumed.has(node.id));
     return [name, ends.length === 1 ? ends[0]!.id : undefined] as const;

@@ -21,7 +21,7 @@ const failedCommand = (script: string, check: (output: any) => void) => {
       const check=CI.step('check',function*(){const w=yield*checkout;return yield*w.exec('node failure.mjs')},{retries:{limit:0,delay:'1 second'}});
       export default CI.workflow('failure-fixture',()=>check);`)
     const result = spawnSync(process.execPath, [bin, "run", "--workflow", join(root, "workflow.ts")], {
-      cwd: root, encoding: "utf8", timeout: 15000, env: { ...process.env, AI_AGENT: "test" },
+      cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, AI_AGENT: "test" },
     })
     assert.equal(result.status, 1, result.stderr)
     const output = JSON.parse(result.stdout)

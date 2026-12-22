@@ -11,7 +11,8 @@
  * - The layer holds node_modules only: no source, no package store, no credentials. */
 import type { IdentifiedImage } from "./host-images.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
-import { dependencyMarker, dependencyScripts, managedImage, needsInstall, standaloneSetup } from "./standalone-program.ts";
+import { projectNodeHome } from "@effect-ci/ci/project-node";
+import { dependencyMarker, dependencyScripts, findProjectNode, installedNode, managedImage, needsInstall, standaloneSetup, useProjectNode } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
 export const dependencyBase = "node:24.20.0-trixie-slim@sha256:a747ad80c8a161b650d79a6da9c422005b91148b18b8d2c669eb5a0b7c07e600";
@@ -314,7 +315,7 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   const programs = [...new Set(manifests.flatMap(({ path, manifest }) => (typeof manifest?.bin === "string" ? [manifest.bin] : Object.values(manifest?.bin ?? {}))
     .filter((file): file is string => typeof file === "string").map(file => normalize(`${path}/${file}`))))].sort();
   const patches = [...`${settings}\n${texts.find(({ path }) => path === ".")?.manifest ?? ""}`.matchAll(/[\w@+./-]+\.(?:patch|diff)\b/g)].map(([path]) => normalize(path));
-  const wanted = [...new Set(["pnpm-workspace.yaml", "patches", ".node-version", ".nvmrc", ".tool-versions", ...patches, ...programs, ...local.directories, ...local.tarballs])].sort();
+  const wanted = [...new Set(["pnpm-workspace.yaml", "patches", ".node-version", ".nvmrc", ".tool-versions", "mise.toml", ".mise.toml", ...patches, ...programs, ...local.directories, ...local.tarballs])].sort();
   if ([...wanted].some(path => path.split("/").includes("..") || !/^[A-Za-z0-9_@+./ -]{1,300}$/.test(path)))
     return { reason: "an install reads a file outside the repository or with an unusual name" };
   // By content hash: none is parsed here.
@@ -339,12 +340,12 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
     path.split("/").filter(part => part !== ".").map((_, index, parts) => parts.slice(0, index).join("/"))));
   const attributes = await Promise.all([...directories].sort().map(async path => [path, (await find(path ? `${path}/.gitattributes` : ".gitattributes"))?.hash ?? null] as const));
   // Its context is the whole repository: every commit would need an image of its own.
-  if (base && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
+  if (base && !base.inputs && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
   const keyed = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : installManifest(manifest) }));
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v3", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
+  return { key: await hex(JSON.stringify(["v4", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
     manager, lockfile, scripts, builtPrograms, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
@@ -396,6 +397,9 @@ set -eu
 export HOME=/home/node CI=true
 cp -R /mnt/source/. /workspace/repository/
 cd /workspace/repository
+# The Node.js the project names, kept in the image.
+${findProjectNode}; [ ! -f "$p" ] || node "$p" . . ${projectNodeHome}; ${useProjectNode}
+node --version > ${installedNode}
 # The project's own scripts run in each check, on its own checkout: not here.
 node -e 'const fs = require("node:fs"); for (const path of ${JSON.stringify(options.inputs.filter(path => path === "package.json" || path.endsWith("/package.json")))}) {
   const { scripts, ...manifest } = JSON.parse(fs.readFileSync(path, "utf8")); fs.writeFileSync(path, JSON.stringify(manifest)) }'

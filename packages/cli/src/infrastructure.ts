@@ -7,7 +7,7 @@ import { parseArgs } from "node:util"
 import type { HostSource } from "@effect-ci/app/host-source"
 import { freshAccessToken, removeGitCredentialHelpers } from "./git-credential.ts"
 import { readUserConfig, runLogin } from "./login.ts"
-import { buildProjectImage, pushUrl } from "./push.ts"
+import { buildProjectImage, hostRepository, pushUrl } from "./push.ts"
 import { cachedAccessToken } from "./remote-auth.ts"
 import { budgetText, parseBudget, type HostBudget } from "./setup-budget.ts"
 
@@ -43,6 +43,8 @@ export interface SetupDependencies {
   readonly projectImage?: (hostOrigin: string, log: (line: string) => void) => Promise<void>
   /** The host's Git URL for the project setup runs in, if it runs in one. */
   readonly pushUrl?: (hostOrigin: string) => string | undefined
+  /** The project's name on that host; undefined outside a Git repository. */
+  readonly repository?: (host: string) => string | undefined
   /** Resolves once the new host answers Git: workers.dev serves a new Worker's routes some seconds after deploy. */
   readonly ready?: (url: string) => Promise<void>
   /** Reads the host's budget and what is used of it and, given one, sets it first. */
@@ -127,7 +129,9 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     EFFECT_CI_OPERATORS_CHOSEN: [...(values.email ? ["emails"] : []), ...(members ? ["members"] : [])].join(",") || undefined,
     EFFECT_CI_INSTANCE_TYPE: values["instance-type"], EFFECT_CI_MAX_RUNS: values["max-runs"], EFFECT_CI_WORKSPACE_IMAGE: values.image,
     EFFECT_CI_DEPLOY_FROM_MAIN: values["deploy-from-main"] ? "1" : values["no-deploy-from-main"] ? "0" : undefined,
-    EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined }
+    EFFECT_CI_ALLOW_OLDER: values["allow-older"] ? "1" : undefined,
+    // Whose images this update may remove.
+    EFFECT_CI_HOST_REPOSITORY: process.env.EFFECT_CI_HOST_REPOSITORY || (deps.repository ?? (host => hostRepository(process.cwd(), host)))(values.name || process.env.EFFECT_CI_WORKER_NAME || "effect-ci") }
   for (const [key, value] of Object.entries(settings)) if (value !== undefined) process.env[key] = value
   const deploy = deps.deploy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).deployHost(source, flags))
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)

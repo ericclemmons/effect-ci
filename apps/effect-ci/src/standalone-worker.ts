@@ -19,7 +19,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, deploy
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
-import { planEvent, workflowManifest } from "./plan-manifest.ts";
+import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
@@ -377,9 +377,10 @@ const instance = (environment: Environment): Cloudflare.ContainerInstance =>
 /** The image build a run asked for (`build`, set only by the host, below). */
 const buildRequest = (parameters: GitHubCloudflare.WorkflowParameters): IdentifiedImage | undefined => {
   const image = GitHubCloudflare.runBuild(parameters);
-  const { path, name } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown } }).build ?? {};
-  return image && isImageRecordName(name) && typeof path === "string" && /^[A-Za-z0-9_@./-]{1,300}$/.test(path) &&
-    path.split("/").every(part => part !== "" && part !== "." && part !== "..") ? { image, path, name } : undefined;
+  const { path, name, inputs } = (parameters as { readonly build?: { readonly path?: unknown; readonly name?: unknown; readonly inputs?: unknown } }).build ?? {};
+  const plain = (path: unknown): path is string => typeof path === "string" && /^[A-Za-z0-9_@+./-]{1,300}$/.test(path) && path.split("/").every(part => part !== "" && part !== "." && part !== "..");
+  if (!image || !isImageRecordName(name) || !plain(path) || (inputs !== undefined && !(Array.isArray(inputs) && inputs.every(plain)))) return undefined;
+  return { image, path, name, ...(inputs ? { inputs } : {}) };
 };
 
 /** The value this run's commands get for each of `secrets`, null for none. The deploy token is minted for
@@ -466,6 +467,14 @@ const isolatePlanner = (environment: Environment, parameters: GitHubCloudflare.W
     ...(parameters.event ? { event: parameters.event } : {}) } : {});
   return (goals: ReadonlyArray<string>, workflowPath: string, image = GitHubCloudflare.runImage(parameters)) => workflowManifest({ workflowPath, goals, cwd: checkoutDirectory, event,
     image, loader, artifacts, repo, revision: parameters.revision });
+};
+
+/** The host's effect-ci and the one the run's commit installs (a laptop runs that one). */
+const cliVersions = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
+  const host = environment.EFFECT_CI_CLI_VERSION, repo = artifactsRepoName(environment, parameters.repository), artifacts = environment.ARTIFACTS;
+  if (!host || !repo || !artifacts || !/^[a-f0-9]{40}$/.test(parameters.revision)) return undefined;
+  const project = await commitCliVersion({ artifacts, repo, revision: parameters.revision });
+  return project ? { host, project } : undefined;
 };
 
 /** The host's name and account, for a project step that deploys the host (.agents/ci.ts `deploy host`).
@@ -560,6 +569,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => checkEnds.get(parameters)?.(end),
+        versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
   },
   {
@@ -670,9 +680,9 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
       const repo = environment.ARTIFACTS && artifactsRepoName(environment, parameters.repository);
       const content = repo ? await committed(repo, path) : undefined;
       if (!repo || !content) return { name: await unreadImageName(instanceId, path) };
-      const name = await imageRecordName(repo, content);
-      const ref = boundImage(environment.EFFECT_CI_IMAGES, content) ?? await store.useImage(name, Date.now());
-      return { name, ...(ref ? { ref } : {}) };
+      const name = await imageRecordName(repo, content.key);
+      const ref = boundImage(environment.EFFECT_CI_IMAGES, content.key) ?? await store.useImage(name, Date.now());
+      return { name, ...(ref ? { ref } : {}), ...(content.inputs ? { inputs: content.inputs } : {}) };
     },
     // Building needs a Containers token.
     builder: containersApiEnabled(environment) ? {

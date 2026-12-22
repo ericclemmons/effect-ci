@@ -1,5 +1,8 @@
 import { execFileSync, spawn } from "node:child_process"
-import { basename } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, join } from "node:path"
+import { parseEnv } from "node:util"
 import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 
@@ -53,6 +56,14 @@ export const projectRemote = (root: string, hostOrigin: string): HostRemote =>
 export const pushUrl = (cwd: string, hostOrigin: string): string | undefined => {
   const root = git(cwd, "rev-parse", "--show-toplevel")
   return root ? projectRemote(root, hostOrigin).remote : undefined
+}
+
+/** What `cwd`'s project is called on `host`, by the remote it has there; on a host never set up from here, by its own name. */
+export const hostRepository = (cwd: string, host: string): string | undefined => {
+  const root = git(cwd, "rev-parse", "--show-toplevel"), file = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci", `${host}.env`)
+  if (!root) return undefined
+  const url = existsSync(file) ? parseEnv(readFileSync(file, "utf8")).EFFECT_CI_REMOTE_URL : undefined
+  return projectRemote(root, url ? new URL(url).origin : "").repo
 }
 
 /** `ci setup` in a project: the host builds its image (tools and dependencies) from the commit it landed
