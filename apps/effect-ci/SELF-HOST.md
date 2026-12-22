@@ -579,6 +579,18 @@ database password): any code in that check's Container can read it.
 Runs start using it as soon as setup finishes. A later deploy without the
 variable keeps the secret, and passing it again replaces the value.
 
+To change a secret, set the new value, then push an empty commit. The steps that
+use it run again:
+
+```sh
+EFFECT_CI_SECRET_NPM_TOKEN="$(cat token.txt)" ci setup &&
+  git commit --allow-empty -m "Rotate NPM_TOKEN" && ci push
+```
+
+Your other secrets, who may sign in and the host's limits stay as they are. Setup
+also moves the host to your CLI's version. Reading the value from a file keeps it
+out of your shell history.
+
 The CLI keeps every host secret out of the commands it runs, except those after
 `CI.env` names it in the same step, and scrubs its value from their output.
 The host also scrubs every value it injected from command output, whatever the
