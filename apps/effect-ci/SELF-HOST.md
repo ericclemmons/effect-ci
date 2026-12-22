@@ -277,7 +277,6 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - projects with fewer than 200 packages: they install in seconds
   - steps that run in their own `CI.image`, for now
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential

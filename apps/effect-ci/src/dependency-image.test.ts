@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, rememberedSource, setupDependencies, type Dependencies, type DependencyImage,
-  type DependencySource, smallInstall } from "./dependency-image.ts";
+  type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { dependencyMarker, dependencyScripts, projectInstall, standaloneSetup } from "./standalone-program.ts";
 
@@ -32,14 +32,14 @@ const gitSource = (root: string): DependencySource => {
 };
 
 /** The key of a commit holding `files`, read from a real Git repository as the host reads Artifacts. */
-const keyOf = async (files: Record<string, string>, base?: IdentifiedImage, links: Record<string, string> = {}, fewest = 0) => {
+const keyOf = async (files: Record<string, string>, base?: IdentifiedImage, links: Record<string, string> = {}) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-dependencies-"));
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   try {
     for (const [path, content] of Object.entries(files)) { mkdirSync(join(root, dirname(path)), { recursive: true }); writeFileSync(join(root, path), content); }
     for (const [path, target] of Object.entries(links)) symlinkSync(target, join(root, path));
     git("init", "-q"); git("add", "-A"); git("commit", "-qm", "c");
-    return await dependencyKey(gitSource(root), "HEAD", "1.0.0", base, fewest);
+    return await dependencyKey(gitSource(root), "HEAD", "1.0.0", base);
   } finally { rmSync(root, { recursive: true, force: true }); }
 };
 const built = async (files: Record<string, string>, base?: IdentifiedImage): Promise<Dependencies> => {
@@ -137,21 +137,6 @@ test("a project whose install needs a credential, or another package manager, is
   assert.match("reason" in program ? program.reason : "baked", /isn't committed as executable/);
   assert.deepEqual(await keyOf({ ...rest, "yarn.lock": "" }), { reason: "yarn projects install in each check" });
   assert.deepEqual(await keyOf(rest), { reason: "no lockfile" });
-});
-
-test("a small project installs in each check: its packages are counted once, whatever platforms they are built for", async () => {
-  const names = (length: number) => Array.from({ length }, (_, index) => `p${index}`);
-  const platforms = ["linux", "darwin"].map(os => ({ os: [os], cpu: ["x64"] }));
-  const pnpm = (count: number) => ({ ...project(), "pnpm-lock.yaml": `---\nimporters:\n\n  .:\n    configDependencies: {}\n\npackages:\n\n${names(300).map(name => `  ${name}@9.0.0:\n    resolution: {integrity: sha512-x}\n`).join("\n")}\n---\n` +
-    `${lock().replace(/\npackages:[^]*/, "\n")}\npackages:\n\n${names(count).map(name => `  ${name}@1.0.0:\n    resolution: {integrity: sha512-x}\n    engines: {node: '>=18'}\n`).join("\n")}\n` +
-    `${platforms.map(({ os }) => `  '@p/${os[0]}@1.0.0':\n    resolution: {integrity: sha512-x}\n    cpu: [x64]\n    os: [${os[0]}]\n`).join("\n")}\nsnapshots:\n\n  p0@1.0.0: {}\n` });
-  const npm = (count: number) => ({ "package.json": "{}", "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "packages/app": {}, "node_modules/app": { link: true },
-    ...Object.fromEntries([...names(count).map(name => [`node_modules/${name}`, {}] as const), ...platforms.map(value => [`node_modules/@p/${value.os[0]}`, value] as const)]) } }), "packages/app/package.json": "{}" });
-  for (const files of [pnpm, npm]) {
-    assert.deepEqual(await keyOf(files(smallInstall - 1), undefined, {}, smallInstall), { reason: "its 199 packages install in seconds, sooner than an image is worth" });
-    const large = await keyOf(files(smallInstall), undefined, {}, smallInstall);
-    assert.ok("key" in large, JSON.stringify(large));
-  }
 });
 
 test("a project's own install scripts keep an install's order: dependencies first, the root last", async () => {
@@ -309,7 +294,7 @@ test("a commit's key reads only the Git objects it changed since the last key, a
     let stored: string | undefined;
     const keyed = async () => {
       const remembered = rememberedSource(gitSource(root), stored === undefined ? undefined : JSON.parse(stored));
-      const [now, whole] = [await dependencyKey(remembered.source, "HEAD", "1.0.0", undefined, 0), await dependencyKey(gitSource(root), "HEAD", "1.0.0", undefined, 0)];
+      const [now, whole] = [await dependencyKey(remembered.source, "HEAD", "1.0.0"), await dependencyKey(gitSource(root), "HEAD", "1.0.0")];
       assert.deepEqual(now, whole);
       const kept = remembered.objects();
       stored = kept ?? stored;
