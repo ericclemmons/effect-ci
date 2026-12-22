@@ -5,7 +5,7 @@ import type { ArtifactsSlots } from "./components/kumo/artifacts/artifacts-slots
 // Effect CI on top of the block: each commit's run and checks, from the host's
 // GET /api/checks (src/commit-checks.ts). Rows on screen ask together, in one request.
 
-type Status = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced";
+type Status = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced" | "superseded";
 interface CommitChecks {
   readonly run: string;
   readonly status: Status;
@@ -72,6 +72,7 @@ const badges = {
   waiting: { variant: "warning", label: "Waiting" },
   skipped: { variant: "neutral", label: "Skipped" },
   replaced: { variant: "neutral", label: "Replaced" },
+  superseded: { variant: "neutral", label: "Superseded" },
 } as const;
 
 function StatusBadge({ status }: { status: Status }) {

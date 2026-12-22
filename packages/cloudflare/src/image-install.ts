@@ -58,7 +58,7 @@ const changes = (before: ImageInstall["files"], after: ImageInstall["files"]) =>
 
 const beforeName = ".effect-ci-before-install"
 /** The versions of Node.js and package managers a project names, and their own notes: not the work of its install scripts. */
-const tools = [".effect-ci-node", ".vite-plus", ".cache/node", ".cache/node-gyp", ".cache/pnpm", ".local/share/pnpm", ".local/state/pnpm"]
+const tools = [".effect-ci-node", ".vite-plus", ".cache/node", ".cache/node-gyp", ".cache/pnpm", ".local/share/pnpm", ".local/state/pnpm", ".yarn/berry"]
 /** Everything outside the checkout, and for a file what any write to it changes. */
 const outsideOf = (root: string, workspace: string): Record<string, string> => {
   const found: Record<string, string> = {}
@@ -92,6 +92,8 @@ export const beforeInstall = (root: string, workspace: string): void => {
   writeFileSync(join(before, "outside.json"), JSON.stringify(outsideOf(root, workspace)))
 }
 
+const yarnVersion = (root: string) => { try { return execFileSync("yarn", ["--version"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) } catch { return "" } }
+
 /** In the image's build, after its traced install: record it, and leave only what it made. */
 export const recordInstall = (root: string, workspace: string, command: string): string => {
   const before = join(workspace, beforeName)
@@ -106,7 +108,9 @@ export const recordInstall = (root: string, workspace: string, command: string):
   const settings = (at: string) => JSON.stringify([readFileSync(join(at, "config"), "utf8"), existsSync(join(at, "hooks")) ? readdirSync(join(at, "hooks")).sort() : []])
   checkDownloads(join(root, downloads, "cache"))
   const modules = join(root, "node_modules/.modules.yaml")
-  const never = !/^p?npm /.test(command) ? "only pnpm's and npm's are proven to be the same"
+  // With `nodeLinker: pnpm` Yarn leaves neither file. One the project committed says nothing about this install.
+  const proven = /^p?npm /.test(command) || (command.startsWith("yarn ") && ["node_modules/.yarn-state.yml", ".pnp.cjs"].some(path => !(path in files) && existsSync(join(root, path))) && yarnVersion(root).startsWith("4."))
+  const never = !proven ? "only pnpm's, npm's and Yarn 4's (with node_modules, or with a .pnp.cjs that isn't committed) are proven to be the same"
     // pnpm's `enableGlobalVirtualStore`.
     : existsSync(modules) && /"?virtualStoreDir"?: *"?[^"\n]*\/links"?/.test(readFileSync(modules, "utf8")) ? "its packages are inside pnpm's store"
     : !known ? trace.untraced ?? "what it read isn't known"
@@ -125,10 +129,10 @@ export const recordInstall = (root: string, workspace: string, command: string):
 
 /** An install script that edits a package edits its download too, where the two are one file. pnpm compares times to notice
  * that, and a layer keeps only whole seconds. So each file of its store is checked against its name, its SHA-512, and one
- * that differs goes: pnpm downloads it again. Its ready-made packages (`links`), and Bun's downloads, have no such name:
- * none stay. */
-export const checkDownloads = (cache: string): void => {
-  rmSync(join(cache, "bun"), { recursive: true, force: true })
+ * that differs goes: pnpm downloads it again. Its ready-made packages (`links`) and Bun's downloads have no such name, and
+ * Yarn links to its unpacked files without a look at them: none stay. Yarn checks its archives against the lockfile. */
+export const checkDownloads = (cache: string, home = homedir()): void => {
+  for (const unchecked of [join(cache, "bun"), join(home, ".yarn/berry/index")]) rmSync(unchecked, { recursive: true, force: true })
   const store = join(cache, "pnpm")
   for (const version of existsSync(store) ? readdirSync(store) : []) {
     rmSync(join(store, version, "links"), { recursive: true, force: true })

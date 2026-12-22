@@ -270,8 +270,12 @@ const pushThroughHost = async (options: {
   // Also of a push that failed.
   await rememberPush(root, revision, result.lines)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
+  const superseded = failed ? undefined : result.lines.find(line => /^↷ \S+ [0-9a-f]{7}: superseded by [0-9a-f]+$/.test(line) && !(alongside && line.startsWith(`↷ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
+  // This commit has no verdict of its own: not a pass, though nothing failed.
+  if (superseded && result.status === 0)
+    throw new CliFailure("CI_SUPERSEDED", ExitCode.workflowFailure, superseded, { revision, branch, lines: result.lines, ...approvals, timings })
   if (result.status !== 0 || failed) {
     const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
@@ -340,7 +344,7 @@ const rememberPush = async (root: string, revision: string, lines: ReadonlyArray
   try {
     const ci = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
     // An earlier run that answered the push isn't where this push's time went.
-    const runs = await runsIn(lines.filter(line => !line.includes("nothing they read changed")))
+    const runs = await runsIn(lines.filter(line => !line.startsWith("✓")))
     writeFileSync(lastPushFile(root), JSON.stringify({ revision, at: Date.now(), runs, ...(ci ? { ciSeconds: Number(ci) } : {}) } satisfies LastPush))
   } catch { /* Only `ci profile` reads it. */ }
 }

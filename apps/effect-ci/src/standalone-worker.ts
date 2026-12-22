@@ -10,7 +10,7 @@ import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, 
 import { answers, askedKey, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type Answer, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -575,9 +575,17 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
   const supersede = plain && { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
     ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
     ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}) };
-  return supersede && { changes: (from: string) => supersede.changes(from, parameters.revision),
+  let already = false;
+  return supersede && { already: () => already, changes: (from: string) => supersede.changes(from, parameters.revision),
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
-      variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }) };
+      variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }, () => { already = true; }) };
+};
+/** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
+const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, by: AnsweredBy): Promise<Answer> => {
+  const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
+  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { ...by, run, why: `already passed on ${pushed!.branch}` };
+  // Its checks passed one by one, over more than one run.
+  return { ...by, why: "checks passed" };
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run. */
 export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog()): Answered => async ({ repository, ref, revision, queue }) => {
@@ -600,8 +608,9 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     }, question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
+    const own = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { ...by, why: passedInQueue } : by;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
-    return by ?? { mustRun: { at: started, checks: await Promise.all(refused.map(askedKey)) } };
+    return own ?? { mustRun: { at: started, checks: await Promise.all(refused.map(askedKey)) } };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
 };
 Branch.answered = answered as unknown as NonNullable<typeof Branch.answered>;

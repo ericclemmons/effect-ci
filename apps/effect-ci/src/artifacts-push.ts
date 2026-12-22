@@ -49,6 +49,9 @@ export interface RunIndex {
 }
 /** A green run, and its commit. */
 export interface AnsweredBy { readonly run: string; readonly commit: string }
+/** Why a push answered by an earlier run started none, unless it is `nothingChanged`. */
+export type Answer = AnsweredBy & { readonly why?: string };
+export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
 export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>
@@ -420,7 +423,7 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
 export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
 const mustRun = (earlier: MustRun | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
-export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | MustRun | undefined>;
+export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<Answer | MustRun | undefined>;
 
 /** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
@@ -430,7 +433,7 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
   if (earlier && "run" in earlier) {
     await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
-    return { instanceId: earlier.run, started: false, answered: true };
+    return { instanceId: earlier.run, started: false, answered: earlier };
   }
   const tree = treeOf(environment, repo, revision).catch(() => undefined);
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, mustRun(earlier));
@@ -445,7 +448,7 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([known ?? repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref: queueRef(branch, revision), revision, queue: { base: branch } });
-  if (earlier && "run" in earlier) return { instanceId: earlier.run, started: false, answered: true };
+  if (earlier && "run" in earlier) return { instanceId: earlier.run, started: false, answered: earlier };
   const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch }, ...mustRun(earlier) });
   return "retry" in result ? undefined : result;
 };
