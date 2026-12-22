@@ -11,7 +11,7 @@ import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
-import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
+import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -429,9 +429,7 @@ const chooseNode = (folder: string) => [
   "own=$(command -v node)", findProjectNode, "r=; if [ -f \"$p\" ]; then",
   `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
   `  v=$("$own" --version); ${useProjectNode}`,
-  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
-  `    if [ -f ${keptInstall} ]; then git clean -ffdxq --exclude=/.effect-ci; rm -f ${keptInstall}; r="its image has another Node.js"; else ${dropInstalled}; fi`,
-  "  fi",
+  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then if [ -f ${keptInstall} ]; then r="its image has another Node.js"; else ${dropInstalled}; fi; fi`,
   `  node --version > ${installedNode}`,
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
 ].join("\n");
@@ -441,6 +439,13 @@ const noInstall = ":";
 
 /** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
 const keptInstall = `/workspace/${keptInstallName}`;
+
+/** An install doesn't know which run it is for, in an image's build or in a check: a script that asks these gets no answer
+ * (steps have `CI.env`). All other variables are compared, but for a shell's own and the build's one setting. */
+const installVariables = [
+  "for n in $(env | sed -nE 's/^((EFFECT_CI|GITHUB|CLOUDFLARE)_[A-Za-z0-9_]*)=.*/\\1/p') USER LOGNAME MAIL SHELL HOSTNAME; do unset \"$n\"; done",
+  `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=' | LC_ALL=C sort > /workspace/${installVariablesName}`,
+].join("\n");
 
 /** `install`, unless the checkout kept the one its image holds: then that install's record is the check's. */
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
@@ -452,12 +457,21 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
   chooseNode(folder),
-  `if [ "$(cat ${keptInstall} 2>/dev/null)" = ${shellQuote(install)} ]; then`,
-  `  cp ${keptInstall}.json $t.json; echo "dependencies: from the project's image, no install" >&2; exit 0`,
+  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-}",
+  installVariables,
+  `if [ -f ${keptInstall} ]; then`,
+  `  [ "$(cat ${keptInstall})" = ${shellQuote(install)} ] || r="\${r:-its image has another install}"`,
+  // Names only: a value may be private.
+  `  n=$(LC_ALL=C comm -3 ${keptInstall}.variables /workspace/${installVariablesName} | tr -d '\\t' | cut -d= -f1 | sort -u | tr '\\n' ' ')`,
+  `  [ -z "$n" ] || r="\${r:-other variables than for its image: $n}"`,
+  "  if [ -z \"${r:-}\" ]; then",
+  `    cp ${keptInstall}.json $t.json; echo "dependencies: from the project's image, no install" >&2; exit 0`,
+  "  fi",
+  `  git clean -ffdxq --exclude=/.effect-ci; xargs -0 rm -rf -- < ${keptInstall}.outside; rm -f ${keptInstall}`,
   "fi",
   `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
-  "[ -z \"${EFFECT_CI_DEPENDENCY_KEY:-}\" ] || EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"",
-  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2"]),
+  "[ -z \"$k\" ] || d=\"${r:-the project's image didn't start}\"",
+  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${d:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",

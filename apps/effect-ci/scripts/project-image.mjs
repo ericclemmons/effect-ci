@@ -2,7 +2,7 @@
 // (.github/workflows/tracer.yml). The install in `docker build` must be traced, and a check must use or refuse it.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { packageCacheEnvironment } from "@effect-ci/ci/internal"
@@ -20,7 +20,7 @@ for (const [manager, install] of [["pnpm", "pnpm install --frozen-lockfile"], ["
   write({ "package.json": JSON.stringify({ name: "project", version: "1.0.0", private: true, dependencies: { esbuild: "0.28.2", typescript: "5.9.3" }, scripts: { postinstall: "node post.js" } }),
     "post.js": "const fs = require('node:fs'); fs.mkdirSync('made', { recursive: true }); fs.writeFileSync('made/a.txt', 'made from ' + fs.readFileSync('config.txt', 'utf8'))",
     ...(manager === "pnpm" ? { "pnpm-workspace.yaml": "onlyBuiltDependencies: [esbuild]\nallowBuilds:\n  esbuild: true\n" } : {}),
-    "config.txt": "one", "readme.md": "1", ".gitignore": "node_modules\nmade\n.effect-ci\nci/cli.tgz\n",
+    "config.txt": "one", "readme.md": "1", ".gitignore": "node_modules\nmade\n.effect-ci\nci/cli.tgz\norigin.bundle\n",
     // The host's image with this checkout's CLI instead of a published one.
     "ci/Dockerfile": `FROM ${dependencyBase}\nCOPY cli.tgz /cli.tgz\nRUN npm install --global --no-fund --no-audit --loglevel=error /cli.tgz && rm /cli.tgz\n` })
   copyFileSync(cli, join(root, "ci/cli.tgz"))
@@ -33,10 +33,19 @@ for (const [manager, install] of [["pnpm", "pnpm install --frozen-lockfile"], ["
   assert.equal(built.status, 0)
   assert.match(built.stdout + built.stderr, /commits that change nothing this install read use it/, "it was traced")
   console.log(`${manager}: built in ${Date.now() - started} ms, ${execFileSync("docker", ["image", "inspect", "--format", "{{.Size}}", `effect-ci/${image}`], { encoding: "utf8" }).trim()} bytes`)
+  console.log(execFileSync("docker", ["history", "--format", "{{.Size}}\t{{printf \"%.90s\" .CreatedBy}}", `effect-ci/${image}`], { encoding: "utf8" }))
+  // What a pull moves.
+  if (manager === "pnpm") console.log(execFileSync("sh", ["-c", `docker save effect-ci/${image} | gzip -1 | wc -c`], { encoding: "utf8" }).trim(), "bytes compressed")
+  // The record itself: what the project's own script read, and the folders the scripts ran in.
+  const record = JSON.parse(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", "/workspace/.effect-ci-image-install.json"], { encoding: "utf8" }))
+  console.log(JSON.stringify({ never: record.never, untraced: record.trace.untraced, reads: record.reads, outside: record.outside, variables: record.variables.split("\n").map(line => line.split("=")[0]), scripts: record.trace.scripts }))
+  assert.ok(record.reads.files["config.txt"] && record.reads.files["post.js"])
   const check = revision => {
-    const script = ["set -e", "cd /workspace/repository", "git init -q", `git fetch -q /origin ${revision}`, "git checkout -q --force --detach FETCH_HEAD",
+    const script = ["set -e", "cd /workspace/repository", "git init -q", "git fetch -q /origin.bundle main", "git checkout -q --force --detach FETCH_HEAD",
       `( set -- "$PWD"; ${useImageInstall} )`, "s=$(date +%s%3N)", projectInstall(install), 'echo "took $(( $(date +%s%3N) - s )) ms"', "cat made/a.txt; echo", "node_modules/.bin/tsc --version", "node_modules/.bin/esbuild --version"].join("\n")
-    const { status, stdout, stderr } = spawnSync("docker", ["run", "--rm", "--user", "node", "--volume", `${root}:/origin:ro`, "--env", "HOME=/home/node", "--env", "EFFECT_CI_DEPENDENCY_KEY=a",
+    git("bundle", "create", "-q", "origin.bundle", "main")
+    chmodSync(root, 0o755)
+    const { status, stdout, stderr } = spawnSync("docker", ["run", "--rm", "--user", "node", "--volume", `${root}/origin.bundle:/origin.bundle:ro`, "--env", "HOME=/home/node", "--env", "EFFECT_CI_DEPENDENCY_KEY=a", "--env", `EFFECT_CI_REVISION=${revision}`, "--env", "GITHUB_REF=refs/heads/x", "--env", "CLOUDFLARE_LOCATION=here",
       ...Object.entries(packageCacheEnvironment).flatMap(([name, value]) => ["--env", `${name}=${value}`]), `effect-ci/${image}`, "sh", "-c", script], { encoding: "utf8" })
     console.log(`--- ${manager} ${revision.slice(0, 7)}\n${stdout}${stderr}`)
     assert.equal(status, 0)

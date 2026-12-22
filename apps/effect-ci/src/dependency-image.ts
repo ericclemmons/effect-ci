@@ -12,7 +12,7 @@ import { MissingObject, readEntries } from "./read-object.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { nodeFiles } from "@effect-ci/ci/project-node";
-import { recordImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
+import { beforeImageInstall, recordImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
 import { managedImage, projectInstall, standaloneSetup } from "./standalone-program.ts";
 
 /** What `cloudflare/debian-trixie` is built from (Dockerfile.workspace). */
@@ -60,8 +60,8 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   } catch (error) { if (error instanceof MissingObject) return { reason: `the host couldn't read ${error.what}` }; throw error; }
 };
 
-/** What an image is built on, and how it holds its install: one built on another isn't used. */
-export const imageFoundation = (base?: IdentifiedImage) => `v1 ${base ? base.name : "default"}`;
+/** What an image is built on, such as a release of Debian, and how it holds its install: one built on another isn't used. */
+export const imageFoundation = (base?: IdentifiedImage) => `v1 ${base ? base.name : managedImage}`;
 
 /** The image's name and registry tag, one per repository, key, base image, setup and set of CLI dependencies: repositories never share an image.
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
@@ -97,10 +97,9 @@ cp -R /mnt/source/. .
 # A commit of its own, as in a check's checkout: an install that asks for the commit counts for no other.
 git init -q; git add -A -f
 git -c user.name=effect-ci -c user.email=effect-ci@localhost commit -q --allow-empty -m install; git checkout -q --detach
-before=$(mktemp -d); cp -R .git/config .git/hooks "$before"
+${beforeImageInstall} "$PWD"
 ${projectInstall(install)}
-${recordImageInstall} "$PWD" '${install}' "$before"
-rm -rf "$before"
+${recordImageInstall} "$PWD" '${install}'
 DEPENDENCIES_NODE
 su node -s /bin/sh /workspace/.install.sh
 rm /workspace/.install.sh

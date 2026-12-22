@@ -21,14 +21,16 @@ export const bakedNodeModulesCheck = `read -r f h < "$2" && cd "$1" && [ -d node
 
 /** In `/workspace` of a project's image: the install it holds (image-install.ts). A commit's checkout takes it, once. */
 export const imageInstallName = ".effect-ci-image-install.json"
-/** What that leaves for the host's install step: the command of the install the commit uses, its trace beside it (`.json`),
- * or why it can't use it (`.why`). */
+/** What that leaves for the host's install step: the command of the install the commit uses, and beside it its trace
+ * (`.json`), its variables and what it made outside the checkout; or why the commit can't use it (`.why`). */
 export const keptInstallName = ".effect-ci-kept-install"
+/** The variables an install had, written by the host's install step. */
+export const installVariablesName = ".effect-ci-install-variables"
 const ownInstall = (task: string) => `node "$(dirname "$(readlink -f "$(command -v effect-ci)")")/image-install-main.js" ${task}`
 /** `sh -c useImageInstall sh <checkout> <cache path>...`: exits 3 in a Container whose image holds no install. */
 export const useImageInstall = `[ -f /workspace/${imageInstallName} ] || exit 3; ${ownInstall('use "$@"')}`
-/** In the image's build, followed by `<checkout> <the install's command> <the checkout's .git before it>`. */
-export const recordImageInstall = ownInstall("record")
+/** In the image's build, before its install and followed by `<checkout>`; then after it, by `<checkout> <the install's command>`. */
+export const beforeImageInstall = ownInstall("before"), recordImageInstall = ownInstall("record")
 
 /** A restored workspace's commit (a snapshot of some recent main), when it is `revision` or one of
  * its first parents: pinned as refs/effect-ci/baseline, so an undeepened fetch offers it as `have`

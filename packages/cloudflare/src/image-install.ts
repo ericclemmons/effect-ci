@@ -4,11 +4,12 @@
  * image also holds. Never on top of what an earlier commit installed.
  */
 import { execFileSync } from "node:child_process"
-import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { changedInput, changesOf, type ChangedPath } from "@effect-ci/ci/supersede"
 import { checkReadsOf, type InstallTrace } from "./check-reads.ts"
-import { imageInstallName, keptInstallName } from "./source-checkout.ts"
+import { imageInstallName, installVariablesName, keptInstallName } from "./source-checkout.ts"
 
 /** Package managers' downloads (`packageCacheEnvironment`). */
 const downloads = ".effect-ci"
@@ -20,9 +21,12 @@ interface ImageInstall {
   readonly command: string
   /** The commit's files, by path: Git's mode and hash. */
   readonly files: Readonly<Record<string, string>>
-  /** What the install read of them, and what it left beside them. */
+  /** What the install read of them, and what it wrote. */
   readonly reads: { readonly files: Readonly<Record<string, true>>; readonly dirs: Readonly<Record<string, true>> }
-  readonly made: ReadonlyArray<string>
+  /** What it made outside the checkout, such as a browser in the home folder. */
+  readonly outside: ReadonlyArray<string>
+  /** The variables it had (standalone-program.ts `installVariables`). */
+  readonly variables: string
   readonly trace: InstallTrace
   /** When it started, in ms. */
   readonly at: number
@@ -51,19 +55,58 @@ const changes = (before: ImageInstall["files"], after: ImageInstall["files"]) =>
   return changesOf("the image's commit", "this commit", paths)
 }
 
-/** In the image's build, after its traced install: record it, and leave only what it made. `gitBefore`: the checkout's `.git` before it. */
-export const recordInstall = (root: string, workspace: string, command: string, gitBefore: string): string => {
+const beforeName = ".effect-ci-before-install"
+/** The versions of Node.js and package managers a project names, and their own notes: not the work of its install scripts. */
+const tools = [".effect-ci-node", ".vite-plus", ".cache/node", ".cache/node-gyp", ".cache/pnpm", ".local/share/pnpm", ".local/state/pnpm"]
+/** Everything outside the checkout, and for a file what any write to it changes. */
+const outsideOf = (root: string, workspace: string): Record<string, string> => {
+  const found: Record<string, string> = {}
+  const skipped = new Set([root, "/proc", "/sys", "/dev", "/mnt/source", ...tools.map(path => join(homedir(), path))])
+  const walk = (folder: string) => {
+    let entries
+    // The install runs as the same user: it can't see in there either.
+    try { entries = readdirSync(folder, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      const path = join(folder, entry.name)
+      if (skipped.has(path) || (folder === workspace && /^\.(effect-ci|install\.sh$)/.test(entry.name))) continue
+      if (entry.isDirectory()) { found[path] = "folder"; walk(path); continue }
+      const { ctimeMs, size, ino } = lstatSync(path)
+      found[path] = `${ctimeMs} ${size} ${ino}`
+    }
+  }
+  // Elsewhere than in a Linux image (tests) it is only what the install is given.
+  for (const folder of process.platform === "linux" && workspace === "/workspace" ? ["/"] : [homedir(), workspace]) walk(folder)
+  return found
+}
+
+/** Before the image's install: what `recordInstall` compares with. */
+export const beforeInstall = (root: string, workspace: string): void => {
+  const before = join(workspace, beforeName)
+  mkdirSync(before)
+  for (const name of ["config", "hooks"]) cpSync(join(root, ".git", name), join(before, name), { recursive: true })
+  writeFileSync(join(before, "outside.json"), JSON.stringify(outsideOf(root, workspace)))
+}
+
+/** In the image's build, after its traced install: record it, and leave only what it made. */
+export const recordInstall = (root: string, workspace: string, command: string): string => {
+  const before = join(workspace, beforeName)
+  const [had, has] = [JSON.parse(readFileSync(join(before, "outside.json"), "utf8")) as Record<string, string>, outsideOf(root, workspace)]
+  // What was there can't be put back for a check that installs afresh: no image, and each check installs in the usual one.
+  const written = Object.keys(had).find(path => has[path] !== had[path])
+  if (written !== undefined) throw Error(`the project's install changes ${written}, outside its checkout`)
+  const outside = Object.keys(has).filter(path => !(path in had) && !(dirname(path) in has && !(dirname(path) in had)))
   const trace = JSON.parse(readFileSync(join(workspace, ".effect-ci-install.json"), "utf8")) as InstallTrace
   const files = committed(root)
   const known = checkReadsOf(root, root, { exitCode: 0, incomplete: null, followed: true, reads: [], readDirs: [], writes: [] }, { untracked: [], install: trace })
   const settings = (at: string) => JSON.stringify([readFileSync(join(at, "config"), "utf8"), existsSync(join(at, "hooks")) ? readdirSync(join(at, "hooks")).sort() : []])
-  const never = !known ? trace.untraced ?? "what it read isn't known"
+  const never = !/^p?npm /.test(command) ? "only pnpm's and npm's are proven to be the same"
+    : !known ? trace.untraced ?? "what it read isn't known"
     : git(root, "status", "--porcelain", "--untracked-files=no") ? "it changes a file the project committed"
     // Such as Husky's: a checkout doesn't have them.
-    : settings(gitBefore) !== settings(join(root, ".git")) ? "it changes Git's settings" : undefined
-  const made = listed(git(root, "ls-files", "--others", "--directory", "-z")).filter(path => path !== `${downloads}/`)
-  const record: ImageInstall = { command, files, reads: { files: known?.files ?? {}, dirs: known?.dirs ?? {} }, made, trace, at: Math.floor(statSync(gitBefore).mtimeMs), ...(never ? { never } : {}) }
+    : settings(before) !== settings(join(root, ".git")) ? "it changes Git's settings" : undefined
+  const record: ImageInstall = { command, files, reads: { files: known?.files ?? {}, dirs: known?.dirs ?? {} }, outside, variables: readFileSync(join(workspace, installVariablesName), "utf8"), trace, at: Math.floor(statSync(before).mtimeMs), ...(never ? { never } : {}) }
   writeFileSync(join(workspace, imageInstallName), JSON.stringify(record))
+  rmSync(before, { recursive: true })
   for (const path of Object.keys(files)) rmSync(join(root, path), { force: true })
   rmSync(join(root, ".git"), { recursive: true })
   for (const folder of [...folders(Object.keys(files))].sort((a, b) => b.length - a.length)) try { rmdirSync(join(root, folder)) } catch { /* It holds something the install made. */ }
@@ -97,15 +140,20 @@ export const useInstall = (root: string, workspace: string, caches: ReadonlyArra
     // Git writes other bytes for the same file.
     ?? [...changed.files].find(path => path.endsWith(".gitattributes"))
   const why = image.never ? `an install here can't be reused, as ${image.never}` : input === undefined ? undefined : `${input} changed since the project's image was built`
-  const stays = [downloads, ...caches, ...(why ? [] : image.made)].map(path => `--exclude=/${path.replace(/[\\*?[\]!# ]/g, "\\$&")}`)
-  git(root, "clean", "-ffdxq", ...stays)
   writeFileSync(`${kept}.why`, why ?? "")
-  if (why) return why
+  if (why) {
+    git(root, "clean", "-ffdxq", ...[downloads, ...caches].map(path => `--exclude=/${path.replace(/[\\*?[\]!# ]/g, "\\$&")}`))
+    for (const path of image.outside) rmSync(path, { recursive: true, force: true })
+    return why
+  }
   // The files the install read are as old as they were for it: a package manager that finds a newer one runs the project's
   // scripts again in the check's own install.
-  for (const path of Object.keys(image.reads.files)) if (path in image.files) utimesSync(join(root, path), image.at / 1000, image.at / 1000)
-  git(root, "update-index", "-q", "--refresh")
+  const read = Object.keys(image.reads.files).filter(path => path in image.files)
+  for (const path of read) utimesSync(join(root, path), image.at / 1000, image.at / 1000)
+  execFileSync("git", ["-C", root, "update-index", "-z", "--stdin"], { input: read.map(path => `${path}\0`).join("") })
   writeFileSync(`${kept}.json`, `${JSON.stringify(image.trace)}\n`)
+  writeFileSync(`${kept}.variables`, image.variables)
+  writeFileSync(`${kept}.outside`, image.outside.map(path => `${path}\0`).join(""))
   writeFileSync(kept, image.command)
   return "nothing this commit's install reads has changed"
 }
