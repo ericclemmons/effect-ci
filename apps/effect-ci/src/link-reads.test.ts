@@ -7,11 +7,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test, { type TestContext } from "node:test"
+import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts"
-import { projectInstall } from "./standalone-program.ts"
+import { planProgram } from "./plan-runtime.ts"
+import { plannedChecks, projectInstall } from "./standalone-program.ts"
 
 const storage = () => {
   const values = new Map<string, unknown>()
@@ -75,7 +79,7 @@ const project = (t: TestContext, files: Files, install = "true") => {
   }
   /** A step that asks for an approval once `revision` landed: whether it was asked, and what it did then. */
   const deploys = Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
-  const deploy = async (revision: string) => {
+  const deploy = async (revision: string, sameCommit = false) => {
     landed.unshift(revision)
     await deploys.push(revision)
     const options: SupersedeRun = { coordinator: deploys, branch: "main", protected: true, environment: "image", landed: async () => landed, changes, subscribe: async () => async () => {} }
@@ -83,7 +87,7 @@ const project = (t: TestContext, files: Files, install = "true") => {
     await check.install()
     const asked = "node a.test.mjs", command = `${CIInternal.approvedRequestPrefix}k; APPROVED=1 ${asked}`
     assert.equal((await runSuperseded(options, { ...check, command: asked })).exitCode, 4)
-    if (await approvedResult(options, { ...check, command, asked })) return "approved before"
+    if (await approvedResult(options, { ...check, command, asked, sameCommit })) return "approved before"
     return `asked, ${(await runSuperseded(options, { ...check, command })).stdout.trim()}`
   }
   return { first, commit, queue: (revision: string) => run(revision), push: (branch: string, revision: string) => run(revision, branch), deploy }
@@ -202,4 +206,20 @@ test("a deploy that reads through a link asks again, and deploys, when what it l
   assert.equal(await deploy(first), "asked, shipped ok")
   assert.equal(await deploy(commit({ "readme.md": "2" })), "approved before")
   assert.equal(await deploy(commit({ "config/limits.json": "new" })), "asked, shipped new")
+})
+
+test("an approval counts for another commit only when nothing can follow from it, a failure beside it too", skip, async (t) => {
+  const step = (id: string): any => CI.step(id, function* (): any { yield* (yield* CI.workspace).exec(id) }), tests = step("tests"), deploy = step("deploy")
+  const approve: any = CI.step("approve", function* (): any { yield* CI.approval({ title: "Ship?" }) })
+  const marked = async (body: () => Generator<any, any, any>) => plannedChecks(JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), tests, deploy, approve }, [], process.cwd()))))!.find(({ stepId }) => stepId === "approve")!.followed === true
+  for (const [asks, body] of [
+    [false, function* () { yield* CI.all([tests, approve]) }],
+    [true, function* () { yield* approve; yield* deploy }],
+    // The deploy is only asked for once the tests failed: the plan of the approved commit didn't show it.
+    [true, function* () { const [ended] = yield* CI.all([Effect.exit(tests), approve]) as any; if (Exit.isFailure(ended as any)) yield* deploy }],
+  ] as ReadonlyArray<readonly [boolean, () => Generator<any, any, any>]>) {
+    const { first, commit, deploy: ship } = project(t, { ...base, "a.test.mjs": `${reads("config/limits.json")}; if (!process.env.APPROVED) process.exit(4); console.log("approved")` }), same = await marked(body)
+    assert.equal(await ship(first, same), "asked, approved")
+    assert.equal(await ship(commit({ "readme.md": "2" }), same), asks ? "asked, approved" : "approved before")
+  }
 })
