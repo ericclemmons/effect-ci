@@ -12,6 +12,8 @@ export interface HostStep {
   readonly own?: number;
   /** How long it waited for a free Container. */
   readonly waitMs?: number;
+  /** Why it ran, where the host knows (packages/cloudflare/src/branch-supersede.ts `Because`). */
+  readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly name?: string; readonly from?: string; readonly to?: string };
   /** What it needs that failed. */
   readonly waitsFor?: string;
   /** The host's words for why it was cancelled. */
@@ -44,11 +46,12 @@ export class RunSteps {
     if (kind === "check") {
       let value = output;
       if (typeof value === "string") { try { value = JSON.parse(value); } catch { return; } }
-      const { result, why } = (value ?? {}) as { readonly result?: string; readonly why?: string };
+      const { result, why, because } = (value ?? {}) as { readonly result?: string; readonly why?: string; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
       const [, needed] = result === "cancelled" && /^(.+) (?:failed|was cancelled)$/.exec(why ?? "") || [];
       step.status = result === "passed" ? "ran" : result === "reused" || result === "failed" ? result : needed ? "skipped" : "cancelled";
+      if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
       if (needed) step.waitsFor = needed; else if (result === "cancelled" && why) step.why = why.slice(0, 200);
       return;
     }

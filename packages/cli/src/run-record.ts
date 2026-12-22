@@ -12,6 +12,8 @@ export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pas
   | { readonly reason: "first-run" | "failed-before" | "forced" }
   /** It didn't run: this step it needs failed. */
   | { readonly reason: "waits-for"; readonly step: string }
+  /** The host's own version. */
+  | { readonly reason: "setting-changed"; readonly name: string; readonly from: string; readonly to: string }
   /** The host cancelled it, in its words: `1a2b3c4 landed later`. */
   | { readonly reason: "replaced"; readonly name: string }
 
@@ -83,10 +85,10 @@ export const neededBy = (run: Pick<EndedRun, "steps">, id: string): ReadonlySet<
 }
 
 /** The checks of a push, from when the host had the code. */
-export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, waitsFor, why }) => {
+export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, waitsFor, why, because }) => {
   const durationMs = start === undefined ? undefined : Math.max(0, (end ?? start) - start), before = start === undefined || own === undefined ? 0 : Math.max(0, own - start - (waitMs ?? 0))
   return { id, status, ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}),
-    ...(waitsFor ? { why: { reason: "waits-for" as const, step: waitsFor } } : why ? { why: { reason: "replaced" as const, name: why } } : {}) }
+    ...(waitsFor ? { why: { reason: "waits-for" as const, step: waitsFor } } : why ? { why: { reason: "replaced" as const, name: why } } : because ? { why: because as StepWhy } : {}) }
 })
 
 const kept = 20

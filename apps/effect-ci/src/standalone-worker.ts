@@ -10,7 +10,7 @@ import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, 
 import { answers, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -456,18 +456,20 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
   using artifacts = await host.ARTIFACTS.get(repo);
   const { defaultBranch } = await artifacts.info();
-  const queue = parameters.trigger === "remote" ? parameters.queue : undefined;
+  const queue = parameters.trigger === "remote" ? parameters.queue : undefined, dependencies = runDependencies(parameters);
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
     ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [],
-      pushed: (commit = parameters.revision) => pushedRuns(runIndex(exports), repo, commit).catch(() => undefined) } : {}),
+      pushed: commit => (commit ? pushedRuns(runIndex(exports), repo, commit) : pushedRunsLike(host, runIndex(exports), repo, parameters.revision)).catch(() => undefined) } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     alive: async run => !await runEnded(effectCIWorkflow({ exports }) as unknown as Parameters<typeof runEnded>[0], run.replace(/:.*$/, "")),
     landed: async () => await runIndex(exports).landings?.(repo, defaultBranch || "main") ?? [],
     mainRun: async (run, commit) => run === landedRunId(repo, defaultBranch || "main", commit) && !!await runIndex(exports).landed?.(repo, defaultBranch || "main", commit),
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
+    ...(dependencies?.key ? { installed: { key: dependencies.key, made: dependencies.made ?? {} } } : {}),
+    ...(host.EFFECT_CI_CLI_VERSION ? { version: host.EFFECT_CI_CLI_VERSION } : {}),
     ...(parameters.trigger === "remote" && parameters.force ? { forced: true } : {}),
   });
 };
@@ -536,8 +538,8 @@ const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
-/** What ran inside each check's `ci run`, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
-const checkCalls = new WeakMap<object, Map<string, ReturnType<Cloudflare.SpanLog["take"]>>>();
+/** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
+const checksRan = new WeakMap<object, Map<string, Cloudflare.CommandRan>>();
 
 /** How each attempt was planned and what it asked, by the attempt's own parameters (kept-plan.ts). */
 const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> }>();
@@ -653,8 +655,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         // A scheduled run always asks: its step may do something else than on a push.
         ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
-          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, sameCommit: check.sameCommit, cwd: check.cwd,
-            variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
+          if (!supersede) return false;
+          const given = async ({ secrets, ...asked }: AskedCommand) => ({ ...asked, variables: await Cloudflare.sealedVariables(supersede, secrets), run: workspace, commit: parameters.revision });
+          return !!await Cloudflare.approvedResult(supersede, { ...await given(check), asked: check.asked, sameFiles: check.sameFiles, later: check.later && await Promise.all(check.later.map(given)) });
         } }),
         landedLater: () => landedLater(environment as unknown as Environment, exports, parameters),
         replaced: async stepId => replacedCommit(await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId), stepId),
@@ -663,8 +666,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => {
-          const spans = checkCalls.get(parameters)?.get(end.check);
-          checkEnds.get(parameters)?.(spans ? { ...end, spans } : end);
+          const { calls: spans, because } = checksRan.get(parameters)?.get(end.check) ?? {};
+          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
         },
         versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
@@ -679,7 +682,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Each command runs in its Container's Durable Object, which sends the run its result
     // (WorkspaceContainer.notifyRun): the run waits on an event, never on an RPC or a poll.
     checkEvents: true,
-    commandCalls: (parameters, stepId, calls) => { checkCalls.set(parameters, (checkCalls.get(parameters) ?? new Map()).set(stepId, calls)); },
+    commandRan: (parameters, stepId, what) => { checksRan.set(parameters, (checksRan.get(parameters) ?? new Map()).set(stepId, what)); },
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
     containerSlots: (environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {
@@ -975,8 +978,8 @@ export class EffectCIWorkflow extends RunWorkflow {
       // Before any Container starts: they start from the project's dependency image when it has one.
       const choose = (name: string, base?: IdentifiedImage) => step.do(name, { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
         async () => {
-          const { key, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
-          return { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
+          const { key, made, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
+          return { ...(key ? { key, made } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
         }).catch((): DependencyChoice => { console.warn("[dependencies]", { revision: event.payload.revision, reason: tooSlow }); return { reason: tooSlow }; });
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;

@@ -432,15 +432,18 @@ export interface ApprovalReplayInput {
   /** Every node before the approval when it was asked: dependencies, the step's own work so far, earlier approvals. */
   readonly upstream: ReadonlyArray<{ readonly id: string; readonly status: PlanNode["status"] }>
   readonly force: boolean
+  readonly event: Event
 }
 
 /**
  * Decides whether an approval replays an earlier one. The default always asks.
- * `approved` is called only after an approval, never a refusal or an unavailable handler.
+ * `approved` is called only after an approval, never a refusal or an unavailable handler, and `did`
+ * once the run ended, with what it did after an approval that was given or replayed.
  */
 export const ApprovalReplay = Context.Reference<{
   readonly decide: (input: ApprovalReplayInput) => Effect.Effect<"replay" | "ask">
   readonly approved: (input: ApprovalReplayInput) => Effect.Effect<void>
+  readonly did?: (input: ApprovalReplayInput, work: StepReplay.ApprovedWork) => Effect.Effect<void>
 }>("@effect-ci/ApprovalReplay", {
   defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
 })
@@ -451,17 +454,18 @@ export const ensureStateDirectory = (root: string): void => Trace.ensureStateDir
 /**
  * A local run's approval replay (see step-replay.ts): an approval replays when the run isn't
  * forced, every node before it replayed (or was verified from cache) and the same approval, asked
- * by the same source in the same workflow and keyed variables, was approved before.
+ * by the same source in the same workflow and keyed variables, was approved before for what would ship now.
  */
 export const localApprovalReplay = (root: string, workflowFile: string): typeof ApprovalReplay.Service => {
   const store = StepReplay.approvalStore(Trace.cacheRoot(root), workflowFile)
   const identity = (input: ApprovalReplayInput) => ({ id: input.approval.id, key: input.approval.key, source: input.source })
   return {
     decide: input => Effect.sync(() =>
-      !input.force && input.upstream.every(({ status }) => status === "reused" || status === "verified") && store.approved(identity(input))
+      !input.force && input.upstream.every(({ status }) => status === "reused" || status === "verified") && store.approved(identity(input), input.event)
         ? "replay" as const
         : "ask" as const),
-    approved: input => Effect.sync(() => store.remember(identity(input))),
+    approved: input => Effect.sync(() => store.remember(identity(input), input.event)),
+    did: (input, work) => Effect.sync(() => store.did(identity(input), work)),
   }
 }
 

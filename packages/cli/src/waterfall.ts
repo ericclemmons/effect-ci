@@ -9,7 +9,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
   switch (why.reason) {
     case "inputs-changed": return `${why.files[0]?.replace(`${homedir()}/`, "~/")} changed${(why.fileCount ?? 1) > 1 ? ` +${why.fileCount! - 1}` : ""}`
     case "dependency-ran": return `${why.step} gave it something else`
-    case "setting-changed": return `${why.name} changed`
+    case "setting-changed": return "from" in why ? `${why.name} ${why.from} → ${why.to}` : `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
     case "first-run": return "first run"
     case "failed-before": return "failed before"
