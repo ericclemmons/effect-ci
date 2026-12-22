@@ -107,11 +107,12 @@ export const installScripts: Readonly<Record<DependencyManager, ReadonlyArray<st
 /** Run once, from the root, before the others (pnpm) or after the dependencies changed (npm). */
 const rootScript: Readonly<Record<DependencyManager, string>> = { pnpm: "pnpm:devPreinstall", npm: "dependencies" };
 
-/** A manifest without what no install in an image reads: its version (releases bump it), docs and scripts.
+/** A manifest without what no install in an image reads: its version (pnpm; releases bump it), docs and scripts.
  * A field not known to be harmless stays in the key. */
-export const installManifest = (text: string): unknown => {
-  const { version: _version, description: _description, scripts: _scripts, ...rest } = JSON.parse(text) as Record<string, unknown>;
-  return rest;
+export const installManifest = (text: string, manager: DependencyManager): unknown => {
+  const { version, description: _description, scripts: _scripts, ...rest } = JSON.parse(text) as Record<string, unknown>;
+  // npm links a workspace package only where its version is the one another asks for.
+  return manager === "npm" ? { ...rest, version } : rest;
 };
 
 /** The workspace's project directories, as its lockfile lists them. */
@@ -256,6 +257,45 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   catch (error) { if (error instanceof MissingObject) return { reason: `the host couldn't read ${error.what}` }; throw error; }
 };
 
+/** The folders a workspace's packages may be in, as its settings name them; all of them when that isn't readable. */
+export const workspacePatterns = (manager: DependencyManager, settings: string, root: string): ReadonlyArray<string> => {
+  const usable = (patterns: ReadonlyArray<unknown>) => patterns.map(String).filter(pattern => !pattern.startsWith("!")).map(normalize);
+  if (manager === "npm") {
+    const { workspaces } = JSON.parse(root) as { workspaces?: ReadonlyArray<unknown> | { packages?: ReadonlyArray<unknown> } };
+    const listed = Array.isArray(workspaces) ? workspaces : (workspaces as { packages?: ReadonlyArray<unknown> } | undefined)?.packages;
+    return Array.isArray(listed) ? usable(listed) : workspaces ? ["**"] : [];
+  }
+  const lines = settings.replace(/\r\n/g, "\n").split("\n").map(line => line.replace(/(?:^|\s)#.*$/, "")).filter(line => line.trim());
+  const start = lines.findIndex(line => /^(["']?)packages\1\s*:/.test(line));
+  if (start < 0) return /["']?packages["']?\s*:/.test(settings) ? ["**"] : [];
+  const rest = lines[start]!.slice(lines[start]!.indexOf(":") + 1).trim();
+  const end = lines.findIndex((line, index) => index > start && !/^(?:\s|-)/.test(line));
+  const items = rest ? /^\[(.*)\]$/.exec(rest)?.[1]?.split(",") : lines.slice(start + 1, end < 0 ? undefined : end).map(line => /^\s*-\s+(.*)$/.exec(line)?.[1]);
+  const patterns = items?.map(item => /^(["']?)([^"'\s,[\]{}&*!|>][^"',[\]{}]*|[^"',[\]{}]+)\1$/.exec(item?.trim() ?? "")?.[2]);
+  return patterns?.length && patterns.every(pattern => pattern !== undefined) ? usable(patterns) : ["**"];
+};
+
+/** Whether a package below `folder`, or in it, may match one of `patterns`. */
+const mayHold = (patterns: ReadonlyArray<string>, folder: string) => patterns.some(pattern => {
+  const wanted = pattern.split("/");
+  for (const [index, name] of folder.split("/").entries()) {
+    if (wanted[index] === undefined) return false;
+    // More than a plain `*` isn't read here: it may match.
+    if (/[*?[\]{}()!+@|\\]/.test(wanted[index]!)) { if (wanted[index]!.includes("**")) return true; continue; }
+    if (wanted[index] !== name) return false;
+  }
+  return true;
+});
+
+/** Every manifest where the workspace looks for packages that is none of `projects`', by path and content. */
+const unlistedManifests = async (patterns: ReadonlyArray<string>, tree: (hash: string) => Promise<ReadonlyArray<{ readonly name: string; readonly type: string; readonly hash: string }>>,
+  hash: string, projects: ReadonlySet<string>, path = ""): Promise<ReadonlyArray<string>> =>
+  (await Promise.all((await tree(hash)).map(async entry => {
+    const at = `${path}${entry.name}`;
+    if (entry.type === "tree") return entry.name === "node_modules" || !mayHold(patterns, at) ? [] : unlistedManifests(patterns, tree, entry.hash, projects, `${at}/`);
+    return /^package\.(?:json5?|yaml)$/.test(entry.name) && !(entry.name === "package.json" && projects.has(path.slice(0, -1) || ".")) ? [`${at} ${entry.hash}`] : [];
+  }))).flat().sort();
+
 const keyOf = async (source: DependencySource, rootTree: string, cliVersion: string, base?: IdentifiedImage): Promise<DependencyKey> => {
   const trees = new Map<string, Promise<ReadonlyArray<{ readonly name: string; readonly type: string; readonly hash: string }>>>();
   const tree = (hash: string) => {
@@ -283,8 +323,9 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
   const has = (name: string) => root.some(entry => entry.name === name);
   if (!has("package.json")) return { reason: "no package.json at the repository's root" };
   for (const name of ["yarn.lock", "bun.lock", "bun.lockb"]) if (has(name)) return { reason: `${name.split(".")[0]} projects install in each check` };
-  const lockfile = ["pnpm-lock.yaml", "npm-shrinkwrap.json", "package-lock.json"].find(has);
+  const lockfiles = ["pnpm-lock.yaml", "npm-shrinkwrap.json", "package-lock.json"].filter(has), lockfile = lockfiles[0];
   if (!lockfile) return { reason: "no lockfile" };
+  if (lockfiles.length > 1) return { reason: `it has two lockfiles (${lockfiles.join(", ")})` };
   const manager = lockfile === "pnpm-lock.yaml" ? "pnpm" : "npm";
   const [locked, settings = ""] = await Promise.all([read(lockfile), read("pnpm-workspace.yaml")]);
   if (locked === undefined) return { reason: `${lockfile} isn't readable` };
@@ -297,6 +338,9 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
     const [manifest, npmrc, gyp] = await Promise.all([read(`${path}/package.json`), read(`${path}/.npmrc`), find(`${path}/binding.gyp`)]);
     return { path, npmrc: npmrc ?? null, manifest: manifest ?? null, gyp: !!gyp };
   }));
+  const named = JSON.parse(texts.find(({ path }) => path === ".")!.manifest ?? "{}") as { packageManager?: unknown; devEngines?: { packageManager?: { name?: unknown } } };
+  const declared = typeof named.packageManager === "string" ? named.packageManager.split("@")[0] : named.devEngines?.packageManager?.name;
+  if (declared !== undefined && declared !== manager) return { reason: `its package.json names ${String(declared)}, and its lockfile is ${lockfile}` };
   if (texts.some(({ npmrc }) => npmrc && npmrcCredential.test(npmrc))) return { reason: "its .npmrc needs a registry credential, which no image build gets" };
   if (texts.some(({ manifest }) => manifest === null)) return { reason: "a workspace project's package.json isn't readable (behind a symbolic link?)" };
   if (texts.some(({ gyp }) => gyp)) return { reason: "a workspace project compiles native code when it is installed" };
@@ -351,11 +395,13 @@ const keyOf = async (source: DependencySource, rootTree: string, cliVersion: str
   const attributes = await Promise.all([...directories].sort().map(async path => [path, (await find(path ? `${path}/.gitattributes` : ".gitattributes"))?.hash ?? null] as const));
   // Its context is the whole repository: every commit would need an image of its own.
   if (base && !base.inputs && !base.path.includes("/")) return { reason: `its CI.image is built from the repository's root (${base.path})` };
-  const keyed = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : installManifest(manifest) }));
+  const keyed = texts.map(({ path, npmrc, manifest }) => ({ path, npmrc, manifest: manifest === null ? null : installManifest(manifest, manager) }));
+  // One the lockfile doesn't list may be a new workspace package with the lockfile forgotten: a locked install then fails.
+  const unlisted = await unlistedManifests(workspacePatterns(manager, settings, texts.find(({ path }) => path === ".")!.manifest!), tree, rootTree, new Set(projects));
   const scripts = orderedScripts(manager, manifests);
   const builtPrograms = programs.filter(path => missing.has(path));
   // The base image and its tools (Node.js, pnpm), not the CLI's version: it changes no install.
-  return { key: await hex(JSON.stringify(["v6", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
+  return { key: await hex(JSON.stringify(["v7", dependencyBase, standaloneSetup("any"), manager, lockfile, locked, keyed, unlisted, files, attributes.filter(([, hash]) => hash), base ? [base.path, base.name] : null, scripts, builtPrograms])),
     manager, lockfile, scripts, builtPrograms, copies: local.directories.length > 0, cliVersion, ...(base ? { base } : {}),
     inputs: [lockfile, ...texts.flatMap(({ path, npmrc, manifest }) => [...(manifest === null ? [] : [normalize(`${path}/package.json`)]), ...(npmrc === null ? [] : [normalize(`${path}/.npmrc`)])]),
       // A file inside a directory that is itself an input comes with it.
@@ -453,9 +499,9 @@ DEPENDENCIES_INSTALL
 
 
 /** Why a host neither builds nor uses dependency images, if it doesn't, from the environment its deploy gives it: that
- * always names a workspace image, the managed one unless the owner chose another. Off until a check from one is faster. */
+ * always names a workspace image, the managed one unless the owner chose another. On unless setup ran with `0`. */
 export const noDependencyImages = (host: { readonly EFFECT_CI_DEPENDENCY_IMAGES?: string | undefined; readonly EFFECT_CI_WORKSPACE_IMAGE?: string }, containersApi: boolean): string | undefined =>
-  host.EFFECT_CI_DEPENDENCY_IMAGES !== "1" ? "dependency images are off on this host"
+  host.EFFECT_CI_DEPENDENCY_IMAGES === "0" ? "dependency images are off on this host"
     : (host.EFFECT_CI_WORKSPACE_IMAGE || managedImage) !== managedImage ? "this host has its own workspace image"
     : containersApi ? undefined : "this host has no Containers token to build images with";
 
@@ -529,5 +575,5 @@ export const setupDependencies = async (options: {
   if ("reason" in dependencies) return { message: `no project image, each check installs: ${dependencies.reason}` };
   const [name, current] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current()]);
   if (current?.image?.name === name) return { message: "the project's image is ready: checks install nothing" };
-  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed`, build: { name, dependencies, revision: head.revision } };
+  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed. It goes on in the background: until it is ready, checks install`, build: { name, dependencies, revision: head.revision } };
 };

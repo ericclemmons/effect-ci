@@ -208,7 +208,7 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
   }
   // The host is up and signed in: a project's image is only a shortcut, so its failure is reported, not thrown.
   // Not asked for when the host builds none: the deploy set this to what the host has.
-  if (process.env.EFFECT_CI_DEPENDENCY_IMAGES === "1") try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
+  if (process.env.EFFECT_CI_DEPENDENCY_IMAGES !== "0") try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
   catch (error) { log(`The project's image was not built: ${error instanceof Error ? error.message : String(error)}`) }
   log(["", ...nextText(result, true, push)].join("\n"))
 }

@@ -64,7 +64,7 @@ test("real git: a push whose deploy waits for an earlier commit's says which run
   assert.equal(result.output.match(/remote: effect-ci: deploy: waiting for its turn, after run earlier/g)?.length, 1, result.output);
 });
 
-test("real git: ci setup asks the host for the project's image, follows its build, and sends no source", async t => {
+test("real git: ci setup asks the host for the project's image, doesn't wait for its build, and sends no source", async t => {
   const { dir, work, port, commit, push, run, storageHead, storageGit, storagePath, started, close } = await setup();
   t.after(close);
   const main = commit("first");
@@ -84,8 +84,8 @@ test("real git: ci setup asks the host for the project's image, follows its buil
   const unlanded = commit("broken, and not pushed");
   const result = await ask();
   assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /project image: build passed/);
-  assert.match(result.output, /the project's image is ready: checks install nothing/);
+  assert.match(result.output, /building the project's image/);
+  assert.doesNotMatch(result.output, /build passed|is ready/);
   assert.deepEqual(started.slice(runs), [`dependencies-${main}`], "one run, the build, of main's commit");
   assert.equal(storageHead("refs/heads/main"), main);
   assert.equal(storageHead(`${unlanded}^{commit}`), undefined);

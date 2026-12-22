@@ -271,17 +271,15 @@ test("setup in a terminal builds the project's image once signed in; its failure
   const before = process.env.EFFECT_CI_DEPENDENCY_IMAGES
   t.after(() => { if (before === undefined) delete process.env.EFFECT_CI_DEPENDENCY_IMAGES; else process.env.EFFECT_CI_DEPENDENCY_IMAGES = before })
   const built: string[] = []
-  // Off, as a host is unless its owner turned them on: not asked for, and not a word about it.
-  for (const off of ["", "0"]) {
-    process.env.EFFECT_CI_DEPENDENCY_IMAGES = off
-    const { lines } = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
-    assert.deepEqual(built, [])
-    assert.ok(lines.includes("Next:"))
-    assert.doesNotMatch(lines.join("\n"), /image/i)
-  }
-  // The deploy reads the host's own setting when this terminal has none.
+  // Off: not asked for, and not a word about it. The deploy reads the host's own setting when this terminal has none.
   delete process.env.EFFECT_CI_DEPENDENCY_IMAGES
-  const signedIn = await setup([], { deploy: async () => { process.env.EFFECT_CI_DEPENDENCY_IMAGES = "1"; return deployed }, projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  const { lines } = await setup([], { deploy: async () => { process.env.EFFECT_CI_DEPENDENCY_IMAGES = "0"; return deployed }, projectImage: async (host, log) => { built.push(host); log("building the image") } })
+  assert.equal(built.length, 0)
+  assert.ok(lines.includes("Next:"))
+  assert.doesNotMatch(lines.join("\n"), /image/i)
+  // On, unless its owner turned them off.
+  delete process.env.EFFECT_CI_DEPENDENCY_IMAGES
+  const signedIn = await setup([], { projectImage: async (host, log) => { built.push(host); log("building the image") } })
   assert.deepEqual(built, [url])
   assert.ok(signedIn.lines.indexOf("building the image") > signedIn.lines.findIndex(line => line.startsWith("Signing in")))
   const failed = await setup([], { projectImage: async () => { throw new Error("no git") } })

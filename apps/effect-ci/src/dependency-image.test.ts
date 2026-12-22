@@ -96,6 +96,29 @@ test("the key changes with everything that shapes an install, and with nothing e
   for (const [name, files] of Object.entries(different)) assert.notEqual((await built(files)).key, key, name);
 });
 
+test("a workspace package the lockfile doesn't have gets no image: its locked install fails, and so must the check", async () => {
+  const added = { "packages/new/package.json": JSON.stringify({ name: "new", version: "1.0.0" }) };
+  const workspaces = (yaml: string) => ({ ...project(), "pnpm-workspace.yaml": yaml });
+  for (const yaml of ["packages: ['packages/**']\n", "packages:\n  - 'packages/*'\n", "packages:\n- packages/*\n- '!**/test/**'\n", "packages:\n  - \"packages/*\" # ours\nnodeLinker: hoisted\n", "packages: [ 'apps/*', 'packages/{app,new}' ]\n",
+    "packages:\n  - packages/new\n", "packages:\n  - '*/*'\n", "packages:\n  - **\n", "{ packages: ['packages/*'] }\n"])
+    assert.notEqual((await built({ ...workspaces(yaml), ...added })).key, (await built(workspaces(yaml))).key, yaml);
+  // Not where the workspace looks: a fixture changes nothing.
+  assert.equal((await built({ ...workspaces("packages: ['packages/*']\n"), "test/fixture/package.json": "{}" })).key, (await built(workspaces("packages: ['packages/*']\n"))).key);
+  assert.equal((await built({ ...workspaces("allowBuilds:\n  esbuild: true\n"), ...added })).key, (await built(workspaces("allowBuilds:\n  esbuild: true\n"))).key);
+  const npm = (workspaces: unknown, version = "1.0.0", more = {}) => ({ "package.json": JSON.stringify({ name: "root", workspaces }), "packages/a/package.json": JSON.stringify({ name: "a", version }),
+    "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "packages/a": {} } }), ...more });
+  for (const list of [["packages/*"], { packages: ["./packages/*"] }]) assert.notEqual((await built(npm(list, "1.0.0", added))).key, (await built(npm(list))).key);
+  // npm links a package only at the version another one asks for.
+  assert.notEqual((await built(npm(["packages/*"], "2.0.0"))).key, (await built(npm(["packages/*"]))).key);
+});
+
+test("a project whose lockfile may not be the one its checks install from gets no image", async () => {
+  const npmLock = { "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {} } }) };
+  assert.deepEqual(await keyOf({ ...project(), ...npmLock }), { reason: "it has two lockfiles (pnpm-lock.yaml, package-lock.json)" });
+  assert.deepEqual(await keyOf(edit("package.json", manifest => { manifest.packageManager = "npm@11.6.0"; })), { reason: "its package.json names npm, and its lockfile is pnpm-lock.yaml" });
+  assert.deepEqual(await keyOf({ "package.json": JSON.stringify({ devEngines: { packageManager: { name: "pnpm" } } }), ...npmLock }), { reason: "its package.json names pnpm, and its lockfile is package-lock.json" });
+});
+
 test("a project whose install needs a credential, or another package manager, is never baked: it says why", async () => {
   for (const npmrc of ["//npm.example.com/:_authToken=${NPM_TOKEN}\n", "//npm.example.com/:_authToken=abc123\n", "//x/:_password=abc\n", "registry=https://user:pass@npm.example.com/\n"])
     for (const path of [".npmrc", "packages/app/.npmrc"]) {
