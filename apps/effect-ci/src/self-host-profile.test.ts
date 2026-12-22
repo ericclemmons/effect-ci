@@ -7,12 +7,14 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkEndLines, eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, sharedSecrets, skippedSteps, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, sharedSecrets, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -478,7 +480,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void,
   stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {},
-  stdout: (stepId: string) => string = () => "") => {
+  stdout: (stepId: string) => string = () => "", rerun?: CI.RunOptions["rerun"]) => {
   let runCheckouts = 0;
   const asked: string[] = [], answered: number[] = [];
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
@@ -496,10 +498,10 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
   };
   let failure: unknown;
   // Each step's result, as its Workflow step keeps it.
-  let outputs: Readonly<Record<string, unknown>> = {};
+  let outputs: Readonly<Record<string, unknown>> = {}, attempt: CI.WorkflowAttempt | undefined;
   try {
     await CI.runPromise(program.workflow, {
-      onAttempt: attempt => { outputs = attempt.outputs; },
+      onAttempt: ended => { attempt = ended; outputs = ended.outputs; }, ...(rerun ? { rerun } : {}),
       output: "silent",
       ci: true,
       // A person: no to "No?", yes to anything else, after a while to "Later?".
@@ -535,7 +537,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
     });
   } catch (error) { failure = error; }
   finally { for (const copy of copies.values()) rmSync(copy, { recursive: true, force: true }); }
-  return { commands, failure, outputs, runCheckouts, asked, answered };
+  return { commands, failure, outputs, attempt, runCheckouts, asked, answered };
 };
 
 /** A temporary copy of examples/supersede-by-inputs: check-a reads a/, check-b reads b/. */
@@ -1366,7 +1368,7 @@ export default CI.workflow("ci", function* () { ${tests}; yield* deploy })
   // One step that runs the rest gets what it would as a check of its own.
   assert.deepEqual(await planned(function* () { yield* CI.step("ship", function* () { yield* build; yield* shipping(); }); }), { checks: undefined, secrets: ["LP_TOKEN"], refusal: undefined });
   // A plan the host can't read, as from an older planner, runs nothing with a secret.
-  assert.match(sharedSecrets({ plan: { plan: { nodes: [{ id: "deploy", secrets: ["TOKEN"] }] } } })!.message, /can't read the workflow's plan.*TOKEN/);
+  for (const secrets of [["TOKEN"], []]) assert.match(sharedSecrets({ plan: { plan: { nodes: [{ id: "deploy", secrets }] } } })!.message, /can't read the workflow's plan/);
 });
 
 test("a plan the sandbox refuses is made in a Container, and the push output says why", async () => {
@@ -1406,4 +1408,107 @@ test("a normal push starts no Container before its checks; a plan that needs one
     assert.deepEqual([fallback.runCheckouts, fallback.freed.length], [1, 1]);
     assert.ok(fallback.commands.filter(({ stepId }) => stepId !== "project workflow").every(({ started }) => started >= fallback.freed[0]!));
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("the host orders what a workflow asks for however its code waits: forks, pauses, promises and finalizers", async () => {
+  const step = (id: string): any => CI.step(id, running(id)), test = step("test"), lint = step("lint"), deploy = step("deploy"), cleanup = step("cleanup"), rollback = step("rollback");
+  const both: any = CI.step("both", function* (): any { yield* CI.all([lint, cleanup]); }), steps = { test, lint, deploy, cleanup, rollback, both }, promise = (ms: number) => Effect.promise(() => new Promise<void>(done => setTimeout(done, ms)));
+  const planned = async (body: () => Generator<any, any, any>, failed: ReadonlyArray<CIInternal.FailedCheck> = []) => {
+    const plan = splitPlan(JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), ...steps }, [], process.cwd(), undefined, failed))));
+    return plan && "checks" in plan ? `${plan.checks.map(({ stepId, after }) => `${stepId}[${after}]`).join(" ")}${plan.passes ? "" : " fails"}` : "whole";
+  };
+  const failed = [{ id: "test", own: true }];
+  assert.equal(await planned(function* () { const fork = yield* Effect.forkChild(test); yield* lint; yield* Fiber.join(fork as any); yield* deploy; }), "lint[] test[] deploy[lint,test]");
+  for (const pause of [Effect.sleep("200 millis"), promise(200)]) {
+    assert.equal(await planned(function* () { yield* test; yield* pause; yield* deploy; }), "test[] deploy[test]");
+    assert.equal(await planned(function* () { yield* pause; yield* test; yield* deploy; }), "test[] deploy[test]");
+  }
+  assert.equal(await planned(function* () { yield* test.pipe(Effect.timeout("10 minutes")); yield* deploy; }), "test[] deploy[test]");
+  // A pause in what only runs after a failure, and a step whose body waits for several.
+  assert.equal(await planned(function* () { yield* test.pipe(Effect.catch(() => Effect.andThen(Effect.sleep("1 minute"), cleanup))); yield* deploy; }, failed), "cleanup[] deploy[cleanup]");
+  assert.equal(await planned(function* () { yield* test.pipe(Effect.catch(() => both)); yield* deploy; }, failed), "both[] deploy[both]");
+  const ensured = function* () { yield* test.pipe(Effect.ensuring(Effect.ignore(cleanup))); yield* deploy; };
+  assert.equal(await planned(ensured), "test[] cleanup[test] deploy[cleanup]");
+  assert.equal(await planned(ensured, failed), "cleanup[] fails");
+  assert.equal(await planned(function* () { yield* test; yield* deploy.pipe(Effect.onError(() => Effect.ignore(rollback))); }), "test[] deploy[test]");
+  assert.equal(await planned(function* () { yield* test.pipe(Effect.onExit(exit => Effect.ignore(Exit.isSuccess(exit) ? deploy : rollback))); }), "test[] deploy[test]");
+  assert.equal(await planned(function* () { yield* Effect.acquireUseRelease(lint, () => test, () => Effect.ignore(cleanup)); yield* deploy; }), "lint[] test[lint] cleanup[test] deploy[cleanup]");
+});
+
+test("a workflow that asks for less the second time never deploys without its tests", async () => {
+  const top = (kept: string) => `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const run = (command) => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+export const test = CI.step("test", run("exit 1"))
+export const deploy = CI.step("deploy", function* () { SECRET yield* run("echo deployed")() })
+${kept}`;
+  for (const kept of [
+    "const once = Effect.runSync(Effect.cached(CI.all([test])))\nexport default CI.workflow('ci', function* () { yield* once; yield* deploy })",
+    "let done = false\nexport default CI.workflow('ci', function* () { if (!done) { done = true; yield* test }; yield* deploy })",
+  ]) for (const secret of ["", 'yield* CI.secret("CLOUDFLARE_API_TOKEN");']) {
+    const project = twoChecks();
+    writeFileSync(join(project, ".agents/ci.ts"), top(kept).replace("SECRET", secret));
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+      assert.match(String(failure), secret ? /asks for other steps.*Keep nothing between runs/ : /Command failed \(1\)/);
+      assert.doesNotMatch((failure as CI.CommandError).output?.stdout ?? "", /^.*\bdeployed$/m);
+      assert.ok(commands.every(({ stepId, command }) => stepId === "project workflow" && !command.includes("$r run deploy")), "nothing ran by itself");
+      if (secret) assert.ok(!commands.some(({ command }) => command.includes("$r run")), "nothing ran");
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("what comes after a failure: never decided by why it failed, nor by a cancelled check", async () => {
+  const cancelled = "effect-ci: superseded by 0a1b2c3: 'a/input.txt' changed, cancelled; the run for 0a1b2c3 reruns it\n";
+  const top = (body: string) => `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+const run = (command) => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+export const test = CI.step("test", run("exit 2"))
+export const notify = CI.step("notify", run("echo notified"))
+export const deploy = CI.step("deploy", run("echo deployed"))
+export const approve = CI.step("approve", function* () { yield* CI.approval({ title: "Ship though the test failed?" }) })
+export default CI.workflow("ci", function* () { ${body} })\n`;
+  for (const [body, exit, asks, ran] of [
+    ["yield* test.pipe(Effect.catch(e => e.exitCode === 2 ? approve : Effect.void)); yield* deploy", 0, 0, "test"],
+    ["yield* test.pipe(Effect.catch(e => e instanceof CI.CommandError ? approve : Effect.void)); yield* deploy", 0, 0, "test"],
+    ["yield* test.pipe(Effect.catchTag('CommandError', () => approve)); yield* deploy", 0, 0, "test"],
+    ["const e = yield* Effect.exit(test); if (Exit.isFailure(e) && String(e.cause).includes('exit 2')) yield* approve; yield* deploy", 0, 0, "test"],
+    ["yield* CI.all([test, notify]).pipe(Effect.catch(e => e.message.includes('2') ? approve : Effect.void)); yield* deploy", 0, 0, "notify test"],
+    // Only that it failed is known.
+    ["yield* test.pipe(Effect.catch(() => approve)); yield* deploy", 0, 1, "approve deploy test"],
+    ["const e = yield* Effect.exit(test); if (Exit.isFailure(e)) yield* approve; yield* deploy", 0, 1, "approve deploy test"],
+    // It never ended, so it didn't fail.
+    ["yield* test.pipe(Effect.catch(() => notify))", 130, 0, "test"],
+    ["yield* CI.optional(test); yield* deploy", 130, 0, "test"],
+  ] as const) {
+    const project = twoChecks(), ends: string[] = [];
+    writeFileSync(join(project, ".agents/ci.ts"), top(body));
+    try {
+      const { commands, failure, asked } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, ended: ({ check, result }) => { ends.push(`${check} ${result}`); } }),
+        stepId => stepId === "test" && exit ? exit : undefined, undefined, () => cancelled);
+      assert.equal([...new Set(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId))].sort().join(" "), ran, body);
+      assert.equal(asked.length, asks, body);
+      assert.equal(failure === undefined, asks === 1, `${body}: ${failure}`);
+      if (exit) assert.ok(ends.includes("test cancelled"), ends.join());
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a run that goes on after the host was updated doesn't use the older version's plan", async () => {
+  const project = twoChecks(), program = () => standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 });
+  try {
+    const { attempt, failure } = await runHost(project, program());
+    assert.equal(failure, undefined);
+    const again = (keep: (plan: any) => unknown) => runHost(project, program(), undefined, undefined, undefined, undefined, undefined,
+      { previous: { ...attempt!, outputs: { ...attempt!.outputs, "project workflow": keep(attempt!.outputs["project workflow"]) } }, steps: ["check-a"] });
+    assert.equal((await again(plan => plan)).failure, undefined);
+    const { commands, failure: old } = await again(({ asked: _, passes: __, ...plan }) => plan);
+    assert.match(String(old), /updated while this run was going.*push again/);
+    assert.deepEqual(commands, []);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+  // And one that arrives without what comes next, from another version's planner.
+  const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [{ id: "deploy", target: "deploy" }] } } }, reads: [], dirs: [], goals: [] });
+  assert.match(String(failure), /can't read the workflow's plan/);
+  assert.deepEqual(commands, []);
 });

@@ -32,6 +32,6 @@ export default CI.workflow("w", function* () { yield* message })\n`)
         execute: async (c: string) => { ran = true; const r = spawnSync("/bin/sh", ["-c", c.replaceAll("/workspace", w).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("the-cli", bin)], { cwd: dir, encoding: "utf8", env: { ...env, ...plain, HOME: home, AI_AGENT: "" } }); return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr } } })
       return ran ? `ran, exit ${r.exitCode}` : "REUSED"
     }
-    assert.deepEqual([await go(first), await go(first), await go(amended)], ["ran, exit 0", "REUSED", "ran, exit 1"], ref)
+    assert.deepEqual([await go(first), await go(first), await go(amended)], ["ran, exit 0", "REUSED", "ran, exit 5"], ref)
   }
 })

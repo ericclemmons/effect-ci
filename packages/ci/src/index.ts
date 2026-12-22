@@ -38,7 +38,7 @@ import {
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
-import { CheckFailed, planChecks, settled, type Gate, type PlanChecks } from "./plan-checks.ts"
+import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked } from "./plan-checks.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
@@ -562,10 +562,11 @@ const Needed = Context.Reference<{ readonly ids: ReadonlySet<string>; readonly f
 const PlanGate = Context.Reference<Gate | undefined>("@effect-ci/PlanGate", { defaultValue: () => undefined })
 /** Ends a step the workflow asked for as `gate` says. Its body was planned, or is now. */
 const gated = (gate: Gate, id: string, planned: Effect.Effect<unknown, unknown, any>): Effect.Effect<unknown, unknown, any> => Effect.suspend(() => {
+  if (gate.over) return Effect.interrupt
   gate.reached.add(id)
   // Another CI.image is the host's to give: the step is planned in it later.
   return planned.pipe(Effect.catchIf((error) => error instanceof ImageRequiredError, () => Effect.undefined),
-    Effect.flatMap((value) => gate.failed.has(id) ? Effect.fail(new CheckFailed(gate.failed.get(id)!)) : gate.blocked(id) ? Effect.never : Effect.succeed(value)))
+    Effect.flatMap((value) => gate.failed.has(id) ? Effect.fail(checkFailed(gate, id)) : gate.blocked(id) ? Effect.andThen(Effect.sync(() => { gate.open = true }), Effect.interruptible(Effect.never)) : Effect.succeed(value)))
 })
 
 export interface ActionExecutionResult {
@@ -2097,6 +2098,7 @@ const runStep = <A>(
     return value
     // One it goes on without gave it the failure.
   }).pipe(Effect.tapError(error => Effect.gen(function* () {
+    if (unlooked(error)) return
     const runtime = yield* Runtime, parent = yield* CurrentStep
     runtime.receive(parent, id, failureValue(error))
     // An optional one may fail by itself, not for what it needs.
@@ -2199,7 +2201,7 @@ export const optional = <A, E, R>(
     const runtime = yield* Runtime
     yield* runtime.markOptional(stepId)
     if (yield* PlanGate) return yield* effect.pipe(Effect.provideService(Asking, { ...(yield* Asking), optional: true }),
-      Effect.catchIf((error) => error instanceof CheckFailed && error.check.own && error.check.id === stepId, () => Effect.undefined))
+      Effect.catchIf((error) => { const failed = unlooked(error); return failed instanceof CheckFailed && failed.check.own && failed.check.id === stepId }, () => Effect.undefined))
     return yield* effect.pipe(
       Effect.provideService(Asking, { ...(yield* Asking), optional: true }),
       Effect.catch((error) => runtime.recoverOptional(stepId).pipe(
@@ -2233,9 +2235,9 @@ export const when: {
 
   const conditional = Effect.gen(function* () {
     const runtime = yield* Runtime
-    const definition = actionDefinitions.get(effect as object)
-    if (definition) registerDefinition(runtime, definition)
-    const parent = yield* CurrentStep
+    const definition = actionDefinitions.get(effect as object), parent = yield* CurrentStep
+    // A plan runs the workflow's code again, which makes a step in its body anew.
+    if (definition && !(parent === "$workflow" && runtime.nodes.has(stepId) && (yield* PlanGate))) registerDefinition(runtime, definition)
 
     if (runtime.mode === "plan") {
       // This event skips it, so an image only it runs in doesn't move the run there.
@@ -2322,10 +2324,10 @@ const settle = (actions: unknown) => {
 /** A failure shared by several branches (a memoized prerequisite) is one failure. */
 const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   const distinct = [...new Set(errors)]
-  return distinct.length === 1 ? distinct[0]! : new AggregateError(distinct, [
-    `${distinct.length} steps failed:`,
-    ...distinct.map((error) => `  ${error instanceof Error ? error.message : String(error)}`),
-  ].join("\n"))
+  return distinct.length === 1 ? distinct[0]! : failedAsOne(distinct, (errors) => new AggregateError(errors, [
+    `${errors.length} steps failed:`,
+    ...errors.map((error) => `  ${error instanceof Error ? error.message : String(error)}`),
+  ].join("\n")))
 }
 
 /** A step in a concurrency group, from `CI.runs`. */
@@ -3265,8 +3267,9 @@ const makeRuntime = (
           verifiedCommands: 0,
           status: "skipped" as const,
         }
+        // Another use runs it: only this one goes without.
+        if (node.status !== "skipped") return
         node.condition = condition
-        node.status = "skipped"
         nodes.set(stepId, node)
         yield* emitEvent({
           type: "step.status",
@@ -3907,7 +3910,7 @@ const interpret = <A>(
             if (node) node.kind = "approval"
             return yield* ownRuntime.requestApproval(own, request)
           }),
-        }).pipe(Effect.mapError((error) => error instanceof ApprovalError ? error : new ApprovalError(id, "unavailable", String(error))))
+        }).pipe(Effect.mapError((error) => unlooked(error) || error instanceof ApprovalError ? error as ApprovalError : new ApprovalError(id, "unavailable", String(error))))
       }),
     }
     for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)
@@ -3952,11 +3955,12 @@ const interpret = <A>(
       return live.some((demand) => demand.opens && (demand.id === id || opens(demand.id, id, earlier)) &&
         (demand.beside ?? []).every((other) => other === id || earlier(other) || !live.some((each) => each.id === other)))
     }
+    const first = [...new Set((runtime.bodies.get("$workflow") ?? []).filter((demand) => demand.ask.live).map((demand) => demand.id))]
     const installs = runtime.definitions.get("install") === actionDefinitions.get(workspace as object) ? ["install"] : []
-    const found = failed && (yield* planChecks(failed,
+    const found = failed && (yield* planChecks(failed, first,
       { // Every Container installs before anything else, so nothing has to wait for the install by itself.
         opens: (from, id, earlier) => installs.includes(id) || opens(from, id, earlier), runs: (id) => below(id) },
-      (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(workflowDefinition.effect.pipe(Effect.provideService(PlanGate, gate)))) }).pipe(
+      (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(workflowDefinition.effect.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
         Effect.ensuring(Effect.sync(() => { runningWorkflows-- })))))
 
     // `if (changed) yield* deploy` may end the workflow: with another value, does it ask for something else?
