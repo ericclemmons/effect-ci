@@ -9,7 +9,7 @@ import { join } from "node:path"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { artifactsChanges, alwaysCheckMarker, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
-import { packReads, unpackReads } from "./packed-reads.ts"
+import { changedRead, packReads, unpackReads } from "./packed-reads.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -345,10 +345,11 @@ test("a check that read tens of thousands of files is reused, and each one still
     let executed = 0
     const trace = JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [...reads, looked].map(path => `${root}/${path}`), readDirs: [`${root}/packages`], writes: [] })
     await main.push(commit)
-    const { exitCode } = await runSuperseded({ ...branch(main, "main"), changes: async (from, to) => Supersede.changesOf(from, to, from === to ? [] : changed) }, {
+    const { exitCode, stderr } = await runSuperseded({ ...branch(main, "main"), changes: async (from, to) => Supersede.changesOf(from, to, from === to ? [] : changed) }, {
       stepId: "big", command: "vp test", root, cwd: root, run: name, commit, interrupt: async () => {},
       execute: async () => (executed++, { exitCode: 0, stdout: "", stderr: "" }), readFile: async path => path.endsWith(".before") ? "null\n//\n" : trace })
     assert.equal(exitCode, 0)
+    assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, more than a record holds: it runs again on every push\n")
     return executed
   }
   assert.equal(await run("run0", "c0", []), 1)
@@ -369,6 +370,7 @@ test("a stored record that can't be read whole says nothing of what a check read
   assert.deepEqual(unpackReads(structuredClone(packed)), reads)
   for (const broken of [undefined, reads, new Uint8Array(), packed.slice(0, -9), packed.map((byte, i) => i === 20 ? byte ^ 255 : byte), new Uint8Array(gzipSync('[["a.ts"]]')), new Uint8Array(gzipSync('[["a.ts",1],[]]'))])
     assert.equal(unpackReads(broken), undefined)
+  assert.equal(changedRead(packed.slice(0, -9), Supersede.changesOf("c0", "c0", [])), "a record that can't be read")
 })
 
 // COST-GUARD: each check builds its own diff, so trees (content-addressed) are read once per isolate, not once per check.
@@ -423,7 +425,7 @@ test("a run dies with a check in flight: once it ended, the newer run waiting fo
   alive = false
   kill()
   await dying.catch(() => undefined)
-  const attempt = (await feature.latest(JSON.stringify(["reads-8", "image", "check-b", "node check.mjs b", root]), "run2"))!
+  const attempt = (await feature.latest(JSON.stringify(["reads-9", "image", "check-b", "node check.mjs b", root]), "run2"))!
   assert.deepEqual([attempt.run, attempt.state], ["dead", "running"], "the coordinator still thinks it runs")
 
   // c2 leaves b/ alone, so its run waits for c1's check-b, until the dead run ended.
@@ -553,7 +555,7 @@ test("before it starts a check's Container, main's run of a commit its queue lan
   const landed = { ...branch(main, "main"), landedFrom: queue }
   assert.equal((await reusedResult(landed, { ...check, run: "main-run", commit: "c2" }))?.stdout, "checked c2\n", "the queue run's pass, before any Container")
   assert.ok((await main.timeline()).some(line => line.includes("merge queue")), "main's timeline says where the pass came from")
-  assert.equal((await main.latest(JSON.stringify(["reads-8", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
+  assert.equal((await main.latest(JSON.stringify(["reads-9", "image", check.stepId, check.command, check.cwd]), "next-run"))?.state, "passed", "main now holds the pass itself")
   await main.push("c3")
   assert.equal(await reusedResult({ ...branch(newState(), "main"), landedFrom: queue }, { ...check, run: "main-run-2", commit: "c3" }), undefined,
     "another commit, even with c2's tree, isn't what the queue proved")
