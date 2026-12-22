@@ -12,7 +12,7 @@ build, then checks the live Worker:
 ```console
 $ effect-ci plan
 
-CI plan: effect-ci-workers-deploy-fixture
+CI plan: my-worker
 Environment: development
 
 ○ install
@@ -152,7 +152,7 @@ after the first passes:
 ```console
 $ effect-ci --workflow .agents/ci/in-order.ts plan
 
-CI plan: effect-ci-workers-deploy-fixture
+CI plan: my-worker
 Environment: development
 
 ○ install
@@ -258,7 +258,7 @@ name. On your machine, `schedule` does nothing; run the nightly work yourself:
 
 ```console
 $ effect-ci list
-Workflow: effect-ci-workers-deploy-fixture
+Workflow: my-worker
 Run commands:
   effect-ci run  (whole workflow)
   effect-ci run build

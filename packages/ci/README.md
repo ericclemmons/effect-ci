@@ -18,7 +18,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 ```console
 $ effect-ci run
 …
-CI execution summary: effect-ci-workers-deploy-fixture
+CI execution summary: my-worker
 Environment: development
 
 ✓ install

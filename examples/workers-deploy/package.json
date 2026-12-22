@@ -1,5 +1,5 @@
 {
-  "name": "effect-ci-workers-deploy-fixture",
+  "name": "my-worker",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -8,7 +8,7 @@
     "test": "node --test",
     "build": "cf build --mode production",
     "deploy": "cf deploy --prebuilt --mode production",
-    "smoke": "curl --fail --retry 10 --retry-delay 3 --retry-all-errors https://effect-ci-workers-deploy.your-subdomain.workers.dev/health"
+    "smoke": "curl --fail --retry 10 --retry-delay 3 --retry-all-errors https://my-worker.your-subdomain.workers.dev/health"
   },
   "overrides": {
     "miniflare": {

@@ -10,27 +10,20 @@
 //   4. feature, an empty commit: no check runs. Prints how long the push took.
 //   5. main, that same commit: it lands, and no check runs again.
 //
-// Exits 1 when a check ran in step 4 or 5. Signs in as `ci login` did, or with the service token
-// `ci setup` wrote to ~/.config/effect-ci/<host>.env.
+// Exits 1 when a check ran in step 4 or 5. Sign in first: ci login <address>.
 //   node scripts/host-cloudflare-proof.ts https://<your-host>.<subdomain>.workers.dev
 import { execFileSync, spawn } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parseEnv } from "node:util"
-import { hostToken } from "../../../packages/cli/src/git-credential.ts"
 
 const example = fileURLToPath(new URL("..", import.meta.url))
-const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url))
 if (!process.argv[2]?.startsWith("http")) throw Error("Pass the host's address: node scripts/host-cloudflare-proof.ts https://<your-host>.<subdomain>.workers.dev")
-const { origin, hostname } = new URL(process.argv[2])
-const saved = join(homedir(), ".config/effect-ci", `${hostname.split(".")[0]}.env`)
-const savedCredentials = existsSync(saved) ? parseEnv(readFileSync(saved, "utf8")) : {}
-// Only this host's: another account's host may have the same name.
-const credentials = savedCredentials.EFFECT_CI_REMOTE_URL && new URL(savedCredentials.EFFECT_CI_REMOTE_URL).origin === origin ? savedCredentials : {}
-const token = await hostToken(origin, { env: { ...process.env, ...credentials } })
-if (!token) throw Error(`Not signed in to ${origin}. Run: ci login ${origin}`)
+const { origin, host, protocol } = new URL(process.argv[2])
+// What `git push` signs in with, set up by `ci login`. /timeline takes it too.
+const token = /^password=(.+)$/m.exec(execFileSync("git", ["credential", "fill"], {
+  input: `protocol=${protocol.slice(0, -1)}\nhost=${host}\n\n`, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }))![1]!
 const repo = `supersede-host-${Date.now().toString(36)}`
 const started = Date.now()
 const lines: Array<string> = []
@@ -62,11 +55,10 @@ const commit = (message: string, changes: Record<string, string>) => {
 /** The checks that ran, by push: the host says how each check of a run ended. */
 const ran = new Map<string, Array<string>>()
 
-/** `git push` to the host, signed in by effect-ci's credential helper. The host streams the run back. */
+/** `git push` to the host, as anyone would. The host streams the run back. */
 const push = (label: string, refspec: string) => new Promise<number>(resolve => {
-  const child = spawn("git", ["-c", "credential.helper=", "-c", `credential.helper=!${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} git-credential`,
-    "push", `${origin}/git/${repo}.git`, refspec], {
-    cwd: directory, env: { ...process.env, ...credentials, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "pipe"] })
+  const child = spawn("git", ["push", `${origin}/git/${repo}.git`, refspec],
+    { cwd: directory, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "pipe"] })
   let buffered = ""
   const read = (chunk: Buffer) => {
     buffered += chunk.toString()

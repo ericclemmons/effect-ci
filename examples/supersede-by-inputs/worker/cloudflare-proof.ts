@@ -9,8 +9,8 @@
 //
 // Prints each run's outcome and the branch coordinator's timeline, and writes them to
 // data/cloudflare-run.txt. Uses the `cf` login; refuses any account but the personal one.
-//   node scripts/cloudflare-proof.ts
-//   node scripts/cloudflare-proof.ts report <run0> <run1> <run2> <branch>   # report on earlier runs
+//   node cloudflare-proof.ts
+//   node cloudflare-proof.ts report <run0> <run1> <run2> <branch>   # report on earlier runs
 import { execFileSync } from "node:child_process"
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -114,7 +114,7 @@ const report = async (runs: ReadonlyArray<readonly [id: string, label: string]>,
 }
 
 try {
-  // Report on runs already made: node scripts/cloudflare-proof.ts report <run0> <run1> <run2> <branch>
+  // Report on runs already made: node cloudflare-proof.ts report <run0> <run1> <run2> <branch>
   if (process.argv[2] === "report") {
     const [run0, run1, run2, branch] = process.argv.slice(3) as [string, string, string, string]
     await report([[run0, "main, commit 0"], [run1, `${branch}, commit 1`], [run2, `${branch}, commit 2`]], branch)

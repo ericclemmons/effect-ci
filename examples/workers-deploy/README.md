@@ -29,7 +29,7 @@ Use your existing Worker. This one serves a page and a health route:
 
 [`src/index.ts`](./src/index.ts "source")
 
-Its settings name the Worker and its entrypoint:
+Its settings take the Worker's name from `package.json`:
 
 [`cloudflare.config.ts`](./cloudflare.config.ts "source")
 
@@ -40,8 +40,9 @@ The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
 [`package.json`](./package.json#json=scripts "source {5-6}")
 
-Put your own `workers.dev` subdomain in `smoke`. It retries, because a new
-address can take a few seconds to answer.
+The name in `package.json` is also the Worker's name, so it's in its address. Put
+that address in `smoke`, with your own `workers.dev` subdomain. `smoke` retries,
+because a new address can take a few seconds to answer.
 
 ## Define the steps
 

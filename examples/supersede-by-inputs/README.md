@@ -10,20 +10,6 @@ one.
 
 ## The workflow
 
-### Test the default branch every night
-
-[Nightly schedule](./.agents/ci.ts#symbol=schedule "source")
-
-`effect-ci run` runs both checks immediately. To also run them at 03:00 UTC,
-deploy this example with `NIGHTLY=1` after pushing its default branch.
-The [host](./alchemy.run.ts) registers the export with Cloudflare Workflows.
-Omitting `NIGHTLY` preserves any existing schedules; set `schedules: []`
-explicitly to remove them.
-
-The [Worker](./src/worker.ts) resolves the default branch when the scheduled
-instance starts. Replays reuse that instance’s commit even if the branch moves.
-The next scheduled instance checks the new head.
-
 Two checks. `check-a` reads `a/`, `check-b` reads `b/`:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=checkA "source")
@@ -40,6 +26,16 @@ flowchart LR
 ```
 
 ## A new commit on a branch
+
+Copy the example into a repository of its own, and run it once on `main`, so
+effect-ci knows what each check reads:
+
+```sh
+pnpx tiged ericclemmons/effect-ci/examples/supersede-by-inputs my-checks
+cd my-checks
+git init --initial-branch=main && git add . && git commit -m "Two checks"
+effect-ci run
+```
 
 Commit 1 changes both folders. While both checks run, commit 2 changes only
 `a/`:
@@ -86,15 +82,6 @@ counts for both.
 - A check that reran on the new commit is that commit's result: the next run
   replays it.
 
-## Run it
-
-```sh
-node --test examples/supersede-by-inputs/verification/supersede.test.ts
-```
-
-The test copies this example into a new Git repository and runs both scenarios
-with the real CLI.
-
 ## On Cloudflare
 
 Cloudflare runs one Workflow per pushed commit, and each check in its own
@@ -117,9 +104,10 @@ there, and each check makes the same decision as above.
 - What changed between two commits comes from Artifacts: a walk of both trees,
   `git diff --name-status` without a checkout.
 
-The Worker, with the example's own workflow:
+The Worker, with the example's own workflow. It is a package of its own, inside
+this repository only:
 
-[`src/worker.ts`](./src/worker.ts#symbol=SupersedeWorkflow "source")
+[`worker/src/worker.ts`](./worker/src/worker.ts#symbol=SupersedeWorkflow "source")
 
 A run on the personal account
 ([`effect-ci-supersede.ericclemmons.workers.dev`](https://effect-ci-supersede.ericclemmons.workers.dev)),
@@ -130,12 +118,22 @@ with the same three commits as above (main first, so each check has a trace):
 Run it again:
 
 ```sh
-cd examples/supersede-by-inputs
+cd examples/supersede-by-inputs/worker
 pnpm exec alchemy deploy --stage supersede-by-inputs --yes   # personal account only
-node scripts/cloudflare-proof.ts
+node cloudflare-proof.ts
 ```
 
-[`scripts/cloudflare-proof.ts`](./scripts/cloudflare-proof.ts "source")
+[`worker/cloudflare-proof.ts`](./worker/cloudflare-proof.ts "source")
+
+### Test the default branch every night
+
+[Nightly schedule](./worker/schedule.ts#symbol=schedule "source")
+
+Deploy with `NIGHTLY=1` after pushing the default branch, and
+[`worker/alchemy.run.ts`](./worker/alchemy.run.ts) registers the schedule with
+Cloudflare Workflows. Omitting `NIGHTLY` preserves any existing schedules; set
+`schedules: []` explicitly to remove them. The Worker resolves the default branch
+when the scheduled instance starts, and a replay reuses that commit.
 
 ## On the effect-ci host
 
@@ -174,6 +172,7 @@ so commit 2 lands while both run). Then an empty commit goes to `feature`, and
 that same commit to `main`:
 
 ```sh
+ci login https://<your-host>.<subdomain>.workers.dev
 node scripts/host-cloudflare-proof.ts https://<your-host>.<subdomain>.workers.dev
 ```
 

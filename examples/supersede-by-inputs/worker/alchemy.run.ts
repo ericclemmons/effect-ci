@@ -1,12 +1,12 @@
 // Deploys this example's Worker (personal account, *.ericclemmons.workers.dev): the Workflow
 // that runs one commit, the workspace Container class, each branch's coordinator and the
-// Artifacts namespace that scripts/cloudflare-proof.ts pushes to.
-//   cd examples/supersede-by-inputs && pnpm exec alchemy deploy --stage supersede-by-inputs
+// Artifacts namespace that cloudflare-proof.ts pushes to.
+//   cd examples/supersede-by-inputs/worker && pnpm exec alchemy deploy --stage supersede-by-inputs
 import * as Alchemy from "alchemy"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Providers from "@effect-ci/alchemy-cloudflare"
 import { workflowSchedules } from "@effect-ci/cloudflare/schedule"
-import { schedule } from "./.agents/ci.ts"
+import { schedule } from "./schedule.ts"
 import { prepareDeployment } from "@effect-ci/app/infrastructure"
 import { localState } from "alchemy/State/LocalState"
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption"
