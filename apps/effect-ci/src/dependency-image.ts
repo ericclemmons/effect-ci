@@ -515,6 +515,7 @@ export interface DependencyImage {
 
 /** What a run starts with: the project's image, or why its checks install. */
 export interface DependencyChoice {
+  /** What an install of this commit's dependencies depends on, with an image or without one. */
   readonly key?: string;
   readonly imageRef?: string;
   readonly reason?: string;
@@ -531,7 +532,7 @@ export const chooseDependencies = async (options: {
   readonly repo: string;
   readonly landed: () => Promise<boolean>;
   readonly key: () => Promise<DependencyKey>;
-  /** How long to wait for `key`, in ms. A run that gave up has no image, so its landing must not record one. */
+  /** How long to wait for `key`, in ms. */
   readonly limit: number;
   readonly current: () => Promise<DependencyImage | undefined>;
 }): Promise<DependencyChoice> => {
@@ -546,16 +547,10 @@ export const chooseDependencies = async (options: {
     ...(landed && current.image.name !== name ? { build: { name, dependencies } } : {}) };
   const build = landed ? { build: { name, dependencies } } : {};
   const failed = current?.failed && `build failed: ${current.failed.why} (run ${current.failed.run})`;
-  if (current?.failed?.name === name) return { reason: `the image ${failed}`, ...build };
-  return { reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
+  // The key even without an image: a pass from an install counts in the image that holds the same install.
+  if (current?.failed?.name === name) return { key: dependencies.key, reason: `the image ${failed}`, ...build };
+  return { key: dependencies.key, reason: `no image has these dependencies yet; ${landed ? "this run started its build" : "one is built when they land on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
-
-/** The image of a landed commit's run: the one its merge queue run had, so the passes that landed it
- * count. An image that became ready in between waits for the next commit. */
-export const landedDependencies = (chosen: DependencyChoice, queued: DependencyChoice | undefined): DependencyChoice =>
-  !queued || queued.imageRef === chosen.imageRef ? chosen
-    : queued.imageRef ? { ...queued, ...(chosen.build ? { build: chosen.build } : {}) }
-    : { reason: "its merge queue run started before the image was ready", ...(chosen.build ? { build: chosen.build } : {}) };
 
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */
 export const dependencyRunId = (name: string, now: number) => `${name}-${new Date(now).toISOString().slice(0, 10)}`;
