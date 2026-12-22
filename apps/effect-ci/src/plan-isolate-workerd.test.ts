@@ -2,8 +2,8 @@
 // own .agents/ci.ts and every example must plan there. One that doesn't costs its host a plan
 // Container and a checkout on every push (4-9 s, #889), so it fails here instead.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -78,7 +78,7 @@ const gitObject = (url: string) => {
 };
 type Planned = { planned?: { imaged?: string[]; plan: { plan: { nodes: ReadonlyArray<{ id: string; target?: string; condition?: unknown }> }; error?: { message: string } } };
   goals: ReadonlyArray<string>; reads: ReadonlyArray<string>; dirs: ReadonlyArray<string>; refused?: string; timings?: unknown };
-const plan = async (project: string, options: { event?: { name: string; ref?: string }; image?: string } = {}) =>
+const plan = async (project: string, options: { event?: { name: string; ref?: string }; image?: string; cwd?: string; goals?: ReadonlyArray<string> } = {}) =>
   (await host.dispatchFetch("http://host/", { method: "POST", body: JSON.stringify({ project, ...options }) })).json() as Promise<Planned>;
 
 const push = { name: "push", ref: "refs/heads/main" };
@@ -139,6 +139,59 @@ export default CI.on(['Push', 'PullRequest', 'MergeQueue'], () => checks)
     assert.deepEqual(checks?.map(({ stepId, target, after }) => [stepId, target, after]),
       [["typecheck", "typecheck", []], ["dead code", "deadCode", []], ["build", "build", []]]);
   } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/** The CLI's own plan of `root`, as a host's Container makes it after the install. */
+const cliPlan = (root: string, goals: ReadonlyArray<string>) => {
+  const { stdout, stderr } = spawnSync(process.execPath, [join(repository, "packages/cli/src/hosted.ts"), "plan", ...goals, "--format=json"], { cwd: root, encoding: "utf8", maxBuffer: 1e8,
+    env: { PATH: process.env.PATH, HOME: root, EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_EVENT: push.name, GITHUB_REF: push.ref, EFFECT_CI_FAILED_CHECKS: "[]" } });
+  return { stdout, stderr };
+};
+/** A copy of one of our Vite+ projects, with the packages its config imports, installed elsewhere here. */
+const vitePlusProject = async (project: string) => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-vite-plus-")));
+  cpSync(join(repository, project), root, { recursive: true, filter: path => !/\/(node_modules|\.effect-ci|dist)$/.test(path) });
+  if (project === "examples/vite-react-cloudflare") for (const [name, from] of Object.entries({ "vite-plus": "examples/demo", "@cloudflare/vite-plugin": "apps/effect-ci", "@vitejs/plugin-react": "apps/effect-ci" })) {
+    mkdirSync(dirname(join(root, "node_modules", name)), { recursive: true });
+    symlinkSync(await realpath(join(repository, from, "node_modules", name)), join(root, "node_modules", name));
+  } else symlinkSync(join(repository, project, "node_modules"), join(root, "node_modules"));
+  return root;
+};
+
+for (const project of ["examples/demo", "examples/vite-react-cloudflare"]) test(`${project}, a Vite+ project with no ci.ts, plans in the sandbox as the CLI plans it once installed`, async () => {
+  const root = await vitePlusProject(project);
+  try {
+    // Whatever the config adds to the project's tasks, the scripts a push asks for plan the same.
+    const config = readFileSync(join(root, "vite.config.ts"), "utf8");
+    for (const text of [config, `const own = (await import("node:fs")).existsSync("package.json");
+export default ({ mode }: { mode: string }) => ({ plugins: [{ name: "adds", config: () => ({ run: { tasks: { hooked: { command: "true" } } } }) }],
+  run: { tasks: { ...(own ? { codegen: { command: "true" } } : {}), [\`for-\${mode}\`]: { command: "true", dependsOn: ["codegen"] } } } });`]) {
+      writeFileSync(join(root, "vite.config.ts"), text);
+      const sandboxed = await plan(root, { event: push, cwd: root });
+      assert.equal(sandboxed.refused, undefined);
+      const { stdout, stderr } = cliPlan(root, sandboxed.goals);
+      assert.ok(stdout.startsWith("{"), stderr);
+      assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(stdout).plan);
+      assert.deepEqual(plannedChecks(sandboxed.planned, event)!.map(({ stepId }) => stepId).sort(), [...sandboxed.goals].sort());
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a Vite+ task is planned in a Container, and a config that fails says so in the check", async () => {
+  const tasksOnly = await plan(join(repository, "examples/vite-plus-cache/app"), { event: push, cwd: join(repository, "examples/vite-plus-cache/app") });
+  assert.match(tasksOnly.refused!, /asks for a Vite\+ task/);
+  const root = await vitePlusProject("examples/demo");
+  try {
+    assert.match((await plan(root, { event: push, cwd: root, goals: ["codegen"] })).refused!, /asks for a Vite\+ task/);
+    for (const [text, said] of [["throw new Error(\"no config today\")", /no config today/], ["export default { run: { tasks: { lint: { command: \"true\" } } } }", /Task lint is defined in both package.json and Vite\+ run.tasks/]] as const) {
+      writeFileSync(join(root, "vite.config.ts"), text);
+      assert.equal((await plan(root, { event: push, cwd: root })).refused, undefined);
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(repository, "packages/cli/src/hosted.ts"), "run", "lint"], { cwd: root, encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: root, EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1" } });
+      assert.notEqual(status, 0);
+      assert.match(stdout + stderr, said);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 /** A Git repository with this one's own `.agents`, and what each push to it plans. */
