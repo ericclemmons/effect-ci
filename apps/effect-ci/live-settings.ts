@@ -160,7 +160,7 @@ export const refuseOlder = (env: Env, name: string, live: string | undefined, ow
   if (difference > 0 || (difference === 0 && !later)) return
   const version = live.split("+")[0]!
   // npm installs the newest release; a prerelease only by name.
-  const setup = `npm install --global effect-ci${current.before.length ? `@${version}` : ""} && ci setup${flags}${current.build === undefined ? "" : `    # needs a release after ${version}`}`
+  const setup = `npm i -g effect-ci${current.before.length ? `@${version}` : ""} && ci setup${flags}${current.build === undefined ? "" : `    # needs a release after ${version}`}`
   const runs = current.build === undefined ? `version ${version}` : `version ${version} with later commits, up to ${current.build}`
   throw Error(`Host ${name} runs ${runs}, and this ${thing} is the older ${own.split("+")[0]}. Nothing was changed.\n` + (kind === "source"
     ? `Deploy a commit that has ${version} or later, or run:\n  ${setup}`

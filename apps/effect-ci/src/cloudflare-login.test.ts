@@ -27,5 +27,5 @@ test("setup asks to choose between several accounts", async () => {
 })
 
 test("setup fails fast with one instruction when cf is not logged in", async () => {
-  await assert.rejects(cloudflareLogin({ CLOUDFLARE_AUTH_PROFILE: "effect-ci-test-missing-profile" }), /^Error: Not logged in to Cloudflare\. Run `cf auth login`, then `ci setup` again\. No `cf` yet\? npm install --global cf$/)
+  await assert.rejects(cloudflareLogin({ CLOUDFLARE_AUTH_PROFILE: "effect-ci-test-missing-profile" }), /^Error: Not logged in to Cloudflare\. Run `cf auth login`, then `ci setup` again\. No `cf` yet\? npm i -g cf$/)
 })
