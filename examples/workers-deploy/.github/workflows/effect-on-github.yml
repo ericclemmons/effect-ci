@@ -2,9 +2,6 @@ name: Effect CI on GitHub
 
 on:
   pull_request:
-  workflow_dispatch:
-  push:
-    branches: [main]
 
 permissions:
   contents: read

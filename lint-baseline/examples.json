@@ -730,29 +730,11 @@
  "examples/supersede-by-inputs/.agents/ci.ts": {
   "any-unknown-in-error-context": 5
  },
- "examples/supersede-by-inputs/alchemy.run.ts": {
-  "missing-effect-error": 2,
-  "missing-layer-context": 1,
-  "process-env-in-effect": 1,
-  "typescript(TS2375)": 1
- },
  "examples/supersede-by-inputs/check.mjs": {
   "global-console": 2,
   "global-timers": 1,
   "new-promise": 1,
   "node-builtin-import": 1
- },
- "examples/supersede-by-inputs/scripts/cloudflare-proof.ts": {
-  "async-function": 6,
-  "global-console": 3,
-  "global-date": 1,
-  "global-fetch": 2,
-  "global-json": 4,
-  "global-timers": 3,
-  "new-promise": 3,
-  "no-throw": 2,
-  "no-try": 2,
-  "node-builtin-import": 3
  },
  "examples/supersede-by-inputs/scripts/host-cloudflare-proof.ts": {
   "async-function": 1,
@@ -777,7 +759,25 @@
   "node-builtin-import": 3,
   "process-env": 1
  },
- "examples/supersede-by-inputs/src/worker.ts": {
+ "examples/supersede-by-inputs/worker/alchemy.run.ts": {
+  "missing-effect-error": 2,
+  "missing-layer-context": 1,
+  "process-env-in-effect": 1,
+  "typescript(TS2375)": 1
+ },
+ "examples/supersede-by-inputs/worker/cloudflare-proof.ts": {
+  "async-function": 6,
+  "global-console": 3,
+  "global-date": 1,
+  "global-fetch": 2,
+  "global-json": 4,
+  "global-timers": 3,
+  "new-promise": 3,
+  "no-throw": 2,
+  "no-try": 2,
+  "node-builtin-import": 3
+ },
+ "examples/supersede-by-inputs/worker/src/worker.ts": {
   "async-function": 3,
   "no-throw": 2,
   "no-try": 1

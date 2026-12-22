@@ -770,8 +770,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
-  // `effect-ci run <script>` leaves an empty .agents/ci.ts discovery marker, which
-  // is easy to commit; it authors nothing, so it still means "the usual scripts".
+  // An empty .agents/ci.ts authors nothing, so it means the usual scripts too.
   const goalsOf = (workspace: CI.Workspace) => Effect.gen(function* () {
     if (targets.length || workflow) return targets;
     const text = yield* workspace.readFile(".agents/ci.ts");

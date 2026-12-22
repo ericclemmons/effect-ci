@@ -7,25 +7,24 @@
 //   2. feature, commit 1 changes a/ and b/: its run starts both checks.
 //   3. feature, commit 2 changes only a/, while both checks run: check-a is cancelled in run 1 and
 //      runs in run 2; check-b keeps running in run 1, and run 2 takes its result.
+//   4. feature, an empty commit: no check runs. Prints how long the push took.
+//   5. main, that same commit: it lands, and no check runs again.
 //
-// Uses the agent credentials `effect-ci setup` (or the host deploy) wrote to
-// ~/.config/effect-ci/<host>.env. Refuses any host but the personal account's.
-//   node scripts/host-cloudflare-proof.ts effect-ci-checks
+// Exits 1 when a check ran in step 4 or 5. Sign in first: ci login <address>.
+//   node scripts/host-cloudflare-proof.ts https://<your-host>.<subdomain>.workers.dev
 import { execFileSync, spawn } from "node:child_process"
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const example = fileURLToPath(new URL("..", import.meta.url))
-const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url))
-const host = process.argv[2] ?? "effect-ci-checks"
-const credentials = Object.fromEntries(readFileSync(join(homedir(), ".config/effect-ci", `${host}.env`), "utf8")
-  .split("\n").filter(line => line.includes("=")).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
-const origin = new URL(credentials.EFFECT_CI_REMOTE_URL!).origin
-if (!origin.endsWith(".ericclemmons.workers.dev")) throw Error(`Refusing ${origin}: this proof runs on *.ericclemmons.workers.dev`)
+if (!process.argv[2]?.startsWith("http")) throw Error("Pass the host's address: node scripts/host-cloudflare-proof.ts https://<your-host>.<subdomain>.workers.dev")
+const { origin, host, protocol } = new URL(process.argv[2])
+// What `git push` signs in with, set up by `ci login`. /timeline takes it too.
+const token = /^password=(.+)$/m.exec(execFileSync("git", ["credential", "fill"], {
+  input: `protocol=${protocol.slice(0, -1)}\nhost=${host}\n\n`, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }))![1]!
 const repo = `supersede-host-${Date.now().toString(36)}`
-const access = { "cf-access-client-id": credentials.CF_ACCESS_CLIENT_ID!, "cf-access-client-secret": credentials.CF_ACCESS_CLIENT_SECRET! }
 const started = Date.now()
 const lines: Array<string> = []
 const say = (line: string) => {
@@ -49,20 +48,26 @@ git("commit", "-qm", "commit 0")
 const commit = (message: string, changes: Record<string, string>) => {
   for (const [path, text] of Object.entries(changes)) writeFileSync(join(directory, path), text)
   git("add", "-A")
-  git("commit", "-qm", message)
+  git("commit", "--allow-empty", "-qm", message)
   return git("rev-parse", "HEAD")
 }
 
-/** `git push` to the host, signed in by effect-ci's credential helper. The host streams the run back. */
+/** The checks that ran, by push: the host says how each check of a run ended. */
+const ran = new Map<string, Array<string>>()
+
+/** `git push` to the host, as anyone would. The host streams the run back. */
 const push = (label: string, refspec: string) => new Promise<number>(resolve => {
-  const child = spawn("git", ["-c", "credential.helper=", "-c", `credential.helper=!${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} git-credential`,
-    "push", `${origin}/git/${repo}.git`, refspec], {
-    cwd: directory, env: { ...process.env, ...credentials, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "pipe"] })
+  const child = spawn("git", ["push", `${origin}/git/${repo}.git`, refspec],
+    { cwd: directory, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, stdio: ["ignore", "pipe", "pipe"] })
   let buffered = ""
   const read = (chunk: Buffer) => {
     buffered += chunk.toString()
     const complete = buffered.split(/\r?\n|\r/)
     buffered = complete.pop()!
+    for (const line of complete) {
+      const check = /[✓×] (check-[ab]): (?:passed|failed)/.exec(line)?.[1]
+      if (check) ran.set(label, [...ran.get(label) ?? [], check])
+    }
     for (const line of complete) if (/effect-ci|runs\/|error|rejected/.test(line)) say(`${label} ${line.replace(/^remote:\s*/, "").trim()}`)
   }
   child.stdout.on("data", read)
@@ -72,7 +77,7 @@ const push = (label: string, refspec: string) => new Promise<number>(resolve => 
   child.on("close", code => { clearTimeout(limit); resolve(code ?? 1) })
 })
 const timeline = async (branch: string): Promise<ReadonlyArray<string>> => {
-  const response = await fetch(`${origin}/timeline?repo=${repo}&branch=${branch}`, { headers: access })
+  const response = await fetch(`${origin}/timeline?repo=${repo}&branch=${branch}`, { headers: { "cf-access-token": token } })
   return response.ok ? response.json() as Promise<ReadonlyArray<string>> : []
 }
 
@@ -80,6 +85,8 @@ try {
   say(`main ${git("rev-parse", "--short", "HEAD")}: commit 0 to ${origin}/git/${repo}.git`)
   const main = await push("main", "HEAD:refs/heads/main")
   say(`main push exited ${main}`)
+  // Steps 4 and 5 look for these same lines: without them here, finding none there would prove nothing.
+  if (ran.get("main")?.length !== 2) throw Error(`Expected both checks to run on main, saw: ${ran.get("main")?.join(", ") ?? "none"}`)
 
   git("checkout", "-q", "-b", "feature")
   const commit1 = commit("commit 1", { "a/input.txt": "a1\n", "b/input.txt": "b1\n" })
@@ -92,6 +99,18 @@ try {
   say(`feature ${commit2.slice(0, 7)}: commit 2 changes only a/`)
   const second = push("feature#2", "HEAD:refs/heads/feature")
   say(`feature pushes exited ${await first}, ${await second}`)
+
+  // Nothing changed: no check runs, on the branch or landing on main.
+  const empty = commit("empty commit", {})
+  let reran = false
+  for (const [label, branch] of [["empty", "feature"], ["landing", "main"]] as const) {
+    const start = Date.now()
+    const exit = await push(label, `HEAD:refs/heads/${branch}`)
+    const checks = ran.get(label) ?? []
+    say(`${label}: ${empty.slice(0, 7)} to ${branch} took ${((Date.now() - start) / 1000).toFixed(1)}s, exited ${exit}, ${checks.length ? `ran ${checks.join(", ")}` : "no check ran"}`)
+    if (exit !== 0 || checks.length) reran = true
+  }
+  if (reran) process.exitCode = 1
 
   for (const branch of ["main", "feature"]) {
     lines.push("", `${branch} coordinator timeline:`)
