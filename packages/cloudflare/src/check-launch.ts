@@ -5,6 +5,8 @@
  * multi-minute RPC or polls a result while the check runs.
  */
 
+import type { CheckVariables } from "./branch-supersede.ts"
+
 /** What a Container's Durable Object needs to run one command and report it to its run. */
 export interface CheckLaunch {
   /** This launch, unique in its run; the completion event's type is `checkEventType(id)`. */
@@ -17,7 +19,7 @@ export interface CheckLaunch {
   readonly root: string
   /** Supersede this command by inputs on the run's branch (branch-supersede.ts). The Object builds
    * the branch's options from `context`, the host's own run description (`checkSupersede`). */
-  readonly supersede?: { readonly run: string; readonly commit: string; readonly secrets: ReadonlyArray<string>; readonly context: unknown }
+  readonly supersede?: { readonly run: string; readonly commit: string; readonly variables?: CheckVariables | undefined; readonly context: unknown }
 }
 
 /** The completion event's payload: the command's result, or why there is none. */

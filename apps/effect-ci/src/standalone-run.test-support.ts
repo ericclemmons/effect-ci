@@ -42,6 +42,8 @@ export interface Platform {
   /** What each check's CLI reports as passed (EFFECT_CI_HOST_EVIDENCE). */
   readonly report?: string;
   readonly environment?: object;
+  /** What the Containers' Objects have instead: a secret changed after the run started. */
+  readonly objectEnvironment?: object;
   /** The host's own Object. */
   readonly store?: object;
   /** The Object of `exports[name]` called `id`, when it isn't `store`. */
@@ -55,7 +57,7 @@ export interface Platform {
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
   const results = new Map<string, object>();
   const images = new Map<string, string | undefined>();
@@ -68,7 +70,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       if (options) images.set(name, options.image);
       const command = method === "launchCheck" ? args[0].command : method === "execute" ? args[0] : undefined;
       if (command) onCommand?.(name, command);
-      if (method === "launchCheck") { const result = await onLaunch?.(args[0], args[0].supersede && await WorkspaceContainer.supersedeWith(env, { exports, parameters: args[0].supersede.context })); if (result) results.set(`check-${args[0].id}`, result); }
+      if (method === "launchCheck") { const result = await onLaunch?.(args[0], args[0].supersede && await WorkspaceContainer.supersedeWith({ ...env, ...objectEnvironment }, { exports, parameters: args[0].supersede.context })); if (result) results.set(`check-${args[0].id}`, result); }
     }
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage" || method === "exists") return true;

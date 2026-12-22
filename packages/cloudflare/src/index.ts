@@ -28,14 +28,14 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
-import { runSuperseded, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { runSuperseded, sealedVariables, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, artifactsChanges, artifactsReadsChanged, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, variableSeal,
+  BranchState, artifactsChanges, artifactsReadsChanged, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
   type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
@@ -484,7 +484,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
           }
         } } satisfies SupersedeRun
         return checkOutcome(supersede ? await runSuperseded(supersede, {
-          stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, secrets: launch.supersede!.secrets, execute,
+          stepId, command, root, cwd, run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           interrupt: reason => this.interrupt(reason),
         }) : await execute(command))
@@ -2081,10 +2081,12 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
               await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
                 const environment = await options.commandEnvironment?.(stepId, secrets)
+                // Sealed here, from the same host environment as the command's own.
+                const variables = sup && await sealedVariables(sup, secrets)
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
-                  ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, secrets, context: events.context ?? null } } : {}) },
+                  ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
               })
               try {
