@@ -67,3 +67,49 @@ test("rebase: a file both sides changed is a conflict, named", async t => {
   const same = commit("same", { "src/a.ts": "ours\n" });
   assert.equal((await rebase(gitReader(dir), ours, base, same)).kind, "rebased");
 });
+
+test("rebase: a commit main already has is left out, as git rebase does", async t => {
+  const { dir, commit, close } = repository();
+  t.after(close);
+  /** Rebases `before..after` onto `onto` as the host does; its subjects from the top, down to `onto`. */
+  const subjects = async (onto: string, before: string, after: string) => {
+    const result = await rebase(gitReader(dir), onto, before, after);
+    if (result.kind !== "rebased") return result;
+    if (result.objects.size) git(dir, ["unpack-objects", "-q"], await writePack(result.objects.values()));
+    // Git's own rebase of the same commits holds the same ones, and the same files.
+    git(dir, ["checkout", "--quiet", "--detach", after]);
+    git(dir, ["rebase", "--quiet", onto]);
+    const log = (head: string) => git(dir, ["log", "--format=%s", `${onto}..${head}`]).split("\n").filter(Boolean);
+    assert.equal(git(dir, ["rev-parse", `${result.head}^{tree}`]), git(dir, ["rev-parse", "HEAD^{tree}"]));
+    assert.deepEqual(log(result.head), log("HEAD"));
+    return { head: result.head, log: log(result.head) };
+  };
+  const on = (parent: string, message: string, files: Record<string, string | null>) => { git(dir, ["checkout", "--quiet", "--detach", parent]); return commit(message, files); };
+
+  const base = commit("base", { "a.txt": "1\n", "b.txt": "1\n" });
+  const x = on(base, "x", { "a.txt": "2\n" }), y = on(x, "y", { "b.txt": "2\n" });
+  assert.deepEqual(await subjects(x, base, y), { head: y, log: ["y"] }, "x landed as it is: y is on top of it already");
+  assert.deepEqual(await subjects(y, base, x), { head: y, log: [] }, "nothing is left of x");
+
+  const z = on(base, "z", { "z.txt": "z\n" });
+  const moved = await rebase(gitReader(dir), z, base, x);
+  assert.equal(moved.kind, "rebased");
+  if (moved.kind !== "rebased") return;
+  git(dir, ["unpack-objects", "-q"], await writePack(moved.objects.values()));
+  assert.deepEqual((await subjects(moved.head, base, y) as { log: string[] }).log, ["y"], "x landed behind z, as a new commit");
+  const again = on(moved.head, "x's file again", { "a.txt": "3\n" });
+  assert.deepEqual((await subjects(again, base, y) as { log: string[] }).log, ["y"], "x is there, though its file changed since");
+  const undone = on(moved.head, "revert x", { "a.txt": "1\n" });
+  assert.deepEqual((await subjects(undone, base, y) as { log: string[] }).log, ["y"], "x was landed and taken back: it stays out");
+
+  // The same author, time and message, another change: `git commit --amend`.
+  git(dir, ["checkout", "--quiet", "--detach", x]);
+  writeFileSync(join(dir, "more.txt"), "more\n");
+  git(dir, ["add", "."]); git(dir, ["commit", "--quiet", "--amend", "--no-edit"]);
+  const amended = git(dir, ["rev-parse", "HEAD"]);
+  assert.deepEqual((await subjects(moved.head, base, amended) as { log: string[] }).log, ["x"], "what the amend added still lands");
+
+  const empty = on(base, "run it again", {});
+  const kept = await rebase(gitReader(dir), z, base, empty);
+  assert.equal(kept.kind === "rebased" && kept.head !== z, true, "an empty commit pushed on purpose lands");
+});

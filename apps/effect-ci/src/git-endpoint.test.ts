@@ -381,6 +381,47 @@ test("a push built on an older main is rebased onto main and lands", async t => 
   assert.notEqual(refs.get("refs/heads/main"), behind);
 });
 
+// `git push` of x, then of y on top of it seconds later: both saw the same main.
+for (const when of ["before", "while", "after"] as const) for (const behind of [false, true])
+  test(`two commits pushed one after the other land once each: the second enters the queue ${when} the first lands${behind ? ", which the host rebased" : ""}`, async t => {
+    const { refs, created, commit, push, history, holdRuns, release, restore } = host();
+    t.after(restore);
+    const x = commit(base, { "x.txt": 20 }, "x"), y = commit(x, { "y.txt": 21 }, "y"), pushes: Array<ReturnType<typeof push>> = [];
+    if (when === "before") holdRuns();
+    if (behind) pushes.push(push("refs/heads/main", base, other));
+    pushes.push(push("refs/heads/main", base, x));
+    if (when === "after") await Promise.all(pushes);
+    if (when === "before") await new Promise(resolve => setTimeout(resolve, 50));
+    pushes.push(push("refs/heads/main", base, y));
+    if (when === "before") { await new Promise(resolve => setTimeout(resolve, 50)); release(); }
+    for (const result of await Promise.all(pushes)) assert.equal(result.report[1], "ok refs/heads/main", result.progress.join("\n"));
+    assert.deepEqual(history(), ["y", "x", ...(behind ? ["other"] : []), "base"]);
+    const head = refs.get("refs/heads/main")!;
+    if (!behind) assert.equal(head, y, "the pushed commit itself");
+    assert.ok(created.includes(queueRunId("walkthrough", head)), "main got the commit its run checked");
+    assert.deepEqual([...refs.keys()].filter(ref => ref.startsWith("refs/effect-ci/")), []);
+  });
+
+test("a push that holds only what the queue ahead has lands with it, or gets its own run when that fails", async t => {
+  for (const fails of [false, true]) {
+    const { refs, created, commit, push, history, holdRuns, release, restore } = host();
+    t.after(restore);
+    const x = commit(base, { "x.txt": 20 }, "x"), y = commit(x, { [fails ? "broken.txt" : "y.txt"]: 21 }, "y");
+    holdRuns();
+    const first = push("refs/heads/main", base, y);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const second = push("refs/heads/main", base, x);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(a.report[1]!.startsWith("ok"), !fails);
+    assert.equal(b.report[1], "ok refs/heads/main", b.progress.join("\n"));
+    assert.deepEqual(history(), fails ? ["x", "base"] : ["y", "x", "base"]);
+    assert.ok(created.includes(queueRunId("walkthrough", refs.get("refs/heads/main")!)));
+    restore();
+  }
+});
+
 test("non-fast-forward pushes and deleting main are refused before anything runs", async t => {
   const { refs, created, push, restore } = host();
   t.after(restore);

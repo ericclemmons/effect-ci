@@ -98,8 +98,9 @@ const firstParentChain = async (reader: ObjectReader, tip: string, base: string,
   return chain.reverse();
 };
 
+const who = (name: string, email: string, at: number) => `${name.replace(/[<>\n]/g, "")} <${email.replace(/[<>\n]/g, "")}> ${at} +0000`;
+
 const commitBody = (tree: string, parent: string, commit: CommitInfo) => {
-  const who = (name: string, email: string, at: number) => `${name.replace(/[<>\n]/g, "")} <${email.replace(/[<>\n]/g, "")}> ${at} +0000`;
   return encoder.encode(`tree ${tree}\nparent ${parent}\n` +
     `author ${who(commit.author.name, commit.author.email, commit.authoredAt)}\n` +
     // Deterministic: rebuilding the same commit on the same parent gives the same ID (and run).
@@ -111,18 +112,38 @@ export type Rebased =
   | { readonly kind: "conflict"; readonly path: string }
   | { readonly kind: "not-fast-forward" };
 
-/** Replay the commits `before..after` on `onto`, one new commit each. */
+/** Replay the commits `before..after` on `onto`, one new commit each, but none that `onto` already
+ * has: the commit itself, a rebase of it, or its whole change (as `git rebase` does). `head` is
+ * `after` when it already is on top of `onto`, and `onto` when nothing is left. */
 export const rebase = async (reader: ObjectReader, onto: string, before: string, after: string): Promise<Rebased> => {
   const chain = await firstParentChain(reader, after, before);
   if (!chain) return { kind: "not-fast-forward" };
+  if (chain.some(commit => commit.hash === onto)) return { kind: "rebased", head: after, objects: new Map() };
   const objects = new Map<string, GitObject>();
   const treeOf = async (hash: string) => hash === zero ? emptyTree : (await reader.readCommit(hash))?.treeHash;
   let parent = onto, parentTree = await treeOf(onto), baseTree = await treeOf(before);
   if (!parentTree || !baseTree) return { kind: "not-fast-forward" };
+  const there = await firstParentChain(reader, onto, before) ?? [];
+  const sameWords = (a: CommitInfo, b: CommitInfo) => a.message.trimEnd() === b.message.trimEnd() &&
+    who(a.author.name, a.author.email, a.authoredAt) === who(b.author.name, b.author.email, b.authoredAt);
+  /** Whether `onto` has `commit`, or a rebase of it: the same author, time and message, and the same change. */
+  const has = async (commit: CommitInfo & { readonly hash: string }, from: string) => {
+    for (const [at, other] of there.entries()) {
+      if (other.hash === commit.hash) return true;
+      if (!sameWords(commit, other)) continue;
+      const under = at ? there[at - 1]!.treeHash : await treeOf(before);
+      const again = await mergeTrees(reader, from, under!, commit.treeHash, new Map()).catch(error => { if (error instanceof Conflict) return undefined; throw error; });
+      if (again === other.treeHash) return true;
+    }
+    return false;
+  };
   for (const commit of chain) {
+    if (await has(commit, baseTree)) { baseTree = commit.treeHash; continue; }
     let tree: string;
     try { tree = await mergeTrees(reader, baseTree, parentTree, commit.treeHash, objects); }
     catch (error) { if (error instanceof Conflict) return { kind: "conflict", path: error.path }; throw error; }
+    // Its whole change is there already. One that was empty to begin with stays.
+    if (tree === parentTree && commit.treeHash !== baseTree) { baseTree = commit.treeHash; continue; }
     const object: GitObject = { type: "commit", body: commitBody(tree, parent, commit) };
     parent = await objectId(object);
     objects.set(parent, object);
