@@ -335,45 +335,50 @@ read, and neither commit changed one.
 
 ## 8. Protect main on push
 
-Main moves only to a commit that passed. Add a deliberate type error:
+Main moves only to a commit that passed. Try to break it: give your coding agent
+this prompt, or type the two commands yourself:
 
-```sh
-echo 'export const port: number = "8787";' >> worker/index.ts
+```text tab="Your agent"
+Create src/port.ts with `export const port: number = "8787";`,
+commit it and `git push`. Don't check it first: I want to see
+main refuse it. Then read why, fix the line, and push again
+until main moves.
 ```
 
-Lint type-checks, so it fails:
+```sh tab="By hand"
+echo 'export const port: number = "8787";' > src/port.ts &&
+  git add . && git commit -m "feat: Add a port" && git push
 
-```console frame="terminal"
-$ ci run lint
-$ vp lint
-  × typescript(TS2322): Type 'string' is not assignable to type 'number'.
-    ╭─[worker/index.ts:13:14]
- 12 │ };
- 13 │ export const port: number = "8787";
-    ·              ────
-    ╰────
-Found 0 warnings and 1 error.
-Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint
+echo 'export const port: number = 8787;' > src/port.ts &&
+  git commit -a --amend --no-edit && git push
 ```
 
-Commit it and push anyway. Main rejects the push:
+Main refuses the first push, with file and line. That is all the agent needs.
+Recorded with Claude Code, trimmed; any agent that can run Git will do:
 
 ```console frame="terminal"
-$ git commit -am "chore: Break the port"
-$ git push
+$ git commit -qm "feat: add port module" && git push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking <commit> on main (<commit>)
+remote: effect-ci: checking b7aa7bc on main (12bd18b)
+remote: effect-ci: × build: failed (exit 2)
 …
-remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm lint
-remote: effect-ci: worker/index.ts(13,14): error TS2322: Type 'string' is not assignable to type 'number'.
-remote: effect-ci: ✗ main was not updated: <commit> did not pass
- ! [remote rejected] main -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>))
-```
+remote: effect-ci:   src/port.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
+…
+remote: effect-ci: ✗ main was not updated: b7aa7bc did not pass
+ ! [remote rejected] main -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-b7aa7bc…))
 
-Main stays on the last commit that passed. Undo yours:
+Rejected as expected: TS2322, string assigned to number. Fixing and amending.
 
-```sh
-git reset --hard HEAD~1
+$ printf 'export const port: number = 8787;\n' > src/port.ts && git add src/port.ts && git commit -q --amend --no-edit && git push
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: checking 7ffcb8d on main (12bd18b)
+remote: effect-ci: ✓ lint: passed
+remote: effect-ci: ✓ build: passed
+remote: effect-ci: ✓ main → 7ffcb8d
+…
+   12bd18b..7ffcb8d  main -> main
+
+Main refused the first push and accepted the second. It now points at `7ffcb8d`.
 ```
 
 ## 9. Ship with a human in the loop
