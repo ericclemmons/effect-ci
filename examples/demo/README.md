@@ -243,7 +243,7 @@ In a repository whose `origin` is somewhere else, skip this: `ci push` adds a
 
 ## 7. Run CI on push
 
-The first `ci run` left an empty `.agents/ci.ts`. Fill it in. `CI.workspace` is
+Create `.agents/ci.ts`. `CI.workspace` is
 this run's checkout with dependencies installed, once per run. `CI.all` runs
 lint and build side by side on it:
 

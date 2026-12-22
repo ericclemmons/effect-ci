@@ -130,8 +130,8 @@ $ ci run
 Error [CI_STEP_REQUIRED]: Choose a step: ci run <step>. Use ci list to see available steps.
 ```
 
-The first named run writes an empty `.agents/ci.ts`. Replace it with a workflow
-when you need your own steps, order or conditions: see
+Add a workflow in `.agents/ci.ts` when you need your own steps, order or
+conditions: see
 [CI.on](../ci/WORKFLOW.md).
 
 ## Plan without running

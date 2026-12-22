@@ -4,7 +4,7 @@ import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, ho
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -603,9 +603,8 @@ Examples:
 
 Without an explicit path, ci discovers .agents/ci.ts from the current directory
 or one of its parents.
-An empty .agents/ci.ts is a marker for package.json scripts and Vite+ tasks, which
-require an explicit step name. Help never initializes a project; a named run can
-create the empty marker.
+Without one, or with an empty one, package.json scripts and Vite+ tasks are the
+steps, and a run needs a step name.
 Run always runs here (a laptop, an agent sandbox, or the host's container) with
 the same commands and caches; only ci push runs a commit on the host.
 A global ci runs the project's own installed effect-ci when there is one
@@ -795,35 +794,6 @@ const inferJavaScriptProgram = (root: string): Program => {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
   })
-}
-
-/** An explicit named run opts this package into script discovery, never plan or list. */
-export const initializeJavaScriptProject = (
-  args: ReadonlyArray<string>,
-  cwd: string,
-): string | undefined => {
-  if (findWorkflow(cwd) || args.some((arg) =>
-    arg === "--workflow" || arg.startsWith("--workflow=") || looksLikeWorkflowPath(arg)
-  )) return undefined
-  const invocation = parseInvocation(args)
-  if (invocation.help || invocation.command !== "run") return undefined
-  // Validate the explicit selection before loading config or writing a marker.
-  requireTarget(invocation.targets)
-  const program = inferJavaScriptProgram(resolve(cwd))
-  selectedWorkflow(program, invocation.targets)
-  const directory = join(cwd, ".agents")
-  if (existsSync(directory)) {
-    const entry = lstatSync(directory)
-    if (!entry.isDirectory() || entry.isSymbolicLink()) {
-      throw new CliFailure("CI_INITIALIZATION_UNSAFE", ExitCode.usage,
-        "Zero-config initialization requires an ordinary project-owned .agents directory")
-    }
-  } else {
-    mkdirSync(directory)
-  }
-  const marker = join(directory, "ci.ts")
-  writeFileSync(marker, "", { flag: "wx" })
-  return marker
 }
 
 const printJson = (value: unknown): void => {
@@ -1327,7 +1297,7 @@ export const runCli = async (
       return
     }
     const explicit = args.some((arg) => arg === "--workflow" || arg.startsWith("--workflow=") || looksLikeWorkflowPath(arg))
-    // Readiness must not import project modules or initialize markers.
+    // Readiness must not import project modules.
     if (!explicit) {
       const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "doctor") {
@@ -1346,23 +1316,21 @@ export const runCli = async (
     }
     if (!explicit && !findWorkflow(cwd)) {
       const invocation = parseInvocation(args, value => { format = value })
-      if (invocation.help || invocation.command !== "run") {
-        let program: Program
-        try { program = inferJavaScriptProgram(resolve(cwd)) }
-        catch (error) {
-          if (invocation.help && error instanceof CliFailure &&
-              ["CI_ZERO_CONFIG_UNSUPPORTED", "CI_ZERO_CONFIG_NO_TASKS"].includes(error.code)) {
-            console.log(help("no workflow selected"))
-            process.exitCode = ExitCode.success
-            return
-          }
-          throw error
+      if (invocation.command === "run") restoreEnvironment = CIInternal.hideEventVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
+      let program: Program
+      try { program = inferJavaScriptProgram(resolve(cwd)) }
+      catch (error) {
+        if (invocation.help && error instanceof CliFailure &&
+            ["CI_ZERO_CONFIG_UNSUPPORTED", "CI_ZERO_CONFIG_NO_TASKS"].includes(error.code)) {
+          console.log(help("no workflow selected"))
+          process.exitCode = ExitCode.success
+          return
         }
-        process.exitCode = await main(program, args, resolve(cwd, ".agents/ci.ts"))
-        return
+        throw error
       }
+      process.exitCode = await main(program, args, resolve(cwd, ".agents/ci.ts"))
+      return
     }
-    initializeJavaScriptProject(args, cwd)
     restoreEnvironment = CIInternal.hideEventVariables(realpathSync(projectRoot(extractWorkflow(args, cwd).path)), line => console.error(`effect-ci: ${line}`))
     const loaded = await loadProgram(args, cwd)
     process.exitCode = await main(loaded.program, loaded.args, loaded.path)
