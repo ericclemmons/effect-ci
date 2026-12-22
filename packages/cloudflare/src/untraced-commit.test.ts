@@ -20,16 +20,16 @@ export default CI.workflow("w", function* () { yield* message })\n`)
     let n = 0
     const go = async (sha: string) => {
       const plain = { EFFECT_CI_REVISION: sha, EFFECT_CI_EVENT: "push", GITHUB_REF: `refs/heads/${ref}` }
-      const options: any = { ...branchSupersede({ namespace, repository: "r", ref: `refs/heads/${ref}`, revision: sha, defaultBranch: "main", environment: "image",
+      const options: any = { ...branchSupersede({ namespace, repository: "r", ref: `refs/heads/${ref}`, revision: sha, defaultBranch: "main", environment: "image", tracer: "/usr/local/bin/effect-ci-trace",
         variables: { given: async () => ({}), plain: async () => plain, seal: new BranchState(storage()) }, changes: async (a: string, b: string) => Supersede.commitChanges(origin, a, b) } as any)!, subscribe: async () => async () => {} }
-      const root = "/workspace/repository", check: any = { stepId: "message", command: `EFFECT_CI_HOST_WORKSPACE=1 ${untracedCheckMarker} ${process.execPath} /this-cli run message --format=text`, cwd: root, root, run: `r${++n}`, commit: sha, interrupt: async () => {} }
+      const root = "/workspace/repository", check: any = { stepId: "message", command: `EFFECT_CI_HOST_WORKSPACE=1 ${untracedCheckMarker} ${process.execPath} the-cli run message --format=text`, cwd: root, root, run: `r${++n}`, commit: sha, interrupt: async () => {} }
       if (await reusedResult(options, check)) return "REUSED"
       await options.coordinator.push(sha)
-      // This checkout may be a Container's /workspace/repository itself, so its own paths go in last.
       const w = temp(), dir = join(w, "repository"); execFileSync("git", ["clone", "-q", origin, dir]); execFileSync("git", ["checkout", "-q", sha], { cwd: dir })
       const { EFFECT_CI_TRACED: _, ...env } = process.env; let ran = false
       const r = await runSuperseded(options, { ...check, readFile: async (p: string) => { const f = join(dir, p); if (!existsSync(f)) return undefined; const text = readFileSync(f, "utf8"); return text.replaceAll(w, "/workspace") },
-        execute: async (c: string) => { ran = true; const r = spawnSync("/bin/sh", ["-c", c.replaceAll("/workspace", w).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("/this-cli", bin)], { cwd: dir, encoding: "utf8", env: { ...env, ...plain, HOME: home, AI_AGENT: "" } }); return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr } } })
+        // This checkout's own paths last: on a host it is in /workspace too.
+        execute: async (c: string) => { ran = true; const r = spawnSync("/bin/sh", ["-c", c.replaceAll("/workspace", w).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("the-cli", bin)], { cwd: dir, encoding: "utf8", env: { ...env, ...plain, HOME: home, AI_AGENT: "" } }); return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr } } })
       return ran ? `ran, exit ${r.exitCode}` : "REUSED"
     }
     assert.deepEqual([await go(first), await go(first), await go(amended)], ["ran, exit 0", "REUSED", "ran, exit 1"], ref)

@@ -51,11 +51,11 @@ const project = (t: TestContext, folder: "dist" | "src", also = "") => {
   /** The queue's run of `commit`; a pass lands it. */
   const queue = async (revision: string) => {
     const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", ref: undefined, revision, queue: { base: "main" }, landings: async () => landed,
-      defaultBranch: "main", environment: "image", changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
+      defaultBranch: "main", environment: "image", tracer: "/usr/local/bin/effect-ci-trace", changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
     const root = "/workspace/repository", check = { stepId: "test", command: "node a.test.mjs", cwd: root, run: `run ${revision}`, commit: revision }
     if (await reusedResult(options, check)) { landed.unshift(revision); return "reused" }
     const workspace = temporary(t), directory = join(workspace, "repository"), { EFFECT_CI_TRACED: _, ...env } = process.env
-    // The Container's paths and Linux's tools, in this folder.
+    // The Container's paths and Linux's tools, in this folder. The tracer last: on a host this checkout is in /workspace too.
     const shell = (command: string) => {
       const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")], { cwd: directory, encoding: "utf8", env: { ...env, CI: "true" } })
       return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }

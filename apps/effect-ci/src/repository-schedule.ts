@@ -2,7 +2,7 @@ import * as Cron from "effect/Cron";
 import * as Result from "effect/Result";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
-import { hostRunId, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { hostRunId, refusedByBudget, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 
 // A repository's `.agents/ci.ts` may `export const schedule = "0 3 * * *"`. On a
 // push that moves the default branch, the host reads that file as text (never
@@ -49,7 +49,10 @@ export const startScheduledRun = async (
   state: ScheduleState,
   scheduledTime: number,
   landed: (repo: string, branch: string, revision: string) => Promise<boolean>,
+  index?: Pick<RunIndex, "budgetNotice">,
 ): Promise<{ readonly instanceId: string } | { readonly skipped: string }> => {
+  const { refused } = await refusedByBudget(index);
+  if (refused) return { skipped: refused };
   if (!environment.ARTIFACTS) return { skipped: "no Artifacts binding" };
   using artifacts = await environment.ARTIFACTS.get(state.repo);
   const { remote, defaultBranch } = await artifacts.info();
