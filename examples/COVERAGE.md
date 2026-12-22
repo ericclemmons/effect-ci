@@ -65,14 +65,14 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 
 <a id="caching-reruns-and-verification"></a>
 
-### Speed up CI
+### Reuse and split work
 
 | Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | --- | :---: | :---: | :---: | :---: |
 | [Reuse downloaded packages across runs](./package-manager-cache) | Keep package downloads between installs so the next run fetches only what it needs. | ✅ | ✅ | ✅ | ✅ |
 | [Install once and run checks in parallel](./snapshot-fanout) | Give each check its own copy of the installed project so checks can start together. | ✅ | ✅ | ✅ | ✅ |
 | [Run parallel checks with dependencies preinstalled](./image-fanout) | Put the lockfile’s packages in a shared image so new containers skip the install. | — | — | — | ✅ |
-| [Run one test suite across several jobs](./test-splitting) | Divide tests among parallel jobs to finish sooner without running any test twice. | ✅ | ✅ | ✅ | ✅ |
+| [Run one test suite across several jobs](./test-splitting) | Divide tests among parallel jobs without running any test twice. | ✅ | ✅ | ✅ | ✅ |
 | [Balance parallel jobs using past test times](./timing-aware-splitting) | Spread slow tests across jobs so one job doesn’t hold up the rest. | ✅ | ✅ | ✅ | ✅ |
 | [Run each Turborepo task as a separate CI job](./turbo-distributed) | Build a shared library first, then let independent apps build at the same time. | — | ✅ | ✅ | 🔜 |
 | [Compare Turborepo build times with one or many containers](./turbo-split-bench) | Time the same project with empty caches to see whether splitting tasks pays off. | 🔜 | 🔜 | 🔜 | 🔜 |
