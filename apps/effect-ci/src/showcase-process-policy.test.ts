@@ -10,12 +10,13 @@ test("owned showcase execution drops capabilities before entering the project sh
   const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }));
   const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
     import {WorkspaceContainer} from './monorepo-container.ts';
+    import {SpanLog} from '@effect-ci/cloudflare';
     import {showcaseReadyCommand} from './showcase-process-policy.ts';
     export default{async fetch(request){const image=await request.text(),commands=[],stored=new Map();
       const host=Object.create(WorkspaceContainer.prototype);
       Object.defineProperties(host,{ctx:{value:{storage:{get:async k=>stored.get(k),put:async(k,v)=>stored.set(k,v)},container:{running:false,images:{showcase:'fixture',ci:'fixture'},start(){this.running=true},exec:async command=>{
         commands.push(command);return{output:async()=>({exitCode:0,stdout:new Uint8Array(),stderr:new Uint8Array()})};
-      }}}},env:{value:{}},queue:{value:Promise.resolve(),writable:true}});
+      }}}},env:{value:{}},spans:{value:new SpanLog()},queue:{value:Promise.resolve(),writable:true}});
       await host.execute('node project.mjs','/workspace/repository/examples/walkthrough','test',undefined,[],undefined,{image,loginShell:false,readyCommand:showcaseReadyCommand});
       return Response.json(commands);
     }};
@@ -27,7 +28,8 @@ test("owned showcase execution drops capabilities before entering the project sh
     for (const image of ["showcase", "ci"]) {
       const response = await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: image });
       assert.equal(response.status, 200);
-      const commands = await response.json() as string[][];
+      // The host's own two, fixed: whether the machine answers, and what it is. They read nothing of the project.
+      const commands = (await response.json() as string[][]).filter(command => command.join() !== "true" && !command.at(-1)!.includes("effect-ci-machine"));
       assert.equal(commands.length, 2, "readiness must precede the project process");
       for (const [index, command] of ["/usr/local/bin/node /opt/effect-ci-showcase/verify-process.cjs", "node project.mjs"].entries()) {
         const shell = ["/bin/sh", "-c", command];
