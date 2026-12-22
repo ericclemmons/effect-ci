@@ -342,7 +342,7 @@ async function route(request: Request, environment: Environment, context: Execut
     if (isRepoBrowserRoute(path)) {
       if (!signedIn) return new Response("Unauthorized", { status: 401 });
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
-      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
+      return repoBrowser(request, environment.ARTIFACTS, environment.EFFECT_CI_ARTIFACTS_NAMESPACE, repos => imageStore(context.exports).lastLandings(repos));
     }
     return new Response("Not found", { status: 404 });
   }
