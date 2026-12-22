@@ -1295,6 +1295,8 @@ test("tests, an approval and a deploy each run by themselves, whatever the proje
     assert.equal(await plan(function* () { yield* CI.all([tests, lint]); yield* ask(); yield* site; }, files, exported), "lint[] tests[] ci approval[lint,tests] site[ci approval]", where);
     // The value comes last and decides nothing; or it decides whether there's more.
     assert.equal(await plan(function* () { yield* tests; if (yield* changed) yield* lint; }, files, exported), "whole", where);
+    assert.equal(await plan(function* () { yield* tests; if ((yield* changed) === "code") yield* lint; }, files, exported), "whole", where);
+    assert.equal(await plan(function* () { yield* tests; switch (yield* changed) { case "code": yield* lint; } }, files, exported), "whole", where);
     assert.match(await plan(function* () { yield* deploy; if (yield* changed) yield* lint; }, files, exported), /returns a value to the workflow, and for now/, where);
   }
 });

@@ -2086,6 +2086,11 @@ const runStep = <A>(
 
 /** Plans again as if step `id` gave the workflow `value`. */
 const Instead = Context.Reference<{ readonly id: string; readonly value: unknown } | undefined>("@effect-ci/Instead", { defaultValue: () => undefined })
+/** The texts and numbers workflow bodies hold: what a value may be compared with (`=== "release"`). */
+const bodyTexts = new Set<unknown>()
+const readTexts = (body: unknown): void => {
+  if (typeof body === "function") for (const [, , text, number] of body.toString().matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1|\b(\d+(?:\.\d+)?)\b/g)) bodyTexts.add(number === undefined ? text : Number(number))
+}
 /** A generator without `return` gives nothing, whatever its steps read. */
 const mayReturn = ({ source }: StepDefinition) => !source || !/^\s*function\s*\*/.test(source) || /\breturn\b/.test(source)
 /** A step and every step it uses. */
@@ -2369,6 +2374,7 @@ export const workflow = <A>(
   id: string,
   body: WorkflowBody<A>,
 ): Workflow<A> => {
+  readTexts(body)
   const effect: Workflow<A>["effect"] = Effect.isEffect(body)
     ? bodyToEffect(body as StepBody<A>)
     : Effect.flatMap(WorkflowEvent, event => bodyToEffect<A>(() => body({ event })))
@@ -2417,6 +2423,7 @@ export const on: {
       return workflowDefinitions.has(result as never) ? (result as Workflow<unknown>).effect : result as never
     }))
   })
+  for (const handler of Object.values(handlers)) readTexts(handler)
   const definition = defineWorkflow("ci", effect, []) as Workflow<void>
   workflowRoutes.set(definition, Object.keys(handlers).filter(tag => handlers[tag as EventTag]) as Array<EventTag>)
   return definition
@@ -3970,7 +3977,8 @@ const interpret = <A>(
     )
 
     // `if (changed) yield* deploy` may end the workflow: with another value, does it ask for something else?
-    if (mode === "plan" && !runtime.guess.unsure.size && !(yield* Instead)) for (const id of runtime.guess.given) for (const value of [undefined, true]) {
+    if (mode === "plan" && !runtime.guess.unsure.size && !(yield* Instead)) for (const id of runtime.guess.given) for (const value of [undefined, true, ...bodyTexts]) {
+      if (runtime.guess.unsure.size) break
       const again = yield* Effect.exit(planAgain(workflowDefinition, { ...options, output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
         Effect.provideService(Instead, { id, value })))
       if (Exit.isFailure(again) ? Exit.isSuccess(result) : again.value.plan.nodes.length !== runtime.nodes.size || again.value.plan.nodes.some((node) => !runtime.nodes.has(node.id))) runtime.guess.unsure.add(id)
