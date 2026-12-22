@@ -1,15 +1,13 @@
 name: GitHub Actions / Recipe checks
 
-# About 250 jobs per run, so it runs on main. Pull requests get the Effect CI /
-# Monorepo checks; one that changes this file runs it too.
+# About 250 jobs per run (16 of the account's 20 runners at once), so it runs only when someone
+# starts it, or on a pull request that changes this file. Every pull request and release runs two
+# examples (examples.yml).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - .github/workflows/e2e.yml
-  # Main at release (publish.yml dispatches it) or by hand: not every main push.
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:

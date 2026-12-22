@@ -1,0 +1,35 @@
+name: Examples
+
+# Two examples, always the same, on every pull request and at every release (publish.yml dispatches it):
+# a single app and a monorepo. Each goes through a host as a user's push would (scripts/examples.ts: the
+# queue, main, then empty commits that must reuse every check), with no Cloudflare and no secret.
+# Every other example runs in e2e.yml, started by hand.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  example:
+    name: ${{ matrix.example }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [vite-react-cloudflare, turborepo-cache]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install
+      - run: node scripts/examples.ts ${{ matrix.example }}
