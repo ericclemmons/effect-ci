@@ -639,13 +639,15 @@ test("a step's output drops pnpm's progress chatter, keeping what it said", () =
 // never goes quiet, so the queue heard the failure first and stopped the push's follower before it
 // read the run's error.
 test("git push to main of a commit that fails while its run streams: Git hears what failed before 'not updated'", async t => {
-  const { push, release, holdRuns, setEvents, restore } = host();
+  const { push, queue, release, holdRuns, setEvents, pollEvery, restore } = host();
   t.after(restore);
-  let n = 0;
+  pollEvery(50); // Long enough that events every millisecond never look quiet.
+  let n = 0, ended = false;
   setEvents(async () => new Response(new ReadableStream<Uint8Array>({
     start(controller) {
       const timer = setInterval(() => {
-        try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: ++n, type: "step_started", stepName: "busy" })}\n`)); }
+        if (ended) clearInterval(timer);
+        try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: ++n, ...(ended ? { type: "workflow_errored" } : { type: "step_started", stepName: "busy" }) })}\n`)); }
         catch { clearInterval(timer); }
       }, 1);
     },
@@ -655,6 +657,9 @@ test("git push to main of a commit that fails while its run streams: Git hears w
   const pushed = push("refs/heads/main", base, broken);
   await new Promise(resolve => setTimeout(resolve, 50));
   release();
+  // The queue looks up the run's state, and knows before the run's own events say it.
+  while (await queue("walkthrough", "main").pending()) await new Promise(resolve => setTimeout(resolve, 5));
+  setTimeout(() => { ended = true; }, 100);
   const { progress } = await pushed;
   const refused = progress.findIndex(line => line.includes("was not updated"));
   assert.ok(refused > 0 && progress.slice(0, refused).some(line => line.includes("✖ queue race: broken on purpose")), progress.join("\n"));
