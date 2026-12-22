@@ -16,6 +16,7 @@ import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isInstalledDependency, lockfiles, notInstalledFile, notInstalledInput, toolCache } from "./input-evidence-match.ts"
+import type { GitAnswers } from "./git-inputs.ts"
 import { linkFollower } from "./links.ts"
 import type { TracedPaths } from "./supersede.ts"
 
@@ -36,6 +37,11 @@ export interface RawTrace {
   readonly links?: ReadonlyArray<readonly [string, string]>
   /** Each folder it moved, from and to. */
   readonly moves?: ReadonlyArray<readonly [string, string]>
+  /** Apart from `reads` and `readDirs`, when the host asked for that: what each Git command read in a `.git` folder,
+   * with the names of the variables that steered it. `followTrace` puts it back, or in `answers`. */
+  readonly git?: ReadonlyArray<{ readonly asked: ReadonlyArray<string>; readonly variables: ReadonlyArray<string>; readonly path: string; readonly listed: boolean }>
+  /** What it asked Git that names no commit by itself, and Git's answers. */
+  readonly answers?: GitAnswers
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
 }
