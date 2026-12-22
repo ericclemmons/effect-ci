@@ -6,13 +6,16 @@ publish = false
 
 # Standalone: not part of any Cargo workspace.
 [workspace]
+exclude = ["target"]
 
 [dependencies]
-# fspy isn't published. A `prebuilt-<commit>` tag builds on stable Rust: fspy's build script downloads
-# its preload library from the tag's release instead of building it with nightly `-Z bindeps`.
-fspy = { git = "https://github.com/voidzero-dev/vite-task", tag = "prebuilt-1411dfa45bea832a8b90e1677d76b5d3f90f7aa5" }
+# fspy isn't published, and ours has fspy.patch on it: build.sh puts it here.
+fspy = { path = "target/vite-task/crates/fspy" }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt", "fs", "process", "io-util", "io-std"] }
+tokio = { version = "1", features = ["macros", "rt", "fs", "process", "io-util", "io-std", "signal", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [profile.release]
 strip = true

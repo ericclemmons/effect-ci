@@ -82,9 +82,8 @@ container and Access applications. No API tokens unless --deploy-from-main.
 Prerequisite: cf auth login. Setup uses that login (or CLOUDFLARE_API_TOKEN),
 which must be able to create API tokens (cf's default scopes can).
 In a terminal, setup then signs you in to the host (ci login) unless your Access
-session for it is still valid. Run it in a project that has landed a commit:
-the host builds the project's image (tools and dependencies) now, so checks install nothing. Rerun ci setup to update the host:
-a setting you don't pass stays as it is.
+session for it is still valid. Rerun ci setup to update the host: a setting you
+don't pass stays as it is.
 
 --name <worker>          Host name (default effect-ci)
 --members                Let in every member of the Cloudflare account, whatever their role
@@ -161,7 +160,8 @@ Deployment state is kept in ~/.config/effect-ci. Remove the host with ci teardow
     }
   }
   // The host is up and signed in: a project's image is only a shortcut, so its failure is reported, not thrown.
-  try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
+  // Not asked for when the host builds none: the deploy set this to what the host has.
+  if (process.env.EFFECT_CI_DEPENDENCY_IMAGES === "1") try { await (deps.projectImage ?? ((host, line) => buildProjectImage(process.cwd(), host, line)))(origin, log) }
   catch (error) { log(`The project's image was not built: ${error instanceof Error ? error.message : String(error)}`) }
   log(["", ...nextText(result, true, push)].join("\n"))
 }

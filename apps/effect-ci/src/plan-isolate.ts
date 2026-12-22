@@ -19,7 +19,7 @@ import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
 export interface IsolatePlan {
-  /** planScript's output: { plan: { plan }, targets }. */
+  /** planScript's output: { plan: { plan } }. */
   readonly planned: unknown;
   /** Every path the evaluation read, found or not: a Dockerfile among them. */
   readonly reads: ReadonlyArray<string>;

@@ -220,6 +220,7 @@ Remove it, then set the host up again with the settings you want (repositories s
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
 | `--budget` | | `10` on a new host | Dollars this host's Containers may cost a month, or `off`. See [budget](#budget) |
 | `--image` | `EFFECT_CI_WORKSPACE_IMAGE` | | A digest-pinned image already in your account's registry (`registry.cloudflare.com/<account>/<repo>@sha256:…`) |
+| | `EFFECT_CI_DEPENDENCY_IMAGES` | off | `1`: checks start from an image with the project's [dependencies](#dependencies) |
 | | `EFFECT_CI_PROJECT_ROOT` | `.` | Project directory inside each pushed repository |
 | | `EFFECT_CI_ARTIFACTS_NAMESPACE` | the Worker name | Cloudflare Artifacts namespace that holds pushed repositories |
 | | `EFFECT_CI_DOCKERFILE` | | Your own workspace Dockerfile. Needs Docker and a clone (`pnpm run deploy`) |
@@ -270,6 +271,7 @@ remote: effect-ci: Change: ci setup --budget 25    (or: --budget off)
 ### Instance size
 
 Each check of a run gets its own container: 4 vCPU, 4 GiB memory, 10 GB disk.
+Background processes end with the check that started them, and an install's end with the install.
 That is the CPU of a public GitHub `ubuntu-latest` runner. Memory and disk are billed on what a
 container is given, used or not.
 
@@ -308,8 +310,9 @@ the plan.
 
 ### Dependencies
 
-Checks don't install. The host builds an image with your project's `node_modules`, and checks
-start from it:
+Each check installs. With `EFFECT_CI_DEPENDENCY_IMAGES=1` at setup, the host builds an image with your
+project's `node_modules`, and checks start from it (`0` turns it off again). It is off because a check
+that starts from the image is not yet faster than one that installs.
 
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.
@@ -366,6 +369,11 @@ the default branch moves only to a commit that passed (see
 reaches `approval.request(…)` prints the request and its approval URL on the
 push; `effect-ci push` asks in the terminal (see
 [Approvals](../../packages/cli/README.md#approvals)).
+
+A new repository protects your project's default branch, whichever branch you push
+first. `effect-ci push` asks `origin` for it, else takes your `main` or `master`.
+Plain `git push` protects `main`, or `master` when that is what you push. The push
+says which. It can't be changed later: push to a new repository name instead.
 
 Plain Git works the same: `effect-ci login` makes itself Git's credential
 helper for the host.
@@ -517,7 +525,7 @@ equivalent dependencies.
 
 ## Deploy from main with short-lived credentials
 
-Each run on `main` gets its own Cloudflare token for `cf deploy`. The token
+Each run on the default branch gets its own Cloudflare token for `cf deploy`. The token
 lasts 30 minutes, can only write Workers in this account, and is revoked when
 the run ends. Runs on other branches get no token. You never copy a token.
 
@@ -566,7 +574,7 @@ redacted.
 
 | Variable (at setup) | Default | Meaning |
 | --- | --- | --- |
-| `EFFECT_CI_DEPLOY_REFS` | `refs/heads/main` | Space-separated refs whose runs get a token |
+| `EFFECT_CI_DEPLOY_REFS` | each repository's default branch | Space-separated refs whose runs get a token, of those the host lands on |
 | `EFFECT_CI_DEPLOY_PERMISSIONS` | `Workers Scripts Write` | Comma-separated Cloudflare permission groups for each run's token |
 
 The workflow code itself can read the token with `CI.secret`. Only list a

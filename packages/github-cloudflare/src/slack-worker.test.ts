@@ -31,8 +31,22 @@ test("Slack callback verifies the run capability before sending a native Workflo
   assert.match(await (await send("wrong-capability")).text(), /invalid/)
   assert.equal(events.length, 0)
   assert.equal((await send()).status, 200)
-  assert.deepEqual(events, [{ type: approvalEventType("hosted:release"), payload: { decision: "approved", actor: "slack:T1:U1" } }])
+  assert.deepEqual(events, [{ type: await approvalEventType("hosted:release"), payload: { decision: "approved", actor: "slack:T1:U1" } }])
   status = "complete"
   assert.match(await (await send()).text(), /already finished/)
   assert.equal(events.length, 1)
+})
+
+test("an answer reaches only the approval it was given for, however alike two names are", async () => {
+  const events: Array<{ readonly type: string }> = []
+  const environment = { EFFECT_CI_API_TOKEN: "run-secret", GITHUB_APP_ID: "app", GITHUB_PRIVATE_KEY: "unused", GITHUB_WEBHOOK_SECRET: "unused" }
+  const application = worker({ workflow: () => ({ get: async () => ({ status: async () => ({ status: "waiting" }), sendEvent: async (event: { readonly type: string }) => { events.push(event) } }) }) as unknown as Workflow })
+  const names = ["ci:deploy web", "ci:deploy-web", "ci-deploy-web", `ci:${"a long step name ".repeat(10)}`]
+  for (const name of names) {
+    const url = `https://ci.example/runs/run/approvals/${encodeURIComponent(name)}?token=${await approvalToken(environment.EFFECT_CI_API_TOKEN, "run", name)}`
+    const answered = await application.fetch(new Request(url, { method: "POST", headers: { origin: "https://ci.example", "content-type": "application/json" }, body: JSON.stringify({ decision: "approved" }) }), environment as WorkerEnvironment)
+    assert.equal(answered.status, 200, await answered.text())
+  }
+  assert.equal(new Set(events.map(event => event.type)).size, names.length)
+  for (const { type } of events) assert.match(type, /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,99}$/)
 })

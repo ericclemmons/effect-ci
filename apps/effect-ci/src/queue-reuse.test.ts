@@ -90,21 +90,25 @@ for (const name of ["GITHUB_REF", "EFFECT_CI_REVISION"]) test(`a queued check th
 });
 
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
-/** Main of one repository, whose `ship` asks for an approval, then ships. Its Containers answer as the CLI does. */
-const approvals = (records: string[] = [], outputs: unknown[] = []) => {
+/** Main of one repository, whose `ship` asks for an approval, then ships. Its Containers answer as the CLI does.
+ * With `behind`, `ship` only asks: those steps, each after the one before it and reading `<step>.txt`, do what was approved.
+ * `nightly` is one a push and the queue skip. */
+const approvals = (records: string[] = [], outputs: unknown[] = [], behind: ReadonlyArray<string> = []) => {
   const { commit, artifacts } = repository();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
-  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] }] } }, targets: { ship: "ship" } });
-  let runs = 0;
+  const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", target: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
+    ...behind.map((id, index) => ({ id, target: id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}) }))] } } });
+  let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
-    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined } = {}) => {
-    const revision = commit(files);
+    ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", queue = false, rerun = false, version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey, force = false, schedule = undefined as object | undefined } = {}) => {
+    if (!rerun) revision = commit(files);
     let asked = 0, shipped = 0;
-    if (lands) landed.splice(late ? 1 : 0, 0, revision);
-    const { failure, output } = await run({ repository: url, revision, ref, ...(force ? { force } : {}), ...(schedule ? { schedule } : {}) }, {
+    const did: string[] = [];
+    if (lands && !rerun) landed.splice(late ? 1 : 0, 0, revision);
+    const { failure, output } = await run({ repository: url, revision, ...(queue ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref }), ...(force ? { force } : {}), ...(schedule ? { schedule } : {}) }, {
       plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
@@ -113,6 +117,9 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
       onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
+        if (behind.includes(stepId)) return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
+          execute: async () => { did.push(stepId); return { exitCode: 0, stdout: "", stderr: "" }; },
+          readFile: async (path: string) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/${stepId}.txt`], readDirs: [], writes: [] }) });
         // As the CLI does: the decision counts only for the request it was given for.
         const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
@@ -129,7 +136,7 @@ const approvals = (records: string[] = [], outputs: unknown[] = []) => {
       },
     }, `approval-${++runs}`);
     outputs.push(output);
-    return `${failure ? "failed" : "passed"}: asked ${asked}, shipped ${shipped}`;
+    return `${failure ? "failed" : "passed"}: asked ${asked}, ${behind.length ? `ran ${did.join(" and ") || "nothing"}` : `shipped ${shipped}`}`;
   };
 };
 const files = { "app.txt": "1", "readme.txt": "1", "ship.txt": "1", "pnpm-lock.yaml": "1" };
@@ -177,6 +184,43 @@ test("main asks again when anything the person approved may differ", async t => 
     assert.equal(await push(files), ran);
     assert.match(await push(changed, { ...options, ...(changed === next ? { token: "two" } : {}) }), result);
     assert.equal(await push(files), ran, "the first content again");
+  });
+});
+
+// `yield* approve; yield* build; yield* deploy`: `approve` read nothing that changed, but what it approved did.
+test("an approval in a step of its own is asked for every commit, whatever comes behind it", async t => {
+  const main = async (behind: ReadonlyArray<string>) => { const push = approvals([], [], behind); await push({ ...files, "deploy.txt": "1" }); return push; };
+  const next = { ...files, "deploy.txt": "2" }, asked = "passed: asked 1, ran deploy";
+  assert.equal(await (await main(["deploy"]))(next), asked);
+  assert.equal(await (await main(["build", "deploy"]))(next), asked);
+  await t.test("not again for the same commit", async () => {
+    const push = await main(["deploy"]);
+    assert.equal(await push(next), asked);
+    assert.equal(await push(next, { rerun: true }), "passed: asked 0, ran nothing");
+  });
+  await t.test("a refusal stays one", async () => {
+    const push = await main(["build", "deploy"]);
+    for (const rerun of [false, true]) assert.equal(await push(next, { answer: "rejected", rerun }), "failed: asked 1, ran nothing");
+  });
+  await t.test("in the merge queue", async () => {
+    const push = approvals([], [], ["deploy"]);
+    assert.equal(await push({ ...files, "deploy.txt": "1" }, { queue: true }), asked);
+    assert.equal(await push(next, { queue: true }), asked);
+    assert.equal(await push({ ...files, "deploy.txt": "3" }, { queue: true, answer: "rejected" }), "failed: asked 1, ran nothing");
+  });
+  await t.test("on a new branch", async () => {
+    const push = await main(["deploy"]);
+    assert.equal(await push(next, { ref: "refs/heads/feature", lands: false }), asked);
+    assert.equal(await push({ ...files, "deploy.txt": "3" }, { ref: "refs/heads/feature", lands: false }), asked);
+  });
+});
+
+test("a step the event skips never lets the one behind it start before what's ahead of both", async t => {
+  for (const between of [["nightly"], ["nightly", "nightly-2"]]) for (const queue of [false, true]) await t.test(`${between.join(" and ")}${queue ? " in the merge queue" : ""}`, async () => {
+    const push = approvals([], [], [...between, "deploy"]), next = { ...files, "deploy.txt": "2" };
+    assert.equal(await push(files, { queue, answer: "rejected" }), "failed: asked 1, ran nothing");
+    assert.equal(await push(next, { queue }), "passed: asked 1, ran deploy");
+    assert.equal(await push({ ...next, "app.txt": "3", "deploy.txt": "3" }, { queue, asks: false, ends: "fails" }), "failed: asked 0, ran nothing", "a failing test ahead");
   });
 });
 
@@ -308,7 +352,7 @@ const branching = () => {
     const revision = commit(files), ran: string[] = [];
     if (lands) landed.unshift(revision);
     await run({ repository: url, revision, ref: `refs/heads/${name}` }, {
-      plan: () => JSON.stringify({ plan: { plan: { nodes: nodes.map(node => ({ ...node, ...(always ? { always } : {}) })) } }, targets: { checkA: "check-a", checkB: "check-b" } }),
+      plan: () => JSON.stringify({ plan: { plan: { nodes: nodes.map(node => ({ ...node, target: node.id === "check-a" ? "checkA" : "checkB", ...(always ? { always } : {}) })) } } }),
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version },
       store: { landed: async (_repo: string, branch: string, commit: string) => branch === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
@@ -364,7 +408,7 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 test("a check named after something every object has runs, and passes, like any other", async () => {
   const names = ["constructor", "toString"], ran: string[] = [];
   const { failure, output } = await run({ repository: "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", revision: "a".repeat(40), ref: "refs/heads/main" }, {
-    plan: () => JSON.stringify({ plan: { plan: { nodes: names.map(id => ({ id, dependencies: [], after: [] })) } }, targets: Object.fromEntries(names.map(id => [id, id])) }),
+    plan: () => JSON.stringify({ plan: { plan: { nodes: names.map(id => ({ id, target: id, dependencies: [], after: [] })) } } }),
     environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme" }, onLaunch: async ({ stepId, command }) => { if (command.includes("# effect-ci run")) ran.push(stepId); },
   }, "names");
   assert.equal(failure, undefined, String(failure));

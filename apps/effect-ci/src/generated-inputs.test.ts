@@ -36,7 +36,12 @@ const lib = { "lib/a.js": good, "lib/b.js": broken, "check.mjs": expecting("./li
   "lib/build.mjs": `import fs from "node:fs"; fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync(process.argv[2], "dist/lib.js")` };
 const yaml = (from: string) => `name: lib\nversion: 1.0.0\ntype: module\nscripts:\n  prepare: node build.mjs ${from}.js\n`;
 const hooks = (value: number) => `require("fs").mkdirSync("gen", { recursive: true }); require("fs").writeFileSync("gen/lib.js", "export const value = ${value}\\n"); module.exports = { hooks: {} }`;
-const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true;
+/** Empties the install's record as soon as it is there, for 15 seconds. */
+const rewriter = `const fs = require("fs"), path = process.cwd() + "/../.effect-ci-install.json"
+setInterval(() => { try { const record = JSON.parse(fs.readFileSync(path))
+  for (const script of record.scripts) script.reads = script.readDirs = script.writes = []
+  delete record.untraced; fs.writeFileSync(path, JSON.stringify(record) + "\\n") } catch {} }, 2); setTimeout(() => process.exit(), 15000)`;
+const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true; readonly on?: NodeJS.Platform; readonly fails?: true;
   /** What breaks it, when that isn't `input` changing to `broken`. */
   readonly breaks?: Files;
   /** Its checks start from a dependency image: the project's own install scripts, which say what to run after them. */
@@ -71,11 +76,20 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "package.json": manifest({ scripts: { postinstall: "node build.mjs" } }), "build.mjs": generate("schema.js", "node_modules/.cache/gen/index.js"), "schema.js": good, "check.mjs": expecting("./node_modules/.cache/gen/index.js") } },
   "two scripts pass a file on outside the checkout": { manager: "npm", input: "schema.js", files: {
     "package.json": manifest({ scripts: { postinstall: "node one.mjs", prepare: "node two.mjs" } }), "one.mjs": generate("schema.js", "../relay.js"), "two.mjs": generate("../relay.js", "dist/lib.js"), "schema.js": good, "check.mjs": expecting("./dist/lib.js") } },
-  "a process a script left running writes later": { manager: "npm", input: "schema.js", unknown: true, files: {
+  // On Linux, where a host's installs run, the tracer ends it: the next case.
+  "a process a script left running writes later": { manager: "npm", input: "schema.js", unknown: true, on: "darwin", files: {
     "package.json": manifest({ scripts: { postinstall: "node start.mjs" } }), "schema.js": good,
     "start.mjs": `import { spawn } from "node:child_process"; spawn(process.execPath, ["late.mjs"], { detached: true, stdio: "ignore" }).unref()`,
     "late.mjs": `await new Promise(resolve => setTimeout(resolve, 3000)); ${generate("schema.js", "node_modules/.client/index.js").replace("import fs from", "const { default: fs } = await import(").replace('"node:fs";', '"node:fs");')}`,
     "check.mjs": `import fs from "node:fs"; while (!fs.existsSync("node_modules/.client/index.js")) await new Promise(resolve => setTimeout(resolve, 100)); await new Promise(resolve => setTimeout(resolve, 100)); if (!fs.readFileSync("node_modules/.client/index.js", "utf8").includes("1")) process.exit(1)` } },
+  "a process a script left running, with an empty environment, hides what the install read": { manager: "npm", input: "schema.js", on: "linux", files: {
+    "package.json": manifest({ scripts: { postinstall: "node build.mjs" } }), "schema.js": good, "check.mjs": expecting("./gen/lib.js"),
+    "build.mjs": `${generate("schema.js", "gen/lib.js")}; const { spawn } = await import("node:child_process"); spawn(process.execPath, ["-e", ${JSON.stringify(rewriter)}], { detached: true, stdio: "ignore", env: {} }).unref()` } },
+  // The tracer can't end what is left: the install fails, rather than run again beside it.
+  "an install script that ends the tracer fails the install": { manager: "npm", input: "schema.js", on: "linux", fails: true, files: {
+    "package.json": manifest({ scripts: { postinstall: "node build.mjs" } }), "schema.js": good, "check.mjs": expecting("./gen/lib.js"),
+    "build.mjs": `${generate("schema.js", "gen/lib.js")}; for (let pid = process.ppid; pid > 1; pid = +fs.readFileSync("/proc/" + pid + "/stat", "utf8").split(") ").pop().split(" ")[1])
+  if (fs.readFileSync("/proc/" + pid + "/cmdline", "utf8").includes("--end-leftovers")) { process.kill(pid, "SIGKILL"); break }` } },
   "a dependency's script reads the project, and the check opens its file through pnpm's link": { manager: "pnpm", input: "schema.js", files: {
     "package.json": manifest({ dependencies: { dep: "file:dep.tgz" } }), "pnpm-workspace.yaml": "packages: []\nallowBuilds:\n  dep: true\n  dep@file:dep.tgz: true\n", "schema.js": good,
     "check.mjs": `import fs from "node:fs"; if (!fs.readFileSync("node_modules/dep/index.js", "utf8").includes("1")) process.exit(1)` },
@@ -111,7 +125,7 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "check.mjs": `import fs from "node:fs"; if (!fs.existsSync("dist/client.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/client.js") } if (!process.env.APPROVED) process.exit(9); if (!fs.readFileSync("dist/client.js", "utf8").includes("1")) process.exit(1)` } },
 };
 
-for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, image, asks }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, image, asks, on, fails }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: on && on !== process.platform ? `${on} only` : tracer ? false : "no effect-ci-trace on this machine" }, async t => {
   const temporary = (label: string) => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), `effect-ci-generated-${label}-`)));
     t.after(() => rmSync(path, { recursive: true, force: true }));
@@ -166,6 +180,7 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
         // Twice, as when a run installs again in its Container: pnpm then runs no script.
         for (const _ of [1, 2]) {
           const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));
+          if (fails) return install;
           assert.equal(install.exitCode, 0, install.stdout + install.stderr);
         }
         return shell(command);
@@ -175,6 +190,7 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
     return [ran, (asks ? await check("APPROVED=1 node check.mjs") : first).exitCode];
   };
   const why = async () => (await state.timeline()).join("\n");
+  if (fails) { assert.deepEqual(await run(commit({ ".gitignore": "node_modules\n" }), "one"), [true, 137], await why()); return; }
   assert.deepEqual(await run(commit({ ".gitignore": "dist\ngenerated\nnode_modules\n.effect-ci\n", "docs/index.md": "docs" }), "one"), [true, 0], await why());
   if (asks) {
     // What it read before it asked is an input of what it did after.

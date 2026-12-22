@@ -10,7 +10,7 @@ type Login = { readonly token: string; readonly accountId: string }
 interface Binding { readonly name: string; readonly type: string; readonly text?: string }
 /** Settings the Worker holds as plain text under the name setup reads them by. */
 const plain = ["EFFECT_CI_INSTANCE_TYPE", "EFFECT_CI_RUN_CONTAINERS", "EFFECT_CI_MAX_CONTAINERS", "EFFECT_CI_DEPLOY_REFS",
-  "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_STATE_STORE", "EFFECT_CI_FIRST_BUDGET"]
+  "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_STATE_STORE", "EFFECT_CI_FIRST_BUDGET", "EFFECT_CI_DEPENDENCY_IMAGES"]
 
 export interface LiveHost {
   /** The variables setup reads. */
@@ -80,6 +80,8 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     console.error(`${name} runs in an image of its own that it doesn't record: without --image or EFFECT_CI_DOCKERFILE, it goes back to the default one.`)
   const settings = Object.fromEntries(Object.entries({
     ...Object.fromEntries(plain.map(key => [key, text(key)])),
+    // What every host was given before its default was each repository's own default branch.
+    ...(text("EFFECT_CI_DEPLOY_REFS") === "refs/heads/main" ? { EFFECT_CI_DEPLOY_REFS: undefined } : {}),
     EFFECT_CI_MAX_RUNS: versions?.[0]?.concurrency?.limit ? String(versions[0].concurrency.limit) : undefined,
     EFFECT_CI_WORKSPACE_IMAGE: custom,
     ...(fromMain ? { EFFECT_CI_DEPLOY_FROM_MAIN: "1" } : {}),
