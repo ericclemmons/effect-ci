@@ -781,3 +781,47 @@ test("the push gate calls the merge queue again after the runtime's internal err
   await assert.rejects(retryInternal(async () => { calls++; throw new Error("internal error; reference = x"); }, 1, 3), /internal error/);
   assert.equal(calls, 3);
 });
+
+test("a request to storage waits only for what it needs, and its token is revoked on an open handle", async t => {
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  let live = new Set<string>(), closed = 0, refuseEarly = false;
+  const began: string[] = [];
+  const open = async () => {
+    let usable = true, known = false;
+    const call = async <A>(name: string, answer: () => A) => { began.push(name); if (!usable) throw Error(`${name} on a closed handle`); await wait(40); return answer(); };
+    return {
+      info: () => call("info", () => { known = true; return { remote: "https://storage.invalid/app.git", defaultBranch: "main" }; }),
+      createToken: (scope: string, seconds: number) => {
+        const early = !known;
+        return call(`createToken ${scope} ${seconds}`, () => { if (refuseEarly && early) throw Error("not yet"); const plaintext = `token-${live.size}`; live.add(plaintext); return { plaintext }; });
+      },
+      revokeToken: (token: string) => call("revokeToken", () => live.delete(token)),
+      [Symbol.dispose]() { usable = false; closed++; },
+    };
+  };
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = (async (_url: string, init: RequestInit) => { began.push(`fetch ${init.method}`); return new Response("0000"); }) as typeof fetch;
+  const later: Promise<unknown>[] = [];
+  const ask = async (path: string, init: RequestInit = {}) => {
+    began.length = 0; later.length = 0; closed = 0; live = new Set();
+    const response = await gitEndpoint(new Request(`https://host.invalid/git/app.git${path}`, init), { environment: { ARTIFACTS: { get: open } as unknown as Artifacts },
+      workflow: {} as never, runUrl: id => id, events: async () => new Response(""), queue: () => { throw Error("no queue"); }, later: work => { later.push(work); } });
+    const answered = [...began];
+    await response.arrayBuffer();
+    await Promise.all(later);
+    assert.equal(live.size, 0, "every token was revoked");
+    return { status: response.status, answered };
+  };
+  for (const early of [false, true]) {
+    refuseEarly = early;
+    const again = early ? ["createToken write 60"] : [];
+    assert.deepEqual(await ask("/info/refs?service=git-receive-pack"), { status: 200, answered: ["createToken write 60", "info", ...again, "fetch GET", "revokeToken"] });
+    assert.deepEqual([began.length, closed, later.length], [4 + again.length, 1, 1], "the answer came before the revoke ended");
+  }
+  refuseEarly = false;
+  assert.deepEqual(await ask("/git-upload-pack", { method: "POST", body: "0000" }), { status: 200, answered: ["createToken read 600", "info", "fetch POST"] });
+  assert.equal(closed, 1);
+  // Git's empty request before a large push asks storage nothing.
+  assert.deepEqual(await ask("/git-receive-pack", { method: "POST", body: "0000", headers: { "content-length": "4" } }), { status: 200, answered: [] });
+});
