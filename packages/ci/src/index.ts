@@ -36,7 +36,7 @@ import {
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
-import { makeDemandOrder } from "./demand-order.ts"
+import { makeDemandOrder, type Use as DemandUse } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
@@ -543,7 +543,8 @@ interface Ask {
 interface Demand {
   readonly id: string
   readonly ask: Ask
-  readonly completed: ReadonlyArray<string>
+  readonly use: DemandUse
+  readonly completed: ReadonlyArray<DemandUse>
   readonly commands: number
 }
 const plainAsk: Ask = { conditions: [], live: true, optional: false }
@@ -2672,6 +2673,7 @@ const makeRuntime = (
     const order = makeDemandOrder()
     /** By what asked: what a use the event skips would have started after. It counts only when no use holds. */
     const skippedOrder = new Map<string, Map<string, ReadonlyArray<string>>>()
+    const liveSkipped = new Set<string>()
     const firstBy = new Map<string, string>()
     const bodies = new Map<string, ReadonlyArray<Demand>>()
     const completedRollbacks: Array<{
@@ -3132,12 +3134,15 @@ const makeRuntime = (
         })
       }),
       demand: (parent, child, ask = plainAsk) => order.demand(child, ask.live, () => parent.startsWith("$") || order.demanded(parent)).pipe(
-        Effect.tap(({ before, holds, first, completed }) => Effect.sync(() => {
-          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, completed, commands: nodes.get(parent)?.commands.length ?? 0 }])
+        Effect.tap(({ before, holds, first, use, completed }) => Effect.sync(() => {
+          if (mode === "plan") bodies.set(parent, [...bodies.get(parent) ?? [], { id: child, ask, use, completed, commands: nodes.get(parent)?.commands.length ?? 0 }])
           if (!holds) {
             // The first use counts, and in the order they came: a step's own demands before its next sibling's.
             const all = skippedOrder.get(parent) ?? new Map<string, ReadonlyArray<string>>()
-            return void skippedOrder.set(parent, all.has(child) ? all : all.set(child, before))
+            // A use the event skips counts only until one it doesn't.
+            if (!all.has(child) || (ask.live && !liveSkipped.has(`${parent}->${child}`))) { all.delete(child); all.set(child, before) }
+            if (ask.live) liveSkipped.add(`${parent}->${child}`)
+            return void skippedOrder.set(parent, all)
           }
           if (first) firstBy.set(child, parent)
           for (const id of before) afterEdges.add(`${child}->${id}`)
@@ -3673,15 +3678,21 @@ const toPlan = (
 
   // An ordering edge that a dependency or another path already implies adds nothing.
   const firm = new Map([...dependencies].map(([id, all]) => [id, all.filter((dependency) => !mayMiss(id, dependency))] as const))
-  const before = (id: string) => [...(firm.get(id) ?? []), ...(after.get(id) ?? [])]
-  const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
-    from === to || (!seen.has(from) && seen.add(from) &&
-      // One that may fail says nothing about what it ran.
-      (isOptional(from) ? after.get(from) ?? [] : before(from)).some((next) => reaches(next, to, seen)))
-  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) ||
-    before(id).some((other) => other !== target && reaches(other, target))
-  const ahead = (id: string) => anyLoose
-    ? [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).some((other) => reaches(other, target))).sort() : []
+  /** One use of it may have let it fail: what comes after it may not count on its pass. */
+  const mayFail = (id: string) => runtime.optionalSteps.has(id) && asksOf(id).some((ask) => ask.optional)
+  /** `to` passed by the time `from` ended. What a step uses passed only if the step did, and what's ahead of it did either way. */
+  const reaches = (from: string, to: string, passed: boolean, seen = new Set<string>()): boolean => {
+    const key = `${passed} ${from}`
+    if (from === to) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    return (passed ? firm.get(from) ?? [] : []).some((next) => reaches(next, to, true, seen)) ||
+      (after.get(from) ?? []).some((next) => reaches(next, to, !mayFail(next), seen))
+  }
+  const uses = (id: string, target: string) => (firm.get(id) ?? []).some((other) => other !== target && reaches(other, target, true))
+  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) || uses(id, target) ||
+    (after.get(id) ?? []).some((other) => other !== target && reaches(other, target, !mayFail(other)))
+  const ahead = (id: string) => [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).includes(target) || uses(id, target)).sort()
 
   /** All that has to pass before `id` starts. */
   const awaited = new Map<string, ReadonlySet<string>>()
@@ -3696,16 +3707,19 @@ const toPlan = (
   }
   /** Runs `id` by itself, as a check does, and finds what it reaches only after something that waits for it. */
   const late = (id: string): ReadonlyArray<string> => {
-    const uses = new Set<string>(), found = new Set<string>(), did = new Map<string, ReadonlySet<string>>()
+    const uses = new Set<string>(), found = new Set<string>(), did = new Map<string, { readonly passed: ReadonlySet<string>; readonly result: ReadonlySet<string> }>()
     const visit = (from: string) => { if (!uses.has(from)) { uses.add(from); for (const { id: used, ask } of runtime.bodies.get(from) ?? []) if (ask.live) visit(used) } }
     visit(id)
     /** What passed once `step` has, when `passed` had before it. */
     const run = (step: string, passed: ReadonlySet<string>): ReadonlySet<string> => {
+      // Beside another (`CI.all`), or after one it went on without, this use may be the first: only what passed before every use counts.
       const known = did.get(step)
-      if (known) return known
-      did.set(step, new Set())
+      if (known) {
+        if ([...known.passed].every((other) => passed.has(other))) return known.result
+        passed = new Set([...known.passed].filter((other) => passed.has(other)))
+      }
       const works = (now: ReadonlySet<string>) => { for (const target of awaits(step)) if (uses.has(target) && target !== step && !now.has(target) && !within(target).includes(id)) found.add(target) }
-      const gained = new Map<string, ReadonlySet<string>>(), all = new Set(passed)
+      const gained = new Map<DemandUse, ReadonlySet<string>>(), all = new Set(passed)
       let commands = 0
       for (const demand of runtime.bodies.get(step) ?? []) if (demand.ask.live) {
         if (demand.commands > commands) works(all)
@@ -3713,12 +3727,12 @@ const toPlan = (
         const now = new Set([...passed, ...demand.completed.flatMap((other) => [...gained.get(other) ?? []])])
         const gain = run(demand.id, now)
         // What it goes on without may have failed.
-        gained.set(demand.id, new Set([...now, ...gained.get(demand.id) ?? [], ...demand.ask.optional ? [] : gain]))
-        for (const other of gained.get(demand.id)!) all.add(other)
+        gained.set(demand.use, demand.ask.optional ? now : new Set([...now, ...gain]))
+        for (const other of gained.get(demand.use)!) all.add(other)
       }
       works(all)
       const result = new Set([...all, step])
-      did.set(step, result)
+      did.set(step, { passed, result })
       return result
     }
     run(id, new Set())

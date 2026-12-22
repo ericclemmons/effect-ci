@@ -522,8 +522,11 @@ const splitPlan = (planned: unknown, event?: CI.Event): { readonly checks: Reado
       seen.add(before);
       const stands = skipped(before) ? closure(before) : [before];
       for (const step of stands) if (!firm.has(step) && requested.includes(step)) found.add(step);
-      // Nor does an optional check that runs it say what's ahead of it passed.
-      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) wait(closure(before));
+      // Nor does an optional check that runs it say that it passed, or what's ahead of it: what it uses may be a check that must.
+      if (skipped(before) || !leaves.some(leaf => byId.get(leaf)!.optional !== true && closure(leaf, true).has(before))) {
+        for (const step of closure(before)) if (!firm.has(step) && leaves.includes(step)) found.add(step);
+        wait(closure(before));
+      }
     } };
     wait([...closure(id), ...byId.get(id)?.within ?? []]);
     return found;
