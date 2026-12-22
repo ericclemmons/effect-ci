@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { budgetCommand } from "@effect-ci/app/budget-change"
 import type { HostBudget } from "@effect-ci/app/budget"
 import { removeGitCredentialHelpers } from "./git-credential.ts"
-import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, type SetupDependencies } from "./infrastructure.ts"
+import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, waitForSignIn, type SetupDependencies } from "./infrastructure.ts"
 import { hostRepository } from "./push.ts"
 
 const url = "https://effect-ci.example.workers.dev"
@@ -38,7 +40,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   delete process.env.EFFECT_CI_WORKER_NAME
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, { ask, ...flags }) => { asks.push(ask !== undefined); deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
-    interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
+    interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {}, signInReady: async () => {},
     host: asked => ({ name: asked ?? "effect-ci", ...mine }), link: () => undefined, login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, repository: () => undefined, pushUrl: () => `${url}/git/my-app.git`,
     budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
@@ -149,6 +151,50 @@ test("setup says what remote it added, and that the Container limit is per host"
 test("a failed sign-in after deploying says the host is up and how to finish", async () => {
   await assert.rejects(setup([], { login: async () => { throw new Error("cf access login https://effect-ci.example.workers.dev failed") } }),
     new RegExp(`host is deployed, but signing in failed: cf access login .* failed\\nRun: ci login ${url}`))
+})
+
+/** A new host: `answer` says, per connection, whether the server it reaches already knows the Access application. */
+const newHost = async (t: { after: (end: () => void) => void }, answer: (connection: number) => boolean) => {
+  let connections = 0
+  const server = createServer((_request, response) => {
+    if (answer(++connections)) response.writeHead(302, { location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/host?kid=aud" }).end()
+    else response.writeHead(200).end()
+  })
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, connections: () => connections }
+}
+
+test("setup signs in only once every connection to the new host is sent to the Access sign-in", async t => {
+  // Round one: no server knows the application. Round two: one of five still doesn't. Then all do.
+  const host = await newHost(t, connection => connection > 5 && connection !== 8)
+  const connectionsAtLogin: number[] = []
+  const { lines } = await setup([], { deploy: async () => ({ ...deployed, url: host.url }),
+    signInReady: (at, log) => waitForSignIn(at, log, { delayMs: 60, quietMs: 30 }), login: async () => { connectionsAtLogin.push(host.connections()) } })
+  assert.deepEqual(connectionsAtLogin, [15])
+  const waiting = lines.indexOf(`Waiting for ${new URL(host.url).host} to be ready…`)
+  assert.equal(lines.indexOf(`Signing in to ${host.url} (ci login)…`), waiting + 1)
+  assert.equal(lines.filter(line => line.startsWith("Waiting for")).length, 1)
+
+  const ready = await newHost(t, () => true), said: string[] = []
+  await waitForSignIn(ready.url, line => said.push(line))
+  assert.deepEqual([ready.connections(), said], [5, []], "a host that is ready is asked once, without a word")
+})
+
+test("a host that never asks for a sign-in ends with how to finish, and opens no browser", async t => {
+  const host = await newHost(t, () => false), logins: string[] = []
+  await assert.rejects(setup([], { deploy: async () => ({ ...deployed, url: host.url }),
+    signInReady: (at, log) => waitForSignIn(at, log, { timeoutMs: 60, delayMs: 10 }), login: async at => { logins.push(at) } }),
+    new RegExp(`host is deployed, but signing in failed: .* doesn't ask for a sign-in yet\\nRun: ci login ${host.url}`))
+  assert.deepEqual(logins, [])
+})
+
+test("a cancelled sign-in is not tried again", async t => {
+  const host = await newHost(t, () => true)
+  let logins = 0
+  await assert.rejects(setup([], { deploy: async () => ({ ...deployed, url: host.url }), signInReady: waitForSignIn,
+    login: async () => { logins++; throw new Error(`cf access login ${host.url} failed`) } }), /signing in failed: cf access login .* failed\nRun: ci login/)
+  assert.deepEqual([logins, host.connections()], [1, 5])
 })
 
 test("GitHub Actions commands quote an unusual credentials path and never contain secret values", () => {

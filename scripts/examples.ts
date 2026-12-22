@@ -1,0 +1,333 @@
+// Runs examples as a host does, on this machine: a commit goes through the queue, lands and runs on main; an empty
+// commit after it has to reuse every check. The host's program, the CLI, the tracer and the reuse decision are the
+// real ones; each Container is a fresh clone in a folder of its own. No Docker, no Cloudflare, no login.
+//
+//   node scripts/examples.ts [name...] [--against <commit or saved run>] [--release <version>] [--out <folder>] [-v]
+//
+// `--against <commit>` runs that commit first, its effect-ci and its examples, and shows both side by side.
+// Each example is also copied out and installed as a user would, with effect-ci as npm would publish it from this
+// checkout, or an exact `--release <version>` from npm, and run there with its own command.
+// It exits 1 when something is wrong that wasn't there; without it, when anything is wrong.
+// A run saved with `--out` can be compared with too: give its file.
+import { execFile, execFileSync, spawnSync } from "node:child_process"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { homedir, tmpdir } from "node:os"
+import { delimiter, dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import * as CI from "@effect-ci/ci"
+import * as CIInternal from "@effect-ci/ci/internal"
+import * as Supersede from "@effect-ci/ci/supersede"
+import { traceBinary } from "@effect-ci/ci/trace"
+import * as Effect from "effect/Effect"
+import { runEnvironment } from "../apps/effect-ci/src/deploy-credentials.ts"
+import { checkRunMarker, standaloneProgram } from "../apps/effect-ci/src/standalone-program.ts"
+import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../packages/cloudflare/src/branch-supersede.ts"
+import { pack } from "../packages/effect-ci/pack.ts"
+
+/** One more run, on main, for what else the example promises. */
+interface Then {
+  readonly what: string
+  /** A commit that changes this file, or the first in this folder with that text. */
+  readonly edit?: readonly [file: string, from: string, to: string]
+  /** The answer to its approvals. */
+  readonly no?: true
+  readonly fails?: true
+  /** The only checks that run again. */
+  readonly checks?: ReadonlyArray<string>
+  readonly prints?: string
+  readonly neverPrints?: string
+}
+interface Example {
+  readonly secrets?: Readonly<Record<string, string>>
+  /** Stand-ins for the package scripts that need an account. */
+  readonly scripts?: Readonly<Record<string, string>>
+  readonly asks?: number
+  /** What a user runs in a copy, when `ci run` alone needs names. */
+  readonly names?: ReadonlyArray<string>
+  readonly then?: ReadonlyArray<Then>
+}
+
+const examples: Readonly<Record<string, Example>> = {
+  "zero-config": { names: ["lint", "test", "build"] },
+  "vite-react-cloudflare": { names: ["lint", "build"] },
+  "node-npm": {},
+  "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
+  "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"] }] },
+  "approval-split": { asks: 2, then: [{ what: "a no stops the deploy", edit: ["README.md", "", "\n"], no: true, fails: true, neverPrints: "echo cf deploy" }] },
+  "rollback-compensation": { then: [{ what: "a failed deploy is rolled back", edit: [".agents", "echo deploy", "exit 1"], fails: true, prints: "echo rollback" }] },
+  "secure-secrets": { secrets: { GITHUB_TOKEN: "made-up-for-this-run" } },
+}
+
+interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly wrong: ReadonlyArray<string> }
+
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, release: { type: "string" }, verbose: { type: "boolean", short: "v" } } })
+if (!values.verbose) console.info = () => {}
+const repository = fileURLToPath(new URL("..", import.meta.url)), cli = join(repository, "packages/cli/src/hosted.ts"), root = "/workspace/repository"
+const tracer = traceBinary()
+if (!tracer) throw new Error("There is no tracer for this machine")
+const unknown = positionals.filter((name) => !(name in examples))
+if (unknown.length) throw new Error(`Not set up here: ${unknown.join(", ")}. There are: ${Object.keys(examples).join(", ")}`)
+
+const temporaries: Array<string> = []
+const temporary = () => { const path = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-examples-"))); temporaries.push(path); return path }
+
+// An empty home and only these variables: nothing here can sign in to Cloudflare, npm or GitHub. Downloads are kept.
+const home = temporary(), bin = join(home, "bin")
+mkdirSync(bin)
+symlinkSync(process.execPath, join(bin, "node"))
+for (const tool of ["npm", "npx", "pnpm"]) {
+  const found = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter)].map((folder) => join(folder, tool)).find((path) => existsSync(path))
+  if (found) symlinkSync(realpathSync(found), join(bin, tool))
+}
+const clean = { HOME: home, PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter), TMPDIR: tmpdir(), CI: "true",
+  // A host runs its own CLI, not the one the project installs.
+  EFFECT_CI_NO_LOCAL: "1",
+  npm_config_cache: join(homedir(), ".npm"), npm_config_store_dir: join(homedir(), "Library/pnpm/store") }
+
+const storage = () => {
+  const values = new Map<string, unknown>()
+  return {
+    get: async (key: string) => structuredClone(values.get(key)),
+    put: async (key: string | object, value?: unknown) => { for (const [name, entry] of typeof key === "string" ? [[key, value] as const] : Object.entries(key)) values.set(name, structuredClone(entry)) },
+    delete: async (keys: string | ReadonlyArray<string>) => { for (const name of [keys].flat()) values.delete(name) },
+    list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))),
+  } as unknown as ConstructorParameters<typeof BranchState>[0]
+}
+
+const newBranch = () => Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })
+
+const runExample = async (name: string, example: Example): Promise<ReadonlyArray<Round>> => {
+  const origin = temporary(), secrets = example.secrets ?? {}
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=examples", "-c", "user.email=examples@example.invalid", ...args], { cwd: origin, encoding: "utf8", env: clean }).trim()
+  cpSync(join(repository, "examples", name), origin, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
+  if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n")
+  // Its lockfile is this repository's, or left to its user: a project of its own has one.
+  const manifest = join(origin, "package.json")
+  if (existsSync(manifest) && !["package-lock.json", "pnpm-lock.yaml"].some((file) => existsSync(join(origin, file)))) {
+    const text = readFileSync(manifest, "utf8")
+    if (text.includes("workspace:")) writeFileSync(manifest, JSON.stringify({ ...JSON.parse(text), dependencies: {}, devDependencies: {} }, undefined, 2))
+    execFileSync(existsSync(join(origin, "pnpm-workspace.yaml")) ? "pnpm install --lockfile-only" : "npm install --package-lock-only", { cwd: origin, env: clean, shell: true, stdio: "pipe" })
+  }
+  if (example.scripts) {
+    const project = JSON.parse(readFileSync(manifest, "utf8")) as { readonly scripts: Readonly<Record<string, string>> }
+    writeFileSync(manifest, JSON.stringify({ ...project, scripts: { ...project.scripts, ...example.scripts } }, undefined, 2))
+  }
+  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "first")
+
+  const branches = new Map<string, ReturnType<typeof newBranch>>(), landed: Array<string> = []
+  const branch = (id: string) => branches.get(id) ?? branches.set(id, newBranch()).get(id)!
+  const changes = async (from: string, to: string) => Supersede.commitChanges(origin, from, to)
+
+  const run = async (round: string, on: "queue" | "main", { reuses, no, fails, checks, prints, neverPrints }: Partial<Then> & { readonly reuses?: true } = {}): Promise<Round> => {
+    const revision = git("rev-parse", "HEAD"), ref = on === "main" ? "refs/heads/main" : `refs/effect-ci/queue/main/${revision}`
+    const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...(on === "queue" ? { queue: { base: "main" } } : {}) })
+    if (on === "main") await branch("main").push(revision)
+    const landings = async () => landed, subscribe = async () => async () => {}
+    const options: SupersedeRun = on === "main" ? { coordinator: branch("main"), branch: "main", protected: true, environment: "image", landed: landings, changes, subscribe }
+      : { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image", ref: undefined, queue: { base: "main" }, landings, changes })!, subscribe }
+
+    const containers = new Map<string, ReturnType<typeof start>>()
+    const start = () => {
+      const workspace = temporary(), directory = join(workspace, "repository")
+      execFileSync("git", ["clone", "-q", origin, directory], { env: clean })
+      const path = (cwd: string, file: string) => (file.startsWith("/") ? file : join(cwd, file)).replace("/workspace", workspace)
+      // A Container's paths and Linux's tools, in this folder.
+      const execute = (command: string, given: Readonly<Record<string, string>> = {}) => new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
+        const text = command.replaceAll("/workspace", workspace).replaceAll("/opt/effect-ci/src/hosted.ts", cli).replaceAll("/usr/local/bin/effect-ci-trace", tracer).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")
+        execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
+          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : 0, stdout, stderr }))
+      })
+      return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
+    }
+    const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start()).get(stepId)!
+    const ran = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
+    let asked = 0, failure: unknown
+    const check = (stepId: string, command: string) => ({ root, cwd: root, commit: revision, run: `${on} ${revision}`, stepId, command })
+    const program = standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
+      containers: 4,
+      event: CIInternal.eventFromName(event.EFFECT_CI_EVENT!, { provider: "cloudflare", ref }),
+      reuse: async ({ stepId, command }) => { const pass = !!await reusedResult(options, check(stepId, command)); if (pass) reused.push(stepId); return pass },
+      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameCommit }) => !!await approvedResult(options, { ...check(stepId, command), asked, sameCommit }) } : {}),
+    })
+    const started = Date.now()
+    try {
+      await CI.runPromise(program.workflow, {
+        output: "silent", ci: true,
+        approval: { request: () => Effect.sync(() => { asked++; return { decision: no ? "rejected" as const : "approved" as const } }) },
+        source: { checkout: Effect.succeed(CI.Workspace.local(root)) },
+        // As a Container's snapshot: the step goes on with the files it left.
+        workspacePersistence: { commit: ({ workspace }) => Effect.succeed(workspace), checkpoint: () => Effect.succeed({ provider: "here", value: "" }), restore: ({ checkpoint }) => Effect.succeed(checkpoint.workspace) },
+        workspaceFileSystem: {
+          readFile: ({ cwd }, file, stepId) => Effect.promise(() => container(stepId).readFile(container(stepId).path(cwd, file))),
+          exists: ({ cwd }, file, stepId) => Effect.sync(() => existsSync(container(stepId).path(cwd, file))),
+        },
+        executor: { execute: ({ command, stepId, ...request }) => Effect.promise(async () => {
+          const { execute, readFile } = container(stepId), names = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? []
+          const granted = Object.fromEntries(names.flatMap((name) => secrets[name] === undefined ? [] : [[name, secrets[name]]]))
+          const isRun = /\$r run /.test(command)
+          if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
+          const result = command.includes(checkRunMarker)
+            ? await runSuperseded(options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, interrupt: async () => {} })
+            : await execute(command, granted)
+          if (isRun || result.exitCode) printed.push(result.stdout, result.stderr)
+          if (values.verbose) console.log(`--- ${name}, ${round}: ${stepId} exited ${result.exitCode}\n${result.stdout}${result.stderr}`)
+          return result
+        }) },
+      })
+    } catch (error) { failure = error }
+    const seconds = Math.round((Date.now() - started) / 100) / 10, output = printed.join("\n"), names = [...ran].sort()
+    if (!failure && on === "queue") landed.unshift(revision)
+    const wrong = [
+      ...(failure && !fails ? [`failed: ${(failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.slice(0, 160)}`] : []),
+      ...(!failure && fails ? ["passed, and should have failed"] : []),
+      ...(!failure && !ran.size && !always.size && !reused.length ? ["ran nothing"] : []),
+      ...(reuses && names.length ? [`not reused: ${names.join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []),
+      ...(checks && names.join() !== [...checks].sort().join() ? [`ran ${names.join(", ") || "nothing"}, not ${checks.join(", ")}`] : []),
+      ...(!reuses && on === "main" && !no && !checks && !fails && asked !== (example.asks ?? 0) ? [`asked ${asked} times, not ${example.asks ?? 0}`] : []),
+      ...(prints && !output.includes(prints) ? [`never printed ${prints}`] : []),
+      ...(neverPrints && output.includes(neverPrints) ? [`printed ${neverPrints}`] : []),
+      ...(Object.values(secrets).some((secret) => output.includes(secret)) ? ["printed a secret"] : []),
+    ]
+    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, wrong }
+  }
+
+  const rounds: Array<Round> = []
+  const add = async (...args: Parameters<typeof run>) => { const round = await run(...args); rounds.push(round); return !round.wrong.length }
+  const failed = () => rounds.some(({ wrong }) => wrong.some((text) => text.startsWith("failed")))
+  await add("first, queue", "queue")
+  if (failed()) return rounds
+  await add("first, main", "main")
+  git("commit", "-q", "--allow-empty", "-m", "empty")
+  await add("empty, queue", "queue", { reuses: true })
+  await add("empty, main", "main", { reuses: true })
+  for (const { what, edit, ...expected } of example.then ?? []) {
+    if (edit) {
+      const [path, from, to] = edit
+      const file = git("ls-files", path).split("\n").find((each) => readFileSync(join(origin, each), "utf8").includes(from))
+      if (file === undefined) throw new Error(`${path} has no ${JSON.stringify(from)}`)
+      const text = readFileSync(join(origin, file), "utf8")
+      writeFileSync(join(origin, file), from ? text.replace(from, () => to) : text + to)
+      git("commit", "-qam", what)
+    }
+    landed.unshift(git("rev-parse", "HEAD"))
+    await add(what, "main", expected)
+  }
+  return rounds
+}
+
+/** The example as a user gets it: copied, installed from npm, run. Undefined when that works, else what broke. */
+const runCopy = (name: string, example: Example, effectCi: string): string | undefined => {
+  const project = temporary(), secrets = example.secrets ?? {}
+  /** What the command says is wrong; undefined when it passes. */
+  const attempt = (what: string, command: string, env: Readonly<Record<string, string>> = {}) => {
+    try { execFileSync("/bin/sh", ["-c", command], { cwd: project, env: { ...clean, ...env }, encoding: "utf8", stdio: "pipe", timeout: 600_000 }); return undefined } catch (error) {
+      const { stdout, stderr } = error as { readonly stdout: string; readonly stderr: string }, lines = `${stderr}\n${stdout}`.split("\n").map((line) => line.trim())
+      if (values.verbose) console.log(`--- ${name}, copied: ${command}\n${stdout}${stderr}`)
+      return `${what}: ${(lines.find((line) => /ERR|error|unsupported/i.test(line) && !/npm (?:ERR!|error) code/.test(line)) ?? lines.find((line) => line) ?? "failed").slice(0, 140)}`
+    }
+  }
+  cpSync(join(repository, "examples", name), project, { recursive: true, filter: (path) => !/\/(node_modules|\.effect-ci|dist)$/.test(path) })
+  if (!existsSync(join(project, "package.json"))) writeFileSync(join(project, "package.json"), '{ "private": true, "type": "module" }\n')
+  if (!existsSync(join(project, ".gitignore"))) writeFileSync(join(project, ".gitignore"), "node_modules\n.effect-ci\n")
+  const pnpm = existsSync(join(project, "pnpm-lock.yaml")) || existsSync(join(project, "pnpm-workspace.yaml"))
+  const install = attempt("install", pnpm ? `pnpm add --save-dev '${effectCi}'` : `npm install --save-dev --no-fund --no-audit '${effectCi}'`)
+  if (install) return install
+  const missing = new Set<string>()
+  const agents = join(project, ".agents")
+  for (const file of existsSync(agents) ? readdirSync(agents, { recursive: true, encoding: "utf8" }).filter((each) => each.endsWith(".ts")) : [])
+    for (const [, specifier] of readFileSync(join(agents, file), "utf8").matchAll(/^(?:import\s+|(?:import|export)\s[^"';=]*\sfrom\s+)["']([^."'][^"']*)["']/gm))
+      if (!specifier!.startsWith("node:")) try { createRequire(join(agents, file)).resolve(specifier!) } catch { missing.add(specifier!) }
+  if (missing.size) return `import: ${[...missing].sort().join(", ")} not installed`
+  // One that deploys on main is a change on a branch here.
+  execFileSync("/bin/sh", ["-c", `git init -q -b ${example.scripts ? "my-change" : "main"} && git add -A && git -c user.name=examples -c user.email=examples@example.invalid commit -qm first`], { cwd: project, env: clean })
+  return attempt("run", ["node_modules/.bin/ci run", ...example.names ?? [], "--format=text"].join(" "), { EFFECT_CI_APPROVAL: "approved", ...secrets, EFFECT_CI_ENV: Object.keys(secrets).join(",") })
+}
+
+interface Result { readonly name: string; readonly passed: boolean; readonly rounds: ReadonlyArray<Round>; /** What breaks in a copy; "" for nothing. */ readonly copied?: string }
+interface Saved { readonly commit: string; readonly examples: ReadonlyArray<Result> }
+const columns = ["first, queue", "first, main", "empty, queue", "empty, main"]
+const names = positionals.length ? positionals : Object.keys(examples)
+const secondsOf = (round: Round | undefined) => round ? `${round.seconds.toFixed(1)} s` : "—"
+const wrongOf = ({ rounds }: Result) => rounds.flatMap(({ name, wrong }) => wrong.map((text) => `${name}: ${text}`))
+const resultOf = (result: Result) => result.passed ? ["passed", ...result.rounds.slice(columns.length).map(({ name }) => name)].join("; ") : `FAILED: ${wrongOf(result).join("; ")}`
+
+const copyOf = ({ copied }: Result) => copied === undefined ? "—" : copied ? `BROKEN: ${copied}` : "works"
+
+const runAll = async (): Promise<ReadonlyArray<Result>> => {
+  const results: Array<Result> = []
+  for (const name of names) {
+    // An older commit may not have it yet.
+    if (!existsSync(join(repository, "examples", name))) continue
+    const rounds = await runExample(name, examples[name]!).catch((error: unknown): ReadonlyArray<Round> => [{ name: "setup", seconds: 0, ran: [], reused: [], asked: 0, wrong: [String(error).split("\n")[0]!] }])
+    const result = { name, passed: rounds.every(({ wrong }) => !wrong.length), rounds, copied: runCopy(name, examples[name]!, effectCi) ?? "" }
+    results.push(result)
+    console.log(`| ${name} | ${resultOf(result)} | ${copyOf(result)} | ${columns.map((column) => secondsOf(rounds.find((round) => round.name === column))).join(" | ")} |`)
+    for (const path of temporaries.splice(kept)) rmSync(path, { recursive: true, force: true })
+  }
+  return results
+}
+const table = (title: string) => console.log(`\n${title}\n\n| Example | Result | Copied out of the repo | ${columns.join(" | ")} |\n|---|---|---|${columns.map(() => "---").join("|")}|`)
+const inRepository = (...args: ReadonlyArray<string>) => execFileSync("git", args, { cwd: repository, encoding: "utf8" }).trim()
+const commit = inRepository("rev-parse", "HEAD"), changed = inRepository("status", "--porcelain") !== ""
+const here = `${commit.slice(0, 8)}${changed ? " with changes" : ""}`
+
+/** What each example ran and reused in each round, before and after. */
+const compare = (title: string, before: ReadonlyArray<Result>, after: ReadonlyArray<Result>) => {
+  console.log(`\n| Example | | ${title} | ${here} |\n|---|---|---|---|`)
+  const did = (round: Round | undefined) => round ? `${secondsOf(round)}; ran ${round.ran.join(", ") || "nothing"}${round.reused.length ? `; reused ${round.reused.join(", ")}` : ""}${round.asked ? `; asked ${round.asked}` : ""}` : "—"
+  for (const { name } of after) {
+    const [old, now] = [before, after].map((results) => results.find((result) => result.name === name))
+    console.log(`| ${name} | result | ${old ? resultOf(old) : "—"} | ${now ? resultOf(now) : "—"} |`)
+    console.log(`| | copied | ${old ? copyOf(old) : "—"} | ${now ? copyOf(now) : "—"} |`)
+    for (const column of columns) console.log(`| | ${column} | ${[old, now].map((result) => did(result?.rounds.find((round) => round.name === column))).join(" | ")} |`)
+  }
+}
+
+/** What went wrong in `after` and not in `before`: a round, or the copy. */
+const worseThan = (before: ReadonlyArray<Result>, after: ReadonlyArray<Result>) => after.flatMap(({ name, rounds, copied }) => {
+  const old = before.find((result) => result.name === name), oldWrong = new Set(old?.rounds.filter(({ wrong }) => wrong.length).map((round) => round.name))
+  return [...rounds.filter((round) => round.wrong.length && !oldWrong.has(round.name)).map((round) => `${name}, ${round.name}: ${round.wrong.join("; ")}`), ...(copied && !old?.copied ? [`${name}, copied: ${copied}`] : [])]
+})
+
+const effectCi = values.release ? `effect-ci@${values.release}` : pack(temporary())
+let kept = temporaries.length, before: ReadonlyArray<Result> | undefined, against = "", results: ReadonlyArray<Result> = []
+try {
+  if (values.against && existsSync(values.against)) {
+    const saved = JSON.parse(readFileSync(values.against, "utf8")) as Saved
+    before = saved.examples; against = saved.commit.slice(0, 8)
+  } else if (values.against) {
+    const wanted = inRepository("rev-parse", `${values.against}^{commit}`), folder = join(temporary(), "repository"), out = temporary()
+    against = wanted.slice(0, 8)
+    kept = temporaries.length
+    console.log(`Installing ${against}`)
+    inRepository("worktree", "add", "--quiet", "--detach", folder, wanted)
+    try {
+      execFileSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], { cwd: folder, stdio: "pipe" })
+      execFileSync(process.execPath, ["scripts/plan-sdk.mjs"], { cwd: join(folder, "apps/effect-ci"), stdio: "pipe" })
+      // This script, on that commit's code.
+      cpSync(fileURLToPath(import.meta.url), join(folder, "scripts/examples.ts"))
+      // It exits 1 when an example fails there, which the comparison shows.
+      spawnSync(process.execPath, ["scripts/examples.ts", ...names, "--out", out, ...values.verbose ? ["--verbose"] : []], { cwd: folder, stdio: "inherit" })
+    } finally { inRepository("worktree", "remove", "--force", folder) }
+    const [file] = readdirSync(out)
+    if (!file) throw new Error(`The run of ${against} wrote no result`)
+    before = (JSON.parse(readFileSync(join(out, file), "utf8")) as Saved).examples
+  }
+  table(`The examples of ${here}`)
+  results = await runAll()
+  if (before) compare(against, before, results)
+} finally { for (const path of temporaries) rmSync(path, { recursive: true, force: true }) }
+
+if (values.out) {
+  const date = new Date().toISOString(), file = join(values.out, `${date.slice(0, 16).replaceAll(":", "")}-${commit.slice(0, 8)}.json`)
+  mkdirSync(values.out, { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ commit, changed, effectCi: values.release ?? "packed from this commit", date, node: process.version, examples: results }, undefined, 2)}\n`)
+  console.log(`\n${file}`)
+}
+if (before) {
+  const worse = worseThan(before, results)
+  console.log(worse.length ? `\nWorse than ${against}:\n${worse.map((line) => `- ${line}`).join("\n")}` : `\nNothing is worse than ${against}`)
+  process.exitCode = worse.length ? 1 : 0
+} else process.exitCode = results.every(({ passed, copied }) => passed && !copied) ? 0 : 1
