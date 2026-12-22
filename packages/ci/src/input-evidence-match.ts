@@ -77,6 +77,10 @@ export const lockfiles = {
 /** Whether a traced path is inside an installed `node_modules`. */
 export const isInstalledDependency = (path: string): boolean => path.split("/").includes("node_modules")
 
+/** Paths a host never lists as read: what the install read stands for what is in node_modules, and `.effect-ci/` is
+ * Effect CI's own. A commit that changes a file there (Git may track a fixture's node_modules) runs every check. */
+export const neverListed = (path: string): boolean => isInstalledDependency(path) || path === ".effect-ci" || path.startsWith(".effect-ci/")
+
 /** A tool's own cache inside node_modules, such as Vite's: not an install or an output. A run that reads a file
  * there without writing it depends on it: an install script may have made it. */
 export const toolCache = (path: string): boolean => /(^|\/)node_modules\/\.(cache|vite|vite-temp|vitest-cache)(\/|$)/.test(path)

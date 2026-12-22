@@ -38,6 +38,8 @@ export interface RawTrace {
   readonly moves?: ReadonlyArray<readonly [string, string]>
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
+  /** A host left out what it read in node_modules (`neverListed`): the lockfiles still count. */
+  readonly installed?: boolean
 }
 
 /** A stored run. Paths are relative to the cache root. */
@@ -468,16 +470,16 @@ const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
  * project's own files, so no lockfile stands for its content.
  * Without it (a runner that can't read the checkout, such as a Cloudflare Container), every path
  * stays: one that was in the checkout first is an input, and one that wasn't matches no commit.
- * Installed files are only named by their folders (`packages`): the runner has to know what made them.
+ * Installed files are left out: the runner has to know what made them.
  */
-export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes">, before?: Before) => {
+export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "reads" | "readDirs" | "writes" | "installed">, before?: Before) => {
   const written = new Set(trace.writes.map(path => inside(root, path)).filter(path => path !== undefined))
   const installs = notInstalls(written)
   const tracked = (path: string) => before?.tracked.has(path) === true
   const cache = (path: string) => !tracked(path) && installs(path)
   const writes = new Set([...written].filter(path => !cache(path)))
   const git = gitPaths(root)
-  let installed = false
+  let installed = trace.installed === true
   const wasThere = (path: string) => !before || before.files.has(path) || before.folders.has(path)
   // Not there before: the run wrote it, or it is inside a folder the run made (the tracer misses
   // some writes, such as macOS `cp`).
@@ -503,12 +505,9 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
     if (tracked(relativePath)) return relativePath
     if (toolCache(relativePath)) return undefined
     if (!isInstalledDependency(relativePath)) return relativePath
-    if (!before) packages.add(packagesFolder(relativePath))
     installed = true
     return undefined
   }
-  // The node_modules folders it read. Without `before`, nothing says which of their files Git tracks.
-  const packages = new Set<string>()
   const own = toolFiles(new Set(trace.writes.map(path => resolve(root, path))))
   const files = new Set<string>(), dirs = new Set<string>(), outside = new Set<string>(), outsideDirs = new Set<string>()
   const sort = (inner: Set<string>, outer: Set<string>, listed: boolean) => (path: string) => {
@@ -539,7 +538,7 @@ export const tracedInputs = (root: string, cwd: string, trace: Pick<RawTrace, "r
     }
     if (relative(root, directory) === "" || dirname(directory) === directory) break
   }
-  return { files: [...files], dirs: [...dirs], outside: [...outside], outsideDirs: [...outsideDirs], lockfiles: lockfilePaths, writes, packages: [...packages] }
+  return { files: [...files], dirs: [...dirs], outside: [...outside], outsideDirs: [...outsideDirs], lockfiles: lockfilePaths, writes }
 }
 
 /** Git state a run changed besides its index and objects: a replay wouldn't change it again. */

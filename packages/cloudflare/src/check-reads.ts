@@ -3,8 +3,8 @@
  * in the check's Container (check-reads-main.ts): the traces of a big project are many megabytes, and its Objects
  * share 128 MB. Only the compressed record leaves it.
  */
-import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
-import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { neverListed } from "@effect-ci/ci/input-evidence-match"
+import { tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
 import { packedLimit, packReads, type PackedReads } from "./packed-reads.ts"
 
 /** What a check read, by path. Cloudflare keeps paths only: changes come from commits, not digests. */
@@ -109,24 +109,15 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     return script.branch ? { ...read, files: read.files.filter(path => path !== ".git/HEAD") } : read
   })]
   const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
-    writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
-  // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
-  // change below one the check read or wrote in is an input. What was installed there is in no commit:
-  // what the install read stands for it.
-  const packages = new Set(inputs.packages)
-  const written = inputs.writes.filter(path => {
-    if (!isInstalledDependency(path)) return true
-    packages.add(packagesFolder(path))
-    return false
-  })
-  const { files: writes, below } = writtenPaths(written)
+    writes: all.flatMap(({ writes }) => [...writes]) }
+  const { files: writes, below } = writtenPaths(inputs.writes.filter(path => !neverListed(path)))
   const reads: CheckReads = {
     // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have
     // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
     // the Container's, which the check's key covers (`SupersedeOptions.environment`).
     files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
-      .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
-    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
+      .filter(path => !neverListed(path)).map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
+    dirs: Object.fromEntries([...inputs.dirs.filter(path => !neverListed(path)), ...below.map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
   return reads
 }
