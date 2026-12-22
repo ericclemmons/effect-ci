@@ -351,6 +351,11 @@ test("a file no commit has that a step reads where it moved it is an input", { s
   assert.match(second.output, /two/)
 })
 
+test("a step that hard-links a file of the project isn't reused", { skip }, () => {
+  using linked = project(["ln in.txt out.txt && cat out.txt && rm out.txt"], { "in.txt": "one" })
+  assert.match(linked.run().output, /not cached: 'in\.txt' changed while it ran/)
+})
+
 for (const folder of [".client", ".cache/client"]) test(`a file an install script generated into node_modules/${folder} is an input; the package manager's notes are not`, { skip }, () => {
   using at = project(["node check.mjs"], { "check.mjs": `import { fields } from './node_modules/${folder}/index.js'; import fs from 'node:fs'; fs.readdirSync('node_modules'); fs.readFileSync('node_modules/.modules.yaml'); console.log(fields)` })
   mkdirSync(join(at.root, `node_modules/${folder}`), { recursive: true })
