@@ -62,7 +62,7 @@ const host = (t: TestContext) => {
   let objects: string | undefined;
   const counted = new Map<string, unknown>(), hosted = new Host({ storage: { get: async (key: string) => counted.get(key), put: async (key: string, value: unknown) => { counted.set(key, value); } }, exports: {} }, {});
   /** Builds the host started, and those that still run (they never end here). */
-  const started: string[] = [], running = new Set<string>();
+  const started: string[] = [], running = new Set<string>(), created: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }[] = [];
   const store = {
     recordImage: async (name: string, ref: string) => { records.set(name, ref); }, useImage: async (name: string) => records.get(name),
     builtImages: async () => [],
@@ -72,9 +72,10 @@ const host = (t: TestContext) => {
     // Its dependency image, once a landed run asked for one.
     landed: async (_repo: string, branch: string) => branch === "main", landings: async () => landings,
     create: async ({ id, params }: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
-      started.push(id);
+      started.push(id); created.push({ id, params });
       baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
     },
+    setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
     dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
     dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
@@ -104,18 +105,28 @@ const host = (t: TestContext) => {
       list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))) } as unknown as ConstructorParameters<typeof BranchState>[0];
   };
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
+  const platform = (name: string) => ({ EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
+    ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } });
+  /** A run the host created itself, with the parameters it created it with: every command, by its Container. */
+  const runCreated = async ({ id, params }: { id: string; params: object }) => {
+    const commands: string[] = [];
+    const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, onCommand: (_, command) => {
+      commands.push(command);
+      const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
+      if (tag) registry.set(tag, digest(tag));
+    } }, id);
+    return { ...result, commands };
+  };
   /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
   const push = async (name: string, revision: string, label: string | undefined, dockerfile = path, ref = "refs/heads/main", images?: string, environment: object = {}, queue = false,
     /** A check's result, instead of a pass; the run may then fail. */
     results?: (target: string) => object | undefined, supersedes = false) => {
-    const { git, source } = repo(name);
+    const { git } = repo(name);
     let built: string | undefined, receipts: number | undefined;
     keys.length = 0;
     const before = builds.length;
     const result = await run({ repository: `https://${account}.artifacts.cloudflare.net/git/acme/${name}.git`, revision, ...(queue ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref }) }, {
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers",
-        ...(images ? { EFFECT_CI_IMAGES: images } : {}), EFFECT_CI_RECEIPT_KEY: receiptKey, ...environment,
-        ARTIFACTS: { get: async () => ({ ...source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } },
+      environment: { ...platform(name), ...(images ? { EFFECT_CI_IMAGES: images } : {}), ...environment },
       store, report: passed,
       ...(supersedes ? { object: (name: string, id: string) => name === "Branch" ? branch(id) : undefined, onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => supersede &&
         runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
@@ -138,7 +149,7 @@ const host = (t: TestContext) => {
     return { image, built: builds.length - before, receipts, record: keys[0], failure: result.failure, output: result.output, ends: result.ends,
       steps: Object.fromEntries([...result.images].flatMap(([container, image]) => container.includes(":step=") ? [[container.split(":step=")[1]!, image]] : [])) };
   };
-  return { repo, push, landings, ran, branches, started, running, baked, bakedRef, ownRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
+  return { repo, push, landings, ran, branches, started, created, runCreated, digest, running, baked, bakedRef, ownRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
 };
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 const passed = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "a", command: "node a.mjs", scope: "inputs" },
@@ -303,6 +314,41 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
   assert.equal(together.steps["check-a"], ownRef);
+});
+
+test("a landing's dependency image is built by the run the host creates for it, and the next landing's check starts from it", async t => {
+  const { repo, push, created, runCreated, digest, baked, is } = host(t), { commit } = repo("app");
+  const project: Files = { ...main, "package.json": "{}", ".node-version": "26.13.0\n", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
+  for (const [label, slot] of [[undefined, "app"], ["image-0123456789ab", `app#${path}`]] as const) {
+    created.length = 0;
+    await push("app", commit({ ...project, "app.txt": `${label} 1` }), label);
+    const build = created.find(({ params }) => !!params.dependencyBuild.base === !!label)!;
+    // Only its own run may record it.
+    baked.clear();
+    const { failure, commands } = await runCreated(build);
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual(commands.map(command => command.match(/^docker (build|push) /m)?.[1]), ["build", "push"], "no plan, no check");
+    const name = build.params.build.image;
+    assert.equal(baked.get(slot)?.name, name);
+    const next = await push("app", commit({ ...project, "app.txt": `${label} 2` }), label);
+    assert.ok(next.image?.endsWith(digest(name)), String(next.image));
+  }
+});
+
+test("a run that carries a build the host doesn't recognize fails, and starts nothing of the project's", async t => {
+  const { repo, push, created, runCreated } = host(t), { commit } = repo("app");
+  await push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) }), undefined);
+  const { id, params } = created[0]!, name = params.build.image;
+  const { build: _, ...unnamed } = params, { dependencyBuild: __, ...bare } = params;
+  for (const [what, changed] of Object.entries({
+    "a shorter name": { ...params, build: { image: name.slice(0, -1) } }, "a CI.image's name": { ...params, build: { image: "image-0123456789ab" } },
+    "no name": { ...params, build: {} }, "no build": { ...unnamed }, "null": { ...params, build: null },
+    "no dependencies": bare, "a CI.image's build, in a run of its own": { ...bare, build: { image: "image-0123456789ab" } },
+  })) {
+    const { failure, commands, started } = await runCreated({ id, params: changed });
+    assert.match(String(failure), /doesn't recognize|run of its own/, what);
+    assert.deepEqual([commands, started], [[], []], what);
+  }
 });
 
 test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {
