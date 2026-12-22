@@ -83,7 +83,8 @@ export const followRun = (command: string, forced: boolean) => {
   // What decided first: a later part of the same step may differ in something else. Its count comes when it has passed.
   CIInternal.recordWhys((step, why) => { const known = whys.get(step); if (!known || known.reason === "inputs-changed" && why.reason === known.reason && why.files[0] === known.files[0]) whys.set(step, why) })
   CIInternal.recordNotKepts((step, reason) => { if (!notKept.has(step)) notKept.set(step, reason) })
-  CIInternal.recordCall("node: load ci", began)
+  // Only here: the host's own list has it from effect-ci.ts.
+  calls.push({ name: "node: load ci", startMs: 0, endMs: since(Date.now()) })
   return {
     event: (event: CI.RuntimeEvent) => {
       if (event.type !== "step.status") return
