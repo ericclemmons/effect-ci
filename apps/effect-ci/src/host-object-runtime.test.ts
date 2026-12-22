@@ -59,3 +59,45 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
     });
   } finally { await runtime.dispose(); }
 });
+
+test("the Host Object counts what Containers use, and the budget only limits a host that has one", { timeout: 60_000 }, async () => {
+  const output = await build({
+    stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+      export { Host } from "./host-object.ts";
+      export default { async fetch(request, env, ctx) {
+        const host = ctx.exports.Host.getByName("host");
+        for (const usage of await request.json()) await host.meter(usage);
+        return Response.json({ status: await host.budget(), notice: await host.budgetNotice() });
+      } };
+    ` },
+    bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"],
+  });
+  // One standard-4 hour with all 4 vCPUs busy: 12 GiB, 4 vCPU and 20 GB for 3600 s.
+  const hour = 12 * 3600 * 0.0000025 + 4 * 3600 * 0.00002 + 20 * 3600 * 0.00000007;
+  const usage = (id: string, done: boolean, seconds = 3600) => ({ id, seconds, cpuSeconds: seconds * 4, instance: "standard-4", done });
+  const reports = [usage("a", false, 0), usage("a", false, 1800), usage("a", true), usage("b", false)];
+  for (const [secret, budget, refused, first] of [
+    [undefined, undefined, undefined],
+    [JSON.stringify({ dollars: "off", day: 4 }), "off", undefined],
+    [JSON.stringify({ dollars: 0.5, day: 4 }), 0.5, "this month's $0.5 budget is used"],
+    ["not JSON", undefined, undefined],
+    // What a new host was deployed with, until setup --budget writes another.
+    [undefined, 50, undefined, JSON.stringify({ dollars: 50, day: 4 })],
+    [JSON.stringify({ dollars: "off", day: 4 }), "off", undefined, JSON.stringify({ dollars: 50, day: 4 })],
+  ] as const) {
+    const runtime = new Miniflare({ workers: [{ config: {
+      name: "host-budget", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+      env: { EFFECT_CI_HOST_NAME: { type: "text", value: "my-host" }, ...(secret ? { EFFECT_CI_BUDGET: { type: "text", value: secret } } : {}), ...(first ? { EFFECT_CI_FIRST_BUDGET: { type: "text", value: first } } : {}) },
+      manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: output.outputFiles[0].text } } },
+      exports: { Host: { type: "durable-object", storage: "sqlite" } },
+    } }] });
+    try {
+      const { status, notice } = await (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify(reports) })).json();
+      assert.ok(Math.abs(status.used - 2 * hour) < 1e-9, `${status.used}: a and b each count once`);
+      assert.equal(status.budget, budget);
+      assert.equal(notice.refused, refused);
+      if (refused) assert.equal(notice.lines[1], "Change: ci setup --name my-host --budget 25    (or: --budget off)");
+      else assert.deepEqual(notice.lines, []);
+    } finally { await runtime.dispose(); }
+  }
+});

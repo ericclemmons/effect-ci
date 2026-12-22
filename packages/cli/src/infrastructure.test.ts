@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { budgetCommand } from "@effect-ci/app/budget-change"
+import type { HostBudget } from "@effect-ci/app/budget"
 import { removeGitCredentialHelpers } from "./git-credential.ts"
 import { runInfrastructure, runTeardown, setupText, teardownText, waitForGit, type SetupDependencies } from "./infrastructure.ts"
 
@@ -19,16 +21,22 @@ const jwt = (exp: number) => `e30.${Buffer.from(JSON.stringify({ exp })).toStrin
 const now = () => Math.floor(Date.now() / 1000)
 const source = { kind: "prebuilt", template: "/pkg/host", cliVersion: "0.0.0" } as const
 
+const spending = { budget: 10, used: 1.349, since: Date.UTC(2026, 11, 4), resets: Date.UTC(2027, 0, 4) } as const
+const change = "ci setup --budget 25"
+const budgetLines = ["Budget: $10 a month. At $8 pushes warn; at $10 new ones are refused.",
+  "Used:   $1.35 since Dec 4, by this host's Containers (its own estimate, not Cloudflare's bill). Resets Jan 4.", "Change: ci setup --budget 25    (or: --budget off)"]
+
 /** `ci setup` with Cloudflare and the browser faked; returns what the person sees and which logins ran. */
 const setup = async (args: string[], deps: Partial<SetupDependencies> & { format?: "text" | "json" } = {}) => {
-  const lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = []
+  const budgets: unknown[] = [], lines: string[] = [], logins: Array<{ url: string; existingSession: boolean }> = [], deploys: unknown[] = []
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, flags) => { deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
     login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, pushUrl: () => `${url}/git/my-app.git`,
+    budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
-  return { lines, logins, deploys }
+  return { lines, logins, deploys, budgets }
 }
 
 test("setup names the host, its URL, the next commands and the GitHub Actions values", () => {
@@ -50,6 +58,7 @@ test("setup in a terminal signs in to the host it deployed", async () => {
   assert.deepEqual(lines, [
     `Effect CI host effect-ci is deployed at ${url}`,
     `Agent token: ${credentialsFile}`,
+    ...budgetLines,
     `Signing in to ${url} (ci login)…`,
     "",
     "Next:",
@@ -76,7 +85,7 @@ test("setup keeps a valid Access login for that exact host and never opens a bro
 test("setup without a terminal, with --format=json or --plan never signs in", async () => {
   const headless = await setup([], { interactive: false })
   assert.deepEqual(headless.logins, [])
-  assert.equal(headless.lines.join("\n"), setupText(deployed, `${url}/git/my-app.git`))
+  assert.equal(headless.lines.join("\n"), setupText(deployed, `${url}/git/my-app.git`).replace("\n\n", `\n${budgetLines.join("\n")}\n\n`))
 
   const json = await setup(["--format=json"], { format: "json" })
   assert.deepEqual(json.logins, [])
@@ -84,12 +93,42 @@ test("setup without a terminal, with --format=json or --plan never signs in", as
     variables: { EFFECT_CI_REMOTE_URL: url },
     secrets: { CF_ACCESS_CLIENT_ID: credentialsFile, CF_ACCESS_CLIENT_SECRET: credentialsFile },
     commands: githubActions.slice(4).map(line => line.trim()),
-  } })
+  }, budget: { host: "effect-ci", ...spending, changed: false, change } })
 
   const plan = await setup(["--plan"])
   assert.deepEqual(plan.logins, [])
-  assert.deepEqual(plan.deploys, [{ plan: true, adopt: false }])
+  assert.deepEqual(plan.deploys, [{ plan: true, adopt: false, budget: undefined }])
   assert.deepEqual(plan.lines, ["Planned changes:", "  update Host"])
+})
+
+test("setup --budget alone changes only the budget", async () => {
+  const raised = await setup(["--budget", "25"])
+  assert.deepEqual([raised.deploys, raised.logins, raised.budgets], [[], [], [["effect-ci", 25, { plan: false }]]])
+  assert.deepEqual(raised.lines, ["Budget: $25 a month (was $10 a month). At $20 pushes warn; at $25 new ones are refused.", budgetLines[1],
+    "Change: ci setup --budget 50    (or: --budget off)", "Nothing else was changed."])
+  const off = await setup(["--name", "team", "--budget", "off", "--plan"])
+  assert.deepEqual([off.deploys, off.budgets], [[], [["team", "off", { plan: true }]]])
+  assert.deepEqual([off.lines[0], ...off.lines.slice(-2)], ["Budget: off (was $10 a month).", "Change: ci setup --name team --budget 25", "Planned: nothing was changed."])
+  const same = await setup(["--budget", "10"], { budget: async host => ({ host, ...spending, changed: false, change }) })
+  assert.equal(same.lines.at(-1), "It already was: nothing was changed.")
+  const json = await setup(["--budget=25", "--format=json"])
+  assert.deepEqual(JSON.parse(json.lines.join("")), { ok: true, command: "setup", budget: { host: "effect-ci", ...spending, budget: 25, was: 10, changed: true, change: "ci setup --budget 50" } })
+  for (const value of ["0", "-5", "abc", "", "1e3", "5.123"]) await assert.rejects(setup([`--budget=${value}`]), /--budget takes dollars a month, such as 25, or off/)
+})
+
+test("setup sets a budget only with --budget, shows it every time, and says how to change it", async () => {
+  assert.deepEqual((await setup([])).budgets, [["effect-ci", undefined]])
+  assert.deepEqual((await setup(["--plan"])).budgets, [])
+  const both = await setup(["--max-runs", "5", "--budget", "75"])
+  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, adopt: false, budget: 75 }]])
+  const lines = async (budget: Omit<HostBudget, "host" | "changed" | "change">) => (await setup([], { budget: async host => ({ host, ...budget, changed: false, change }) })).lines.slice(2, 6)
+  assert.deepEqual((await lines(spending)).slice(0, 3), budgetLines)
+  assert.deepEqual(await lines({ used: 3, since: spending.since, resets: Date.UTC(2027, 0, 1), calendar: true }), ["Budget: none.", budgetLines[1]!.replace("$1.35", "$3.00").replace("Jan 4", "Jan 1"),
+    "        It counts calendar months: the account's billing day isn't known.", budgetLines[2]])
+  assert.deepEqual((await lines({})).slice(0, 2), ["Budget: not read: the host didn't answer this computer.", budgetLines[2]])
+  const budget = async () => { throw Error("Cloudflare API failed with HTTP 500") }
+  await assert.rejects(setup(["--max-runs", "5", "--budget", "75"], { budget }), /The host is deployed, but its budget wasn't set: Cloudflare API failed with HTTP 500/)
+  assert.ok((await setup([], { budget })).lines.includes("Next:"), "a budget that can't be read doesn't fail setup")
 })
 
 test("a failed sign-in after deploying says the host is up and how to finish", async () => {

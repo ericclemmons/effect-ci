@@ -1,3 +1,5 @@
+import { instanceSize, meteredContainer, type ContainerInstance, type ContainerUsage } from "./container-meter.ts"
+export type { ContainerInstance }
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { workspaceFanout as workspaceFanoutOf } from "./workspace-fanout.ts"
@@ -212,27 +214,15 @@ interface WorkspaceContainerStub {
 
 /** A Container's size: a named instance type, or vCPU, memory and disk of its own (durable_object
  * scheduling only). https://developers.cloudflare.com/durable-objects/api/container/ */
-export type ContainerInstance =
-  | "lite" | "standard-1" | "standard-2" | "standard-3" | "standard-4"
-  | { readonly vcpu: number; readonly memoryMib: number; readonly diskMb: number }
-
-const namedInstances = {
-  lite: { vcpu: 0.0625, memoryMib: 256, diskMb: 2000 },
-  "standard-1": { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 },
-  "standard-2": { vcpu: 1, memoryMib: 6144, diskMb: 12000 },
-  "standard-3": { vcpu: 2, memoryMib: 8192, diskMb: 16000 },
-  "standard-4": { vcpu: 4, memoryMib: 12288, diskMb: 20000 },
-} as const
-
 /** `instance` with the memory a step asked for (`CI.step(…, { memory })`), its vCPU and disk kept. */
 export const withMemory = (instance: ContainerInstance, memoryMib: number): ContainerInstance => {
-  const size = typeof instance === "string" ? namedInstances[instance] : instance
-  return { vcpu: size.vcpu, memoryMib, diskMb: size.diskMb }
+  const { vcpu, diskMb } = instanceSize(instance)
+  return { vcpu, memoryMib, diskMb }
 }
 
 /** Memory a Container of this size has, in MiB. */
 export const instanceMemoryMib = (instance: ContainerInstance): number =>
-  typeof instance === "string" ? namedInstances[instance].memoryMib : instance.memoryMib
+  instanceSize(instance).memoryMib
 
 // Match public GitHub Linux runner CPU capacity for fresh and restored workspaces.
 const defaultInstance: ContainerInstance = "standard-4"
@@ -584,7 +574,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   override async alarm(): Promise<void> {
     await this.resumed
-    if (this.launching.size) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+    if (this.launching.size) {
+      await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
+      // Before a stop below: a report after the Container's last would count it twice.
+      if (this.ctx.container) { this.container(); await this.metered?.progress() }
+    }
     // A run stopped from outside sends nothing: asked at each heartbeat, so its command (a deploy) stops too.
     for (const key of this.launching) {
       const launch = await this.ctx.storage.get<LaunchRecord>(key)
@@ -634,6 +628,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.armSnapshotSweep(gone.length < due.length ? snapshotRetryMs : snapshotSweepBatchMs)
   }
 
+  /** Tells the host what each Container uses (apps/effect-ci/src/spend.ts). Unset: nothing is measured. */
+  static meter: ((exports: unknown, usage: ContainerUsage) => Promise<void>) | undefined
+  private metered: ReturnType<typeof meteredContainer> | undefined
+
   private container() {
     const container = this.ctx.container
 
@@ -641,7 +639,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       throw new Error("No Container is configured for this Durable Object")
     }
 
-    return container
+    const meter = (this.constructor as typeof WorkspaceContainer).meter
+    if (!meter) return container
+    return (this.metered ??= meteredContainer(container, { id: this.ctx.id.toString(), storage: this.ctx.storage,
+      waitUntil: work => this.ctx.waitUntil(work), report: usage => meter(this.ctx.exports, usage) })).container
   }
 
   /** Host-only platform metadata, never a digest supplied by project commands.

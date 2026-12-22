@@ -16,7 +16,7 @@ export interface Application { readonly id?: string; readonly name?: string; rea
 
 /** Settings the Worker holds as plain text under the name setup reads them by. */
 const plain = ["EFFECT_CI_INSTANCE_TYPE", "EFFECT_CI_RUN_CONTAINERS", "EFFECT_CI_MAX_CONTAINERS", "EFFECT_CI_DEPLOY_REFS",
-  "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_STATE_STORE"]
+  "EFFECT_CI_PROJECT_ROOT", "EFFECT_CI_ARTIFACTS_NAMESPACE", "EFFECT_CI_STATE_STORE", "EFFECT_CI_FIRST_BUDGET"]
 
 export interface LiveHost {
   /** The variables setup reads. */

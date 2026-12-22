@@ -96,6 +96,9 @@ test("an event with no handler, a bad signature, or an unlanded head starts noth
   assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }, "wrong"), environment, workflow, landed, routes)).status, "rejected");
   assert.equal((await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }), environment, workflow, async () => false, routes)).status, "ignored");
   assert.equal((await ingestEvent(await post({ type: "push" }), environment, workflow, landed, routes)).status, "rejected");
+  const refused = "this month's $50 budget is used";
+  assert.deepEqual(await ingestEvent(await post({ type: "flag_changed", flag: "x", enabled: true }), environment, workflow, landed, routes, { budgetNotice: async () => ({ refused, lines: [] }) }),
+    { status: "ignored", reason: refused });
   assert.equal(created.length, 0);
 });
 

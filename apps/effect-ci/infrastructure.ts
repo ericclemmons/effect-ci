@@ -31,6 +31,7 @@ import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { hostRecord, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
 import { notInState, refuseStateless, refuseTaken } from "./host-ownership.ts"
+import { firstBudget } from "./budget.ts"
 import { existingHost, hostAccess, HostAccessProvider } from "./host-access.ts"
 import { confirmOperators, keepOperators, keepSettings, liveHost, refuseOlder, type SignIn } from "./live-settings.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
@@ -80,7 +81,7 @@ const hostVersion = (source: HostSource): string => {
  * (`host`), settings this deploy doesn't name stay as the live host has them, and a deploy of `source`
  * older than the live host is refused. `takeNothingOver`: stop when the account has something under the
  * host's names that its state doesn't hold, or the state is of a host in another account. */
-export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean; readonly takeNothingOver?: boolean } = {}) => {
+export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly adopt?: boolean; readonly takeNothingOver?: boolean; readonly budget?: number | "off" | undefined } = {}) => {
   const login = await cloudflareLogin(), givenToken = !!process.env.CLOUDFLARE_API_TOKEN
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
@@ -89,6 +90,8 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   let access: SignIn | undefined, containersToken: boolean | undefined
   if (options.host) {
     const name = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", live = await liveHost(login, name, process.env, options.adopt || !options.source)
+    // Only the host itself says it has one.
+    delete process.env.EFFECT_CI_FIRST_BUDGET
     keepSettings(process.env, live.settings)
     if (options.takeNothingOver) {
       const record = await readRecord(login, name)
@@ -103,6 +106,8 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
     if (options.source) containersToken = live.containersToken
     if (live.applicationId) process.env.EFFECT_CI_ACCESS_APPLICATION = live.applicationId
     process.env.EFFECT_CI_LIVE_IMAGES = JSON.stringify(live.images)
+    // Never a budget for a host that was there: an unreadable version is "", and --adopt may take over remains.
+    if (options.source && live.version === undefined && !(options.adopt && live.access)) process.env.EFFECT_CI_FIRST_BUDGET = await firstBudget(login, options.budget)
   }
   // CI reuses the issuer itself: it may manage this user's API tokens, its own included.
   if (!process.env.EFFECT_CI_TOKEN_ISSUER) {
@@ -348,6 +353,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // The next setup reads these two back (live-settings.ts).
       ...(profile.image ? { EFFECT_CI_CUSTOM_IMAGE: profile.image } : {}),
       ...(process.env.EFFECT_CI_STATE_STORE ? { EFFECT_CI_STATE_STORE: process.env.EFFECT_CI_STATE_STORE } : {}),
+      ...(process.env.EFFECT_CI_FIRST_BUDGET ? { EFFECT_CI_FIRST_BUDGET: process.env.EFFECT_CI_FIRST_BUDGET } : {}),
       EFFECT_CI_IMAGES: imageList([...placed.declared, ...placed.kept]),
       // A run that needs an image the host lacks pushes it to `<name>-ci-images`.
       EFFECT_CI_HOST_NAME: profile.name,
@@ -422,8 +428,8 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   return { host: profile.name, url: worker.url, credentialsFile }
 }))
 
-export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean }) => {
-  const { access, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt, takeNothingOver: true })
+export const deployHost = async (source: HostSource, options: { plan: boolean; adopt: boolean; budget?: number | "off" | undefined }) => {
+  const { access, ...login } = await prepareDeployment({ host: true, source, adopt: options.adopt, takeNothingOver: true, budget: options.budget })
   if (source.kind === "source") buildRepoBrowser(source.app)
   const host = process.env.EFFECT_CI_WORKER_NAME ?? "effect-ci"
   const program = Effect.gen(function* () {

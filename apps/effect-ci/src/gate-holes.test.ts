@@ -37,7 +37,7 @@ const host = () => {
     pendingMerge: async (_r: string, rev: string) => kv.get(`pending:${rev}`) as push.PendingMerge | undefined,
     takePendingMerge: async (_r: string, rev: string) => { const m = kv.get(`pending:${rev}`); kv.delete(`pending:${rev}`); return m as push.PendingMerge | undefined; },
     landed: async (_r: string, b: string, rev: string) => kv.get(`landed:${b}:${rev}`) === true,
-    setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); }, landings: async () => [],
+    setLanded: async (_r: string, b: string, rev: string) => { kv.set(`landed:${b}:${rev}`, true); }, landings: async () => [], budgetNotice: async () => ({ lines: [] }),
   };
   const ARTIFACTS = {
     get: async () => ({
@@ -205,6 +205,21 @@ test("one raw push is taken back and checked as a MergeQueue run with no token",
   assert.equal(h.refs.get(main), A);
   assert.deepEqual(run.params.queue, { base: "main" });
   assert.equal((await trustOf(h, id)).token, undefined);
+});
+
+test("a raw push to main once the budget is used: still taken back, and no run starts until it is pushed again", async () => {
+  const h = host();
+  let refused: string | undefined = "this month's $50 budget is used";
+  h.index.budgetNotice = async () => ({ ...(refused ? { refused } : {}), lines: [] });
+  assert.deepEqual(await h.dispatch(h.rawPush(B)), { skipped: refused });
+  assert.equal(h.refs.get(main), A);
+  assert.equal(h.runs.size, 0);
+  assert.deepEqual(await h.dispatch(h.event("refs/heads/feature", zero, B)), { skipped: refused });
+  assert.equal(h.runs.size, 0);
+  refused = undefined;
+  await h.dispatch(h.rawPush(B));
+  assert.deepEqual(h.runsOf(B).map(([, run]) => run.params.queue), [{ base: "main" }]);
+  assert.equal(h.refs.get(main), A, "and lands only once that run passed");
 });
 
 test("POST /runs: a main-ref run only for a commit the host landed on main", async () => {
