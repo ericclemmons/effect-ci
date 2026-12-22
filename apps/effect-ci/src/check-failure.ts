@@ -53,8 +53,9 @@ export const failureLines = (output: { readonly stdout: string; readonly stderr:
 export const buildFailure = (error: unknown): string => {
   const { lines } = checkFailure(error), printed = lines.flatMap(line => /^#\d+ [\d.]+ (.*\S)/.exec(line)?.[1] ?? [])
     .filter(line => !/^npm error (code|errno|syscall|path) |^npm error A complete log of this run/.test(line));
-  // pnpm 12 draws the cause below its error.
-  const why = printed.find(line => /^npm error \S/.test(line)) ?? printed.find(line => /^\s*╰─▶ /.test(line))?.replace(/^\s*╰─▶ /, "") ?? printed.filter(line => CIInternal.namesFailure(line)).at(-1) ?? printed.at(-1) ?? lines.at(-1) ?? "it said nothing";
+  // pnpm 12 draws the cause below its error, over several lines: an address may be broken in two, its login too.
+  const cause = printed.findIndex(line => /^\s*╰─▶ /.test(line));
+  const why = printed.find(line => /^npm error \S/.test(line)) ?? (cause < 0 ? undefined : printed.slice(cause, cause + 3).join(" ").replace(/^\s*╰─▶ /, "").replace(/\s+/g, " ").replace(/\/\/.*/, "//…")) ?? printed.filter(line => CIInternal.namesFailure(line)).at(-1) ?? printed.at(-1) ?? lines.at(-1) ?? "it said nothing";
   // The last alternative: a login so long that its line was cut before the `@`.
   return why.replace(/\p{Cc}/gu, "").replace(/\/\/[^\s/]*@|\/\/[^\s/]{90,}$/g, "//…@").replace(/(\/\/[^\s?]*)\?\S*/g, "$1?…").slice(0, 200);
 };

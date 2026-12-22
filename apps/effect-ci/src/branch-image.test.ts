@@ -379,7 +379,8 @@ ERROR: failed to build: failed to solve: process "/bin/sh -c <<'DEPENDENCIES_INS
 test("why a build failed is one line that says so, without a login or a character an environment can't hold", () => {
   const why = (...lines: ReadonlyArray<string>) => buildFailure(Error(`Command failed (1): docker build\n${lines.map(line => `#9 1.20 ${line}`).join("\n")}\nERROR: failed to build: exit code: 1`));
   assert.equal(why("npm error code E404", "npm error 404 Not Found - GET https://registry.example/left", "npm error 404", "npm error A complete log of this run can be found in: /x.log"), "npm error 404 Not Found - GET https://registry.example/left");
-  assert.equal(why("  × resolve dependencies", "  ╰─▶ no version matches left@9"), "no version matches left@9");
+  assert.equal(why("  × resolve dependencies", "  ╰─▶ no version", "      matches left@9"), "no version matches left@9");
+  assert.equal(why("  ╰─▶ no answer from https://bob:t0k", "      3n@h.example/a.tgz"), "no answer from https://…");
   assert.equal(why("Error: no https://bob:p@ss@h.example/@scope/a.tgz?token=t0k3n here"), "Error: no https://…@h.example/@scope/a.tgz?… here");
   assert.doesNotMatch(why(`Error: https://${"t0k3n".repeat(80)}@h.example/a.tgz`), /t0k3n/, "cut before its @");
   assert.equal(why("Error: bad \0byte\u0007"), "Error: bad byte");
