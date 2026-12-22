@@ -495,7 +495,14 @@ export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, ev
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
   const checks = leaves.map((id): PlannedCheck => {
     const own = closure(id);
-    const waits = new Set([...own].flatMap(node => byId.get(node)?.after ?? []).filter(node => !own.has(node)));
+    // The plan gives a step only the nearest ones before it. One this event skips stands for all it yields and waits for itself.
+    const waits = new Set<string>();
+    const wait = (nodes: Iterable<string>) => { for (const node of nodes) for (const before of byId.get(node)?.after ?? []) if (!own.has(before) && !waits.has(before)) {
+      const stands = skipped(before) ? closure(before) : [before];
+      for (const step of stands) if (!own.has(step)) waits.add(step);
+      if (skipped(before)) wait(stands);
+    } };
+    wait(own);
     const after = leaves.filter(other => other !== id && [...closure(other)].some(node => waits.has(node)));
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.

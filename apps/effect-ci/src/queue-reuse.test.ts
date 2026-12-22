@@ -91,14 +91,15 @@ for (const name of ["GITHUB_REF", "EFFECT_CI_REVISION"]) test(`a queued check th
 
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 /** Main of one repository, whose `ship` asks for an approval, then ships. Its Containers answer as the CLI does.
- * With `behind`, `ship` only asks: those steps, each after the one before it and reading `<step>.txt`, do what was approved. */
+ * With `behind`, `ship` only asks: those steps, each after the one before it and reading `<step>.txt`, do what was approved.
+ * `nightly` is one a push and the queue skip. */
 const approvals = (records: string[] = [], outputs: unknown[] = [], behind: ReadonlyArray<string> = []) => {
   const { commit, artifacts } = repository();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage(records)), { nudge: async () => {} })).get(id)!;
   const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] },
-    ...behind.map((id, index) => ({ id, dependencies: [], after: [behind[index - 1] ?? "ship"] }))] } }, targets: Object.fromEntries(["ship", ...behind].map(id => [id, id])) });
+    ...behind.map((id, index) => ({ id, dependencies: [], after: [behind[index - 1] ?? "ship"], ...(id.startsWith("nightly") ? { condition: { _tag: "event", oneOf: ["Schedule"] } } : {}) }))] } }, targets: Object.fromEntries(["ship", ...behind].map(id => [id, id])) });
   let runs = 0, revision = "";
   /** The run of `files`: how often a person was asked, and how often it shipped. */
   return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
@@ -211,6 +212,15 @@ test("an approval in a step of its own is asked for every commit, whatever comes
     const push = await main(["deploy"]);
     assert.equal(await push(next, { ref: "refs/heads/feature", lands: false }), asked);
     assert.equal(await push({ ...files, "deploy.txt": "3" }, { ref: "refs/heads/feature", lands: false }), asked);
+  });
+});
+
+test("a step the event skips never lets the one behind it start before what's ahead of both", async t => {
+  for (const between of [["nightly"], ["nightly", "nightly-2"]]) for (const queue of [false, true]) await t.test(`${between.join(" and ")}${queue ? " in the merge queue" : ""}`, async () => {
+    const push = approvals([], [], [...between, "deploy"]), next = { ...files, "deploy.txt": "2" };
+    assert.equal(await push(files, { queue, answer: "rejected" }), "failed: asked 1, ran nothing");
+    assert.equal(await push(next, { queue }), "passed: asked 1, ran deploy");
+    assert.equal(await push({ ...next, "app.txt": "3", "deploy.txt": "3" }, { queue, asks: false, ends: "fails" }), "failed: asked 0, ran nothing", "a failing test ahead");
   });
 });
 
