@@ -1,15 +1,27 @@
 # Test and deploy a Cloudflare Worker
 
-Test, build, and deploy one Worker. This is the usual continuous-deployment
-pipeline. Other deployment recipes add ordering, triggers, or approvals to it.
+Lint, test and build one Worker on every branch. On `main`, deploy it too, then
+ask the live Worker whether it is healthy.
 
-```text
-workspace → test ┐
-          → build ┴→ deploy
+```mermaid
+flowchart LR
+  step_install["install"]
+  step_build["build"]
+  step_deploy["deploy"]
+  step_lint["lint"]
+  step_test["test"]
+  step_smoke["smoke"]
+  step_install --> step_build
+  step_build --> step_deploy
+  step_install --> step_lint
+  step_install --> step_test
+  step_deploy --> step_smoke
+  step_lint -.-> step_smoke
+  step_test -.-> step_smoke
 ```
 
-The snippets on this page come from this example's files, which CI runs end to
-end.
+The snippets on this page come from this example's files. Our CI runs its checks
+and dry-runs the deploy; it has no token to deploy with.
 
 ## Start with your Worker
 
@@ -17,7 +29,7 @@ Use your existing Worker. This one serves a page and a health route:
 
 [`src/index.ts`](./src/index.ts "source")
 
-Its settings name the Worker and its entrypoint:
+Its settings take the Worker's name from `package.json`:
 
 [`cloudflare.config.ts`](./cloudflare.config.ts "source")
 
@@ -26,57 +38,61 @@ Its settings name the Worker and its entrypoint:
 CI calls the same package scripts that a conventional GitHub Actions job runs.
 The [tests](./test/worker.test.ts) import the Worker's `fetch` handler directly.
 
-[`package.json`](./package.json#json=scripts "source {5}")
+[`package.json`](./package.json#json=scripts "source {5-6}")
 
-## Define the actions
+The one thing to edit by hand is the address in `smoke`: replace `your-subdomain`
+with your `workers.dev` subdomain. It starts with the `name` in `package.json`,
+which is also the Worker's name, so rename both together. `smoke` retries, because
+a new address can take a few seconds to answer.
 
-Create `.agents/ci.ts`. `test` and `build` each start from `CI.workspace`: this
-run's checkout with dependencies installed, once per run:
+## Define the steps
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=test "source")
+Create `.agents/ci.ts`. `lint`, `test` and `build` each start from
+`CI.workspace`: this run's checkout with dependencies installed.
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=build "source")
 
-`deploy` yields the test and the build together, and deploys the built workspace:
+`deploy` asks for the build, and `smoke` asks for the deploy, so each gets the
+files of the one before it. Only the deploy command sees the token:
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=deploy "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=deploy "source {2-3}")
+
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=smoke "source {2}")
 
 ## Define the workflow
 
-Pull requests, pushes to `main` and local runs test and build in parallel.
-`deploy` owns both, so it runs only after both pass, and `ci run deploy`
-tests and builds first too:
+`release` starts the deploy after lint and the tests pass:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=release "source")
 
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source")
+Only a push to `main` releases. Branches, pull requests, the merge queue and the
+nightly run check without deploying:
 
-Every night, the `Schedule` event yields the exported `nightly` workflow, which
-tests and builds without deploying. Run it yourself with `effect-ci run nightly`:
-
-[`.agents/ci.ts`](./.agents/ci.ts#symbol=nightly "source")
+[`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {3}")
 
 ## Run it
 
+On a branch, this lints, tests and builds:
+
 ```sh
-cd examples/workers-deploy
 effect-ci run
 ```
 
-## What the evidence proves
+## Deploy it from your host
 
-The `deploy` script runs `cf deploy --prebuilt --dry-run`, so CI needs no account
-or API token. A passing run shows that the tests pass, `cf build` produces a
-Worker bundle, and `cf deploy` accepts that prebuilt bundle and its settings.
-It does not show that the Worker was uploaded or that it serves traffic.
+Let [your host](../../apps/effect-ci/SELF-HOST.md) deploy from `main`. It makes a
+short-lived token for each run, so you never copy one:
 
-To deploy for real, remove `--dry-run` and give the deploy step Cloudflare
-credentials. Use [short-lived cf credentials](../oidc-cf) or a
-`CLOUDFLARE_API_TOKEN` secret. To deploy only from `main`, wrap `deploy` in the
-condition from [Deploy only on matching branches or events](../conditional-deploy).
+```sh
+ci setup --deploy-from-main
+git push
+```
+
+`build`, `deploy` and `smoke` then share one Container; `lint` and `test` each
+get their own.
 
 ## Compare with GitHub Actions
 
 The same pipeline as one GitHub Actions job:
 
-[GitHub Actions comparison](./.github/workflows/github.yml#L12-L24 "source")
+[GitHub Actions comparison](./.github/workflows/github.yml#L12-L28 "source")
