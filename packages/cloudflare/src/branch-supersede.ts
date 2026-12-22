@@ -826,8 +826,7 @@ const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: Check
   // Why that one ran is no reason of this run's.
   const { because: _because, ...pass } = proven
   await options.coordinator.start({ ...pass, ...(reused ? { reused } : {}), id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
-  await options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) })
-  await checkLog(options, check)(why)
+  await Promise.all([options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) }), checkLog(options, check)(why)])
   return result
 }
 
@@ -909,8 +908,7 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck)
   if (earlier.state !== "passed" || !earlier.result) return undefined
   const since = await changedSince(options, earlier, check)
   if ("input" in since) return undefined
-  await options.coordinator.update(earlier.id, { countFor: check.commit, through: since.through })
-  await checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)
+  await Promise.all([options.coordinator.update(earlier.id, { countFor: check.commit, through: since.through }), checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)])
   return earlier.result
 }
 

@@ -3,8 +3,8 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex, type Answered } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf } from "./git-endpoint.ts";
-import { memoryQueues, settleRun, type BranchQueue } from "./merge-queue.ts";
+import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
+import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 
@@ -155,7 +155,7 @@ const host = () => {
   /** What storage waits for before it deletes a ref, and what the queue left for after the answer. */
   let deletes: Promise<void> = Promise.resolve(), leaves = false;
   const left: Promise<unknown>[] = [];
-  let answered: Answered | undefined, pollMs = 5;
+  let answered: Answered | undefined, pollMs = 5, prepare: GitHost["prepare"];
   let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
   const push = (ref: string, before: string, after: string, onLine?: (line: string) => void) => pushAll([[ref, before, after]], "quiet", onLine);
   const pushAll = async (updates: ReadonlyArray<readonly [ref: string, before: string, after: string]>, capability: "quiet" | "atomic", onLine?: (line: string) => void) => {
@@ -163,7 +163,7 @@ const host = () => {
       pkt(`${before} ${after} ${ref}${n ? "" : `\0 report-status side-band-64k ${capability} object-format=sha1 agent=git/2.50`}\n`)), new TextEncoder().encode("0000PACK-bytes"));
     const response = await gitEndpoint(new Request("https://host.invalid/git/walkthrough.git/git-receive-pack", { method: "POST", body: request }), {
       environment, workflow, index, runUrl: id => `https://host.invalid/runs/${id}`,
-      events: (id, cursor) => events(id, cursor), queue, pollMs, containerWaitMs: 100, ...(answered ? { answered } : {}),
+      events: (id, cursor) => events(id, cursor), queue, pollMs, containerWaitMs: 100, ...(answered ? { answered } : {}), ...(prepare ? { prepare } : {}),
     });
     let bytes = new Uint8Array();
     const reader = response.body!.getReader();
@@ -195,7 +195,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, prepareWith: (next: GitHost["prepare"]) => { prepare = next; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -465,6 +465,35 @@ test("non-fast-forward pushes and deleting main are refused before anything runs
   assert.match((await push("refs/heads/main", base, zero)).report[1]!, /protected/);
   assert.equal(refs.get("refs/heads/main"), base);
   assert.deepEqual(created, []);
+});
+
+test("the host gets ready while storage takes the push: for main, the commit's queue; a preparation that fails or never ends changes nothing", async t => {
+  const { push, prepareWith, refs, commit, restore } = host();
+  t.after(restore);
+  const asked: unknown[] = [], own = `refs/effect-ci/queue/main/${fresh}`;
+  prepareWith(async (repo, _repository, landing) => { asked.push([repo, landing, refs.has(own)]); throw Error("the Object restarted"); });
+  assert.deepEqual((await push("refs/heads/main", base, fresh)).report, ["unpack ok", "ok refs/heads/main"]);
+  assert.deepEqual(asked, [["walkthrough", { branch: "main", commit: fresh }, false]], "before the commit is stored");
+  const branch: unknown[] = [];
+  prepareWith((_repo, _repository, landing) => { branch.push(landing); return new Promise(() => {}); });
+  assert.deepEqual((await push("refs/heads/feature", zero, commit(fresh, { "a.txt": 2 }, "a"))).report, ["unpack ok", "ok refs/heads/feature"]);
+  await push("refs/heads/feature", fresh, zero);
+  assert.deepEqual(branch, [undefined], "a branch has no queue, and deleting one starts nothing");
+});
+
+test("a queue that wakes for a push loads its entries once, in turn, and saves nothing", async t => {
+  const { environment, workflow, restore } = host();
+  t.after(restore);
+  const saves: QueueState[] = [];
+  let loads = 0;
+  const queue = new BranchQueue({ environment, workflow, repo: "walkthrough", branch: "main" },
+    { load: async () => { loads++; await new Promise(resolve => setTimeout(resolve, 20)); return { entries: [], done: [] }; }, save: async state => { saves.push(structuredClone(state)); } });
+  await queue.wake();
+  assert.deepEqual([loads, saves.length], [1, 0]);
+  const woken = queue.wake(), { id } = await queue.enqueue({ before: base, after: fresh });
+  await Promise.all([woken, queue.wake()]);
+  assert.equal(loads, 1);
+  assert.equal((await queue.poll(id, 0)).lines[0], "queued for main: first in line");
 });
 
 test("a commit that landed is answered before the queue's own ref of it is gone", async t => {
