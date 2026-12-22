@@ -14,7 +14,7 @@ export interface HostRecord {
   readonly unfinished: ReadonlyArray<string>
 }
 
-const idKeys = ["bucketName", "serviceTokenId", "applicationId", "tokenId"]
+const idKeys = ["workerName", "bucketName", "serviceTokenId", "applicationId", "workflowName"]
 const idsOf = (row: object | undefined): ReadonlyArray<string> => {
   if (!row) return []
   const { attr, old } = row as { readonly attr?: Record<string, unknown>; readonly old?: object }
@@ -58,15 +58,10 @@ export const refuseOtherAccount = async (login: Login, host: string, record: Hos
     (command === "setup" ? `\nFor a host in this account too, give it another name: ci setup --name <worker>` : ""))
 }
 
-/** Throws unless the record can delete the host: teardown finds the host's images and snapshots by name, and would
- * delete those of a host it can't delete. `worker`: the signed-in account has a Worker of that name. */
-export const refuseUnrecorded = (login: Login, host: string, record: HostRecord, worker: boolean): void => {
+/** Throws when the record can't say where the host is. */
+export const refuseNoAccount = (host: string, record: HostRecord): void => {
   if (record.names.length && !record.accounts.length) throw Error(`The record of host ${host} doesn't say which Cloudflare account it is in. Nothing was deleted.\n` +
     `Sign in to the account that has it, set it up again, then tear it down:\n  ci setup${flags(host)}\n  ci teardown${flags(host)}`)
-  if (!worker || record.names.includes("Host")) return
-  const where = process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "this computer"
-  throw Error(`Worker ${host} is in Cloudflare account ${login.accountId}, but ${where} has no record of setting it up. Nothing was deleted.\n` +
-    `Run teardown on the computer that set it up. If that one is gone, take the host over first, then tear it down:\n  ci setup${flags(host)} --adopt\n  ci teardown${flags(host)}`)
 }
 
 /** Reading a State Store the account doesn't have would create one there. */

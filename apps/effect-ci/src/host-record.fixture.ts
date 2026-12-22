@@ -13,7 +13,7 @@ import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 
 const [one, two] = ["1".repeat(32), "2".repeat(32)] as const;
 const input = JSON.parse(process.argv[2]!) as { op: "teardown" | "setup"; signedIn: 1 | 2; confirm?: boolean; worker?: 1 | 2; images?: 1 | 2;
-  record?: "whole" | "without account" | "without Worker"; store?: boolean };
+  record?: "whole" | "without account"; store?: boolean };
 const directory = mkdtempSync(join(tmpdir(), "effect-ci-record-"));
 process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
@@ -67,7 +67,7 @@ if (input.record) {
   const row = (logicalId: string, resourceType: string, props: object, attr: object) => ({ kind: "resource", resourceType, namespace: undefined, fqn: logicalId, logicalId, instanceId: "0".repeat(32), providerVersion: 0,
     status: "created", downstream: [], bindings: [], props, attr: { ...attr, ...(accountId ? { accountId } : {}) } });
   const rows = [row("Access", "Cloudflare.Access.Application", { name: "effect-ci" }, { applicationId: app, name: "effect-ci", type: "self_hosted" }),
-    ...(input.record === "without Worker" ? [] : [row("Host", "Cloudflare.Worker", { name: "effect-ci" }, { workerName: "effect-ci" })])];
+    row("Host", "Cloudflare.Worker", { name: "effect-ci" }, { workerName: "effect-ci" })];
   await Effect.runPromise(Effect.gen(function* () {
     const state = yield* Effect.flatten(State);
     yield* Effect.forEach(rows, value => state.set({ stack: "EffectCI", stage: "effect-ci", fqn: value.fqn, value: value as never }));

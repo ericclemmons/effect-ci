@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "adopt" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "workflow" | "images"> };
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "adopt" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "other"> };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, "config"), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
@@ -40,7 +40,10 @@ const theirs = {
   app: () => add(`${A}/access/apps`, { id: "88888888-0000-4000-8000-000000000000", name, aud: "theirs", type: "self_hosted", domain: "admin.example.invalid", policies: [
     { id: "p1", name: "operators", decision: "allow", include: [{ email: { email: "a@example.invalid" } }] }, { id: "p2", name: "agents", decision: "non_identity", include: [{ service_token: { token_id: "66666666-0000-4000-8000-000000000000" } }] }] }),
   workflow: () => { kept[`${A}/workflows/${name}`] = { id: "w", name, class_name: "Orders", script_name: "orders" }; },
-  images: () => { kept.registry[`${account}/${name}-ci-images`] = ["latest"]; },
+  push: () => { kept[`${A}/workflows/${name}-push`] = { id: "w", name: `${name}-push`, class_name: "Orders", script_name: "orders" }; },
+  bypass: () => add(`${A}/access/apps`, { id: "55555555-0000-4000-8000-000000000000", name: "Git", aud: "theirs", type: "self_hosted", domain: `${name}.t.workers.dev/git`, policies: [] }),
+  // Names a host called this doesn't use.
+  other: () => { add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
 };
 for (const thing of input.theirs ?? []) theirs[thing]();
 

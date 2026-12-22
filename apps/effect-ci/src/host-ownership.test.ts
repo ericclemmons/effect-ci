@@ -1,4 +1,4 @@
-// Setup and teardown touch only what is the host's own. A name proves nothing: another thing can have it already.
+// Setup and teardown touch only what the deployment state holds. What else has a name the host uses is someone's own.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,21 +20,35 @@ const account = (t: TestContext) => {
   };
   return { run, forget: () => rmSync(join(directory, "config"), { recursive: true, force: true }) };
 };
-const stops = (result: Said, message: RegExp) => {
-  assert.match(result.error ?? JSON.stringify(result), message);
-  assert.deepEqual(result.changes, []);
-};
+const things = { worker: "Worker shop", bucket: "R2 bucket shop-cache", token: "Access service token shop-agents", app: "Access application shop",
+  bypass: "Access application for shop's /git", workflow: "Workflow shop", push: "Workflow shop-push" };
 
-test("setup never takes over someone's own bucket, with --adopt or without", t => {
-  const { run } = account(t);
-  for (const op of ["plan", "setup", "adopt"]) stops(run(op, { theirs: op === "plan" ? ["bucket"] : [] }), /nothing shows that it belongs to an Effect CI host\. Nothing was changed\.\n {2}R2 bucket shop-cache\n[^]*ci setup --name <worker>/);
-  assert.deepEqual(run("teardown").has, ["bucket shop-cache"]);
+for (const [theirs, what] of Object.entries(things)) test(`setup stops at someone's own ${what} and changes nothing; teardown leaves it`, t => {
+  const { run } = account(t), before = run("teardown", { theirs: [theirs] });
+  for (const [op, last] of [["teardown", before], ["plan"], ["setup"], ["adopt"], ["teardown"]] as [string, Said?][]) {
+    const { error = "", changes, has } = last ?? run(op);
+    assert.ok(error.includes(op === "teardown" ? "Nothing was deleted." : "Nothing was changed."), `${op}: ${error}`);
+    assert.ok(error.toLowerCase().includes(`  ${what.toLowerCase()}`), `${op}: ${error}`);
+    assert.doesNotMatch(error, /--adopt/);
+    assert.deepEqual([changes, has], [[], before.has], op);
+  }
 });
 
-test("a host's own bucket is recognised, by the record and by the host's Worker", t => {
+test("a host the state holds is set up again and torn down whole, beside someone's own things", t => {
+  const { run } = account(t);
+  assert.equal(run("setup").error, undefined);
+  assert.equal(run("setup").error, undefined);
+  const { error, has } = run("teardown", { theirs: ["other"] });
+  assert.deepEqual([error, has], [undefined, ["bucket shop", "worker shop-front"]]);
+});
+
+test("without its state, a live host is neither taken over nor torn down", t => {
   const { run, forget } = account(t);
-  assert.equal(run("setup").error, undefined);
-  assert.equal(run("setup").error, undefined);
+  const { has } = run("setup");
   forget();
-  assert.equal(run("adopt", { env: { EFFECT_CI_SERVICE_TOKEN_VERSION: "2" } }).error, undefined);
+  for (const op of ["setup", "adopt", "teardown"]) {
+    const stopped = run(op);
+    assert.match(stopped.error!, /\n {2}Worker shop\n {2}R2 bucket shop-cache\n {2}Access service token shop-agents\n {2}Access application shop\n {2}Access application for shop's \/git\n {2}Workflow shop\n {2}Workflow shop-push\n/);
+    assert.deepEqual([stopped.changes, stopped.has], [[], has]);
+  }
 });
