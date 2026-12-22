@@ -67,14 +67,18 @@ export const managedImage = "cloudflare/debian-trixie";
 export const localIsolatePeers = ["esbuild@0.28.2", "miniflare@5.20260930.0-alpha"] as const;
 
 /** npm lists a version up to minutes before its download answers, and its CDN keeps that 404 for
- * five minutes. So a failed install asks for the download with a fresh query, which no cached 404
- * answers, waits up to five minutes for it, and installs from that address. */
+ * five minutes. So an install that failed on a 404 asks for the download with a fresh query, which no
+ * cached 404 answers, waits up to five minutes for it, and installs that file once it has the hash npm lists.
+ * After any other failure npm's own install is tried once more. */
 const installCli = (cliVersion: string) => {
   const install = "npm install --global --no-fund --no-audit --loglevel=error", download = `https://registry.npmjs.org/effect-ci/-/effect-ci-${cliVersion}.tgz`;
   return cliVersion === "latest" ? `${install} effect-ci@latest` : `${install} effect-ci@${cliVersion} || { ` +
-    `tries=0; until curl -fsSL -o /dev/null "${download}?t=$(date +%s)"; do tries=$((tries + 1)); ` +
+    `if [ "$(curl -sL -o /dev/null -w '%{http_code}' "${download}")" != 404 ]; then ${install} effect-ci@${cliVersion}; else ` +
+    `f="$(mktemp -d)/effect-ci.tgz"; tries=0; until curl -fsSL -o "$f" "${download}?t=$(date +%s)"; do tries=$((tries + 1)); ` +
     `[ $tries -lt 60 ] || { echo "effect-ci ${cliVersion} can't be downloaded from npm" >&2; exit 1; }; sleep 5; done; ` +
-    `${install} "${download}?t=$(date +%s)"; }`;
+    `[ "sha512-$(node -p 'require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64")' "$f")" = ` +
+    `"$(npm view effect-ci@${cliVersion} dist.integrity --json=false)" ] || { echo "effect-ci ${cliVersion}'s download isn't the file npm lists (its hash differs)" >&2; exit 1; }; ` +
+    `${install} "$f" && rm -rf "$(dirname "$f")"; fi; }`;
 };
 
 /** Replaces an installed CLI's own files with `version`'s: one download, unpacked beside it and moved in. Fails, for a

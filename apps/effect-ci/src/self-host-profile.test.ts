@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { noDependencyImages } from "./dependency-image.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -177,21 +178,34 @@ test("a Container that starts before npm serves the host's version waits for the
   const line = command.slice(command.indexOf('[ "$(effect-ci --version'), command.indexOf('\n[ -d "$(npm root --global)/miniflare"'));
   const bin = mkdtempSync(join(tmpdir(), "effect-ci-cli-"));
   const stub = (name: string, script: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const integrity = `sha512-${createHash("sha512").update("the release").digest("base64")}`;
   try {
     stub("effect-ci", "exit 127");
     stub("sleep", "exit 0");
-    // The version is listed; its plain address answers with the cached 404.
-    stub("npm", 'case "$*" in *.tgz\\?t=*) echo "installed $*";; *) exit 1;; esac');
-    const run = (failures: number) => {
-      writeFileSync(join(bin, "asked"), "");
-      stub("curl", `echo "$*" >> ${bin}/asked; [ "$(wc -l < ${bin}/asked)" -gt ${failures} ]`);
-      return spawnSync("/bin/sh", ["-euc", line], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+    symlinkSync(process.execPath, join(bin, "node"));
+    // The version is listed; npm's own install of it fails `refused` times.
+    const run = ({ status, failures = 0, file = "the release", refused = 9 }: { status: number; failures?: number; file?: string; refused?: number }) => {
+      for (const log of ["asked", "tried"]) writeFileSync(join(bin, log), "");
+      stub("npm", `case "$*" in view*) echo "${integrity}";; install*.tgz) echo "installed the download";; ` +
+        `install*effect-ci@0.1.2) echo x >> ${bin}/tried; [ "$(wc -l < ${bin}/tried)" -gt ${refused} ] && echo "installed by npm";; *) exit 1;; esac`);
+      stub("curl", `case "$*" in *http_code*) printf ${status}; exit 0;; esac\necho "$*" >> ${bin}/asked; [ "$(wc -l < ${bin}/asked)" -gt ${failures} ] || exit 22\n` +
+        `while [ "$1" != -o ]; do shift; done; printf '${file}' > "$2"`);
+      return spawnSync("/bin/sh", ["-euc", `${line}\necho "and goes on"`], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
     };
-    assert.match(run(3).stdout, /installed .*effect-ci-0\.1\.2\.tgz\?t=\d+/);
-    for (const asked of readFileSync(join(bin, "asked"), "utf8").trim().split("\n")) assert.match(asked, /\.tgz\?t=\d+$/);
-    const never = run(1000);
+    assert.equal(run({ status: 404, failures: 3 }).stdout, "installed the download\nand goes on\n");
+    const asked = readFileSync(join(bin, "asked"), "utf8").trim().split("\n");
+    assert.equal(asked.length, 4);
+    for (const line of asked) assert.match(line, /\.tgz\?t=\d+$/);
+    const never = run({ status: 404, failures: 1000 });
     assert.equal(never.status, 1);
     assert.match(never.stderr, /effect-ci 0\.1\.2 can't be downloaded from npm/);
+    // A file other than the one npm lists is never installed, whether npm or this download finds it.
+    const other = run({ status: 404, file: "something else" });
+    assert.deepEqual([other.status, other.stdout], [1, ""]);
+    assert.match(other.stderr, /isn't the file npm lists/);
+    const refused = run({ status: 200 });
+    assert.deepEqual([refused.status, refused.stdout, readFileSync(join(bin, "asked"), "utf8")], [1, "", ""], "npm refused it: no other way in");
+    assert.equal(run({ status: 200, refused: 1 }).stdout, "installed by npm\nand goes on\n", "a failure that passes");
   } finally { rmSync(bin, { recursive: true, force: true }); }
 });
 
