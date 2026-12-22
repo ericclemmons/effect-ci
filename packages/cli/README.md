@@ -61,7 +61,7 @@ ci profile · every call
 
 It ends with what ran and when. A step of your own `ci.ts` also says why, when there
 is room: `src/port.ts changed`. A run that had nothing to do says so in one line,
-`✓ nothing they read changed · 0.5 s`. [`ci profile`](#commands) shows every call.
+`✓ nothing they read changed · 0.5 s`. [`ci profile`](#reference) shows every call.
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
 until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
