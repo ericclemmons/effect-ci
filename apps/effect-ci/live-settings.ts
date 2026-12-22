@@ -24,10 +24,12 @@ export interface LiveHost {
   readonly images: ReadonlyArray<LiveImage>
   /** It has the account API token a plain setup creates (containers-token.ts). */
   readonly containersToken?: boolean
+  /** Why setup can't go on: the host's Worker, or its settings, are gone and other things of it aren't. It advises
+   * teardown: throw it only once nothing by the host's names is anyone else's. */
+  readonly broken?: Error
 }
-/** The live host, for a setup with `env`; no settings when there is no such host yet. `gone`: go on
- * where a host's Worker is gone. */
-export const liveHost = async ({ token, accountId }: Login, name: string, env: Env, gone = false): Promise<LiveHost> => {
+/** The live host, for a setup with `env`; no settings when there is no such host yet. */
+export const liveHost = async ({ token, accountId }: Login, name: string, env: Env): Promise<LiveHost> => {
   const get = async <T>(path: string, mayRefuse = false): Promise<T | undefined> => {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, { headers: { authorization: `Bearer ${token}` } })
     if (response.status === 404 || (mayRefuse && response.status === 403)) return undefined
@@ -55,16 +57,17 @@ export const liveHost = async ({ token, accountId }: Login, name: string, env: E
     const later = [...(versions?.length ? [`workflow ${name}`] : []),
       ...(applications ?? []).filter(application => [`${name}-bypass`, `${name}-git`, `${name}-events`].includes(application.name ?? "")).map(application => `Access application ${application.name}`)]
     const damaged = [...bindings.keys()].some(key => key.startsWith("EFFECT_CI_"))
-    if ((later.length || damaged) && !gone) {
+    let broken: Error | undefined
+    if (later.length || damaged) {
       const flags = name === "effect-ci" ? "" : ` --name ${name}`
-      throw Error(`${damaged ? `Worker ${name} has lost the settings that say it is an Effect CI host` : `Host ${name}'s Worker is gone, and its settings with it`}. Nothing was changed.\n` +
+      broken = Error(`${damaged ? `Worker ${name} has lost the settings that say it is an Effect CI host` : `Host ${name}'s Worker is gone, and its settings with it`}. Nothing was changed.\n` +
         `What remains:\n${[...(worker ? [`Worker ${name}`] : []), ...later, ...(named ? [`Access application ${named.name}`] : [])].map(part => `  ${part}`).join("\n")}\n` +
         `Remove it, then set the host up again with the settings you want (repositories stay):\n  ci teardown${flags} --yes\n  ci setup${flags}\n` +
         `If it deployed itself from main, put EFFECT_CI_STATE_STORE=cloudflare before both.\nIf teardown finds no state for it, delete by hand what you know is the host's, then run ci setup${flags}`)
     }
     // Something of the host is left, but not who could sign in: never guess.
     const access: SignIn | undefined = named ? signIn(named, accountId) : later.length || damaged ? signIn(undefined, accountId) : undefined
-    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [] }
+    return { settings: {}, version: text("EFFECT_CI_HOST_VERSION"), access, images: [], ...(broken ? { broken } : {}) }
   }
   const audience = text("EFFECT_CI_ACCESS_AUD")
   const images = await liveImages(parseImageList(text("EFFECT_CI_IMAGES")), name, get)

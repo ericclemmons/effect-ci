@@ -226,12 +226,19 @@ export interface TeardownDependencies {
 
 export interface TeardownResult {
   readonly host: string
+  /** Nothing of the host is left in the account. */
   readonly removed: boolean
+  /** Something was deleted. */
+  readonly deleted?: boolean
+  /** Why it couldn't go on. */
+  readonly stopped?: string
+  /** Another run goes on with what is left. */
+  readonly again?: boolean
   /** Where the host's pushed repositories live; teardown keeps them. */
   readonly artifactsNamespace?: string
   readonly plan: ReadonlyArray<{ readonly action: string; readonly resource: string }>
-  /** What has a name of the host's and isn't in its state: not deleted. */
-  readonly left?: ReadonlyArray<string>
+  /** What Cloudflare still has by the host's names after it, or would have; `still`: what that can do or cost. */
+  readonly left?: ReadonlyArray<{ readonly what: string; readonly still: string }>
 }
 
 /** `ci teardown`: list what setup created for the host; delete it only with --yes. */
@@ -261,8 +268,10 @@ Kept: Artifacts repositories (your pushed code) and Workers your projects deploy
   const destroy = deps.destroy ?? (async (source, flags) => (await import("@effect-ci/app/infrastructure")).destroyHost(source, flags) as Promise<TeardownResult>)
   const result = await destroy(options.source, { confirm: values.yes ?? false })
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
-  if (result.removed) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
-  if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: true, command: "teardown", ...result }))
+  if (result.removed || result.deleted && !result.left?.some(({ what }) => what.startsWith("Worker "))) for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
+  const done = result.removed || !result.deleted
+  if (!done) process.exitCode = 1
+  if ((values.format ?? options.format) === "json") return log(JSON.stringify({ ok: done, command: "teardown", ...result }))
   log(teardownText(result))
 }
 
@@ -271,16 +280,21 @@ const teardownCommand = (host: string) =>
   `ci teardown${host === "effect-ci" ? "" : ` --name ${host}`} --yes`
 
 export const teardownText = (result: TeardownResult): string => {
-  if (!result.plan.length) return `Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`
-  return [result.removed ? `Removed host ${result.host}:` : `Host ${result.host} would remove:`,
-    ...result.plan.map(step => `  ${step.action} ${step.resource}`),
+  const left = (result.left ?? []).map(({ what, still }) => `  ${what}: ${still}`)
+  const byHand = "Teardown can't tell whose these are. Delete by hand what you know is the host's."
+  if (!result.plan.length && !result.deleted) return [`Nothing recorded for host ${result.host} in ${process.env.EFFECT_CI_STATE_STORE === "cloudflare" ? "the account's State Store" : "~/.config/effect-ci (a host deployed with EFFECT_CI_STATE_STORE=cloudflare keeps its record in the account)"}.`,
+    ...(left.length ? ["Still in the account, by its names:", ...left, byHand] : [])].join("\n")
+  const steps = result.plan.map(step => `  ${step.action} ${step.resource}`)
+  return [...(result.removed ? [`Removed host ${result.host}:`, ...steps]
+    : result.deleted ? [`Host ${result.host} is not all gone.${left.length ? " Still in the account:" : ""}`, ...left, ...(result.stopped ? [`It stopped: ${result.stopped}`] : []),
+      ...(result.again ? ["Go on with it:", `  ${teardownCommand(result.host)}`] : [byHand])]
+    : [`Host ${result.host} would remove:`, ...steps]),
     "",
     ...(result.artifactsNamespace ? [`Kept: Artifacts repositories (your pushed code) in namespace ${result.artifactsNamespace}. To delete them too:`,
       `  cf artifacts namespaces repos list --namespace ${result.artifactsNamespace}`,
       `  cf artifacts namespaces repos delete <repo> --namespace ${result.artifactsNamespace} --force    # each repo`,
       `Keep the namespace itself: Artifacts never reactivates a deleted one, so a host set up again under this name could not receive pushes.`] : ["Kept: Artifacts repositories (your pushed code)."]),
     "Kept: Workers your projects deployed.",
-    ...(result.left?.length ? ["Kept: these have a name of this host's, but aren't in its state. If they are left from an earlier host, delete them by hand:",
-      ...result.left.map(what => `  ${what}`)] : []),
-    ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])].join("\n")
+    ...(result.deleted ? [] : [...(left.length ? ["These have the host's name too, and stay:", ...left, byHand] : []),
+      ...(result.removed ? [] : ["", "Delete them:", `  ${teardownCommand(result.host)}`])])].join("\n")
 }
