@@ -161,9 +161,10 @@ test("a merge-queue candidate's plan sees its own commit", async () => {
   const { commit, queue, dispose } = history();
   try {
     const revision = commit({ ".agents/ci.ts": `import * as CI from "@effect-ci/ci"
-const { merge_group } = JSON.parse(process.env.EFFECT_CI_EVENT_PAYLOAD!)
-export const build = CI.step(["build", process.env.GITHUB_REF!.split("/").pop(), merge_group.head_sha].join(" "), function* () {})
-export default CI.workflow("x", function* () { yield* build })\n` });
+export default CI.workflow("x", function* () {
+  const { ref, raw } = yield* CI.WorkflowEvent
+  yield* CI.step(["build", ref!.split("/").pop(), (raw.payload as any).merge_group.head_sha].join(" "), function* () {})
+})\n` });
     assert.deepEqual(ids(await queue(revision)), [`build ${revision} ${revision}`]);
   } finally { dispose(); }
 });
@@ -188,7 +189,7 @@ for (const [name, top] of Object.entries({
   "Effect's Clock": `import * as Clock from "effect/Clock"\nimport * as Effect from "effect/Effect"\nconst more = Effect.runSync(Clock.currentTimeMillis) > 1.7e12 && Effect.runSync(Clock.currentTimeNanos) > 1700000000000000000n`,
   "node:os": `import { existsSync } from "node:fs"\nimport { EOL, tmpdir } from "node:os"\nconst more = EOL === "\\n" && tmpdir() === "/tmp" && existsSync("flag" + ".txt")`,
   "an unset variable": `const more = process.env.DEPLOY_ENV === undefined`,
-  "GitHub's variables": `const more = process.env.GITHUB_ACTIONS === undefined && process.env.GITHUB_REF === "refs/heads/main"`,
+  "GitHub's variables": `const more = process.env.GITHUB_ACTIONS === undefined && process.env.GITHUB_REF === undefined && process.env.EFFECT_CI_EVENT === undefined`,
   globSync: `import { globSync } from "node:fs"\nconst more = globSync("**/fl?g" + ".txt").includes("flag" + ".txt") && globSync("*").join() === "flag" + ".txt"`,
   "a folder's order": `import { readdirSync } from "node:fs"\nconst more = readdirSync(".").join() === ".agents,.git,flag" + ".txt"`,
   "performance": `const more = performance.timeOrigin > 1.7e12 && performance.now() < 60_000`,

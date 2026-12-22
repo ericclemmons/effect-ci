@@ -96,6 +96,7 @@ const internalEnvironment = {
   EFFECT_CI_HOST_CHECK: "marks the host command that runs one planned check, which the host supersedes by inputs",
   EFFECT_CI_INSTALL_TRACE: "tells the CLI in a host workspace where the host described its install",
   EFFECT_CI_HOST_EVIDENCE: "set by the host: where a hosted run reports its passing checks for receipts",
+  EFFECT_CI_HOST_VARIABLES: "set by the host on a check: where its CLI writes the names of the plain variables the check read (branch-supersede.ts)",
   EFFECT_CI_CLI_PACKAGE: "testing only: a host deploy run with it set runs an unreleased CLI tarball",
   EFFECT_CI_HOSTED_APPROVALS: "set by the host so the CLI reports approvals instead of prompting",
   EFFECT_CI_DEPENDENCY_KEY: "set by the host on a run that starts in its project's dependency image: the key the image must have",

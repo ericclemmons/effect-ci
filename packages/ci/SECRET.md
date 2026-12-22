@@ -12,6 +12,9 @@ DEMO_KEY present
 Fixture: [redacted]
 ```
 
+What started the run is hidden from commands too, but isn't secret: `CI.env("GITHUB_REF")` passes
+the branch on, and the step then runs again on another one.
+
 `CI.env` returns no value. Subsequent workspace and toolchain commands in this
 step or action receive the variable. Each attempt starts fresh. Nested actions
 and other steps do not inherit the grant. Plans list the name, never the value.

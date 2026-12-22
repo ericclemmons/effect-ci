@@ -98,7 +98,17 @@ alone:
 
 [`.agents/ci.ts`](../../examples/hitl-deploy/.agents/ci.ts "source {6}")
 
-A step reads the same event with `yield* CI.WorkflowEvent`.
+A step reads the same event with `yield* CI.WorkflowEvent`. Each field it reads is one of its
+inputs: a step that reads `ref` runs again on another branch, and one that reads nothing is reused
+on all of them.
+
+Commands and `process.env` don't have the event. A command that needs the branch or the commit
+asks for it:
+
+```ts
+yield* CI.env("GITHUB_REF")
+yield* workspace.exec("./release.sh")
+```
 
 [`CI.Event`](./src/event.ts#symbol=Event "source")
 
