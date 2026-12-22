@@ -20,9 +20,7 @@ import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?ra
 // Never throw away work: the page's example app on a branch, recorded with `ci run -v`
 // (lint + test + build, local, Vitest and oxlint run directly: recorded before #735 made
 // Vite+ scripts supersede too). Two more commits land while test runs; each changes only test/. Effect CI restarts
-// test each time and never reruns lint, which doesn't read test/. The GitHub side is
-// modeled: `concurrency: cancel-in-progress` with the same step times and no job setup, which
-// flatters GitHub.
+// test each time and never reruns lint, which doesn't read test/.
 const supersedeEffect = [
   { text: "$ ci run -v", at: 0 },
   { text: "▸ install  $ pnpm install --frozen-lockfile", at: 325 },
@@ -41,25 +39,6 @@ const supersedeEffect = [
   { text: "[build] cache miss, 'src/port.ts' changed", at: 7678 },
   { text: "▸ build  $ pnpm build", at: 7754 },
   { text: "✓ build", at: 7949 },
-]
-const cancel = "Canceling since a higher priority waiting request for 'ci-refs/heads/feature' exists"
-const supersedeGithub = [
-  { text: "$ git push", at: 0 },
-  { text: "▸ lint", at: 540 },
-  { text: "▸ test", at: 540 },
-  { text: "✓ lint", at: 670 },
-  { text: "$ git push", at: 2050 },
-  { text: `✗ test: ${cancel}`, at: 2060, mark: true },
-  { text: "▸ lint", at: 2590 },
-  { text: "▸ test", at: 2590 },
-  { text: "✓ lint", at: 2720 },
-  { text: "$ git push", at: 4140 },
-  { text: `✗ test: ${cancel}`, at: 4150, mark: true },
-  { text: "▸ lint", at: 4680 },
-  { text: "▸ test", at: 4680 },
-  { text: "✓ lint", at: 4810 },
-  { text: "✓ test", at: 8040 },
-  { text: "✓ build", at: 8310 },
 ]
 // The one example on this page: install → lint + test (at once) → build → cf deploy, which
 // asks a human first on main. Every Effect CI terminal below is real output of this file
@@ -183,17 +162,6 @@ const baselineScripts = `{
     "build": "vp build"
   }
 }`
-const typicalCache = `on: push
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - uses: actions/cache@v4
-        with:
-          path: dist
-          key: build-\${{ runner.os }}-\${{ hashFiles('pnpm-lock.yaml', 'src/**') }}
-      - run: pnpm build`
 // The same workflow, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
 const withLayer = (importLine: string, layer: string) =>
   conditional.replace(`import * as CI from "effect-ci"`, `import * as CI from "effect-ci"\n${importLine}`).replace(/\}\)$/, `}).pipe(CI.provide(${layer}))`)
@@ -292,7 +260,7 @@ const shards = [1, 2, 3, 4].map(n => CI.step(\`test \${n}/4\`, function* () {
 export default CI.on(["Push", "MergeQueue"], CI.all(shards))`
 // The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
 const matrix = [
-  { name: "Reuse", href: "#speed", typical: "Cache keys, concurrency groups and sharding, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
+  { name: "Reuse", href: "#speed", typical: "Cache keys and concurrency groups, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
   { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
@@ -301,7 +269,7 @@ const matrix = [
 ]
 const whyNow = [
   { big: "25×", text: "CI jobs in 6 months at Anthropic", href: "https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" },
-  { big: ">40%", text: "of PRs opened by agents (Sacra)", href: "https://sacra.com/research/software-factory-ci-bottleneck/" },
+  { big: ">40%", text: "of GitHub PRs opened by agents, September 2026 (Sacra)", href: "https://sacra.com/research/software-factory-ci-bottleneck/" },
 ]
 // CI is a flywheel (EVENTS-1, #800, #806, #817): examples/event-routing's .agents/ci.ts, run
 // locally with EFFECT_CI_EVENT (recorded, trimmed). Push, MergeQueue and FlagChanged reach the
@@ -360,11 +328,7 @@ const eventRuns = [
     <li><b>▸</b>Two commits land while test runs. Each changes only <code>test/</code>.</li>
     <li><b>↺</b>Effect CI restarts test and keeps lint's pass: here, lint didn't read <code>test/</code>.</li>
   </ul>
-  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Effect CI: recorded ci run -v. Today's CI: modeled from GitHub Actions' cancel-in-progress with the same steps." }} panes={[
-    { lines: supersedeEffect, label: "Effect CI", done: 7949 },
-    { lines: supersedeGithub, label: "Today's CI (modeled)", done: 8310 },
-  ]}>
-  </Terminal>
+  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Local ci run -v" }} lines={supersedeEffect} />
 </Section>
 
 <Section id="parallel-tests" wide kicker="Split checks" title="Split tests into shards. Each gets its own Container."
@@ -541,8 +505,8 @@ const eventRuns = [
 <Section id="trusted-checks" kicker="Trusted checks" title="`main` trusts only what the host checked."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <ul class="explain" slot="pitch">
-    <li><b>▸</b> Your laptop runs lint for fast feedback. Laptop runs are never signed.</li>
-    <li><b>✓</b> The host runs it on your branch and signs a receipt for the pass.</li>
+    <li><b>▸</b> Your laptop can run lint too. Laptop runs are never signed.</li>
+    <li><b>✓</b> The host checks your branch itself. It signs receipts only for passes in the merge queue.</li>
     <li><b>⇢</b> A pass on a branch never counts for <code>main</code>: the queue checks the commit that lands.</li>
   </ul>
   <Terminal title="laptop, branch, then main" source={{ kind: "illustration", note: "Receipts are host-only (check-receipts.ts)" }} lines={[
@@ -600,7 +564,7 @@ const eventRuns = [
 
 <Section id="zero-config" wide kicker="package.json" title="Your package.json is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="the same app, no ci.ts" source={{ kind: "recorded", note: "Effect CI: real ci list output. Today's CI: illustration" }}
+  <Ide title="the same app, no ci.ts" source={{ kind: "recorded", note: "Real ci list output. ci.yml: illustration" }}
     effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
       "$ ci list",
       "Workflow: my-app",
@@ -609,17 +573,7 @@ const eventRuns = [
       "  ci run lint",
       "  ci run test",
     ] }}
-    github={{ file: ".github/workflows/ci.yml", code: baselineYaml, lang: "yaml", lines: [
-      "$ git push",
-      "queued, waiting for a runner",
-      "▸ checkout",
-      "▸ setup pnpm",
-      "▸ setup node",
-      "▸ install",
-      "▸ lint",
-      "▸ test",
-      "▸ build",
-    ] }} />
+    github={{ file: ".github/workflows/ci.yml", code: baselineYaml, lang: "yaml" }} />
 </Section>
 
 <Section id="monorepos" wide kicker="Vite+ and Turborepo" title="Monorepos too. Independent packages run at once."
@@ -662,34 +616,19 @@ const eventRuns = [
 
 <Section id="automatic-caching" wide kicker="Caching" title="Caching is built in. A cache miss says why."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Ide title="touch, then change" source={{ kind: "recorded", note: "Effect CI: real ci run output. Today's CI: illustration" }}
-    effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
-      "$ touch src/port.ts",
-      "$ ci run build",
-      { text: "▸ build  $ pnpm run build", at: 1430 },
-      { text: "  build   │ $ vp build ⚡ cached", at: 1517 },
-      { text: "✓ build", at: 1521 },
-      { text: "", at: 1700 },
-      { text: "$ echo \"// change\" >> src/port.ts", at: 1900 },
-      { text: "$ ci run build", at: 2300 },
-      { text: "▸ build  $ pnpm run build", at: 2891 },
-      { text: "  build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 2966 },
-      { text: "✓ build", at: 3099 },
-    ] }}
-    github={{ file: ".github/workflows/ci.yml", code: typicalCache, lang: "yaml", lines: [
-      "$ git push",
-      "Cache not found for input keys: build-Linux-3f9a…",
-      "▸ pnpm build",
-      "",
-      "$ git commit --allow-empty -m retry && git push",
-      "Cache restored from key: build-Linux-3f9a…",
-      "▸ pnpm build",
-      "",
-      "$ echo \"// change\" >> src/port.ts",
-      "$ git commit -am change && git push",
-      "Cache not found for input keys: build-Linux-8c1e…",
-      "▸ pnpm build",
-    ] }} />
+  <Terminal title="touch, then change" source={{ kind: "recorded", note: "Local ci run build" }} lines={[
+    "$ touch src/port.ts",
+    "$ ci run build",
+    { text: "▸ build  $ pnpm run build", at: 1430 },
+    { text: "  build   │ $ vp build ⚡ cached", at: 1517 },
+    { text: "✓ build", at: 1521 },
+    { text: "", at: 1700 },
+    { text: "$ echo \"// change\" >> src/port.ts", at: 1900 },
+    { text: "$ ci run build", at: 2300 },
+    { text: "▸ build  $ pnpm run build", at: 2891 },
+    { text: "  build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 2966 },
+    { text: "✓ build", at: 3099 },
+  ]} />
 </Section>
 
 <h2 class="chapter" id="cloudflare"><span>07</span> Powered by Cloudflare <em>Your host, on your account.</em></h2>
