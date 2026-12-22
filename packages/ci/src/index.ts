@@ -48,7 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { projectNodeHome } from "./project-node.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
+import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -1276,13 +1276,14 @@ const vitePlusRecord = (run: {
   const pattern = planned.filter(path => /\/vite\.config\.[cm]?[jt]s$/.test(path) && !path.includes("/node_modules/"))
     .flatMap(path => StepReplay.moduleTexts(path, root)).map(envPattern).find(Boolean)
   if (pattern) return `a task may use every variable named ${pattern}`
-  const wrote = new Set(tasks.writes)
+  const wrote = new Set(tasks.writes), generated = tasks.writes.filter(generatedFile)
   const record = Trace.recordRun(root, realpathSync(run.workspace.cwd), run.shown, {
     exitCode: 0, incomplete: null,
-    // Vite+ looks at each output too: only a task that read one depends on it.
-    reads: [...planned.filter(path => !wrote.has(path)), ...tasks.reads].filter(path => !vitePlusOwn(path, wrote)),
+    // Vite+ looks at each output too: only a task that read one depends on it. A tool that reads what it generated
+    // last time (`tsc -b`) starts over without it.
+    reads: [...planned.filter(path => !wrote.has(path)), ...tasks.reads].filter(path => !vitePlusOwn(path, wrote) && !generated.includes(path)),
     readDirs: [...vitePlus.readDirs, ...tasks.readDirs],
-    writes: tasks.writes.filter(path => !vitePlusOwn(path, wrote)),
+    writes: tasks.writes.filter(path => !vitePlusOwn(path, wrote)), generated,
   }, before, secretWrites, false, run.held)
   if (!record) return "a task installs, removes a file or changes Git's data"
   const changed = Trace.changedWhileRunning(root, record, before)

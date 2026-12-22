@@ -31,6 +31,8 @@ export interface RawTrace {
   readonly readDirs: ReadonlyArray<string>
   /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
+  /** Those of `writes` in node_modules that are outputs, not an install. Only Vite+'s record of a run says so. */
+  readonly generated?: ReadonlyArray<string>
   /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
   readonly folders?: ReadonlyArray<string>
   /** Each link it made, or moved, with the text in it: where the link led. */
@@ -637,6 +639,9 @@ const hiddenProgram = (trace: RawTrace): string | undefined => {
   return hidden.find(path => path !== "/usr/bin/sed" || !shim())
 }
 
+/** `trace.generated`, relative to the root. */
+const generatedIn = (root: string, trace: RawTrace): ReadonlySet<string> => new Set(trace.generated?.map(path => inside(root, path) ?? ""))
+
 /** Why a finished run can't be cached, or undefined when it can. `install`: its command, when no secret was given to it. */
 export const uncacheable = (root: string, trace: RawTrace, before?: Before, install?: string): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
@@ -644,7 +649,8 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before, inst
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
   const written = trace.writes.map(path => inside(root, path) ?? "")
   const cache = notInstalls(written)
-  const installs = written.filter(path => isInstalledDependency(path) && !cache(path))
+  const generated = generatedIn(root, trace)
+  const installs = written.filter(path => isInstalledDependency(path) && !cache(path) && !generated.has(path))
   if (installs.length > 0 && !(install && startsOver.test(install) && installs.every(path => !before?.tracked.has(packagesFolder(path))))) return "it installs dependencies"
   const hidden = hiddenProgram(trace)
   if (hidden) return `it ran ${hidden}, whose reads macOS hides (one from Homebrew is traced)`
@@ -1014,7 +1020,8 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
   // The packages an install made: it deleted what was there, and they aren't copied.
-  const made = new Set([...inputs.writes].filter(isInstalledDependency).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
+  const generated = generatedIn(root, trace)
+  const made = new Set([...inputs.writes].filter(path => isInstalledDependency(path) && !generated.has(path)).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
   const installed: Record<string, Installed["folders"][string]> = {}
   for (const folder of made) { const left = installedFolder(root, folder); if (left) installed[folder] = left }
   const writes = new Set([...inputs.writes].filter(path => !own(path)))

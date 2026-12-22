@@ -2,7 +2,7 @@
 // says its tasks read. A change to anything it read runs it again. The real Vite+ and tracer throughout.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -22,7 +22,7 @@ for (const file of process.argv.slice(2)) console.log(readFileSync(file, "utf8")
 `
 
 /** A Git checkout with Vite+ installed, whose one step runs the package script `check`. */
-const project = (check: string, options: { readonly tasks?: string; readonly files?: Readonly<Record<string, string>> } = {}) => {
+const project = (check: string, options: { readonly tasks?: string; readonly config?: string; readonly files?: Readonly<Record<string, string>> } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-vite-plus-steps-"))
   const write = (path: string, text: string) => { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text) }
   const config = (tasks: string) => write("vite.config.ts", `export default { run: { tasks: {${tasks}} } }\n`)
@@ -32,7 +32,8 @@ const project = (check: string, options: { readonly tasks?: string; readonly fil
   write("package.json", JSON.stringify({ name: "app", private: true, type: "module", scripts: { check } }))
   write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
   write(".gitignore", "node_modules\n.effect-ci/\nout/\n")
-  config(options.tasks ?? "")
+  if (options.config === undefined) config(options.tasks ?? "")
+  else write("vite.config.ts", options.config)
   write("print.mjs", print)
   write("src/a.txt", "a1\n")
   write("src/b.txt", "b1\n")
@@ -50,8 +51,8 @@ export default CI.on({ Push: () => step })
     remove: (path: string) => rmSync(join(root, path), { recursive: true }),
     exists: (path: string) => existsSync(join(root, path)),
     /** Runs the step: whether its command started, and what was printed. */
-    run: (variables: Readonly<Record<string, string>> = {}) => {
-      const result = spawnSync(process.execPath, [bin, "run", "step", "--format=text", "-v"], {
+    run: (variables: Readonly<Record<string, string>> = {}, ...flags: ReadonlyArray<string>) => {
+      const result = spawnSync(process.execPath, [bin, "run", "step", "--format=text", "-v", ...flags], {
         cwd: root, encoding: "utf8", timeout: 120_000,
         env: { ...env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", EFFECT_CI_TRACED: "", FSPY: "", ...variables },
       })
@@ -119,6 +120,66 @@ test("a variable a task declares is an input; a pattern of names is never record
   assert.match(at.run({ MY_A: "1" }).output, /not cached: a task may use every variable named MY_\*/)
   // Vite+ doesn't list the variables that weren't set, so nothing would say that MY_B counts.
   assert.match(at.run({ MY_A: "1", MY_B: "2" }).output, /got 1 2/)
+})
+
+// Vite+ lists only the variables that were set. These pass once an undeclared variable doesn't reach a local step
+// and a declared one is compared by value (files, not variables). Then `envPattern` goes too.
+const untilFixedEnvironment = "a local step still gets every variable of the shell"
+
+test("a variable a task declares, set for the first time: what the step prints is what a real run prints", { skip, todo: untilFixedEnvironment }, () => {
+  using at = project("vp run env", { tasks: `env: { command: "node env.mjs", cache: { env: ["MY_A"] } }`,
+    files: { "env.mjs": `import "node:process"\nconsole.log("got", process.env.MY_A)\n` } })
+  const got = (output: string) => /got (\w+)/.exec(output)?.[1]
+  assert.equal(got(at.run().output), "undefined")
+  const set = got(at.run({ MY_A: "1" }).output)
+  assert.equal(set, got(at.run({ MY_A: "1" }, "--force").output))
+})
+
+test("a variable with the project's envPrefix, set for the first time: the bundle is what a real build makes", { skip, todo: untilFixedEnvironment }, () => {
+  using at = project("vp build", { config: `export default { envPrefix: "APP_", build: { minify: false } }\n`, files: {
+    "index.html": `<script type="module" src="/main.js"></script>\n`,
+    "main.js": `console.log("url", import.meta.env.APP_URL)\n`,
+    ".gitignore": "node_modules\n.effect-ci/\ndist/\n",
+  } })
+  const bundle = () => readdirSync(join(at.root, "dist/assets")).map(file => readFileSync(join(at.root, "dist/assets", file), "utf8")).join()
+  at.run()
+  assert.doesNotMatch(bundle(), /set-later/)
+  at.run({ APP_URL: "https://set-later" })
+  const kept = bundle()
+  at.run({ APP_URL: "https://set-later" }, "--force")
+  assert.equal(kept, bundle())
+})
+
+// `prisma generate` by its older default, in a flat node_modules and in pnpm's.
+for (const client of ["node_modules/.prisma/client", "node_modules/.pnpm/@prisma+client@6.0.0/node_modules/.prisma/client"])
+  test(`what a task generates in ${client} is an output: compared, and put back`, { skip }, () => {
+    using at = project("node generate.mjs", { files: { "generate.mjs": `import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+mkdirSync("${client}", { recursive: true })
+writeFileSync("${client}/index.js", readFileSync("src/a.txt", "utf8"))\n` } })
+    const generated = () => readFileSync(join(at.root, client, "index.js"), "utf8")
+    assert.doesNotMatch(at.run().output, /not cached/)
+    const same = at.run()
+    assert.equal(same.started, false, same.output)
+    at.remove(client)
+    at.run()
+    assert.equal(generated(), "a1\n", "a fresh node_modules")
+    // Another branch and back: the source is as the first run read it, the client isn't.
+    at.write("src/a.txt", "a2\n")
+    at.run()
+    assert.equal(generated(), "a2\n")
+    at.write("src/a.txt", "a1\n")
+    at.run()
+    assert.equal(generated(), "a1\n", "back on the first branch")
+    const again = at.run()
+    assert.equal(again.started, false, again.output)
+  })
+
+test("a task that writes a package into node_modules installs: it runs every time", { skip }, () => {
+  using at = project("node install.mjs", { files: { "install.mjs": `import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+mkdirSync("node_modules/one", { recursive: true })
+writeFileSync("node_modules/one/index.js", readFileSync("src/a.txt", "utf8"))\n` } })
+  assert.match(at.run().output, /not cached: a task installs/)
+  assert.equal(at.run().started, true)
 })
 
 test("a step with a task Vite+ doesn't cache runs every time", { skip }, () => {

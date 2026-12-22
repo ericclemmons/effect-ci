@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import { toolCache } from "./input-evidence-match.ts"
 
 /** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
@@ -259,9 +260,16 @@ export const planTrace = (body: string, root: string): string | Record<"reads" |
   return blind ? `Vite+ saw ${blind} read no project file` : visit(plan.plan) ?? { reads, readDirs, writes, env }
 }
 
-/** A path that is no input or output of a run: Vite+'s cache, or what a tool wrote for itself in a dot folder of node_modules. */
+/** A path that is no input or output of a run: Vite+'s cache, or a tool's own that the run wrote. */
 export const vitePlusOwn = (path: string, wrote: ReadonlySet<string>): boolean => /\/node_modules\/\.vite\/task-cache(\/|$)/.test(path) ||
-  (wrote.has(path) && /\/node_modules\/\.(?!pnpm\/|bin\/)[^/]+\/[^/]/.test(path))
+  (wrote.has(path) && toolCache(path))
+
+/**
+ * What a tool generates in a dot folder of node_modules, such as `.prisma/client` or `.tmp/app.tsbuildinfo`: an
+ * output like any other, not an install, which would write packages too.
+ */
+export const generatedFile = (path: string): boolean =>
+  /\/node_modules\/\.(?!pnpm\/|bin\/)[^/]+\/[^/]/.test(path) && !toolCache(path)
 
 /** A name pattern such as "MY_*" in a config's text. Those for `VITE_` and `CLOUDFLARE_` are in every step's key. */
 export const envPattern = (text: string): string | undefined =>
