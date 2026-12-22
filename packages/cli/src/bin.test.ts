@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
@@ -21,8 +22,10 @@ const run = (args: ReadonlyArray<string>, cwd: string = repository) =>
   })
 
 test("plan points to inline step definitions, even on a branch that did not run", () => {
-  const root = mkdtempSync(join(repository, "packages/cli/plan-"))
+  // Outside the checkout, which other tests read meanwhile; its packages are this one's.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-plan-")))
   try {
+    symlinkSync(join(repository, "packages/cli/node_modules"), join(root, "node_modules"), "dir")
     writeFileSync(join(root, "ci.ts"), `import * as C from "@effect-ci/ci"
 import { workflow as define, step as task } from "@effect-ci/ci"
 export const test = C.step("test", function* () {})
