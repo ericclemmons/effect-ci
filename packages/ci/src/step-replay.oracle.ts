@@ -71,8 +71,10 @@
  * body; the workflow imports a package, a folder index, an absolute path and
  * itself back; and a run may see another platform.
  *
- * Limits: dependencies a step yields after its first own operation are not
- * compared before the decision; package imports (node_modules) are not part of
+ * What a step got from other steps before its first own operation is its input too, and what a step
+ * it yields afterwards read counts as its own (packages/cli/src/step-values.test.ts checks both).
+ *
+ * Limits: the histories give no step a value from another; package imports (node_modules) are not part of
  * the module graph; changes to a deploy target made outside the checkout are not
  * seen; Vite+ package scripts and remote runners are not generated (they keep
  * their own caches); the tracer is the one built for this platform.
