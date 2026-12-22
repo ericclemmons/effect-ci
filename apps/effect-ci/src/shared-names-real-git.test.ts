@@ -51,8 +51,7 @@ const host = () => {
       git(root, "checkout", "--quiet", params.revision);
       const options = branchSupersede({ namespace, repository: params.repository, ref: params.ref, revision: params.revision,
         ...(params.queue ? { queue: params.queue } : {}), defaultBranch: "main", environment: "image", tracer: tracer!,
-        changes: async (from, to) => Supersede.changesOf(from, to, git(storage, "diff", "--name-status", "--no-renames", from, to)
-          .split("\n").filter(Boolean).map(line => line.split("\t") as [string, string])) });
+        changes: async (from, to) => Supersede.commitChanges(storage, from, to) });
       const command = {
         stepId: "test", command: "node test.mjs", root, cwd: root, run: id, commit: params.revision,
         execute: (command: string) => new Promise<CheckResult>(resolve => {

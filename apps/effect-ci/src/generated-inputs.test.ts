@@ -103,6 +103,8 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
   "prepare sets Git's hooks, as husky does": { manager: "npm", input: "a.js", files: {
     "package.json": manifest({ scripts: { prepare: "git config core.hooksPath .husky" } }), "a.js": good, "check.mjs": expecting("./a.js") } },
+  "a check looks for a folder that isn't there, and lists the root": { manager: "npm", input: "lib/extra/a.js", breaks: { "lib/extra/a.js": good }, files: {
+    "lib/index.js": good, "package.json": manifest({}), "check.mjs": `import fs from "node:fs"; fs.readdirSync("."); if (fs.existsSync("lib/extra")) process.exit(1)` } },
   "a check stops to ask for an approval, then runs on in the same checkout": { manager: "npm", input: "schema.js", asks: true, files: {
     "package.json": manifest({}), "schema.js": good,
     "check.mjs": `import fs from "node:fs"; if (!fs.existsSync("dist/client.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/client.js") } if (!process.env.APPROVED) process.exit(9); if (!fs.readFileSync("dist/client.js", "utf8").includes("1")) process.exit(1)` } },
@@ -168,7 +170,7 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
     return [ran, (asks ? await check("APPROVED=1 node check.mjs") : first).exitCode];
   };
   const why = async () => (await state.timeline()).join("\n");
-  assert.deepEqual(await run(commit({ ".gitignore": "dist\ngenerated\nnode_modules\n.effect-ci\n" }), "one"), [true, 0], await why());
+  assert.deepEqual(await run(commit({ ".gitignore": "dist\ngenerated\nnode_modules\n.effect-ci\n", "docs/index.md": "docs" }), "one"), [true, 0], await why());
   if (asks) {
     // What it read before it asked is an input of what it did after.
     const passed = [...(await state.storage.list<CheckAttempt>({ prefix: "attempt:" })).values()].find(attempt => attempt.state === "passed");
@@ -176,6 +178,6 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
     return;
   }
   // Nothing it depends on: the same pass, unless what the install read isn't known.
-  assert.deepEqual(await run(commit({ "README.md": "changed" }), "two"), [!!unknown, 0], await why());
+  assert.deepEqual(await run(commit({ "docs/more/notes.md": "new" }), "two"), [!!unknown, 0], await why());
   assert.deepEqual(await run(commit(breaks), "three"), [true, 1], await why());
 });

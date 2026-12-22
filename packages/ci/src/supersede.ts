@@ -40,7 +40,7 @@ export const currentBranch = (root: string): { readonly name: string; readonly p
   return { name, protected: name === (remoteDefault || git(root, "config", "init.defaultBranch") || "main") }
 }
 
-/** What changed between two commits: changed files, and folders whose entries changed. */
+/** What changed between two commits: changed files, folders that appeared or went, and folders whose entries changed. */
 export interface CommitChanges {
   readonly from: string
   readonly to: string
@@ -53,27 +53,28 @@ export interface CommitChanges {
 /** One changed path between two commits: added, deleted, or modified (Git's name-status letters). */
 export type ChangedPath = readonly [status: string, path: string]
 
-/** What changed, from each changed path: a Git diff here, a tree walk on a Cloudflare host. */
+/** What changed, from each changed path, a folder that appeared or went too: Git here, a tree walk on a Cloudflare host. */
 export const changesOf = (from: string, to: string, paths: Iterable<ChangedPath>): CommitChanges => {
   const files = new Set<string>()
   const dirs = new Set<string>()
   for (const [status, path] of paths) {
     files.add(path)
-    // An added or deleted path changes its folder's listing, and every new or emptied parent's.
-    if (status === "A" || status === "D") for (let parent = dirname(path); ; parent = dirname(parent)) {
-      dirs.add(parent === "." ? "" : parent)
-      if (parent === ".") break
-    }
+    // It changes its own folder's listing. A parent's only changes when the folder itself is new or gone.
+    if (status !== "M") dirs.add(dirname(path) === "." ? "" : dirname(path))
   }
   return { from, to, files, dirs }
 }
 
 export const commitChanges = (root: string, from: string, to: string): CommitChanges => {
   const diff = git(root, "diff", "--name-status", "--no-renames", "-z", from, to)
-  if (diff === undefined) return { from, to, files: new Set(), dirs: new Set(), unknown: true }
+  const [before, after] = [from, to].map(commit => git(root, "ls-tree", "-r", "-d", "--name-only", "--full-tree", "-z", commit)?.split("\0").filter(Boolean))
+  if (diff === undefined || !before || !after) return { from, to, files: new Set(), dirs: new Set(), unknown: true }
   const fields = diff.split("\0").filter(Boolean)
   const paths: Array<ChangedPath> = []
   for (let index = 0; index + 1 < fields.length; index += 2) paths.push([fields[index]!, fields[index + 1]!])
+  const [had, has] = [new Set(before), new Set(after)]
+  for (const folder of before) if (!has.has(folder)) paths.push(["D", folder])
+  for (const folder of after) if (!had.has(folder)) paths.push(["A", folder])
   return changesOf(from, to, paths)
 }
 

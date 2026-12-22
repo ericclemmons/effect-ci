@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { artifactsChanges, alwaysCheckMarker, artifactsReadsChanged, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
+import { artifactsChanges, alwaysCheckMarker, BranchState, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, untracedCheckMarker, type BranchEvent, type CheckResult, type SupersedeRun } from "./branch-supersede.ts"
 
 // Push-driven, as BranchCoordinator is: the state pushes new heads and finished attempts to its
 // listeners. Nothing polls, so a missed event would hang a test.
@@ -311,22 +311,11 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
     }),
   } as unknown as Artifacts
   const changes = await artifactsChanges(artifacts, "repo")(from, to)
-  assert.deepEqual([...changes.files].sort(), ["a/input.txt", "c/old.txt", "d/e/new.txt"])
+  assert.deepEqual([...changes.files].sort(), ["a/input.txt", "c", "c/old.txt", "d", "d/e", "d/e/new.txt"])
   assert.deepEqual([...changes.dirs].sort(), ["", "c", "d", "d/e"])
-  // PERF-PLAN: the plan cache compares only what the plan read, and agrees with the full diff.
-  const readsChanged = artifactsReadsChanged(artifacts, "repo")
-  for (const files of [["b/input.txt"], ["a/input.txt"], ["b/input.txt", "c/old.txt"], ["d/e/new.txt"], [".env", "b"]]) {
-    const reads = { files: Object.fromEntries(files.map(path => [path, true] as const)), dirs: {} }
-    assert.equal(await readsChanged(reads, from, to), Supersede.changedInput(reads, changes), files.join(" "))
-  }
-  // A listed folder: changed whenever its tree differs (a superset of its added and deleted paths).
-  assert.equal(await readsChanged({ files: {}, dirs: { c: true } }, from, to), "c/")
-  // A folder the plan looked up that appeared: changed (the full diff lists only its files).
-  assert.equal(await readsChanged({ files: { d: true }, dirs: {} }, from, to), "d")
-  assert.equal(await readsChanged({ files: { "b/input.txt": true }, dirs: {} }, from, from), undefined)
-  // Every file below a folder.
-  assert.equal(await readsChanged({ files: {}, dirs: { "d/**": true } }, from, to), "d/**")
-  assert.equal(await readsChanged({ files: {}, dirs: { "node_modules/**": true } }, from, to), undefined)
+  // Files in a folder that was there and stays change its own listing, never its parents'.
+  const nested = await artifactsChanges(artifacts, "repo")(from, commit({ "a/input.txt": "one", "a/b/c/new.txt": "x", "b/input.txt": "one", "c/old.txt": "x" }))
+  assert.deepEqual([[...nested.files].sort(), [...nested.dirs].sort()], [["a/b", "a/b/c", "a/b/c/new.txt"], ["a", "a/b", "a/b/c"]])
 })
 
 test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
@@ -368,7 +357,6 @@ test("a second check's diff of the same commits reads no tree again", async () =
   assert.deepEqual([...(await artifactsChanges(artifacts, repo)("c1", "c2")).files], ["a/x"])
   const first = reads
   assert.deepEqual([...(await artifactsChanges(artifacts, repo)("c1", "c2")).files], ["a/x"])
-  assert.equal(await artifactsReadsChanged(artifacts, repo)({ files: { "a/x": true }, dirs: {} }, "c1", "c2"), "a/x")
   assert.equal(reads, first)
 })
 
