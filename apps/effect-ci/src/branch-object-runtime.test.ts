@@ -21,14 +21,17 @@ test("the Branch Object keeps supersede state, queue and schedule apart, on one 
       }
       export default { async fetch(request, env, ctx) {
         const branch = ctx.exports.Branch.getByName("repo\\nmain");
+        // Both schedules are hours away at any time of day, so the queue is always due first.
+        const daily = (hours) => "0 " + (new Date().getUTCHours() + hours) % 24 + " * * *";
+        const schedule = daily(6);
         await branch.push("a".repeat(40));
-        const next = await branch.set("repo", "0 3 * * *");
+        const next = await branch.set("repo", schedule);
         const armed = await branch.alarmAt();
-        const again = await branch.set("repo", "0 3 * * *");
+        const again = await branch.set("repo", schedule);
         // The queue is due sooner: the alarm follows the earliest, once either re-arms.
         const soon = Date.now() + 3_600_000;
         await branch.queueDue(soon);
-        await branch.set("repo", "0 4 * * *");
+        await branch.set("repo", daily(8));
         const earliest = await branch.alarmAt();
         await branch.set("repo", undefined);
         const afterDisarm = await branch.alarmAt();
