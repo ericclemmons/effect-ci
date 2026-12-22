@@ -8,7 +8,7 @@ const landed = pushes.filter(push => push.lands !== undefined)
 const out = pushes.find(push => push.lands === undefined)!
 const word = { passed: "passed", failed: "failed", restacked: "failed because of the push ahead; checked again without it" }
 ---
-<Window title="three pushes to main, at the same time" light source={recorded
+<Window title="three pushes" light source={recorded
   ? { kind: "recorded" }
   : { kind: "illustration", note: "Draft: the order only. Times and commits come from a recorded run" }}>
   <ol class="queue" aria-label="Three pushes in the merge queue">

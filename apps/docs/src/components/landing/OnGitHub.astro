@@ -9,7 +9,7 @@ const { picture } = Astro.props
 <section class="on-github" id="github" aria-labelledby="github-title">
   <div>
     <h2 id="github-title">Stay on GitHub.</h2>
-    <p>Your code, pull requests and Actions stay where they are. Effect CI adds a check.</p>
+    <p>Your code, pull requests, Actions and the merge button stay there. Effect CI decides whether its check passes: on the pull request, and again on <code>main</code> after the merge.</p>
     <a href="/examples/github/">Add it →</a>
   </div>
   {picture
@@ -20,6 +20,7 @@ const { picture } = Astro.props
 <style>
   .on-github { display: grid; grid-template-columns: minmax(14rem, 2fr) minmax(0, 3fr); gap: 1.5rem 2rem; align-items: center; margin: 0 0 2.5rem; }
   h2 { margin: 0 0 .35rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 700; color: var(--nb-foreground); }
+  p code { font-size: .9em; }
   p { margin: 0 0 .7rem; font-size: 1rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; }
   a { font-size: .9rem; font-weight: 500; color: var(--nb-foreground); }
   .shot { display: block; border: 1px solid var(--nb-border); border-radius: 10px; overflow: hidden; }
