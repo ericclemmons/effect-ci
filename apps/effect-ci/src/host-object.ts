@@ -111,6 +111,14 @@ export class Host extends DurableObject<HostEnvironment> {
   async landings(repo: string, branch: string): Promise<ReadonlyArray<string>> {
     return await this.ctx.storage.get<ReadonlyArray<string>>(`#landings/${repo}/${branch}`) ?? [];
   }
+  /** When each repository's `branch` last landed a commit, in ms; one that never did is left out. */
+  async lastLandings(repos: ReadonlyArray<{ readonly name: string; readonly branch: string }>): Promise<Readonly<Record<string, number>>> {
+    const entries = await Promise.all(repos.map(async ({ name, branch }) => {
+      const [last] = await this.landings(name, branch);
+      return [name, last && await this.ctx.storage.get<number>(`#landed/${name}/${branch}/${last}`)] as const;
+    }));
+    return Object.fromEntries(entries.filter((entry): entry is readonly [string, number] => typeof entry[1] === "number"));
+  }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.
   /** Remember an image a run built and pushed: its digest-pinned reference. */
