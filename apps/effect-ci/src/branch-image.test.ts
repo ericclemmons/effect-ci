@@ -297,7 +297,8 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
     const lies = await push("app", commit({ ...project, "app.txt": name }), label, path, "refs/heads/main", undefined, { LOADER: sandbox() }, false, target => target === "checkA" ? output : undefined);
     assert.match(String(lies.failure), /Command failed \(1\)/, name);
     assert.deepEqual(Object.keys(lies.steps), ["check-a"], name);
-    assert.deepEqual(lies.ends, { 'check:"check-a"': { check: "check-a", result: "failed" } }, name);
+    assert.deepEqual(lies.ends, { 'check:"check-a"': { check: "check-a", result: "failed",
+      failure: { exitCode: 1, lines: `${output.stderr}${output.stdout}`.trimEnd().split("\n"), target: "checkA" } } }, name);
   }
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
