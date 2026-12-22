@@ -1,6 +1,8 @@
 // The branch a repository protects is its project's default one, whichever is pushed first, and no push changes it.
 // A real `git` client, and real Git storage that answers like Artifacts (git-host.test-support.ts).
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
 import { artifactsRunId, queueRunId } from "./artifacts-push.ts";
@@ -194,4 +196,104 @@ test("a first push of a tag, or of a branch no repository can have as its defaul
     assert.equal(result.output.match(protects)?.[2], "main");
     await isProtected(context, "main");
   }
+});
+
+// Which branch is protected can't be changed later, so a push that leaves the project's own default without checks says so.
+const warned = /changed later/, nowhere = (dir: string) => join(dir, "nowhere.git");
+/** `origin/HEAD` in the clone names `branch`. */
+const cloned = (work: string, branch: string, commit: string) => {
+  git(work, "update-ref", `refs/remotes/origin/${branch}`, commit);
+  git(work, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${branch}`);
+};
+const quietOrigins: Readonly<Record<string, (context: Awaited<ReturnType<typeof setup>>, first: string) => void | Promise<unknown>>> = {
+  "is unreachable": ({ dir, work }) => { git(work, "remote", "add", "origin", nowhere(dir)); },
+  "asks for a password": async ({ work }) => {
+    const server = createServer((_request, response) => { response.writeHead(401, { "www-authenticate": "Basic" }).end(); });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    server.unref();
+    git(work, "remote", "add", "origin", `http://127.0.0.1:${(server.address() as AddressInfo).port}/x.git`);
+  },
+  "has no commit on its default branch yet": ({ dir, work }, first) => {
+    addOrigin({ dir, work } as Awaited<ReturnType<typeof setup>>, "feature", first);
+    git(join(dir, "origin.git"), "symbolic-ref", "HEAD", "refs/heads/develop");
+  },
+};
+for (const [origin, make] of Object.entries(quietOrigins)) for (const pushed of ["main", "feature"])
+  test(`origin ${origin}, the clone says develop, and ci push brings ${pushed}: the push names the protected branch and develop`, async t => {
+    const context = await setup(), { work, commit } = context;
+    t.after(context.close);
+    git(work, "remote", "add", "cloudflare", context.remote);
+    const first = commit("first");
+    await make(context, first);
+    cloned(work, "develop", first);
+    if (pushed !== "main") git(work, "checkout", "-q", "-b", pushed);
+    const { output } = await ciPush(context);
+    assert.equal(output.match(protects)?.[2], pushed === "main" ? "main" : "develop", output);
+    assert.match(output, warned);
+    if (pushed === "main") assert.match(output, /If your project's main branch is develop, as this clone says, push that one first, to a new repository name/);
+  });
+
+test("an existing repository that protects main tells a project on trunk that trunk isn't protected, on every ci push", async t => {
+  const context = await setup(), { work, commit, push } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "cloudflare", context.remote);
+  const first = commit("first");
+  assert.equal((await push("HEAD:refs/heads/main")).status, 0);
+  addOrigin(context, "trunk", first);
+  cloned(work, "trunk", first);
+  git(work, "checkout", "-q", "-B", "trunk");
+  for (const change of ["good", "broken change"]) {
+    const red = commit(change), { output } = await ciPush(context);
+    assert.equal(context.storageHead("refs/heads/trunk"), red);
+    assert.match(output, /trunk isn't protected, so failing commits move it too: this repository's protected branch is main, and that can't be changed later/);
+  }
+  // Any other branch, and the protected one, say nothing of it.
+  git(work, "checkout", "-q", "-b", "feature");
+  commit("feature");
+  assert.doesNotMatch((await ciPush(context)).output, warned);
+  assert.doesNotMatch((await push("HEAD:refs/heads/main")).output, warned);
+});
+
+test("two first pushes at once: the one that comes second hears that its default branch isn't protected", async t => {
+  const context = await setup(), { work, commit, push } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "cloudflare", context.remote);
+  addOrigin(context, "trunk", commit("first"));
+  git(work, "checkout", "-q", "-B", "trunk");
+  const [mine] = await Promise.all([ciPush(context), push("HEAD:refs/heads/main")]);
+  if (context.storageGit("symbolic-ref", "--short", "HEAD") === "trunk") return assert.match(mine.output, protects);
+  assert.match(mine.output, /trunk isn't protected|nothing lands from trunk/);
+});
+
+test("a default branch no repository can protect: the push says which one is, and why", async t => {
+  const context = await setup(), { work, commit } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "cloudflare", context.remote);
+  addOrigin(context, "release@2", commit("first"));
+  git(work, "checkout", "-q", "-b", "feature");
+  const { output } = await ciPush(context);
+  assert.equal(output.match(protects)?.[2], "main", output);
+  assert.match(output, /that can't be changed later\. release@2 can't be protected: use letters, digits/);
+});
+
+test("the project's other home isn't called origin: main is a guess", async t => {
+  const context = await setup(), { work, commit } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "cloudflare", context.remote);
+  addOrigin(context, "develop", commit("first"));
+  git(work, "remote", "rename", "origin", "github");
+  git(work, "checkout", "-q", "-b", "feature");
+  const { output } = await ciPush(context);
+  assert.equal(output.match(protects)?.[2], "main", output);
+  assert.match(output, warned);
+});
+
+test("a project with no other home than the host pushes main: nothing to warn about", async t => {
+  const context = await setup(), { work, commit } = context;
+  t.after(context.close);
+  git(work, "remote", "add", "origin", context.remote);
+  commit("first");
+  const { output } = await ciPush(context);
+  assert.equal(output.match(protects)?.[2], "main", output);
+  assert.doesNotMatch(output, warned);
 });

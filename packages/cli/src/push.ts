@@ -108,10 +108,13 @@ export interface PushResult {
 }
 
 /** The project's default branch, which a host's new repository protects for good. Origin is asked: a clone keeps the
- * default branch it was made with, also after the project renamed it. Without an answer it is a guess (`?master`). */
-export const projectDefaultBranch = (root: string, refspecs: ReadonlyArray<string>): string | undefined => {
+ * default branch it was made with, also after the project renamed it. Without an answer it is a guess (`?master`), with what the clone says when that is
+ * another (`?main develop`). */
+export const projectDefaultBranch = (root: string, refspecs: ReadonlyArray<string>, host?: string): string | undefined => {
   const exists = (ref: string) => git(root, "rev-parse", "--verify", "--quiet", ref) !== undefined
   const names = ["main", "master"], origin = hasGitRemote(root, "origin")
+  /** The project has another home, which may call its default branch something else. */
+  const elsewhere = (git(root, "remote") ?? "").split("\n").some(name => name && !hostRemote(root, name, host ?? ""))
   if (origin) try {
     const listed = execFileSync("git", ["ls-remote", "--symref", "origin", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000,
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND ?? git(root, "config", "core.sshCommand") ?? "ssh"} -oBatchMode=yes` } })
@@ -119,12 +122,14 @@ export const projectDefaultBranch = (root: string, refspecs: ReadonlyArray<strin
     if (branch) return branch
   } catch { /* It can't be reached, or is empty. */ }
   const pushed = names.find(name => refspecs.some(refspec => refspec.endsWith(`:refs/heads/${name}`)))
-  if (pushed) return pushed
-  const cloned = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-  if (cloned && exists(cloned)) return `?${cloned.replace("refs/remotes/origin/", "")}`
+  const cloned = clonedDefaultBranch(root)
+  if (pushed) return `${elsewhere ? "?" : ""}${pushed}${elsewhere && cloned && cloned !== pushed ? ` ${cloned}` : ""}`
+  if (cloned && exists(`refs/remotes/origin/${cloned}`)) return `?${cloned}`
   const here = names.filter(name => exists(`refs/heads/${name}`) || exists(`refs/remotes/origin/${name}`))
-  return here[0] && `${origin || here.length > 1 ? "?" : ""}${here[0]}`
+  return here[0] && `${elsewhere || here.length > 1 ? "?" : ""}${here[0]}`
 }
+/** What this clone says is origin's default branch: read without asking origin, so it may be old. */
+const clonedDefaultBranch = (root: string) => git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")?.replace("refs/remotes/origin/", "")
 
 /** Answers a request while Git keeps running: Git's stdin is not the terminal's. */
 export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
@@ -136,8 +141,9 @@ export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
 export const gitPush = async (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
   show: boolean, onApproval?: OnPushApproval): Promise<PushResult> => {
   // `?`: a host without this repository says so instead of creating it. Only then is origin asked for the project's default branch.
-  const result = await pushOnce(root, target, refspecs, env, show, onApproval, "?")
-  return result.notFound && !result.lines.length ? pushOnce(root, target, refspecs, env, show, onApproval, projectDefaultBranch(root, refspecs)) : result
+  // One that has it says when the branch this clone calls the default isn't the protected one.
+  const result = await pushOnce(root, target, refspecs, env, show, onApproval, `? ${clonedDefaultBranch(root) ?? ""}`.trim())
+  return result.notFound && !result.lines.length ? pushOnce(root, target, refspecs, env, show, onApproval, projectDefaultBranch(root, refspecs, new URL(target.remote).origin)) : result
 }
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
@@ -155,7 +161,7 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
   const read = (segment: string) => {
     if (/^fatal: repository '[^']*' not found/.test(segment)) {
       notFound = true
-      if (branch === "?") return
+      if (branch === "?" || branch?.startsWith("? ")) return
     }
     const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
     const approval = line === undefined ? undefined : pushApprovalOf(line)
