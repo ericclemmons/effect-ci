@@ -17,6 +17,9 @@ const tasks: ReadonlyArray<readonly [name: string, command: string]> = [
   ["vite-react-cloudflare", "node node_modules/typescript/bin/tsc -p examples/vite-react-cloudflare/tsconfig.json --noEmit"],
   ["demo", "pnpm --filter effect-ci-demo check"],
   ["scripts", "node --test scripts/example-ergonomics.test.ts scripts/cf-only.test.ts scripts/temp-cleanup.test.ts"],
+  // The publish runs these too. They start effect-ci's tracer, which can't run inside another trace: where CI
+  // traces this check, its test steps run them (scripts/test.ts).
+  ...(process.env.EFFECT_CI_TRACED ? [] : [["CLI tests", "pnpm --filter @effect-ci/cli test"] as const]),
 ]
 
 // The tutorial test packs the package this one builds, on the same machine when a GitHub runner runs both.
