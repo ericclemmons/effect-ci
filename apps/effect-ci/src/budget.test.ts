@@ -33,6 +33,8 @@ test("ci setup --budget writes one secret on the host's own Worker, and only whe
   }) as typeof fetch;
 
   assert.deepEqual(await hostBudget("my-host"), { host: "my-host", ...status, changed: false, change: "ci setup --name my-host --budget 25" });
+  const said: string[] = [];
+  t.mock.method(console, "error", (line: string) => { said.push(`${writes.length} ${line}`); });
   const planned = await hostBudget("my-host", 75, { plan: true });
   assert.equal(writes.length, 0, "--plan writes nothing");
   const set = await hostBudget("my-host", 75);
@@ -41,6 +43,9 @@ test("ci setup --budget writes one secret on the host's own Worker, and only whe
   assert.deepEqual(writes.map(({ path, body: { name, type } }) => [path, name, type]), [["/workers/scripts/my-host/secrets", "EFFECT_CI_BUDGET", "secret_text"]]);
   assert.deepEqual(parseBudget(writes[0]!.body.text), { dollars: 75, day: 4 }, "as the host reads it");
 
+  const restart = "Setting the budget restarts my-host: checks running now carry on, or start over.";
+  assert.deepEqual(said, [`0 ${restart}`], "said once, before the write, and not by --plan");
+
   status = { ...status, budget: 75 };
   assert.equal((await hostBudget("my-host", 75)).changed, false);
   assert.equal(writes.length, 1, "the same budget again writes nothing");
@@ -48,6 +53,8 @@ test("ci setup --budget writes one secret on the host's own Worker, and only whe
   const off = await hostBudget("my-host", "off");
   assert.deepEqual([off.was, off.calendar, new Date(off.resets!).getUTCDate()], [75, true, 1]);
   assert.deepEqual(parseBudget(writes[1]!.body.text), { dollars: "off" }, "no made-up day when the login can't read the plan");
+
+  assert.deepEqual(said, [`0 ${restart}`, `1 ${restart}`]);
 
   await assert.rejects(hostBudget("other", 80), /There is no Effect CI host other/, "another Worker is never written to");
   await assert.rejects(hostBudget("missing", 80), /There is no Effect CI host missing/);

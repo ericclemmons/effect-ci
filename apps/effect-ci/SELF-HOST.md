@@ -233,6 +233,7 @@ Only `--budget` changes it. Alone, it deploys nothing:
 
 ```console
 $ ci setup --budget 25
+Setting the budget restarts effect-ci: checks running now carry on, or start over.
 Budget: $25 a month (was $10 a month). At $20 pushes warn; at $25 new ones are refused.
 Used:   $1.35 since Dec 4, by this host's Containers (its own estimate, not Cloudflare's bill). Resets Jan 4.
 Change: ci setup --budget 50    (or: --budget off)
