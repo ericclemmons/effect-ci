@@ -56,7 +56,7 @@ const planOf = async (workflow: CI.Workflow<unknown>, cwd: string, event: EventS
 /** `failed`: the checks that failed, for what comes next. */
 export const planProgram = async (module: Readonly<Record<string, unknown>>, goals: ReadonlyArray<string>, cwd: string, event?: EventSpec, failed: ReadonlyArray<CIInternal.FailedCheck> = []) => {
   const workflow = module.default;
-  if (!CIInternal.isWorkflow(workflow)) throw new Error("ci.ts must default-export a CI workflow");
+  if (!CIInternal.isWorkflow(workflow)) throw new Error(CIInternal.notAWorkflow("ci.ts", module));
   const targets = runTargets(module);
   CIInternal.nameSteps(module);
   const steps = new Map<string, CIInternal.AskedStep>(), whole = selected(workflow as CI.Workflow<unknown>, targets, goals);
