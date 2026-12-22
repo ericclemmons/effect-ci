@@ -106,6 +106,9 @@ const same: Record<string, readonly [string, Host?]> = {
   "both, on a rebased commit": [`${origin}; ${branch}`, { next: rebased }],
   "both, on a new first commit": [`${origin}; ${branch}`, { next: newRoot }],
   "both, in a checkout from a baseline": [`${origin}; ${branch}`, { fetch: "baseline" }],
+  "its branch, without optional locks": [`GIT_OPTIONAL_LOCKS=0 ${branch}`, { next: empty }],
+  "its top folder": ["cd folder; git rev-parse --show-cdup"],
+  "its files, on an empty commit": ["git rev-parse HEAD^{tree}", { next: empty }],
   "both, in a whole checkout": [`${origin}; ${branch}`, { fetch: "whole" }],
 }
 for (const [name, [check, host]] of Object.entries(same))
@@ -129,7 +132,10 @@ const changed: Record<string, readonly [string, Host?]> = {
   "with one argument more": [`${branch} HEAD`, { next: empty }],
   "with an option before": ["git --no-pager rev-parse --abbrev-ref HEAD", { next: empty }],
   "with a setting": ["git -c core.abbrev=40 rev-parse --abbrev-ref HEAD", { next: empty }],
-  "with a variable that steers Git": [`GIT_OPTIONAL_LOCKS=0 ${branch}`, { next: empty }],
+  "with a variable that steers Git": [`GIT_DIR=.git ${branch}`, { next: empty }],
+  "with one, and one that doesn't": [`GIT_OPTIONAL_LOCKS=0 GIT_WORK_TREE=. git rev-parse HEAD^{tree}`, { next: empty }],
+  "for its files, which changed": ["git rev-parse HEAD^{tree}"],
+  "for a folder's files": ["git rev-parse HEAD:folder", { next: empty }],
   "with a library in Git": [`LD_PRELOAD= ${branch}`, { next: empty }],
   "with Git's settings in variables": [`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c ${origin}`, { next: empty }],
   "for its short commit": ["git rev-parse --short HEAD", { next: empty }],

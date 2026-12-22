@@ -9,6 +9,12 @@ export const namesCommit = (path: string) => /^\.git\/(common\/)?(refs(\/|$)|pac
 export const gitQuestions = {
   "its origin": ["config", "--get", "remote.origin.url"],
   "its branch": ["rev-parse", "--abbrev-ref", "HEAD"],
+  "its top folder": ["rev-parse", "--show-cdup"],
+  "its files": ["rev-parse", "HEAD^{tree}"],
 } as const satisfies Readonly<Record<string, ReadonlyArray<string>>>
+/** Those whose answer a record leaves empty: a host tells from the two commits whether it is the same one. */
+export const answeredByHost: ReadonlyArray<string> = ["its top folder", "its files"] satisfies ReadonlyArray<keyof typeof gitQuestions>
+/** The variables that don't change an answer. */
+export const harmlessVariables: ReadonlyArray<string> = ["GIT_OPTIONAL_LOCKS"]
 /** Git's answers, by question. */
 export type GitAnswers = Readonly<Partial<Record<keyof typeof gitQuestions, string>>>

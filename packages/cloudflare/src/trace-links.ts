@@ -1,4 +1,4 @@
-import { gitQuestions, namesCommit } from "@effect-ci/ci/supersede"
+import { answeredByHost, gitQuestions, harmlessVariables, namesCommit } from "@effect-ci/ci/supersede"
 import { linkFollower } from "@effect-ci/ci/trace"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
@@ -86,8 +86,8 @@ const answersOf = () => {
   const answers = {}
   putBack(byGit.filter(({ asked: [program, ...args], variables, path: name }) => {
     const question = Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))
-    if (!question || program !== git || variables.length) return true
-    try { answers[question] ??= execFileSync(git, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
+    if (!question || program !== git || variables.some(name => !harmlessVariables.includes(name))) return true
+    try { answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
     const read = data(path.resolve(name))
     return !read || !(read === ".git/HEAD" || namesCommit(read))
   }))
@@ -118,7 +118,7 @@ else try {
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
 fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => `${linkFollowerSource}
-const questions = ${JSON.stringify(gitQuestions)}, namesCommit = ${String(namesCommit)}`)
+const questions = ${JSON.stringify(gitQuestions)}, answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}`)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 /** Follows the links in `trace`, whatever the check's own result was. `commit` is a shell word: what was checked out when it started. */

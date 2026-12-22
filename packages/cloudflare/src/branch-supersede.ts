@@ -581,7 +581,10 @@ export const branchSupersede = (options: {
     // A queue candidate is one commit: nothing supersedes it.
     branch, protected: isDefault || !!queue,
     // Every checkout on a host is detached, with the run's own repository as its origin.
-    changes: async (from, to) => ({ ...await options.changes(from, to), answers: { "its origin": options.repository, "its branch": "HEAD" } }), environment: options.environment,
+    changes: async (from, to) => {
+      const changes = await options.changes(from, to), sameFiles = from === to || !changes.unknown && !changes.files.size && !changes.dirs.size
+      return { ...changes, answers: { "its origin": options.repository, "its branch": "HEAD", "its top folder": "", ...(sameFiles ? { "its files": "" } : {}) } }
+    }, environment: options.environment,
     ...(options.installed ? { installed: options.installed } : {}),
     ...(options.version ? { version: options.version } : {}),
     ...(isDefault ? {} : { fallback: branchCoordinator(options.namespace, options.repository, options.defaultBranch) }),
