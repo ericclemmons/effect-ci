@@ -47,11 +47,16 @@ export const failureLines = (output: { readonly stdout: string; readonly stderr:
     .map(line => line.slice(0, maxLineLength)).filter(line => (left -= line.length + 1) >= 0);
 };
 
-/** Why an image's build failed, in one line: the last one its own commands printed that names a failure. What Docker
- * says after it names only the command. */
+/** Why an image's build failed, in one line: the last one its own commands printed that names a failure, or npm's first
+ * (it ends with where its log is). What Docker says after it names only the command. Every check that installs shows
+ * it, from its environment: no login or token of an address, and no character an environment can't hold. */
 export const buildFailure = (error: unknown): string => {
-  const { lines } = checkFailure(error), printed = lines.flatMap(line => /^#\d+ [\d.]+ (.*\S)/.exec(line)?.[1] ?? []);
-  return (printed.filter(line => CIInternal.namesFailure(line)).at(-1) ?? printed.at(-1) ?? lines.at(-1) ?? "it said nothing").slice(0, 200);
+  const { lines } = checkFailure(error), printed = lines.flatMap(line => /^#\d+ [\d.]+ (.*\S)/.exec(line)?.[1] ?? [])
+    .filter(line => !/^npm error (code|errno|syscall|path) |^npm error A complete log of this run/.test(line));
+  // pnpm 12 draws the cause below its error.
+  const why = printed.find(line => /^npm error \S/.test(line)) ?? printed.find(line => /^\s*╰─▶ /.test(line))?.replace(/^\s*╰─▶ /, "") ?? printed.filter(line => CIInternal.namesFailure(line)).at(-1) ?? printed.at(-1) ?? lines.at(-1) ?? "it said nothing";
+  // The last alternative: a login so long that its line was cut before the `@`.
+  return why.replace(/\p{Cc}/gu, "").replace(/\/\/[^\s/]*@|\/\/[^\s/]{90,}$/g, "//…@").replace(/(\/\/[^\s?]*)\?\S*/g, "$1?…").slice(0, 200);
 };
 
 /** What a check's error says about how it failed. */
