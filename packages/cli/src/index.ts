@@ -4,7 +4,7 @@ import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, ho
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -843,17 +843,19 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
-  const event = process.env.EFFECT_CI_EVENT ?? process.env.GITHUB_EVENT_NAME
-  const revision = process.env.EFFECT_CI_REVISION ?? process.env.GITHUB_SHA
+  // The event, branch and commit are hidden from the workflow (hideEventVariables), not from us.
+  const started = CIInternal.startedWith()
+  const event = started.EFFECT_CI_EVENT ?? started.GITHUB_EVENT_NAME
+  const revision = started.EFFECT_CI_REVISION ?? started.GITHUB_SHA
   const repository = process.env.GITHUB_REPOSITORY
   let payload: unknown
   try {
-    const path = process.env.GITHUB_EVENT_PATH
+    const path = started.GITHUB_EVENT_PATH
     if (path && lstatSync(path).isFile() && lstatSync(path).size <= 4_194_304)
       payload = JSON.parse(readFileSync(path, "utf8"))
   } catch { /* Missing metadata cannot authorize skipping work. */ }
-  const comparison = process.env.EFFECT_CI_BASE_REVISION
-    ? { base: process.env.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
+  const comparison = started.EFFECT_CI_BASE_REVISION
+    ? { base: started.EFFECT_CI_BASE_REVISION, ...(revision ? { head: revision } : {}) }
     : githubSourceComparison(event ?? "push", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
@@ -891,11 +893,11 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
       ...(event ? {} : { unnamed: true }),
       provider,
       ...(provider === "local" ? localCheckout(root) : {}),
-      ...(event && event === process.env.GITHUB_EVENT_NAME && payload !== undefined ? { payload }
-        : event && process.env.EFFECT_CI_EVENT_PAYLOAD ? { payload: hostEventPayload(process.env.EFFECT_CI_EVENT_PAYLOAD) } : {}),
+      ...(event && event === started.GITHUB_EVENT_NAME && payload !== undefined ? { payload }
+        : event && started.EFFECT_CI_EVENT_PAYLOAD ? { payload: hostEventPayload(started.EFFECT_CI_EVENT_PAYLOAD) } : {}),
       ...(reference ? { source: reference } : {}),
       ...(comparison ? { comparison } : {}),
-      ...(process.env.GITHUB_REF ? { ref: process.env.GITHUB_REF } : {}),
+      ...(started.GITHUB_REF ? { ref: started.GITHUB_REF } : {}),
       ...(revision ? { sha: revision } : {}),
     }),
     source,
@@ -1188,6 +1190,7 @@ export const runCli = async (
   // Explicit `run` remains the entrypoint for executing the default workflow.
   if (args.length === 0) args = ["--help"]
   let format = detectedFormat()
+  let restoreEnvironment: (() => void) | undefined
   try {
     if (args[0] === "--version" || args[0] === "version") {
       // -v names which CLI runs (see local-cli.ts); the version is always this CLI's.
@@ -1319,6 +1322,7 @@ export const runCli = async (
       }
     }
     initializeJavaScriptProject(args, cwd)
+    restoreEnvironment = CIInternal.hideEventVariables(realpathSync(projectRoot(extractWorkflow(args, cwd).path)), line => console.error(`effect-ci: ${line}`))
     const loaded = await loadProgram(args, cwd)
     process.exitCode = await main(loaded.program, loaded.args, loaded.path)
   } catch (error) {
@@ -1330,5 +1334,7 @@ export const runCli = async (
       } })
     } else console.error(`Error [${failure.code}]: ${failure.message}`)
     process.exitCode = failure.exitCode
+  } finally {
+    restoreEnvironment?.()
   }
 }

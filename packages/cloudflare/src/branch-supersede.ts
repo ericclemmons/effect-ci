@@ -36,9 +36,9 @@ export interface CheckReads {
   readonly dirs: Readonly<Record<string, true>>
 }
 
-/** The secrets a check was given, by name: each value only as the host's keyed hash (`BranchState.seal`),
- * null when it got none. */
-export type CheckVariables = Readonly<Record<string, { readonly secret: true; readonly seen: string | null }>>
+/** What a check was given, by name: its secrets, and the plain variables it read. Each value only as the
+ * host's keyed hash (`BranchState.seal`), null for none. */
+export type CheckVariables = Readonly<Record<string, { readonly secret: boolean; readonly seen: string | null }>>
 
 /** One run of one check command on one commit. */
 export interface CheckAttempt {
@@ -59,6 +59,8 @@ export interface CheckAttempt {
   readonly reads?: CheckReads
   /** Absent: it was given none, or it ran before the host kept them. */
   readonly variables?: CheckVariables
+  /** Its CLI said which plain variables it read: they are in `variables`. Without that its pass counts for no other run. */
+  readonly reported?: true
   readonly result?: CheckResult
   readonly cancelled?: { readonly by: string; readonly input: string }
   /** The last of the branch's runs (`since`) it is known to count for: its own, or a later one that reused it. */
@@ -116,7 +118,7 @@ export interface VariableSeal {
 export type BranchEvent = { readonly head: string } | { readonly attempt: CheckAttempt }
 
 /** What a run changes on an attempt: its outcome, or a newer commit it counts for. */
-export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "result" | "cancelled" | "abandoned" | "through">> & { readonly countFor?: string }
+export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through">> & { readonly countFor?: string }
 
 /** Results kept per attempt. A Durable Object value holds at most 2 MB. */
 const outputLimit = 32 * 1024
@@ -497,9 +499,11 @@ export interface SupersedeOptions {
    * any file of it, so a pass counts only in the same one. */
   readonly environment: string
   /** What the host gives this run's checks: `given` has the values of `secrets`, null for one it gets
-   * none of. A pass counts for another run only when that run is given the same. */
+   * none of, and `plain` everything else it gives them. A check's CLI reports which plain variables
+   * it read (`hostVariablesName`). A pass counts for another run only when that run is given the same. */
   readonly variables?: {
     readonly given: (secrets: ReadonlyArray<string>) => Promise<Readonly<Record<string, string | null>>>
+    readonly plain?: () => Promise<Readonly<Record<string, string>>>
     readonly seal: VariableSeal
   }
   /** `--force`: every check runs, whatever passed before, and its result replaces the saved one. */
@@ -812,9 +816,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-4": reads with Git data, every listed folder, the files a check wrote and what every install script read. An older pass never matches.
+  // "reads-5": reads with Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-4", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-5", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -834,15 +838,32 @@ export const sealedVariables = async (options: Pick<SupersedeOptions, "variables
   const sealed = await options.variables.seal.seal(await options.variables.given(secrets))
   return Object.fromEntries(Object.entries(sealed).map(([name, seen]) => [name, { secret: true, seen }]))
 }
-/** The first secret `check`'s run is given another value of than `attempt` was. */
-const changedVariable = (attempt: CheckAttempt, check: AskedCheck): string | undefined => {
-  const now = check.variables ?? {}, saw = attempt.variables ?? {}
+/** The plain variables `names`, as a run's commands are `given` them. */
+const plainOf = async (options: SupersedeOptions, names: ReadonlyArray<string>, given: Readonly<Record<string, string>>): Promise<CheckVariables> => {
+  if (!options.variables || names.length === 0) return {}
+  const sealed = await options.variables.seal.seal(Object.fromEntries(names.map(name => [name, Object.hasOwn(given, name) ? given[name]! : null])))
+  return Object.fromEntries(names.map(name => [name, { secret: false, seen: sealed[name] ?? null }]))
+}
+/** The plain variables a check's CLI wrote that it read; undefined when it wrote nothing usable. */
+const reportedNames = (text: string | undefined): ReadonlyArray<string> | undefined => {
+  try {
+    const names = JSON.parse(text ?? "") as unknown
+    return Array.isArray(names) && names.length <= 200 && names.every(name => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(name))
+      ? names as ReadonlyArray<string> : undefined
+  } catch { return undefined }
+}
+/** The first variable `check`'s run is given another value of than `attempt` was. */
+const changedVariable = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck): Promise<string | undefined> => {
+  if (options.variables?.plain && !attempt.reported) return "a variable it didn't report"
+  const saw = attempt.variables ?? {}
+  const plain = Object.keys(saw).filter(name => !saw[name]!.secret)
+  const now = { ...plain.length ? await plainOf(options, plain, await options.variables?.plain?.() ?? {}) : {}, ...check.variables }
   return [...new Set([...Object.keys(now), ...Object.keys(saw)])].find(name => now[name]?.seen !== saw[name]?.seen)
 }
 
 /**
  * What `check`'s commit, or any commit the branch ran since `attempt`, changed of what it read, or a
- * secret its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
+ * variable its run is given another value of. Every commit since counts: after a commit and its revert, nothing differs from the older pass, but the commit between may
  * have shipped something else.
  */
 const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, check: AskedCheck): Promise<{ readonly input: string; readonly by: string } | { readonly through: number }> => {
@@ -852,7 +873,7 @@ const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, ch
     if (input !== undefined) return { input, by }
   }
   if (!since) return { input: "what ran since", by: check.commit }
-  const variable = changedVariable(attempt, check)
+  const variable = await changedVariable(options, attempt, check)
   return variable === undefined ? { through: since.through } : { input: variable, by: check.commit }
 }
 
@@ -870,7 +891,7 @@ const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: Check
 const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
   if (!options.landedFrom) return undefined
   const proven = await options.landedFrom.latest(checkKey(options, check), check.run)
-  if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit || changedVariable(proven, check) !== undefined) return undefined
+  if (proven?.state !== "passed" || !proven.result || proven.commit !== check.commit || await changedVariable(options, proven, check) !== undefined) return undefined
   return adopt(options, check, proven, proven.result, `passed in ${options.branch}'s merge queue on ${short(check.commit)}, which landed it: reused`)
 }
 
@@ -882,7 +903,7 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
     const proven = await landed.latest(checkKey(options, check), check.run)
     if (!proven) continue
     if (proven.state !== "passed" || !proven.result) return undefined
-    if (Supersede.changedInput(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined || changedVariable(proven, check) !== undefined) return undefined
+    if (Supersede.changedInput(proven.reads, await options.changes(proven.commit, check.commit)) !== undefined || await changedVariable(options, proven, check) !== undefined) return undefined
     return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)}, which landed, counts for ${short(check.commit)}: inputs unchanged, reused`)
   }
   return undefined
@@ -990,7 +1011,11 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const leave = (incomplete: string) => `{ mkdir -p .effect-ci/cache && echo ${quote(JSON.stringify({ incomplete }))} > ${quote(tracePath)}; }; `
   const marked = `[ ! -e ${CIInternal.otherImageFile} ] || ${leave(otherImage)}`
   const beforePath = `${tracePath}.before`
-  const traced = marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  // As they are when it starts, whatever changes meanwhile.
+  const plain = await options.variables?.plain?.()
+  const variablesPath = `.effect-ci/cache/variables-${crypto.randomUUID()}.json`
+  const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
+  const traced = report + marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
       `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
@@ -1056,7 +1081,9 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const found = !trace ? "no trace" : trace.incomplete ? trace.incomplete : before ? readsOf(check.root, check.cwd, trace, before) : "its checkout's untracked files aren't known"
   const reads = typeof found === "string" ? undefined : found
   const passed = result.exitCode === 0
-  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(trace?.incomplete === otherImage || trace?.incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
+  const names = passed && plain ? reportedNames(await check.readFile(variablesPath).catch(() => undefined)) : undefined
+  const read = names && { variables: { ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
+  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...read, ...(trace?.incomplete === otherImage || trace?.incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
   if (!reads && (passed || !trace)) await say(`${passed ? "passed" : "failed"} untraced: ${found as string}`)
   if (passed && current !== check.commit) {
     // Commits landed while it ran: check its real reads against everything they changed.
