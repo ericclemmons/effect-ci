@@ -843,6 +843,30 @@ export default CI.on({ Push: unit })
   }
 });
 
+test("a project without dependencies needs no lockfile; one with a dependency and no lockfile is told so", async () => {
+  const run = async (manifest: object, authored = true) => {
+    const project = twoChecks();
+    try {
+      if (!authored) rmSync(join(project, ".agents"), { recursive: true });
+      writeFileSync(join(project, "package.json"), JSON.stringify(manifest));
+      return await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  };
+  const example = JSON.parse(readFileSync(new URL("../../../examples/supersede-by-inputs/package.json", import.meta.url), "utf8")) as object;
+  for (const [manifest, authored, ids] of [[example, true, ["check-a", "check-b"]], [{ ...example, devDependencies: {} }, true, ["check-a", "check-b"]],
+    [{ packageManager: "npm@11.0.0" }, true, ["check-a", "check-b"]], [{ scripts: { test: "node check.mjs a" } }, false, ["test"]]] as const) {
+    const { commands, failure } = await run(manifest, authored);
+    assert.equal(failure, undefined, `${JSON.stringify(manifest)}: ${failure}`);
+    assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId).sort(), ids);
+    assert.ok(!commands.some(({ command }) => /installing here|npm ci/.test(command)), "said or ran an install");
+  }
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    const { commands, failure } = await run({ ...example, [field]: { ms: "2.1.3" } });
+    assert.match(String(failure), /Could not detect a JavaScript package manager from packageManager or a lockfile/, field);
+    assert.ok(!commands.some(({ command }) => command.includes("$r run")), field);
+  }
+});
+
 // A landed run with nothing to run starts no Container: it used to spend ~21 s on a `pnpm install`
 // of its own (#821), to leave a snapshot that a large node_modules never even gets.
 test("a landed run whose checks all reused installs nothing; one that runs a check installs only for it", async () => {
