@@ -4,10 +4,10 @@ Typed CI workflows you run locally, from coding agents, or on your own
 Cloudflare-hosted Effect CI.
 
 ```sh
-npm install --global cf effect-ci
+npm i -g cf effect-ci
 ci list                         # package.json scripts / Vite+ tasks become actions
 ci run build
-npm install -D effect-ci        # for the SDK, when you write a workflow
+npm i -D effect-ci        # for the SDK, when you write a workflow
 ```
 
 Authored workflows import the SDK from this package. `CI.workspace` is the

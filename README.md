@@ -27,11 +27,11 @@
 Node 24.11+ or 26+ and Git:
 
 ```sh tab="npm"
-npm install --global cf effect-ci
+npm i -g cf effect-ci
 ```
 
 ```sh tab="pnpm"
-pnpm add --global effect-ci cf --allow-build=workerd --config.minimum-release-age=0
+pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0
 ```
 
 Run it again to update.
@@ -49,7 +49,7 @@ ci list           # package.json scripts and Vite+ tasks become actions
 ci run build
 ```
 
-To write a workflow, add the SDK (`npm install -D effect-ci`) and default-export a
+To write a workflow, add the SDK (`npm i -D effect-ci`) and default-export a
 `CI.on({ Push, MergeQueue })` from `.agents/ci.ts`: `import * as CI from "effect-ci"`. Helpers can
 live anywhere, such as `.agents/ci/actions.ts`.
 
