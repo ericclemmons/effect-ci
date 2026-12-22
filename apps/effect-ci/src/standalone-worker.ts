@@ -684,12 +684,13 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
 const startDependencies = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, root: string, base?: IdentifiedImage): Promise<DependencyChoice> => {
   const repo = artifactsRepoName(environment, parameters.repository);
   const started = Date.now();
-  if (!repo || !environment.ARTIFACTS) return { reason: "this repository isn't on the host" };
-  if (root !== ".") return { reason: "the project is in a subdirectory" };
+  const none = (reason: string): DependencyChoice => { console.info("[dependencies]", { repo, revision: parameters.revision, reason }); return { reason }; };
+  if (!repo || !environment.ARTIFACTS) return none("this repository isn't on the host");
+  if (root !== ".") return none("the project is in a subdirectory");
   const unable = noDependencyImages(environment, containersApiEnabled(environment));
-  if (unable) return { reason: unable };
+  if (unable) return none(unable);
   // Off until a deployed host has run a check from an image built on a project's own one.
-  if (base) return { reason: "a project's own CI.image doesn't get its dependencies yet" };
+  if (base) return none("a project's own CI.image doesn't get its dependencies yet");
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
     let reads = 0;
@@ -798,7 +799,7 @@ export class EffectCIWorkflow extends RunWorkflow {
         async () => {
           const { key, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
           return { ...(key ? { key } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
-        }).catch((): DependencyChoice => ({ reason: tooSlow }));
+        }).catch((): DependencyChoice => { console.warn("[dependencies]", { revision: event.payload.revision, reason: tooSlow }); return { reason: tooSlow }; });
       const dependencies = await choose("dependencies");
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, checked: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
