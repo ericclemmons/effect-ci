@@ -1895,12 +1895,12 @@ export interface StepResultCache {
   readonly record: (request: StepResultCacheRequest, value: unknown) => Effect.Effect<void, unknown>
 }
 
-// Optional cache availability must not become a business failure or a false hit.
 /** `work`'s time under `name`, for `ci profile` (internal.ts `recordCall`). */
 const recorded = <A, E, R>(name: string | undefined, work: Effect.Effect<A, E, R>) => name === undefined ? work : Effect.suspend(() => {
   const began = Date.now()
   return Effect.ensuring(work, Effect.sync(() => recordCall(name, began)))
 })
+// Optional cache availability must not become a business failure or a false hit.
 // Suspend the callback too: adapters can throw before returning an Effect.
 // Cancellation, unlike an outage, must still stop the caller.
 const cacheOrElse = <A>(operation: () => Effect.Effect<A, unknown>, fallback: A) =>

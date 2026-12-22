@@ -2,11 +2,9 @@ import { execFileSync, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
-import type { Readable } from "node:stream"
 import { parseEnv } from "node:util"
 import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
-import { callsHeader, callsLine, PushClock, type PushTimes } from "./push-times.ts"
 import { cloneHost, hostRepoName, projectHost } from "./project-host.ts"
 
 /** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
@@ -119,8 +117,6 @@ export interface PushResult {
   readonly notFound?: boolean
   /** The approvals the pushed run asked for. */
   readonly approvals: ReadonlyArray<PushApproval>
-  /** Where the push's own time went. A host that is older than this CLI doesn't say. */
-  readonly times?: PushTimes
 }
 
 /** The project's default branch, which a host's new repository protects for good. Origin is asked: a clone keeps the
@@ -158,23 +154,13 @@ export const gitPush = async (root: string, target: HostRemote, refspecs: Readon
   show: boolean, onApproval?: OnPushApproval): Promise<PushResult> => {
   // `?`: a host without this repository says so instead of creating it. Only then is origin asked for the project's default branch.
   // One that has it says when the branch this clone calls the default isn't the protected one.
-  const clock = new PushClock()
-  const result = await pushOnce(root, target, refspecs, env, show, onApproval, `? ${clonedDefaultBranch(root) ?? ""}`.trim(), clock)
-  return result.notFound && !result.lines.length ? pushOnce(root, target, refspecs, env, show, onApproval, projectDefaultBranch(root, refspecs, new URL(target.remote).origin), new PushClock(), clock) : result
+  const result = await pushOnce(root, target, refspecs, env, show, onApproval, `? ${clonedDefaultBranch(root) ?? ""}`.trim())
+  return result.notFound && !result.lines.length ? pushOnce(root, target, refspecs, env, show, onApproval, projectDefaultBranch(root, refspecs, new URL(target.remote).origin)) : result
 }
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval: OnPushApproval | undefined, branch: string | undefined, clock: PushClock, before?: PushClock): Promise<PushResult> => new Promise((resolve, reject) => {
-  const traced = PushClock.environment(env)
-  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []),
-    ...(traced ? ["-c", `http.${target.remote}.extraHeader=${callsHeader}: 1`] : []), "push", "--progress", target.remote, ...refspecs], { cwd: root, env: traced ?? env, stdio: ["ignore", "pipe", "pipe", ...(traced ? ["pipe" as const, "pipe" as const] : [])] })
-  const traces = child.stdio as unknown as ReadonlyArray<Readable | undefined>
-  for (const [descriptor, take] of [[3, (line: string) => clock.http(line)], [4, (line: string) => clock.event(line)]] as const) {
-    const pipe = traces[descriptor]
-    if (!pipe) continue
-    let rest = ""
-    pipe.setEncoding("utf8").on("data", (chunk: string) => { const parts = (rest + chunk).split("\n"); rest = parts.pop()!; parts.forEach(take) })
-  }
+  show: boolean, onApproval: OnPushApproval | undefined, branch: string | undefined): Promise<PushResult> => new Promise((resolve, reject) => {
+  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []), "push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()
@@ -190,7 +176,6 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
       if (branch === "?" || branch?.startsWith("? ")) return
     }
     const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
-    if (line?.startsWith(callsLine)) return clock.host(line.slice(callsLine.length))
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
       if (show) process.stderr.write(segment)
@@ -208,10 +193,10 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited || shown > introduced))
       .catch(() => undefined).finally(() => { unanswered-- })
   }
-  child.stdout!.on("data", chunk => { if (show) process.stdout.write(chunk) })
+  child.stdout.on("data", chunk => { if (show) process.stdout.write(chunk) })
   // Decoded across chunks, so a character split between two reads stays whole.
-  child.stderr!.setEncoding("utf8")
-  child.stderr!.on("data", (chunk: string) => {
+  child.stderr.setEncoding("utf8")
+  child.stderr.on("data", (chunk: string) => {
     buffer += chunk
     const segments = buffer.split(/(?<=\n|\r(?!\n))/)
     buffer = /[\r\n]$/.test(segments.at(-1) ?? "") ? "" : segments.pop() ?? ""
@@ -221,8 +206,7 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
   child.on("close", status => {
     if (buffer) read(buffer)
     stop.abort()
-    const times = clock.times(before)
-    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(times ? { times } : {}), ...(notFound ? { notFound } : {}) }))
+    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(notFound ? { notFound } : {}) }))
   })
 })
 

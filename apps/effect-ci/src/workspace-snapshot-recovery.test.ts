@@ -146,7 +146,7 @@ test("what runs inside a check's ci run is in ci profile: each command as the ou
   await writeFile(join(bin, "tracer"), `#!/bin/sh\nwhile [ "$1" != /bin/sh ]; do shift; done; exec "$@"\n`, { mode: 0o755 });
   await writeFile(join(source, "package.json"), '{"type":"module"}'); await writeFile(join(source, ".gitignore"), ".effect-ci\n");
   await writeFile(join(source, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(new URL("../../../packages/ci/src/index.ts", import.meta.url).href)}
-export const build = CI.step("build", function* () { const w = yield* CI.workspace; yield* w.exec("sleep 0.5; echo [$EFFECT_CI_CALLS] hunter2-hunter2 >&2") })
+export const build = CI.step("build", function* () { const w = yield* CI.workspace; yield* w.exec("sleep 0.5; echo [$EFFECT_CI_CALLS] hunter2-hunter2 >&2"); yield* w.exec(": " + "x".repeat(188) + " hunter2-hunter2") })
 export default CI.on(["Push"], build)\n`);
   git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "first");
   const commit = git("rev-parse", "HEAD"), objects = new Map<string, any>();
@@ -175,7 +175,8 @@ export default CI.on(["Push"], build)\n`);
       assert.equal(inside.filter(row => row.name === name).length, 1, `${name} in ${JSON.stringify(inside.map(row => row.name))}`);
     const own = inside.find(row => row.name.startsWith("$ sleep"))!;
     assert.ok(own.endMs - own.startMs >= 500 && timeline.rows.find(row => row.name === "ci run build")?.split);
-    assert.ok(!JSON.stringify(outcome.calls).includes("hunter2"));
+    assert.ok(inside.some(row => row.name.startsWith("$ : xxx")));
+    assert.ok(!JSON.stringify(outcome.calls).includes("hunter2"), "also of one where a long line is cut");
   } finally { await Promise.all(background); await rm(`/tmp/effect-ci-check-${id}`, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }); }
 });
 

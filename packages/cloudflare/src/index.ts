@@ -1072,7 +1072,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         running: () => this.container().running,
         exec: args => this.container().exec([...args], execOptions && checkCapture && command.some(text => text.includes("# effect-ci run ")) ? { ...execOptions, env: { ...execOptions.env, [CIInternal.callsName]: callsFile(checkCapture.directory) } } : execOptions),
       })
-      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: redact(call.name) })))
+      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2) })))
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
       return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)), ...await killed(output.exitCode) }

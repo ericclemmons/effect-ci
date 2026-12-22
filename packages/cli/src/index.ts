@@ -1,7 +1,6 @@
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
-import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote, type PushResult } from "./push.ts"
-import type { PushTimes } from "./push-times.ts"
+import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRemote, linkProject, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
 import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
@@ -269,7 +268,7 @@ const pushThroughHost = async (options: {
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
   })))
   // Also of a push that failed.
-  await rememberPush(root, revision, result)
+  await rememberPush(root, revision, result.lines)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const timings = { totalMs: Date.now() - began }
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
@@ -335,14 +334,14 @@ const runsIn = async (lines: ReadonlyArray<string>) => {
 }
 
 /** The last `ci push` of this checkout: the runs it followed, and CI's time by the host's clock. */
-interface LastPush { readonly revision: string; readonly at: number; readonly runs: ReadonlyArray<string>; readonly ciSeconds?: number; readonly times?: PushTimes }
+interface LastPush { readonly revision: string; readonly at: number; readonly runs: ReadonlyArray<string>; readonly ciSeconds?: number }
 const lastPushFile = (root: string) => resolve(root, git(root, "rev-parse", "--git-path", "effect-ci-last-push.json"))
-const rememberPush = async (root: string, revision: string, { lines, times }: PushResult) => {
+const rememberPush = async (root: string, revision: string, lines: ReadonlyArray<string>) => {
   try {
     const ci = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
     // An earlier run that answered the push isn't where this push's time went.
     const runs = await runsIn(lines.filter(line => !line.includes("nothing they read changed")))
-    writeFileSync(lastPushFile(root), JSON.stringify({ revision, at: Date.now(), runs, ...(ci ? { ciSeconds: Number(ci) } : {}), ...(times ? { times } : {}) } satisfies LastPush))
+    writeFileSync(lastPushFile(root), JSON.stringify({ revision, at: Date.now(), runs, ...(ci ? { ciSeconds: Number(ci) } : {}) } satisfies LastPush))
   } catch { /* Only `ci profile` reads it. */ }
 }
 
@@ -380,7 +379,7 @@ const profiledRuns = async (connection: ReturnType<typeof hostConnection>, cwd: 
   const byGit = pushedByGit(root)
   // A plain `git push` after it is the last one. Git writes its own down in whole seconds, before `ci push` ends.
   if (last && !(byGit && byGit.at > last.at))
-    return { revision: last.revision, ciSeconds: last.ciSeconds, times: last.times, runs: await Promise.all(last.runs.map(async id => ({ id, events: await runEvents(connection, id) }))) }
+    return { revision: last.revision, ciSeconds: last.ciSeconds, runs: await Promise.all(last.runs.map(async id => ({ id, events: await runEvents(connection, id) }))) }
   const revision = byGit?.revision ?? git(root, "rev-parse", "HEAD")
   return { revision, runs: await commitRuns(connection, root, revision) }
 }
@@ -439,15 +438,13 @@ A Container start over 2 s is cold: listed apart, not counted.`)
   }
   const connection = hostConnection(cwd)
   if (runs.length < 2) {
-    const { runs: found, revision, ciSeconds, times } = await profiledRuns(connection, cwd, runs[0])
-    const timeline = timelineOf(found, times, (ciSeconds ?? 0) * 1000)
+    const { runs: found, revision, ciSeconds } = await profiledRuns(connection, cwd, runs[0])
+    const timeline = timelineOf(found)
     const commit = revision ? { revision } : {}, ci = ciSeconds === undefined ? {} : { ciSeconds }
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", ...commit, ...ci, runs: found.map(({ id, events }) => profileOf(id, events)), timeline }))
     if (!timeline.runs.length && ciSeconds === undefined) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `The host has no run of ${revision?.slice(0, 7)}`)
     if (revision) console.log(`commit ${revision.slice(0, 7)}${ciSeconds === undefined ? "" : `: CI ${ciSeconds.toFixed(1)} s after the code was stored`}`)
-    if (timeline.runs.length || timeline.push) console.log(renderTimeline(timeline, { colour: inColour() }))
-    if (!timeline.runs.length) console.log("No run: earlier results answered it.")
-    return
+    return console.log(timeline.runs.length ? renderTimeline(timeline, { colour: inColour() }) : "No run: earlier results answered it.")
   }
   const profiles = await Promise.all(runs.map(async run => profileOf(runIdOf(run), await runEvents(connection, runIdOf(run)))))
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
