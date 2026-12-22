@@ -399,7 +399,8 @@ export const artifactsChanges = (artifacts: Artifacts, repo: string) => {
               const path = `${prefix}${name}`
               const [oldTree, newTree] = [old?.type === "tree", current?.type === "tree"]
               // A folder on both sides didn't change itself. One that appeared or went did: a check may have looked for it.
-              if (!oldTree || !newTree) paths.push([!old ? "A" : !current ? "D" : old.type === current.type && old.mode === current.mode ? "M" : "T", path, ...(!old && newTree || !current && oldTree ? ["folder"] as const : [])])
+              const status = !old ? "A" : !current ? "D" : old.type === current.type && old.mode === current.mode ? "M" : "T"
+              if (!oldTree || !newTree) paths.push(!old && newTree || !current && oldTree ? [status, path, "folder"] : [status, path])
               if (oldTree || newTree) await walk(oldTree ? old!.hash : undefined, newTree ? current!.hash : undefined, `${path}/`)
             }
           }
