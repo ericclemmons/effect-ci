@@ -583,12 +583,12 @@ const short = Supersede.short
 
 /** What a host's install did, for the files in the checkout that no commit has. */
 export interface InstallTrace {
-  /** Why an install script's reads aren't known. No check counts for another commit then. */
+  /** Why what the install read isn't known. No check counts for another commit then. */
   readonly untraced?: string
-  /** Each install script that ran, the project's own or a dependency's. */
-  readonly scripts: ReadonlyArray<Pick<RawTrace, "reads" | "readDirs" | "writes"> & { readonly cwd: string }>
-  /** The commit's own files the install itself read: manifests, lockfile, settings, patches and `file:` dependencies. */
-  readonly local: ReadonlyArray<string>
+  /** Each traced install here: the package manager and every script it ran, the project's own or a dependency's. */
+  readonly scripts: ReadonlyArray<Pick<RawTrace, "reads" | "readDirs" | "writes"> & { readonly cwd: string
+    /** It ran on a branch, so its Git's HEAD named no commit: a script that asked for the commit read the branch. */
+    readonly branch?: true }>
   /** Workspace packages linked into node_modules: the link, and the folder it leads to. */
   readonly links: Readonly<Record<string, string>>
 }
@@ -669,15 +669,17 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   if (install?.untraced) return install.untraced
   const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
   if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
-  // An install script may write anything, anywhere: every check depends on all that each of them read.
-  const all = [tracedInputs(root, cwd, trace), ...(install?.scripts ?? []).map(follow).map(script => tracedInputs(root, script.cwd, script))]
+  // An install script may write anything, anywhere: every check depends on all that the install read.
+  const all = [tracedInputs(root, cwd, trace), ...(install?.scripts ?? []).map(script => ({ ...script, ...follow(script) })).map(script => {
+    const read = tracedInputs(root, script.cwd, script)
+    return script.branch ? { ...read, files: read.files.filter(path => path !== ".git/HEAD") } : read
+  })]
   const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
     writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
   // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
   // change below one the check read or wrote in is an input. What was installed there is in no commit:
-  // what the install itself read stands for it, with the scripts above.
+  // what the install read stands for it.
   const packages = new Set(inputs.packages)
-  const copied = install?.local ?? []
   const written = inputs.writes.filter(path => {
     if (!isInstalledDependency(path)) return true
     packages.add(packagesFolder(path))
@@ -688,9 +690,9 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     // A file it wrote counts too: one a commit changes was in the checkout first, so the check may have
     // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
     // the Container's, which the check's key covers (`SupersedeOptions.environment`).
-    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...copied, ...writes]
+    files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
       .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
-    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...copied, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
+    dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? "it read too many files to record" : reads
 }

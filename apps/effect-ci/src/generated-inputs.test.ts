@@ -30,6 +30,11 @@ const generate = (from: string, to: string) =>
 const expecting = (specifier: string) => `import { value } from "${specifier}"; if (value !== 1) { console.error("broken"); process.exit(1) }`;
 const good = "export const value = 1\n", broken = "export const value = 2\n";
 const manifest = (more: object) => JSON.stringify({ name: "x", version: "1.0.0", private: true, type: "module", ...more });
+/** A workspace package whose script builds dist/lib.js from the file its argument names. */
+const lib = { "lib/a.js": good, "lib/b.js": broken, "check.mjs": expecting("./lib/dist/lib.js"),
+  "lib/build.mjs": `import fs from "node:fs"; fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync(process.argv[2], "dist/lib.js")` };
+const yaml = (from: string) => `name: lib\nversion: 1.0.0\ntype: module\nscripts:\n  prepare: node build.mjs ${from}.js\n`;
+const hooks = (value: number) => `require("fs").mkdirSync("gen", { recursive: true }); require("fs").writeFileSync("gen/lib.js", "export const value = ${value}\\n"); module.exports = { hooks: {} }`;
 const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true;
   /** What breaks it, when that isn't `input` changing to `broken`. */
   readonly breaks?: Files;
@@ -73,9 +78,22 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
   "a check finds a file missing, and a later install generates it": { manager: "npm", input: "schema.js", files: {
     "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": `import fs from "node:fs"; if (fs.existsSync("schema.js")) { fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync("schema.js", "dist/lib.js") }`,
     "check.mjs": `import fs from "node:fs"; if (fs.existsSync("dist/lib.js")) process.exit(1)` } },
-  "the project runs its scripts in a shell of its own": { manager: "npm", input: "src/lib.js", unknown: true, files: {
+  "the project runs its scripts in a shell of its own": { manager: "npm", input: "src/lib.js", files: {
     ".npmrc": "script-shell=/bin/sh\n", "package.json": JSON.stringify({ name: "x", version: "1.0.0", type: "module", scripts: { prepare: "node build.mjs" } }),
     "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
+  "only the text of a workspace package's script changes, in package.yaml": { manager: "pnpm", input: "lib/package.yaml", breaks: { "lib/package.yaml": yaml("b") }, files: {
+    "package.json": manifest({}), "pnpm-workspace.yaml": "packages: [lib]\n", "lib/package.yaml": yaml("a"), ...lib } },
+  "only a workspace package's manifest and lockfile change, with a lockfile each": { manager: "pnpm", input: "", breaks: { "lib/package.json": manifest({ name: "lib", scripts: { prepare: "node build.mjs b.js" } }) }, files: {
+    "package.json": manifest({}), "pnpm-workspace.yaml": "packages: [lib]\nsharedWorkspaceLockfile: false\n", "lib/package.json": manifest({ name: "lib", scripts: { prepare: "node build.mjs a.js" } }), ...lib } },
+  "a pnpmfile loads another file": { manager: "pnpm", input: "tools/hooks.cjs", breaks: { "tools/hooks.cjs": hooks(2) }, files: {
+    "package.json": manifest({}), "pnpm-workspace.yaml": "packages: []\n", ".pnpmfile.cjs": `module.exports = require("./tools/hooks.cjs")`, "tools/hooks.cjs": hooks(1),
+    "gen/lib.js": good, "check.mjs": expecting("./gen/lib.js") } },
+  "the install can't be described": { manager: "npm", input: "schema.js", unknown: true, files: {
+    // Its description lists every scope in node_modules: this one leads nowhere.
+    "package.json": manifest({ scripts: { prepare: "node build.mjs && node weird.mjs" } }), "build.mjs": generate("schema.js", "gen/lib.js"), "schema.js": good, "gen/lib.js": good,
+    "weird.mjs": `import fs from "node:fs"; fs.mkdirSync("node_modules", { recursive: true }); fs.symlinkSync("nowhere", "node_modules/@odd")`, "check.mjs": expecting("./gen/lib.js") } },
+  "prepare sets Git's hooks, as husky does": { manager: "npm", input: "a.js", files: {
+    "package.json": manifest({ scripts: { prepare: "git config core.hooksPath .husky" } }), "a.js": good, "check.mjs": expecting("./a.js") } },
 };
 
 for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: tracer ? false : "no effect-ci-trace on this machine" }, async t => {

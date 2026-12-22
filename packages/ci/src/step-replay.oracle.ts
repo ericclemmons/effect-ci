@@ -263,7 +263,8 @@ const owed = (h: ReplayHistory): Owed => {
       install: `b=${files.b}`, check: `a=${files.a} stamp=${stamp}`, recheck: `a=${files.a} stamp=${stamp}`,
       // What it found, never what it left there.
       format: `format=${files.format} formatted=${formatted}`,
-      build: `a=${files.a} opt=${files.opt} extra=${files.extra}`, deploy: `dist=${files.a}`,
+      // Build makes sure its cache's folder is there, so it looks at node_modules: the lockfile counts too.
+      build: `a=${files.a} opt=${files.opt} extra=${files.extra} lock=${files.lock}`, deploy: `dist=${files.a}`,
     }
     // A failed command is never cached, so a step that ran one (and tolerated it) never replays or records.
     const cacheable = (step: StepId) => step !== "install" && !(step === "check" && r.tolerate)
