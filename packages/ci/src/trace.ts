@@ -295,6 +295,9 @@ export const ensureStateDirectory = (root: string): void => {
   mkdirSync(recordsDirectory(root), { recursive: true })
   const ignore = join(root, ".effect-ci", "cache", ".gitignore")
   if (!existsSync(ignore)) writeFileSync(ignore, "*\n")
+  // It may make ~/.config: a command that lists the home folder (Bun lists every folder above the project) would
+  // see it appear between its first two runs. A host traces this process, and no check may depend on its Container's key.
+  if (!tracedEnvironment()) keyed("")
 }
 
 /**
@@ -1048,6 +1051,17 @@ export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "
     if (others(listing(root, path)) !== others(names)) return `${path}/`
   }
   return undefined
+}
+
+/** What the workflow's own code read or listed, as an input; undefined for what says nothing about the project. */
+export const codeInput = (root: string, kind: "file" | "folder", path: string): Pick<TraceRecord, "files" | "dirs"> | undefined => {
+  let absolute = path
+  try { absolute = join(realpathSync(dirname(path)), basename(path)) } catch { /* Its folder is missing too. */ }
+  const git = gitPaths(root).name(absolute), below = inside(root, absolute)
+  const name = git !== undefined ? git || undefined : absolute === root ? "" : below ?? (absolute.startsWith(`${root}/`) || machine.test(absolute) ? undefined : absolute)
+  if (name === undefined) return undefined
+  if (kind === "folder") return { files: {}, dirs: { [name]: listing(root, name) } }
+  return name === "" ? undefined : { files: { [name]: fileDigest(root, name) }, dirs: {} }
 }
 
 /** Writes the stored outputs back into the checkout. */

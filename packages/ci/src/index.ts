@@ -21,6 +21,8 @@ import * as Semaphore from "effect/Semaphore"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import * as Context from "effect/Context"
+import * as Fiber from "effect/Fiber"
+import { onCodeUse } from "./workflow-code.ts"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
 import { makeNotifiers, type NotifierLayer } from "./notify.ts"
@@ -29,7 +31,7 @@ import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnos
 import {
   stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
-  StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
+  ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -128,6 +130,8 @@ interface StepAttemptReplay {
   readonly gate: Effect.Effect<void>
   readonly commands: Array<StepReplay.StepCommand & { readonly at: number }>
   uncached: boolean
+  /** Why, when the step's own code did something no record can hold. */
+  why: string | undefined
   /** Whether the step reached an own operation: a command, CI.env or CI.secret. */
   touched: boolean
   /** At an approval: the work after it is a new segment with its own record. */
@@ -698,6 +702,38 @@ export const scrubSecrets = (text: string, values: Iterable<string> = markedSecr
 const ownReplay = Effect.gen(function* () {
   const scope = yield* StepEnvironment
   return scope?.stepId === (yield* CurrentStep) ? scope.replay : undefined
+})
+
+/** What the workflow's own code used outside any step, or where no step can be named (after an `await`): an input of every step. */
+const workflowCode = { commands: [] as Array<StepReplay.StepCommand & { readonly at: number }>, why: undefined as string | undefined, seen: new Set<string>(), temporary: [] as Array<string> }
+onCodeUse(use => {
+  // The host traces the whole process.
+  if (Trace.tracedEnvironment()) return
+  const context = Fiber.getCurrent()?.context
+  if (context && Context.getOrUndefined(context, Runtime)?.mode === "plan") return
+  const scope = context && Context.get(context, StepEnvironment)
+  const inStep = scope !== undefined && scope.stepId === Context.getOrUndefined(context!, CurrentStep)
+  // A step that is never stored.
+  if (inStep && !scope.replay) return
+  const step = inStep ? scope.replay : undefined, target = step ?? workflowCode
+  if (use.kind === "unseen") {
+    target.why ??= `${inStep ? "its code" : "ci.ts"} ${scrubSecrets(use.what).slice(0, 120)} itself, so what that read isn't known`
+    return
+  }
+  const root = Trace.cacheRoot(process.cwd())
+  if (use.kind === "write") {
+    if (step && !relative(root, use.path).startsWith("..")) step.why ??= `its code changed '${relative(root, use.path)}' itself, which a replay wouldn't`
+    return
+  }
+  // A folder of its own (mkdtemp) has another name every run, and only what the code put there.
+  if (use.kind === "temporary") { workflowCode.temporary.push(use.path); return }
+  if (workflowCode.temporary.some(prefix => use.path.startsWith(prefix) && /^[A-Za-z0-9]{6}(\/|$)/.test(use.path.slice(prefix.length)))) return
+  if (!step) {
+    if (workflowCode.seen.has(`${use.kind} ${use.path}`)) return
+    workflowCode.seen.add(`${use.kind} ${use.path}`)
+  }
+  const input = Trace.codeInput(root, use.kind, use.path)
+  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 7, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** A file a step's code read is its input, as one its command read is. The workflow's code may give what it read to a step it makes. */
@@ -1602,19 +1638,22 @@ const comparedSource = (source: WorkflowSource, read: (field: string) => void, u
   return { ...source, changes: compare(source.changes), changed: (patterns, comparison) => compare(selected => source.changed(patterns, selected))(comparison) }
 }
 
+const compared = (comparison?: SourceComparison) => comparison ? `, ${JSON.stringify(comparison)}` : ""
+
 /** The source as the workflow sees it: a step it makes afterwards may hold each answer. The commits
  * compared are an answer only where the workflow looks at them, so a new commit alone changes nothing. */
 const askedSource = (source: WorkflowSource, heard: (question: string, answer: unknown) => void): WorkflowSource => ({
   ...source,
   changed: (patterns, comparison) => source.changed(patterns, comparison).pipe(
-    Effect.tap(answer => Effect.sync(() => heard(`source.changed(${JSON.stringify(patterns)})`, answer)))),
+    Effect.tap(answer => Effect.sync(() => heard(`source.changed(${JSON.stringify(patterns)}${compared(comparison)})`, answer)))),
   changes: comparison => source.changes(comparison).pipe(Effect.map(answer => {
-    if (answer.status !== "known") { heard("source.changes()", answer); return answer }
+    const question = `source.changes(${compared(comparison).slice(2)})`
+    if (answer.status !== "known") { heard(question, answer); return answer }
     const { base, head, ...rest } = answer
-    heard("source.changes()", rest)
+    heard(question, rest)
     return { ...rest,
-      get base() { heard("source.changes().base", base); return base },
-      get head() { heard("source.changes().head", head); return head } }
+      get base() { heard(`${question}.base`, base); return base },
+      get head() { heard(`${question}.head`, head); return head } }
   })),
 })
 
@@ -1959,11 +1998,15 @@ const runStep = <A>(
       for (const file of ["package.json", ...Object.values(lockfileNames).flat()]) yield* readByCode(value, file, undefined)
     runtime.receive(parent, id, value)
     return value
-  })
+    // One it goes on without gave it the failure.
+  }).pipe(Effect.tapError(error => Effect.gen(function* () { (yield* Runtime).receive(yield* CurrentStep, id, failureValue(error)) })))
   actionIds.set(effect as object, id)
   actionDefinitions.set(effect as object, definition)
   return effect
 }
+
+const failureValue = (error: unknown): unknown => error instanceof Error
+  ? { failed: error.name, message: error.message, ...Object.fromEntries(Object.entries(error).filter(([key]) => key !== "cause")) } : { failed: error }
 
 /** Ends a replayed step's body with the value its last pass returned. */
 class StepReplayed {
@@ -1983,8 +2026,12 @@ const valueDigest = (value: unknown): string | undefined => {
       if (scrubSecrets(item) !== item) throw new Error("secret")
       return item
     }
-    if (item instanceof Workspace) return ["workspace", item.kind, item.id, item.kind === "local" ? relative(process.cwd(), item.cwd) : item.cwd, item.revision]
+    // A replayed step gives its folder with links followed.
+    if (item instanceof Workspace) return ["workspace", item.kind, item.id, item.kind === "local" ? relative(realpathSync(process.cwd()), realpathSync(item.cwd)) : item.cwd, item.revision]
     if (typeof item !== "object" || seen.has(item)) throw new Error("not comparable")
+    // Anything these keys don't say: a symbol, a hidden property, a regex match's `input`.
+    const names = Array.isArray(item) ? [...item.keys()].map(String) : Object.keys(item)
+    if (Reflect.ownKeys(item).some(key => key !== (Array.isArray(item) ? "length" : undefined) && !names.includes(key as string))) throw new Error("not comparable")
     seen.add(item)
     const copy = Array.isArray(item) ? ["array", item.map(plain)]
       : [null, Object.prototype].includes(Object.getPrototypeOf(item)) ? ["object", Object.keys(item).sort().map(key => [plain(key), plain((item as Record<string, unknown>)[key])])]
@@ -2686,6 +2733,12 @@ const makeRuntime = (
           const workflowFile = (yield* WorkflowModule)()
           if (mode !== "execute" || definition.source === undefined || definition.always || !directory || !workflowFile) return undefined
           const root = Trace.cacheRoot(directory)
+          // A host traces the whole process, so there it is an input like any other.
+          const variable = Trace.tracedEnvironment() ? undefined : (yield* ChangedVariable)(definition.source)
+          if (variable !== undefined) {
+            yield* Effect.logWarning(`${id}: not cached: ${variable}`)
+            return undefined
+          }
           // The whole environment, not the command's: which secrets are marked changes as steps run.
           const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env,
             eventInput(event))
@@ -2701,6 +2754,7 @@ const makeRuntime = (
           const replay: StepAttemptReplay = {
             commands: [],
             uncached: false,
+            why: undefined,
             touched: false,
             later: new Set(),
             split: () => {
@@ -2709,8 +2763,8 @@ const makeRuntime = (
               given = undefined
               opened = force
               segment++
-              replay.commands.length = 0
-              replay.uncached = false
+              // What the step read or ran before the question, it may still use after it.
+              replay.commands.splice(0, Infinity, ...replay.commands.map(command => ({ ...command, silent: true as const })))
             },
             gate: Effect.suspend(() => {
               replay.touched = true
@@ -2722,9 +2776,9 @@ const makeRuntime = (
               const field = stored && EventInputs.changedField(event, stored.event)
               const value = stored && StepReplay.changedValue(given as Record<string, string>, stored.given)
               const changed = stored && Trace.changedInput(root, stored)
-              const miss = unknown !== undefined ? `what ${unknown} gave it can't be compared` : !stored ? "no previous run"
+              const miss = workflowCode.why ?? replay.why ?? (unknown !== undefined ? `what ${unknown} gave it can't be compared` : !stored ? "no previous run"
                 : field !== undefined ? `the event's ${field} changed` : value !== undefined ? `what ${value} gave it changed`
-                : changed !== undefined ? `'${changed}' changed` : undefined
+                : changed !== undefined ? `'${changed}' changed` : undefined)
               if (miss !== undefined || !stored) return Effect.logInfo(`cache miss, ${miss}`)
               // What it used then, the steps after it and the host still depend on.
               for (const used of Object.keys(stored.event)) runtime.readEvent(id, used)
@@ -2743,13 +2797,21 @@ const makeRuntime = (
         /** Stores the step for a replay. Returns why not, where nothing said so yet. */
         const recordStep = (attempt: { replay: StepAttemptReplay; root: string; secretWrites: Trace.SecretWrites; key: () => string; given: () => Record<string, string | undefined> }, value: unknown): string | undefined => {
           const { replay, root, secretWrites, key } = attempt, given = attempt.given()
-          const later = laterWork(id, replay.later)
+          const why = workflowCode.why ?? replay.why
+          if (why !== undefined) return why
+          // A step it started before its first command, and that ended after it, counts as a later one. Not the install: its files are inputs already (runStep).
+          const later = laterWork(id, new Set([...replay.later, ...[...received.get(id)?.keys() ?? []].filter(from => !(from in given) && definitions.has(from) && definitions.get(from) !== actionDefinitions.get(workspace as object))]))
           if (typeof later === "string") return `what ${later} did after the step started isn't known`
           if (replay.uncached || Object.values(given).includes(undefined)) return
-          const combined = StepReplay.combine(root, [...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at))
+          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at))
           if (typeof combined === "string") return `'${combined}' changed while it ran`
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
+          const read = [...workflowCode.commands, ...replay.commands].filter(({ record }) => record?.command === "").flatMap(({ record }) => Object.keys(record!.files))
+          for (const file of read) {
+            const why = Trace.mayHoldSecret(secretWrites, root, file)
+            if (why !== undefined) return `'${file}' may hold a secret: ${why}`
+          }
           const secret = Trace.valueHoldsSecret(secretWrites, root, [value, givenValues(id)])
           if (secret !== undefined) return secret
           try {
@@ -2789,10 +2851,11 @@ const makeRuntime = (
             if (attempt && !replayed) {
               // A step that performed no own operation is reused while its key and the checkout match.
               const checkout = !attempt.replay.touched && node.executedCommands === 0 && node.approvals.length === 0
-                ? StepReplay.checkoutKey(attempt.root, attempt.key()) : undefined
+                && (workflowCode.why ?? attempt.replay.why) === undefined
+                ? StepReplay.checkoutKey(attempt.root, attempt.key() + JSON.stringify([...workflowCode.commands, ...attempt.replay.commands].map(({ record }) => [record?.files, record?.dirs]))) : undefined
               if (checkout === undefined) {
                 const reason = recordStep(attempt, value)
-                if (reason !== undefined) yield* (reason.includes("may hold a secret") ? Effect.logWarning : Effect.logInfo)(`${id}: not cached: ${reason}`)
+                if (reason !== undefined) yield* (reason.includes("may hold a secret") || reason.endsWith("isn't known") || reason.endsWith("replay wouldn't") ? Effect.logWarning : Effect.logInfo)(`${id}: not cached: ${reason}`)
               } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
               else StepReplay.rememberCheckout(attempt.root, checkout)
             }
