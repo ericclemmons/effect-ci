@@ -38,7 +38,11 @@ const why = () => {
   }
   follow = linkFollower(fs, trace, known)
   const written = new Set(trace.writes.map(name => path.resolve(name))), gone = new Map(), below = (read, at) => "it read '" + (read.startsWith(root + "/") ? path.relative(root, read) : read) + "' below " + at
-  if (trace.links) return
+  if (trace.links) {
+    // What was below these isn't named by the move: everything in the checkout, or a process's own folder.
+    const odd = trace.moves.map(([from]) => path.resolve(from)).find(from => (root + "/").startsWith(from + "/") || (fs.realpathSync(root) + "/").startsWith(from + "/") || /^\/(proc|dev)\//.test(from))
+    return odd && "it moved '" + odd + "'"
+  }
   // An older tracer: nothing says what a path that is gone was.
   // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
   const folders = new Set(trace.folders), made = new Set(trace.folders?.map(name => follow(path.resolve(name)).path))
