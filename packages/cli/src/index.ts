@@ -421,6 +421,8 @@ interface ParsedInvocation {
   readonly help: boolean
   readonly target?: string
   readonly targets: ReadonlyArray<string>
+  /** One step of the workflow, by its id: it needs no export. */
+  readonly step?: string
   /** Number of `-v` flags: 1 logs step details, 2 or more also logs debug details. */
   readonly verbose: number
   readonly force: boolean
@@ -478,6 +480,7 @@ const parseInvocation = (
         verbose: { short: "v", type: "boolean", multiple: true },
         force: { type: "boolean" },
         log: { type: "string" },
+        step: { type: "string" },
       },
       strict: true,
     })
@@ -521,6 +524,10 @@ const parseInvocation = (
   if (parsed.values.force && command !== "run")
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to ci run")
 
+  const step = parsed.values.step as string | undefined
+  if (step !== undefined && (command !== "run" || !step))
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--step takes the id of a step to run: ci run --step <id>")
+
   if (command === "doctor" && (targets.length || format === "mermaid" || format === "dot"))
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `Use ci doctor [--format=text|json]; it checks host access without running work`)
 
@@ -541,6 +548,7 @@ const parseInvocation = (
     force: parsed.values.force === true,
     log,
     ...(target ? { target } : {}),
+    ...(step === undefined ? {} : { step }),
   }
 }
 
@@ -562,6 +570,7 @@ Usage:
   ci                            Show this help and project targets
   ci --version [-v]             Print the running effect-ci version (-v: which install runs)
   ci run [targets...] [--force] [--log=prefixed|grouped] [--format=text|json]
+  ci run --step <id>            Run one step by its id, exported or not
   ci plan [targets...] [--format=text|json|mermaid|dot]
   ci list [--format=text|json]
   ci doctor [--format=text|json]  Check host access without starting a run
@@ -1012,6 +1021,24 @@ const selectedWorkflow = (
     .pipe(CI.provide(...CIInternal.notifiersOf(program.workflow)))
 }
 
+/** The workflow's own step `id`: it needs no export. Planning runs the plain code in every step's body,
+ * so the workflow is planned only when several steps, or none, have that id. */
+const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
+  const alone = (step: Effect.Effect<unknown, unknown, any>) => CI.workflow(`${workflow.id}/${id}`, step).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
+  const [only, ...others] = CIInternal.stepsById.get(id) ?? []
+  if (only && !others.length) return alone(only)
+  const found = new Map<string, Effect.Effect<unknown, unknown, any>>()
+  const planned = await CI.runPromise(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, found), Effect.provideService(MinimumLogLevel, "None"))), {
+    ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
+  }).catch((error: unknown) => { if (!found.has(id)) throw error; return undefined })
+  const step = found.get(id)
+  if (!step) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...found.keys()].sort() })
+  // Planned, it holds what an earlier step returns in a plan, not what it really returned.
+  if (planned?.plan.nodes.find(node => node.id === id)?.inline)
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
+  return alone(step)
+}
+
 const list = (program: Program, format: OutputFormat): void => {
   const targets = Object.keys(runTargets(program.steps)).sort()
 
@@ -1085,7 +1112,7 @@ export const main = async (
     }
 
     if (invocation.command === "run" && program.requiresTarget) requireTarget(invocation.targets)
-    const workflow = selectedWorkflow(program, invocation.targets)
+    const selected = selectedWorkflow(program, invocation.targets)
 
     const root = projectRoot(workflowPath)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
@@ -1094,7 +1121,8 @@ export const main = async (
       : typeof program.local === "function"
       ? program.local({ root, workflowPath })
       : program.local ?? {}
-    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(workflow).length > 0, overrides.source), ...overrides }
+    const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
+    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, configured)
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)

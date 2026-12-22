@@ -236,8 +236,10 @@ const planFile = ".git/effect-ci-plan.json";
 
 /** One check the host forks: a project action, with the checks it must wait for. */
 export interface PlannedCheck {
-  /** What `effect-ci run <target>` selects: the action's export name. */
+  /** What `effect-ci run <target>` selects: the step's export name, or its id (`--step`) when it has none. */
   readonly target: string;
+  /** `target` is an id. */
+  readonly byId?: true;
   /** The host's step: the action's id, renamed only when it clashes with the host's own steps. */
   readonly stepId: string;
   /** Checks that run before this one: the project ordered them (`after`). */
@@ -255,11 +257,12 @@ export interface PlannedCheck {
 }
 
 /** What a check's command says about it, for the branch's records (branch-supersede.ts). */
-type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always">>;
+type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId">>;
 
 interface PlanNodeShape {
   readonly id: string;
   readonly target?: unknown;
+  readonly inline?: boolean;
   readonly required?: boolean;
   readonly loose?: ReadonlyArray<string>;
   readonly dependencies: ReadonlyArray<string>;
@@ -437,6 +440,7 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
 
 /** The host's own steps: they run in the run's own Container, never a check's. */
 export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
+const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 
 /** Runs in the project's Container after install (`R` is the CLI, `GOALS` and `FLAGS`
@@ -452,8 +456,9 @@ exec(process.env.R + " plan " + process.env.GOALS + " " + process.env.FLAGS + " 
  * goals ask for that no other one runs on its way.
  * Each runs its own prerequisites in its own Container, as a GitHub job does. A
  * rollback runs only inside its own action's run. Undefined when there is no plan (`planFailure`),
- * or a check can't run by itself: ci.ts doesn't export that very step (PlanNode.target). An exported
- * workflow that ends in it never stands in for it: that workflow may skip it, or let it fail. */
+ * or a check can't run by itself: the workflow makes that step while it runs, so it may hold what an
+ * earlier step returned. A check runs by the export of that very step (PlanNode.target), else by its id:
+ * never by an exported workflow that ends in it, which may skip it, or let it fail. */
 export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
   const { plan } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } } };
   const nodes = plan?.plan?.nodes;
@@ -489,7 +494,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
   const leaves = requested.filter(id => !requested.some(other => other !== id && closure(other).has(id) &&
     // One the workflow asks for itself isn't proven by a check that may go on without it.
     (byId.get(id)!.required !== true || (byId.get(other)!.optional !== true && closure(other, true).has(id)))));
-  if (!leaves.length || leaves.some(id => !targetOf(id))) return undefined;
+  if (!leaves.length || leaves.some(id => !targetOf(id) && byId.get(id)!.inline === true)) return undefined;
   const stepId = (id: string) => hostSteps.has(id) ? `${id} (check)` : id;
   return leaves.map(id => {
     const own = closure(id);
@@ -498,7 +503,7 @@ export const plannedChecks = (planned: unknown, event?: CI.Event): ReadonlyArray
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     const untraced = [...own].some(node => byId.get(node)?.commands?.some(command => command?.trace === false));
-    return { target: targetOf(id)!, stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
+    return { target: targetOf(id) ?? id, ...(targetOf(id) ? {} : { byId: true as const }), stepId: stepId(id), after: after.map(stepId), optional: byId.get(id)!.optional === true,
       ...(untraced ? { untraced: true as const } : {}),
       ...([...own].some(node => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, [...own].filter(node => !skipped(node))),
       ...(largestMemory(byId, own) ? { memory: largestMemory(byId, own) } : {}) };
@@ -578,7 +583,8 @@ export const imageAsked = (planned: unknown): string | undefined => {
  * passed them in that image counts, as on any run. `planned` is the whole plan, made as if in the image asked for. */
 export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> => {
   const all = plannedChecks(planned, event) ?? [];
-  let before = all.filter(check => !imaged.includes(check.target));
+  const inImage = new Set(imaged.map(id => hostSteps.has(id) ? `${id} (check)` : id));
+  let before = all.filter(check => !inImage.has(check.stepId));
   for (let count = -1; count !== before.length;) {
     count = before.length;
     const others = all.filter(check => !before.includes(check));
@@ -668,7 +674,7 @@ export interface StandaloneOptions {
 }
 
 export interface SandboxPlan {
-  /** `planned.imaged`: the targets that ask for another image, when only some steps do. */
+  /** `planned.imaged`: the steps that ask for another image, when only some steps do. */
   readonly planned: unknown;
   readonly reads: ReadonlyArray<string>;
   readonly dirs: ReadonlyArray<string>;
@@ -756,7 +762,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   // A check's first line names it: the branch coordinator labels its decisions with it.
   const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
     marks: CheckMarks = {}) =>
-    [...(check ? [`# effect-ci run ${goals.join(" ")}\n`] : []), ...cli,
+    // A step without an export runs by its id, out of what this run was asked for.
+    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
       // In another image than the host chose, nothing is reused and nothing it proves is recorded.
       `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
       // An approval of a scheduled run never counts for a push: the step may do something else there.
@@ -767,7 +774,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []),
       "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
       ...approvalVariables(approved),
-      "$r run", ...goals, ...flags,
+      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...flags,
       "--format=text"].join(" ");
 
   /** The folder a check's command runs in. */
@@ -850,7 +857,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   const noticedWith = (lines: ReadonlyArray<string>) => lines.length ? { notice: lines.join("\n") } : {};
   /** Plans the project here. A workflow that can't be planned fails the run with its error: nothing runs, lands or deploys.
-   * One whose plan lists a check that isn't exported runs whole here instead. */
+   * One whose plan lists a check the workflow makes as it runs, runs whole here instead. */
   const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string; readonly image?: string }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // Planned with no Container: this commit's manifest (plan-manifest.ts), made for each run.
@@ -877,8 +884,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (unchecked) return yield* unchecked;
       const checks = plannedChecks(isolated.planned, options.event);
       if (!checks?.length) {
-        // It exports no step to run on its own: it runs whole, with nothing left to plan.
-        yield* Effect.logInfo("planned with no Container: no check is an exported step, so the whole workflow runs here");
+        // It makes a check while it runs: it runs whole, with nothing left to plan.
+        yield* Effect.logInfo("planned with no Container: the workflow makes a check while it runs, so the whole workflow runs here");
         const repository = yield* checkout;
         yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned, options.event));
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
@@ -981,7 +988,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }).pipe(Effect.tapError(error => Effect.sync(() => {
-        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.target } });
+        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
       }))), release);
     }, check.memory ? { memory: check.memory } : {});
     action = check.optional ? CI.optional(step) : step;

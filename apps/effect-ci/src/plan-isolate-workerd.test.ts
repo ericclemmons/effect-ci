@@ -99,7 +99,7 @@ test("this repository's own ci.ts plans in the sandbox, in the image its landed 
   const checks = plannedChecks(result.planned, event)!.map(check => check.stepId);
   assert.ok(checks.includes("check") && checks.includes("deploy host"), checks.join(", "));
   // Only the deploy runs in it: every check comes first, in the default image.
-  assert.deepEqual(asked.planned!.imaged, ["deployHost"]);
+  assert.deepEqual(asked.planned!.imaged, ["deploy host"]);
   assert.deepEqual(checksBeforeImage(result.planned, asked.planned!.imaged!, event).map(check => check.stepId), checks.filter(check => check !== "deploy host"));
 });
 

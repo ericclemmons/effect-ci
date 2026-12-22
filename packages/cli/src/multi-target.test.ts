@@ -72,3 +72,39 @@ test("multi-target output lists the selection, while single-target output stays 
   assert.equal(single.output.target, "test")
   assert.equal(single.output.targets, undefined)
 })
+
+test("--step runs exactly the workflow's own step, exported or not, without its gate or its CI.optional", async () => {
+  const ran: string[] = []
+  const step = (id: string, needs: ReadonlyArray<Effect.Effect<unknown, unknown, any>> = [], fails = false) => CI.step<void>(id, function* () {
+    for (const need of needs) yield* need
+    ran.push(id)
+    if (fails) yield* Effect.fail(new Error("broken"))
+  })
+  const build = step("build"), tests = step("unit tests", [build]), flaky = step("flaky", [], true)
+  const program = {
+    workflow: CI.workflow("project", function* () {
+      yield* CI.optional(flaky)
+      yield* tests.pipe(CI.when(CI.Condition.event("Schedule")))
+      yield* step("made here")
+    }),
+    steps: {},
+  }
+  const run = async (...args: string[]) => {
+    ran.length = 0
+    return { ...await capture(() => main(program, [...args, "--format=json"])), ran: [...ran] }
+  }
+  const one = await run("run", "--step=unit tests")
+  assert.deepEqual([one.code, one.ran], [0, ["build", "unit tests"]])
+  const failed = await run("run", "--step", "flaky")
+  assert.deepEqual([failed.code !== 0, failed.output.ok, failed.ran], [true, false, ["flaky"]])
+  const missing = await run("run", "--step=missing")
+  assert.deepEqual([missing.code, missing.output.error.code], [2, "CI_UNKNOWN_TARGET"])
+  // A step made during the run may hold what an earlier step returned: alone, it would get something else.
+  const inline = await run("run", "--step=made here")
+  assert.deepEqual([inline.code, inline.output.error.code], [2, "CI_USAGE_ERROR"])
+  for (const args of [["plan", "--step=build"], ["run", "--step="]]) assert.equal((await run(...args)).code, 2)
+  // Another step with the same id never stands in for the one the workflow uses.
+  step("unit tests", [], true)
+  const own = await run("run", "--step=unit tests")
+  assert.deepEqual([own.code, own.ran.slice(-2)], [0, ["build", "unit tests"]])
+})

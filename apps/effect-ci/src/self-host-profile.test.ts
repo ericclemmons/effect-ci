@@ -931,8 +931,10 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
     { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
     { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
   ]);
-  // A check `effect-ci run` can't select (not exported) runs the whole workflow instead.
-  assert.equal(planned({ lint: "lint", test: "unit tests", deploy: "deploy" }), undefined);
+  // A check that isn't exported runs by its id.
+  assert.deepEqual(planned({ lint: "lint", test: "unit tests", deploy: "deploy" })!.at(-1), { target: "e2e", byId: true, stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] });
+  // One the workflow makes while it runs can't run by itself: the whole workflow runs instead.
+  assert.equal(plannedChecks({ plan: { plan: { nodes: [node("lint", [], { target: "lint" }), node("e2e", [], { inline: true })] } } }), undefined);
   // A project action named like a host step keeps its target, under another step name.
   assert.deepEqual(plannedChecks({ plan: { plan: { nodes: [node("checkout", [], { target: "checkout" })] } } }),
     [{ target: "checkout", stepId: "checkout (check)", after: [], optional: false, secrets: [] }]);
@@ -1099,9 +1101,9 @@ export const lint = CI.step("lint", sh("true"))
     "asked for on a push and on a schedule": [`export ${unitTests}export default CI.workflow("ci", function* () { yield* unitTests.pipe(CI.when(CI.Condition.event("Push"))); yield* unitTests.pipe(${scheduled}) })\n`, "run unitTests"],
     "another step skips it": [`export ${unitTests}${pack(`unitTests.pipe(${scheduled})`)}`, "run unitTests"],
     "another step lets it fail": [`export ${unitTests}${pack("CI.optional(unitTests)")}`, "run unitTests"],
-    // Nothing runs it by itself: the whole workflow does.
-    "only a workflow holds it": [`${unitTests}${nightly(`yield* unitTests.pipe(${scheduled})`)}${all}`, "run "],
-    "another step has its name": [`${unitTests}export const quick = CI.step("unit-tests", sh("true"))\n${all}`, "run "],
+    // Not exported: it runs by its id.
+    "only a workflow holds it": [`${unitTests}${nightly(`yield* unitTests.pipe(${scheduled})`)}${all}`, "run --step='unit-tests'"],
+    "another step has its name": [`${unitTests}export const quick = CI.step("unit-tests", sh("true"))\n${all}`, "run --step='unit-tests'"],
   };
   for (const [name, [ci, ran]] of Object.entries(cases)) for (const sandbox of [false, true]) {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-itself-"));
@@ -1111,14 +1113,35 @@ export const lint = CI.step("lint", sh("true"))
       mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
       writeFileSync(join(project, ".agents/ci.ts"), head + ci);
       writeFileSync(module, head + ci);
+      // Before the run, as the sandbox loads it: a step made during a run is the workflow's own.
+      const loaded = await import(module.href);
       const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20,
-        ...(sandbox ? { planInIsolate: async () => ({ planned: JSON.parse(JSON.stringify(await planProgram(await import(module.href), [], project))), reads: [], dirs: [], goals: [] }) } : {}) }));
+        ...(sandbox ? { planInIsolate: async () => ({ planned: JSON.parse(JSON.stringify(await planProgram(loaded, [], project))), reads: [], dirs: [], goals: [] }) } : {}) }));
       const where = `${name}, planned in ${sandbox ? "the sandbox" : "a Container"}`;
       assert.notEqual(failure, undefined, where);
       assert.ok(commands.some(({ command }) => command.includes(`$r ${ran}`)) && !commands.some(({ command }) => /\$r run (nightly|quick|pack)/.test(command)),
         `${where}: ${commands.map(({ command }) => /\$r run[^-]*/.exec(command)?.[0]).join("|")}`);
     } finally { process.chdir(cwd); rmSync(module, { force: true }); rmSync(project, { recursive: true, force: true }); }
   }
+});
+
+// Before, a ci.ts that exports nothing ran whole: its tests ran beside the deploy, with its secret.
+test("checks nobody exported each run alone, and only the step that declares a secret gets it", async () => {
+  const ci = `import * as CI from "@effect-ci/ci"
+const sh = (command: string) => function* () { const source = yield* CI.Source; yield* (yield* source.checkout()).exec(command) }
+const tests = CI.step("unit tests", sh('test -z "$LP_TOKEN"'))
+const deploy = CI.step("it's live", function* () { yield* CI.env("LP_TOKEN"); yield* sh('test "$LP_TOKEN" = lp-host-canary-9b1c')() })
+export default CI.workflow("ci", function* () { yield* tests; yield* deploy })
+`;
+  const project = mkdtempSync(join(tmpdir(), "effect-ci-alone-"));
+  try {
+    mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents")); writeFileSync(join(project, ".agents/ci.ts"), ci);
+    const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+    assert.equal(failure, undefined, String(failure));
+    const checks = commands.filter(({ command }) => command.includes("$r run"));
+    assert.deepEqual(checks.map(({ stepId, secrets }) => [stepId, secrets]), [["unit tests", []], ["it's live", ["LP_TOKEN"]]]);
+    assert.ok(checks[0]!.ended <= checks[1]!.started);
+  } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
 // A step runs when one use of it holds: all the gates around that use, and what uses it runs.
@@ -1158,8 +1181,8 @@ const runSandboxed = async (sandbox: Awaited<ReturnType<NonNullable<StandaloneOp
   finally { rmSync(project, { recursive: true, force: true }); }
 };
 
-test("a workflow that exports no step runs whole from its sandbox plan: no Container plans it", async () => {
-  const node = { id: "build", after: [], dependencies: [], secrets: ["TOKEN"] };
+test("a workflow that makes its steps while it runs, runs whole from its sandbox plan: no Container plans it", async () => {
+  const node = { id: "build", inline: true, after: [], dependencies: [], secrets: ["TOKEN"] };
   const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [node] } } }, reads: [], dirs: [], goals: [] });
   assert.equal(failure, undefined, String(failure));
   assert.ok(!planCommands(commands).includes("plan"), "the workflow only runs");

@@ -27,7 +27,7 @@ import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
+  exportNames, StepsAsked, stepsById, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib,
@@ -231,6 +231,8 @@ export interface PlanNode {
   readonly loose?: ReadonlyArray<string>
   /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
   readonly target?: string
+  /** The workflow makes it while it runs, so it may hold what an earlier step returned. */
+  readonly inline?: true
   /** `CI.always`: it runs every time. */
   readonly always?: true
   readonly options: InternalStepOptions
@@ -1955,7 +1957,7 @@ const runStep = <A>(
   dependencies: ReadonlyArray<string> = [],
 ): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
   const id = definition.id
-  const effect = Effect.gen(function* () {
+  const effect: Effect.Effect<A, unknown, Runtime | CurrentStep> = Effect.gen(function* () {
     const boundary = yield* Effect.serviceOption(PolicyBody)
     if (boundary._tag === "Some" && boundary.value) {
       return yield* Effect.fail(new WorkflowPlanError(
@@ -1966,6 +1968,8 @@ const runStep = <A>(
     registerDefinition(runtime, definition)
     const parent = yield* CurrentStep
     if (runtime.mode === "plan") {
+      // The step itself: whether the workflow gates it or lets it fail is the workflow's.
+      ;(yield* StepsAsked)?.set(id, effect)
       const asks = runtime.asks.get(id) ?? new Map<string, Array<Ask>>()
       runtime.asks.set(id, asks.set(parent, [...asks.get(parent) ?? [], yield* Asking]))
     }
@@ -2220,6 +2224,7 @@ export const step = <A>(
     ...(typeof body === "function" ? { source: body.toString() } : {}), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
+  if (runningWorkflows === 0) stepsById.set(id, [...stepsById.get(id) ?? [], effect])
   return effect
 }
 
@@ -3577,6 +3582,7 @@ const toPlan = (
       ...(isRequired(node.id) ? { required: true as const } : {}),
       ...(loose(node.id).length ? { loose: loose(node.id) } : {}),
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
+      ...(runtime.definitions.get(node.id)?.inline ? { inline: true as const } : {}),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
