@@ -580,33 +580,54 @@ export interface CheckoutBefore {
   readonly install?: InstallTrace
   /** What ran in this checkout before it: the same check, until it stopped to ask for an approval. */
   readonly earlier?: ReadonlyArray<RawTrace>
+  /** Every symlink in the checkout outside node_modules, before and after the check, with where it led.
+   * Undefined: one of them couldn't be read, so what a path names isn't known. */
+  readonly links: CheckoutLinks | undefined
 }
+type CheckoutLinks = Readonly<Record<string, ReadonlyArray<string>>>
 
 /** Where a host's install leaves its `InstallTrace`, one line of JSON. */
 export const installTracePath = "/workspace/.effect-ci-install.json"
+
+/** The checkout's symlinks, for `checkoutBefore`: `/L<link>`, then `/T<where it leads>`; `/X` for one that can't
+ * be read. The tracer names a path as the check gave it, and a commit names the file a link leads to. Those Git
+ * tracks count wherever they are. A link out of the checkout may lead back in: that end counts too. */
+const describeLinks = (root: string) => String.raw`( cd ${quote(root)} || exit 1; for p in find readlink tr sed; do command -v $p >/dev/null || exit 1; done; ` +
+  String.raw`odd=$(printf '\001'); nl='${"\n"}'; ` +
+  String.raw`{ find . \( -name node_modules -o -name .git -o -path ./.effect-ci \) -prune -o -type l -print0 | tr '\n\000' '\001\n' | sed 's|^\./||'; ` +
+  String.raw`git ls-files -s -z | tr '\n\000' '\001\n' | sed -n 's/^120000 [0-9a-f]* [0-9]*.//p'; } | while IFS= read -r f; do ` +
+  String.raw`case $f in *"$odd"*) echo /X; continue;; esac; t=$(readlink "./$f") || { echo /X; continue; }; case $t in *"$nl"*) echo /X; continue;; esac; ` +
+  String.raw`printf '%s\n' "/L$f" "/T$t"; case $t in /*) t=$(readlink -f "./$f") && printf '%s\n' "/T$t";; esac; done; true )`
 
 /** Writes the state of the checkout for `checkoutBefore`; without its last line it isn't whole. */
 const describeCheckout = (root: string, path: string) =>
   `mkdir -p .effect-ci/cache; { [ -s ${installTracePath} ] && cat ${installTracePath} || echo null; ` +
   // A check that ran here before left its own.
   `for f in .effect-ci/cache/supersede-*.json.before; do [ ! -e "$f" ] || [ "$f" = ${quote(path)} ] || echo "//\${f%.before}"; done; ` +
-  `git -c core.quotePath=false -C ${quote(root)} ls-files --others --directory && echo //; } > ${quote(path)} 2>/dev/null; `
+  `git -c core.quotePath=false -C ${quote(root)} ls-files --others --directory && ${describeLinks(root)} && echo //; } > ${quote(path)} 2>/dev/null; `
 
 const checkoutBefore = async (text: string | undefined, readFile: (path: string) => Promise<string | undefined>): Promise<CheckoutBefore | undefined> => {
   const [install, ...lines] = (text ?? "").trimEnd().split("\n")
   if (lines.pop() !== "//") return undefined
   const trace = JSON.parse(install!) as InstallTrace | null
-  const earlier = await Promise.all(lines.filter(line => line.startsWith("//")).map(async line => {
+  const earlier = await Promise.all(lines.filter(line => /^\/\/./.test(line)).map(async line => {
     const text = await readFile(line.slice(2))
     return text ? JSON.parse(text) as RawTrace : { incomplete: "what an earlier check did in this checkout isn't known", exitCode: 1, reads: [], readDirs: [], writes: [] }
   }))
-  const paths = lines.filter(line => !line.startsWith("//"))
-  return { ...(earlier.length ? { earlier } : {}), untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}) }
+  const paths = lines.filter(line => !line.startsWith("/"))
+  const links: Record<string, Array<string>> = {}
+  let link: Array<string> = []
+  for (const line of lines) {
+    if (line.startsWith("/L")) link = Object.hasOwn(links, line.slice(2)) ? links[line.slice(2)]! : links[line.slice(2)] = []
+    else if (line.startsWith("/T") && !link.includes(line.slice(2))) link.push(line.slice(2))
+  }
+  return { ...(earlier.length ? { earlier } : {}), untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}),
+    links: lines.includes("/X") ? undefined : links }
 }
 
 /** The checkout paths a finished, complete trace read, relative to `root`; undefined when it can't be reused. */
-export const checkReadsOf = (root: string, cwd: string, trace: RawTrace, before: CheckoutBefore = { untracked: [] }): CheckReads | undefined => {
-  const reads = readsOf(root, cwd, trace, before)
+export const checkReadsOf = (root: string, cwd: string, trace: RawTrace, before: CheckoutBefore = { untracked: [], links: {} }): CheckReads | undefined => {
+  const reads = readsOr(root, cwd, trace, before)
   return typeof reads === "string" ? undefined : reads
 }
 
@@ -637,25 +658,49 @@ const unexplained = (root: string, trace: Pick<RawTrace, "reads" | "readDirs">, 
   return trace.reads.map(relative).find(path => unknown(path, false)) ?? trace.readDirs.map(relative).find(path => unknown(path, true))
 }
 
-/** Paths under a workspace package's link in node_modules, as the package's own. */
-const followLinks = (root: string, links: InstallTrace["links"]) => {
-  const at = new Map(Object.entries(links).map(([link, folder]) => [`${root}/${link}`, `${root}/${folder}`]))
-  const follow = (path: string): string => {
-    if (path.includes("/node_modules/")) for (let end = path.length; end > root.length; end = path.lastIndexOf("/", end - 1)) {
-      const folder = at.get(path.slice(0, end))
-      if (folder !== undefined) return follow(folder + path.slice(end))
+/** What a trace names, as a commit names it: each path with its links followed, and every link it went through.
+ * Under a workspace package's link in node_modules, only the package's own path. */
+const followLinks = (root: string, packages: InstallTrace["links"], links: CheckoutLinks) => {
+  const at = new Map<string, { readonly to: ReadonlyArray<string>; readonly installed?: true }>()
+  for (const [link, to] of Object.entries(links)) at.set(`${root}/${link}`, { to })
+  for (const [link, folder] of Object.entries(packages)) at.set(`${root}/${link}`, { to: [`${root}/${folder}`], installed: true })
+  const walk = (path: string, through: Set<string>, ends: Set<string>, left: number): void => {
+    if (!left) throw new Error("a link in its checkout leads back to itself")
+    const parts = path.split("/")
+    let here = ""
+    for (const [index, part] of parts.entries()) {
+      if (part === "" || part === ".") continue
+      // The folder above where the link led, not above the link.
+      if (part === "..") { here = here.slice(0, Math.max(0, here.lastIndexOf("/"))); continue }
+      here += `/${part}`
+      const link = at.get(here)
+      if (!link) continue
+      if (!link.installed) through.add(here)
+      const from = here.slice(0, here.lastIndexOf("/")), rest = parts.slice(index + 1).join("/")
+      for (const to of link.to) walk(`${to.startsWith("/") ? to : `${from}/${to}`}/${rest}`, through, ends, left - 1)
+      return
     }
-    return path
+    ends.add(here || "/")
   }
-  return <T extends Pick<RawTrace, "reads" | "readDirs" | "writes">>(trace: T): T =>
-    at.size ? { ...trace, reads: trace.reads.map(follow), readDirs: trace.readDirs.map(follow), writes: trace.writes.map(follow) } : trace
+  return <T extends Pick<RawTrace, "reads" | "readDirs" | "writes">>(trace: T): T => {
+    if (!at.size) return trace
+    const through = new Set<string>()
+    const follow = (paths: ReadonlyArray<string>) => {
+      const ends = new Set<string>()
+      for (const path of paths) walk(path.startsWith("/") ? path : `${root}/${path}`, through, ends, 40)
+      return [...ends]
+    }
+    const [reads, readDirs, writes] = [follow(trace.reads), follow(trace.readDirs), follow(trace.writes)]
+    return { ...trace, reads: [...new Set([...reads, ...through])], readDirs, writes }
+  }
 }
 
 /** What a check read, or why that isn't known. */
 const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefore): CheckReads | string => {
   if (raw.exitCode !== 0 || raw.incomplete) return raw.incomplete ?? "it failed"
-  const follow = followLinks(root, before.install?.links ?? {})
-  const trace = follow(raw), { install } = before
+  if (!before.links) return "a link in its checkout couldn't be read"
+  const { install } = before, follow = followLinks(root, install?.links ?? {}, before.links)
+  const trace = follow(raw)
   if (install?.untraced) return install.untraced
   const lost = before.earlier?.find(trace => trace.incomplete)
   if (lost) return lost.incomplete!
@@ -688,6 +733,10 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
   }
   return JSON.stringify(reads).length > readsLimit ? "it read too many files to record" : reads
+}
+
+const readsOr = (...of: Parameters<typeof readsOf>): CheckReads | string => {
+  try { return readsOf(...of) } catch (error) { return error instanceof Error ? error.message : String(error) }
 }
 
 /** How soon to ask again after no answer; twice as long each time. */
@@ -765,9 +814,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-6": run with CI=true, and reads with Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-7": run with CI=true, and reads with links followed, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag: it answers for the same check.
-  JSON.stringify(["reads-6", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
+  JSON.stringify(["reads-7", options.environment, check.stepId, options.forced ? check.command.replace(" --force ", " ") : check.command, check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -1008,6 +1057,8 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
       `if EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 ${quote(tracer)} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; ` +
+      // A link the check made counts like one that was there.
+      `code=$?; { ${describeLinks(check.root)} && echo //; } >> ${quote(beforePath)} 2>/dev/null; (exit $code); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi`)
   let current = check.commit
@@ -1067,7 +1118,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     trace = text ? JSON.parse(text) as RawTrace : undefined
     before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
   } catch { before = undefined }
-  const found = !trace ? "no trace" : trace.incomplete ? trace.incomplete : before ? readsOf(check.root, check.cwd, trace, before) : "its checkout's untracked files aren't known"
+  const found = !trace ? "no trace" : trace.incomplete ? trace.incomplete : before ? readsOr(check.root, check.cwd, trace, before) : "its checkout's untracked files aren't known"
   const reads = typeof found === "string" ? undefined : found
   const passed = result.exitCode === 0
   const names = passed && plain ? reportedNames(await check.readFile(variablesPath).catch(() => undefined)) : undefined
