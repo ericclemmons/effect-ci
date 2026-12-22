@@ -262,7 +262,7 @@ start from it:
   and needs no Docker on your machine.
 
 - **What makes a new image:** the lockfile, a workspace manifest, `.npmrc`, pnpm settings, patches,
-  `file:` dependencies, a workspace package's programs, or a new host version. The build sees only
+  `file:` dependencies, a workspace package's programs, or an Effect CI version with other dependencies. The build sees only
   these files.
 - **Your own install scripts** (`postinstall`, `prepare`) never run in the image. Each check runs them on
   its own checkout.
@@ -274,7 +274,7 @@ start from it:
   - steps that run in their own `CI.image`, for now
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
-  - a pnpmfile, Prisma's client, injected workspace packages, native code in a workspace package
+  - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
   - a dependency with an install script the host doesn't know (Puppeteer, Cypress): it may read your
     own files. esbuild, sharp and others that don't are fine
   - pnpm before version 10

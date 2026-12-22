@@ -97,6 +97,7 @@ test("a project whose install needs a credential, or another package manager, is
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:packages/app:\n    resolution: {directory: packages/app, type: directory}\n` }, /installed as a copy/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:vendor/dep:\n    resolution: {directory: vendor/dep, type: directory}\n` }, /isn't in the commit/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:../dep:\n    resolution: {directory: ../dep, type: directory}\n` }, /outside the repository/],
+    [{ ...project(), "pnpm-lock.yaml": lock().replace("link:../@scope/lib", "link:../../vendor/lib") }, /links a folder that is no workspace project/],
     [{ ...project(), "pnpm-lock.yaml": `${lock()}\n  dep@file:x:\n    resolution:\n      directory: x\n      type: directory\n` }, /isn't readable/],
   ] as const) { const result = await keyOf(files); assert.match("reason" in result ? result.reason : "baked", reason); }
   // A dependency's install script may read a file the image build isn't given (Puppeteer's .puppeteerrc.cjs).
@@ -160,11 +161,13 @@ test("only a landed commit builds an image, and a run uses only its own reposito
   // A failed build says which run failed; the image in use stays for its own key.
   assert.match((await choose({ image: { name: "x", ref: "old", key: "other" }, failed: { name, run: "dependencies-x" } }, false)).reason!, /build failed \(run dependencies-x\)/);
   assert.equal((await choose({ image: { name, ref: "ref-a", key }, failed: { name: "y", run: "r" } }, false)).imageRef, "ref-a");
-  // The host has a newer CLI: the image is used as it is, and a landed run builds the one with that CLI.
-  const newer = { ...dependencies, cliVersion: "2.0.0" };
-  const upgraded = (landed: boolean) => chooseDependencies({ repo: "app", limit: 10_000, landed: async () => landed, key: async () => newer, current: async () => ({ image: { name, ref: "ref-a", key } }) });
-  assert.deepEqual(await upgraded(false), { key, imageRef: "ref-a" });
-  assert.deepEqual(await upgraded(true), { key, imageRef: "ref-a", build: { name: await dependencyImageName("app", newer), dependencies: newer } });
+  // A release that changes only the CLI's own files needs no new image. One with other dependencies does: a landed
+  // run builds it, and every run uses the one there is until then.
+  assert.equal(await dependencyImageName("app", { ...dependencies, cliVersion: "2.0.0" } as Dependencies), name);
+  const older = await dependencyImageName("app", dependencies, { effect: "0.0.1" });
+  assert.notEqual(older, name);
+  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, false), { key, imageRef: "ref-a" });
+  assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key } }, true), { key, imageRef: "ref-a", build: { name, dependencies } });
 });
 
 test("a landed commit's run starts from what its queue run did, so the passes that landed it count", () => {
