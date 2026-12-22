@@ -75,3 +75,23 @@ test("a timeline shows the real calls of a push's runs, the Container's own in p
   assert.ok(!plain.includes("\x1b"))
   assert.equal(renderTimeline(timeline, { colour: true }).replace(/\x1b\[[\d;]+m/g, ""), plain)
 })
+
+test("with the push's own times, 0 is the stored code: PUSH before it, CI after it, two totals; and a question that wasn't clear is its check's step", () => {
+  const timeline = timelineOf([{ id: "branch", events: [
+    { type: "workflow_queued", timestamp: at(1) }, { type: "workflow_running", timestamp: at(2) },
+    { type: "step_started", timestamp: at(2), stepName: "approval:unclear:deploy:deploy-1" }, { type: "step_completed", timestamp: at(3), stepName: "approval:unclear:deploy:deploy-1" },
+  ] }], { stored: at(0), calls: [
+    { where: "mac", name: "git push: start", startMs: -2000, endMs: -1500 }, { where: "worker", name: "fetch git-receive-pack", startMs: -1000, endMs: 0 },
+    { where: "worker", name: "startArtifactsBranchRun", startMs: 0, endMs: 900 }] }, 5000)
+  assert.deepEqual([timeline.push?.totalMs, timeline.push?.uncoveredMs, timeline.totalMs, timeline.uncoveredMs], [2000, 500, 5000, 2100])
+  assert.deepEqual(timeline.rows.map(row => [row.runId, row.lane, row.where, row.name, row.startMs, row.endMs]), [
+    ["push", "host", "worker", "startArtifactsBranchRun", 0, 900],
+    ["push", "host", "worker", "not covered", 3000, 5000],
+    ["branch", "run", "workflow", "not covered", 900, 1000],
+    ["branch", "run", "workflow", "workflow.create → started", 1000, 2000],
+    ["branch", "deploy", "step.do", "approval:unclear", 2000, 3000],
+  ])
+  const plain = renderTimeline(timeline)
+  assert.match(plain, /^PUSH total: 2\.00 s, not covered: 0\.50 s$/m)
+  assert.match(plain, /^CI total: 5\.00 s, not covered: 2\.10 s$/m)
+})

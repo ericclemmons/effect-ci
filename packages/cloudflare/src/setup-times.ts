@@ -29,6 +29,19 @@ export const setupSpans = (stdout: string, end: number): ReadonlyArray<TimedSpan
   return marks.slice(0, -1).map((mark, index) => ({ where: "exec" as const, name: mark.item, start: end - (last.at - mark.at), end: end - (last.at - marks[index + 1]!.at) }))
 }
 
+/** What a command wrote down about itself, after the time its machine had when the host's clock said `now`. */
+export const insideSpans = ([clock, ...lines]: ReadonlyArray<string>, now: number): ReadonlyArray<TimedSpan> => {
+  // An image without GNU `date`: its clock is taken for the host's.
+  const behind = /^\d{13}$/.test(clock ?? "") ? now - Number(clock) : 0
+  return lines.slice(0, 200).flatMap(line => {
+    try {
+      const [name, start, end] = JSON.parse(line) as ReadonlyArray<unknown>
+      return typeof name === "string" && typeof start === "number" && typeof end === "number" && start <= end
+        ? [{ name: shownLine(name, text => text).slice(2), where: "exec" as const, start: start + behind, end: end + behind }] : []
+    } catch { return [] }
+  })
+}
+
 /** The line of a project's own command, as the run's output shows it (`$ pnpm run build`): `redact` takes out secrets. */
 export const shownLine = (shown: string, redact: (text: string) => string): string => {
   const [first = "", ...more] = redact(shown).trim().split("\n")

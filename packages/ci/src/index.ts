@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib,
+  memoryMib, recordCall,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -1896,6 +1896,11 @@ export interface StepResultCache {
 }
 
 // Optional cache availability must not become a business failure or a false hit.
+/** `work`'s time under `name`, for `ci profile` (internal.ts `recordCall`). */
+const recorded = <A, E, R>(name: string | undefined, work: Effect.Effect<A, E, R>) => name === undefined ? work : Effect.suspend(() => {
+  const began = Date.now()
+  return Effect.ensuring(work, Effect.sync(() => recordCall(name, began)))
+})
 // Suspend the callback too: adapters can throw before returning an Effect.
 // Cancellation, unlike an outage, must still stop the caller.
 const cacheOrElse = <A>(operation: () => Effect.Effect<A, unknown>, fallback: A) =>
@@ -3529,7 +3534,7 @@ const makeRuntime = (
             }
             const definition = definitions.get(stepId)
             const definitionOptions = definition?.options
-            return commandExecutor.execute({
+            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(execOptions?.[displayedCommand] ?? command)}`, commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
@@ -3554,7 +3559,7 @@ const makeRuntime = (
               stepId,
               workflowId,
               workspace,
-            }).pipe(
+            })).pipe(
               // Adapters normally throw CommandError themselves (native runners
               // must fail before checkpointing). Never trust a returned nonzero
               // result as success or record reusable evidence for it.

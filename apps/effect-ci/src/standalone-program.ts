@@ -663,6 +663,8 @@ export interface CheckEnd {
   readonly why?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
+  /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
+  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
 }
 
 /** Whether a check installed, and why, from what `projectInstall` printed. */
