@@ -839,13 +839,13 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
 export interface ReusedFrom {
   /** The commit it ran on. */
   readonly from: string
-  readonly why: "only the commit id changed" | "inputs unchanged"
+  readonly why: "same commit" | "only the commit id changed" | "inputs unchanged"
 }
 /** A result with where it comes from. */
 export type ReusedCheck = CheckResult & { readonly reused: ReusedFrom }
 const reusedFrom = async (options: SupersedeOptions, { from: first, commit }: CheckAttempt, to: string): Promise<ReusedFrom> => {
   const from = first ?? commit, { unknown, files, dirs } = await options.changes(from, to)
-  return { from, why: from !== to && !unknown && !files.size && !dirs.size ? "only the commit id changed" : "inputs unchanged" }
+  return { from, why: from === to ? "same commit" : !unknown && !files.size && !dirs.size ? "only the commit id changed" : "inputs unchanged" }
 }
 
 /** Records another coordinator's pass as this run's own, of this commit: nothing the check read differs. */

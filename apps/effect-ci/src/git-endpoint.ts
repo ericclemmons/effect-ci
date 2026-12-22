@@ -11,7 +11,7 @@
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
-import { branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { MissingObject } from "./read-object.ts";
@@ -407,7 +407,7 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
-        if ("answered" in run) return progress(`✓ ${label}: checks passed, nothing they read changed: ${context.runUrl(run.instanceId)}`);
+        if ("answered" in run) return progress(`✓ ${label}: ${run.answered.why ?? nothingChanged}: ${context.runUrl(run.instanceId)}`);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);

@@ -48,7 +48,8 @@ export interface RunIndex {
   budgetNotice?(): Promise<BudgetNotice>;
 }
 /** A green run, and its commit. */
-export interface AnsweredBy { readonly run: string; readonly commit: string }
+export interface AnsweredBy { readonly run: string; readonly commit: string; /** Set when it isn't `nothingChanged`. */ readonly why?: string }
+export const nothingChanged = "checks passed, nothing they read changed";
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
 export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>
@@ -427,7 +428,7 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
   if (earlier) {
     await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
-    return { instanceId: earlier.run, started: false, answered: true };
+    return { instanceId: earlier.run, started: false, answered: earlier };
   }
   const tree = treeOf(environment, repo, revision).catch(() => undefined);
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
@@ -442,7 +443,7 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([known ?? repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref: queueRef(branch, revision), revision, queue: { base: branch } });
-  if (earlier) return { instanceId: earlier.run, started: false, answered: true };
+  if (earlier) return { instanceId: earlier.run, started: false, answered: earlier };
   const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
   return "retry" in result ? undefined : result;
 };

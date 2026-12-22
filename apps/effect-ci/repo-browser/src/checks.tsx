@@ -12,6 +12,7 @@ interface CommitChecks {
   readonly checks: ReadonlyArray<{ readonly name: string; readonly status: Status }>;
   /** It has no run: `run` is this commit's. */
   readonly sameAs?: string;
+  readonly why?: string;
 }
 
 const known = new Map<string, CommitChecks | null>();
@@ -79,7 +80,7 @@ function StatusBadge({ status }: { status: Status }) {
   return <Badge variant={variant}>{label}</Badge>;
 }
 
-const nothingToRun = ({ sameAs }: CommitChecks) => sameAs && `nothing to run, same as ${sameAs.slice(0, 7)}`;
+const nothingToRun = ({ sameAs, why }: CommitChecks) => sameAs && (why ?? `nothing to run, same as ${sameAs.slice(0, 7)}`);
 
 /** The run's status, linking to the run. */
 function CommitStatus({ repo, hash }: { repo: string; hash: string }) {

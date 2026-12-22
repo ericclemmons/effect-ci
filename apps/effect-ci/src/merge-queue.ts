@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
+import { nothingChanged, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { contains, rebase, writePack } from "./rebase.ts";
 
@@ -29,7 +29,7 @@ export interface QueueEntry {
   built?: string;
   runId?: string;
   /** No check would run for it: `runId` is the earlier green run that answers it. */
-  answered?: true;
+  answered?: { readonly why?: string };
   /** The path it conflicts on with the queue ahead, while it waits for that to land. */
   blocked?: string;
   /** The run ahead that it was told waits for an approval. */
@@ -204,7 +204,7 @@ export class BranchQueue implements MergeQueue {
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
       const none = landedRun && "answered" in landedRun;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
-      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? "checks passed, nothing they read changed" : "already checked in the queue"} (${since(asked)})`);
+      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? landedRun.answered?.why ?? nothingChanged : "already checked in the queue"} (${since(asked)})`);
       finish(entry, { landed: head, ...(none ? { answered: true as const } : {}) });
     }
 
@@ -255,8 +255,8 @@ export class BranchQueue implements MergeQueue {
         ? `checking ${short(entry.after)} on ${onto === head ? branch : "the queue ahead"} (${onto === zero ? "nothing yet" : short(onto)})`
         : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
       if ("answered" in run) {
-        entry.answered = true;
-        entry.lines.push(`✓ ${short(result.built)}: checks passed, nothing they read changed (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`);
+        entry.answered = run.answered;
+        entry.lines.push(`✓ ${short(result.built)}: ${run.answered.why ?? nothingChanged} (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`);
       }
       onto = result.built;
     }

@@ -31,6 +31,9 @@ export const samePlan = async (kept: KeptPlan, ask: Ask, changes: (from: string)
   return Supersede.changedInput({ files: named(plan.reads), dirs: named(plan.dirs) }, await changes(kept.commit)) === undefined;
 };
 
+/** Nothing differs between the two commits but the commits themselves. */
+export const onlyCommitId = ({ unknown, files, dirs }: CommitChanges): boolean => !unknown && !files.size && !dirs.size;
+
 /** Whether the kept run answers for this commit; otherwise a run decides. */
 export const answers = async (kept: KeptPlan, ask: Ask, changes: (from: string) => Promise<CommitChanges>): Promise<boolean> =>
   (await Promise.all([samePlan(kept, ask, changes), ...kept.checks.map(async check => !!await ask(check))])).every(Boolean);

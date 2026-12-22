@@ -340,7 +340,7 @@ const rememberPush = async (root: string, revision: string, lines: ReadonlyArray
   try {
     const ci = lines.map(line => /^CI ([\d.]+) s\b/.exec(line)?.[1]).find(Boolean)
     // An earlier run that answered the push isn't where this push's time went.
-    const runs = await runsIn(lines.filter(line => !line.includes("nothing they read changed")))
+    const runs = await runsIn(lines.filter(line => !line.startsWith("✓")))
     writeFileSync(lastPushFile(root), JSON.stringify({ revision, at: Date.now(), runs, ...(ci ? { ciSeconds: Number(ci) } : {}) } satisfies LastPush))
   } catch { /* Only `ci profile` reads it. */ }
 }

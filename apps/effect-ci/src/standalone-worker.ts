@@ -7,7 +7,7 @@ import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type RunPlan } from "./standalone-program.ts";
-import { answers, samePlan, type KeptPlan } from "./kept-plan.ts";
+import { answers, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -22,7 +22,7 @@ import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
-import { checksRoute, markReplaced } from "./commit-checks.ts";
+import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
@@ -588,7 +588,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
     const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
     const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
-    const by = question && await answers(kept, check => calls.time("worker", "reuse question", () => question.ask(check)), question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
+    const by = question && await answers(kept, check => calls.time("worker", "reuse question", () => question.ask(check)), question.changes) ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed` } : {}) } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
@@ -918,18 +918,18 @@ export class EffectCIWorkflow extends RunWorkflow {
   async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
     let done = false;
     // A step of its own for each check's end: a push, and /runs/<id>/events, read it there.
-    const ends: Array<Promise<unknown>> = [];
+    const ends: Array<Promise<unknown>> = [], ended: Array<CheckEnd> = [];
     try {
       // Kept for the whole run: a host deploy meanwhile changes nothing it already started.
       const imageContents = await step.do("identify the image", () => identifyContents(this.env as unknown as Environment, event.payload, event.instanceId));
       const payload = { ...event.payload, imageContents } as unknown as GitHubCloudflare.WorkflowParameters;
-      checkEnds.set(payload, end => { ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
+      checkEnds.set(payload, end => { ended.push(end); ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
       const planned: { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
       plans.set(payload, planned);
-      const result = await super.run({ ...event, payload }, step).catch((error: unknown) => {
+      const result = markReused(await super.run({ ...event, payload }, step).catch((error: unknown) => {
         const ask = imageAsks.get(payload);
         throw ask ? new ImageAsked(ask) : error;
-      }).finally(() => Promise.all(ends));
+      }).finally(() => Promise.all(ends)), ended);
       done = GitHubCloudflare.runBuild(event.payload) === undefined;
       const { plan, asked } = planned, checks = plan?.checks.flatMap(id => asked.get(id) ?? []);
       // Green, and it asked about every check it planned: a forced run, or one that left a check to another commit, didn't.

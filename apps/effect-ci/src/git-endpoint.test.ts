@@ -541,13 +541,13 @@ test("a branch's commit that no check would run for is answered in the push, wit
 test("a commit for main that no check would run for lands in the push, with no run in the queue or on main", async t => {
   const { created, push, answerWith, refs, restore } = host();
   t.after(restore);
-  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, ...(queue ? {} : { why: "reused from 1111111: only the commit id changed" }) }));
   const { progress, report } = await push("refs/heads/main", base, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
   assert.deepEqual(progress.filter(line => line.includes("✓")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
     "effect-ci: ✓ 3333333: checks passed, nothing they read changed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
-    "effect-ci: ✓ 3333333 on main: checks passed, nothing they read changed (N s)"]);
+    "effect-ci: ✓ 3333333 on main: reused from 1111111: only the commit id changed (N s)"]);
   assert.deepEqual(created, []);
 });
 

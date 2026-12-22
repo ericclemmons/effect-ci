@@ -95,3 +95,13 @@ test("with the push's own times, 0 is the stored code: PUSH before it, CI after 
   assert.match(plain, /^PUSH total: 2\.00 s, not covered: 0\.50 s$/m)
   assert.match(plain, /^CI total: 5\.00 s, not covered: 2\.10 s$/m)
 })
+
+test("a check an earlier commit passed is named with that commit, and why its pass counts", () => {
+  const events = [{ type: "workflow_running", timestamp: at(0) }, { type: "step_completed", timestamp: at(1), stepName: 'check:"lint"-1',
+    output: { check: "lint", result: "reused", from: "7ffcb8d1".repeat(5), why: "only the commit id changed" } },
+    { type: "step_completed", timestamp: at(1), stepName: 'check:"test"-1', output: { check: "test", result: "passed" } }]
+  const line = /^lint: reused from 7ffcb8d: only the commit id changed$/m, profile = profileOf("one", events)
+  assert.match(renderTimeline(timelineOf([{ id: "one", events }])), line)
+  assert.match(renderProfile(profile), line)
+  assert.deepEqual(profile.reused, [{ check: "lint", from: "7ffcb8d1".repeat(5), why: "only the commit id changed" }])
+})
