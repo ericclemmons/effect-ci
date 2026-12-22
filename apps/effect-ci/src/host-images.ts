@@ -29,6 +29,8 @@ export interface RequiredImage {
   readonly image: string
   /** The Dockerfile, relative to the repository root (the checkout). */
   readonly path: string
+  /** All its build gets of the Dockerfile's directory (image-source.ts). Undefined: the whole of it. */
+  readonly inputs?: ReadonlyArray<string>
 }
 
 /** An image as the host knows it. */
@@ -52,7 +54,7 @@ export interface ImageHost {
   readonly current: (parameters: unknown) => string | undefined
   /** The image's identity, and what a container starts for it: its deploy-bound name, or the digest
    * a run built (recording the use). No `ref` when the host has neither. */
-  readonly resolve: (required: RequiredImage) => Promise<{ readonly name: string; readonly ref?: string }>
+  readonly resolve: (required: RequiredImage) => Promise<{ readonly name: string; readonly ref?: string; readonly inputs?: ReadonlyArray<string> }>
   /** Undefined when this host cannot build images in a run. */
   readonly builder: ImageBuilder | undefined
 }
@@ -103,7 +105,7 @@ export const inRequiredImage = async <P, R>(
     if (!asked || host.current(event.payload)) throw error
     const { image, path } = asked
     const found = await step.do(`${image}: available`, () => host.resolve(asked))
-    const needed: IdentifiedImage = { ...asked, name: found.name }
+    const needed: IdentifiedImage = { ...asked, name: found.name, ...(found.inputs ? { inputs: found.inputs } : {}) }
     let ref = found.ref
     if (!ref) {
       const builder = host.builder
@@ -285,11 +287,13 @@ export const buildProcessesGone = [
   "echo \"$left processes the image build started are still running: not pushing it\" >&2; exit 1",
 ].join("\n")
 
-/** The build step's command: the Dockerfile's own directory is the context, as
- * in a host deploy, so `COPY` reads the run's checkout. */
-const dockerBuild = ({ image, path }: RequiredImage) => {
+/** The build step's command: the Dockerfile's own directory is the context, as in a host deploy, so
+ * `COPY` reads the run's checkout. With `inputs`, a copy of those and nothing else. */
+const dockerBuild = ({ image, path, inputs }: RequiredImage) => {
   const context = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "."
-  return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}' || exit $?`
+  if (!inputs) return `docker build --platform linux/amd64 --file '${path}' --tag effect-ci/${image} '${context}' || exit $?`
+  return [`c=$(mktemp -d) && tar -C '${context}' -cf "$c.tar" ${inputs.map(input => `'./${input}'`).join(" ")} && tar -C "$c" -xf "$c.tar" && rm "$c.tar" || exit 1`,
+    `docker build --platform linux/amd64 --file "$c/${path.slice(path.lastIndexOf("/") + 1)}" --tag effect-ci/${image} "$c" || exit $?`].join("\n")
 }
 export const buildCommand = (required: RequiredImage) => `${dockerBuild(required)}\n${buildProcessesGone}`
 

@@ -22,7 +22,7 @@ const repository = fileURLToPath(new URL("../../../", import.meta.url));
 // Reads the project on disk through the test's own service, as the host reads the pushed commit.
 const worker = `
 import { planInIsolate } from "./plan-isolate.ts";
-import { planEvent, workflowManifest } from "./plan-manifest.ts";
+import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 /** Artifacts, over a local Git repository. */
 const artifacts = { get: async repo => {
   const git = async (...args) => (await fetch("http://git/" + encodeURIComponent(repo) + "/" + args.map(encodeURIComponent).join("/"))).arrayBuffer();
@@ -41,6 +41,7 @@ export default { async fetch(request, env) {
     const { repo, revision, run } = await request.json();
     return Response.json(await workflowManifest({ ...plans, loader: env.LOADER, artifacts, repo, revision, event: planEvent({ ...run, revision }) }));
   }
+  if (new URL(request.url).pathname === "/version") return Response.json({ version: await commitCliVersion({ artifacts, ...await request.json() }) });
   const { project, ...options } = await request.json();
   const read = async path => {
     const response = await fetch("http://files/" + encodeURIComponent(project) + "/" + encodeURIComponent(path));
@@ -124,10 +125,21 @@ const history = () => {
   };
   const push = async (revision: string, run: object = { ref: "refs/heads/main" }) =>
     (await host.dispatchFetch("http://host/push", { method: "POST", body: JSON.stringify({ repo, revision, run }) })).json() as Promise<Planned>;
-  return { repo, commit, push, queue: (revision: string) => push(revision, { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } }),
+  const version = async (revision: string) => ((await (await host.dispatchFetch("http://host/version", { method: "POST", body: JSON.stringify({ repo, revision }) })).json()) as { version?: string }).version;
+  return { repo, commit, push, version, queue: (revision: string) => push(revision, { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } }),
     dispose: () => rmSync(repo, { recursive: true, force: true }) };
 };
 const ids = (planned: Planned) => planned.planned!.plan.plan.nodes.map(node => node.id);
+
+test("a commit's effect-ci is read from the commit, not from a checkout", async () => {
+  const project = history();
+  try {
+    const none = project.commit({ "package.json": "{}" });
+    const old = project.commit({ "package.json": JSON.stringify({ devDependencies: { "effect-ci": "^0.1.0" } }), "pnpm-lock.yaml": "packages:\n  effect-ci@0.1.5:\n" });
+    const next = project.commit({ "pnpm-lock.yaml": "packages:\n  effect-ci@0.1.6:\n" });
+    assert.deepEqual(await Promise.all([none, old, next].map(project.version)), [undefined, "0.1.5", "0.1.6"]);
+  } finally { project.dispose(); }
+});
 
 /** A ci.ts that always runs `build`, and `test` when `more`, which `top` works out as the module loads. */
 const withTop = (top: string) => ({ ".agents/ci.ts": `import * as CI from "@effect-ci/ci"

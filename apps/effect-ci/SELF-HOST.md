@@ -324,7 +324,7 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - a `CI.image` built from the repository's root, or whose directory changes with every commit
+  - a `CI.image` that changes with every commit, such as `COPY .` beside your app's source
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
@@ -719,10 +719,16 @@ export default CI.on(["Push", "MergeQueue"], runImage)
 ```
 
 The path resolves from the workflow file; a missing Dockerfile fails the plan,
-locally too. A run starts only in an image built from its own commit's
-Dockerfile and that Dockerfile's whole directory, in its own repository: an unchanged directory is
-never rebuilt, and a branch can't choose the image `main` runs in. Give the
-Dockerfile a directory of its own; at the repository's root, every commit rebuilds it.
+locally too. A run starts only in an image built from its own commit's Dockerfile and what that copies,
+in its own repository, so a branch can't choose the image `main` runs in:
+
+| You change | |
+|---|---|
+| `ci.ts`, or anything the Dockerfile doesn't copy | Same image |
+| The Dockerfile, a file or folder it copies, a `.dockerignore` or `.gitattributes` | New image |
+| Any file beside a Dockerfile with `COPY .`, `COPY *`, `COPY $FILE` or `RUN --mount=type=bind` | New image |
+
+The build gets only the files it names. If a base image copies files of yours (`ONBUILD`), name them in a `COPY` too.
 The image needs Node.js, a `node` user, `root` as its last `USER`, and either `apt-get` or Git, curl and Python 3.
 Without them its checks fail, and say what it lacks.
 A run starts in the host's image; `CI.image`
@@ -731,15 +737,20 @@ in the named image. When only a later step asks for it, the checks before that s
 host's image. An image with `/usr/sbin/dockerd` gets the Docker daemon
 after every start, and `node` may use it.
 
-Repositories that share a host keep their own images. One goes when its repository lands a
-commit without it, or at `ci teardown`. `ci setup` removes none, and lists those it kept:
+`ci setup` (Docker required) builds the images your project's `.agents/ci.ts` and its imports name, and
+removes those they no longer do, from the registry too. `--plan` lists them. One stays while a run is in progress:
+
+```console
+Not needed any more, but a run in progress may use them: image-8df00dd04e81. A later update removes them.
+```
+
+Repositories that share a host keep their own:
 
 ```console
 Kept on effect-ci, though this repository doesn't declare them: image-8df00dd04e81 (my-app)
 ```
 
-A host deploy (Docker required) builds every `CI.image` named in the project's
-`.agents/` source files. When a run needs an image the host lacks, such as a pull
+When a run needs an image the host lacks, such as a pull
 request's changed Dockerfile, the run builds it itself, so that pull request
 runs in its own image:
 
