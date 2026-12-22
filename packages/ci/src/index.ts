@@ -3944,7 +3944,8 @@ const interpret = <A>(
     const failed = mode === "plan" ? yield* ChecksAsked : undefined, limit = yield* PlanLimit
     /** On a host, code that never ends (a promise nothing settles) ends the plan. */
     const limited = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | WorkflowPlanError, R> => !failed ? effect : Effect.flatMap(Effect.forkDetach(effect), (fiber) =>
-      Effect.raceFirst(Fiber.join(fiber), Effect.andThen(Effect.sleep(limit), Effect.fail(new WorkflowPlanError(`its code didn't end in ${limit / 1000} s. A plan runs no command, so ci.ts waits for something else: do that inside a command`)))).pipe(
+      Fiber.join(fiber).pipe(
+        Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail(new WorkflowPlanError(`its code didn't end in ${limit / 1000} s. A plan runs no command, so ci.ts waits for something else: do that inside a command`)) }),
         Effect.ensuring(Effect.sync(() => { fiber.interruptUnsafe() }))))
     const result = yield* evaluate((needed ? Effect.forkDetach(workflowDefinition.effect).pipe(Effect.flatMap((fiber) => Effect.raceFirst(Fiber.join(fiber), Deferred.await(needed.failed)).pipe(
       // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
