@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -143,19 +144,26 @@ const manifest = (more: object) => JSON.stringify({ name: "r", version: "1.0.0",
 const writes = (path: string, text: string) => `const f=require('fs'),p=require('path');f.mkdirSync(p.dirname('${path}'),{recursive:true});f.writeFileSync('${path}',${text})`;
 /** Commits after the image's, and why a check of each installs (undefined: it doesn't). */
 const later: Record<string, { readonly change: Record<string, string | null>; readonly why?: RegExp; readonly relock?: true; readonly fails?: true;
-  /** This one only links it: nothing was copied. */ readonly linked?: string }> = {
+  /** This one only links it: nothing was copied. */ readonly linked?: string;
+  /** Yarn never reads what changed, or its locked install refuses the change. */ readonly yarn?: "unread" | "refuses" }> = {
   "only source": { change: { "src/a.js": "2", "readme.md": "2", "src/new/b.js": "1" } },
   "what the project's own script reads": { change: { "config.txt": "two" }, why: /^config\.txt changed/ },
   "what a dependency's script reads": { change: { "schema.txt": "two" }, why: /^schema\.txt changed/ },
-  "a file: dependency": { change: { "vendor/dep/i.js": "module.exports='NEW'" }, why: /^vendor\/dep/, linked: "npm" },
+  "a file: dependency": { change: { "vendor/dep/i.js": "module.exports='NEW'" }, why: /^vendor\/dep/, linked: "npm", yarn: "refuses" },
   "a program a workspace package's script builds": { change: { "lib/build.js": writes("out/t.js", "'#!/usr/bin/env node\\nconsole.log(2)'") }, why: /^lib\/build\.js changed/ },
-  "a new .npmrc": { change: { ".npmrc": "fund=false\n" }, why: /npmrc/ },
+  "a new .npmrc": { change: { ".npmrc": "fund=false\n" }, why: /npmrc/, yarn: "unread" },
   "how Git writes the files": { change: { "src/.gitattributes": "* text eol=crlf\n" }, why: /gitattributes changed/ },
   "a script that now fails": { change: { "post.js": "process.exit(3)" }, why: /^post\.js changed/, fails: true },
   "a new workspace package, its lockfile forgotten": { change: { "packages/c/package.json": JSON.stringify({ name: "c", version: "1.0.0", dependencies: { lib: "1.0.0" } }) }, why: /^packages/, fails: true },
+  "another dependency, with its lockfile": { change: { "vendor/next/package.json": '{"name":"dep","version":"2.0.0","main":"i.js"}', "vendor/next/i.js": "module.exports='NEXT'",
+    "package.json": manifest({ scripts: { postinstall: "node post.js" }, dependencies: { gen: "file:gen-1.0.0.tgz", dep: "file:vendor/next", lib: "1.0.0" }, workspaces: ["lib", "packages/*"] }) }, relock: true, why: /changed since/ },
   "a dependency removed, with its lockfile": { change: { "package.json": manifest({ scripts: { postinstall: "node post.js" }, dependencies: { gen: "file:gen-1.0.0.tgz" }, workspaces: ["lib", "packages/*"] }) }, relock: true, why: /changed since/ },
 };
-for (const manager of ["pnpm", "npm"] as const) test(`${manager}: a check in the image gets what its own install would give it, never what an earlier commit left`, { skip: !traceBinary() && "no tracer here" }, async t => {
+const yarnPath = ".yarn/releases/yarn.cjs";
+/** Yarn's installs take twice as long: only what it could do differently. */
+const forYarn = ["only source", "what the project's own script reads", "what a dependency's script reads", "a file: dependency", "a new .npmrc", "another dependency, with its lockfile"];
+for (const kind of ["pnpm", "npm", "yarn with node_modules", "yarn with Plug'n'Play"] as const) test(`${kind}: a check in the image gets what its own install would give it, never what an earlier commit left`, { skip: !traceBinary() && "no tracer here" }, async t => {
+  const manager = kind === "pnpm" || kind === "npm" ? kind : "yarn", yarn = manager === "yarn";
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-install-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { EFFECT_CI_TRACED: _, ...inherited } = process.env;
@@ -173,9 +181,14 @@ for (const manager of ["pnpm", "npm"] as const) test(`${manager}: a check in the
   const start: Record<string, string> = { "package.json": manifest({ scripts: { postinstall: "node post.js" }, dependencies: { gen: "file:gen-1.0.0.tgz", dep: "file:vendor/dep", lib: "1.0.0" }, workspaces: ["lib", "packages/*"] }),
     "pnpm-workspace.yaml": "packages: [lib, 'packages/*']\nlinkWorkspacePackages: true\nonlyBuiltDependencies: [gen]\nallowBuilds:\n  gen: true\n  gen@file:gen-1.0.0.tgz: true\n",
     "vendor/dep/package.json": '{"name":"dep","version":"1.0.0","main":"i.js"}', "vendor/dep/i.js": "module.exports='OLD'", "schema.txt": "one", "config.txt": "one", "src/a.js": "1", "readme.md": "1",
-    "post.js": writes("made/post.txt", "f.readFileSync('config.txt')"), ".gitignore": "node_modules\nmade\nout\n.effect-ci\n",
+    // It also edits an installed package, which another commit's install must not find in the downloads.
+    "post.js": `${writes("made/post.txt", "f.readFileSync('config.txt')")};const g='node_modules/gen/make.js';if(f.readFileSync('config.txt','utf8')==='one'&&f.existsSync(g))f.appendFileSync(g,'//EDITED')`,
+    ".gitignore": "node_modules\nmade\nout\n.effect-ci\n",
+    // As Yarn's own docs have it.
+    ...(yarn ? { ".gitignore": "node_modules\nmade\nout\n.effect-ci\n.pnp.*\n.yarn/*\n!.yarn/releases\n", [yarnPath]: readFileSync(createRequire(import.meta.url).resolve("@yarnpkg/cli-dist/bin/yarn.js"), "utf8"),
+      ".yarnrc.yml": `yarnPath: ${yarnPath}\nnodeLinker: ${kind.endsWith("node_modules") ? "node-modules\nnmMode: hardlinks-global" : "pnp"}\nenableScripts: true\nenableTelemetry: false\n`, "yarn.lock": "" } : {}),
     "lib/package.json": JSON.stringify({ name: "lib", version: "1.0.0", bin: { tool: "out/t.js" }, scripts: { postinstall: "node build.js" } }), "lib/build.js": writes("out/t.js", "'#!/usr/bin/env node\\nconsole.log(1)'") };
-  const lock = () => execFileSync(manager, manager === "pnpm" ? ["install", "--lockfile-only", "--no-frozen-lockfile"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "pipe", env: environment });
+  const lock = () => execFileSync(manager, yarn ? ["install", "--mode=update-lockfile", "--no-immutable"] : manager === "pnpm" ? ["install", "--lockfile-only", "--no-frozen-lockfile"] : ["install", "--package-lock-only", "--ignore-scripts"], { cwd: origin, stdio: "pipe", env: environment });
   const commit = (files: Record<string, string | null>) => {
     for (const [path, text] of Object.entries(files)) if (text !== null) write(origin, { [path]: text });
     git(origin, "add", "-A"); git(origin, "commit", "-qm", "c", "--allow-empty");
@@ -196,44 +209,58 @@ for (const manager of ["pnpm", "npm"] as const) test(`${manager}: a check in the
   assert.match(build.output, /commits that change nothing this install read use it/);
   assert.equal(existsSync(join(checkout, "src")) || existsSync(join(checkout, ".git")), false, "no source is left");
   renameSync(join(root, "workspace"), image);
+  const imageHome = join(root, "image-home");
+  renameSync(environment.HOME, imageHome);
   /** What an install leaves, by content, without the package managers' own notes. */
-  const tree = (at: string) => Object.fromEntries((readdirSync(at, { recursive: true }) as string[]).filter(path => !/^\.git(\/|$)|^\.effect-ci(\/|$)|\.modules\.yaml$|\.pnpm-workspace-state|\.package-lock\.json$|\.pnpm\/lock\.yaml$/.test(path))
+  const tree = (at: string) => Object.fromEntries((readdirSync(at, { recursive: true }) as string[]).filter(path => !/^\.git(\/|$)|^\.effect-ci(\/|$)|\.modules\.yaml$|\.pnpm-workspace-state|\.package-lock\.json$|\.pnpm\/lock\.yaml$|^\.yarn\/install-state\.gz$/.test(path))
     .flatMap(path => { const file = join(at, path), stat = lstatSync(file); return stat.isDirectory() ? [] : [[path, stat.isSymbolicLink() ? `-> ${readlinkSync(file)}` : readFileSync(file, "utf8")]]; }));
   const check = (revision: string, inImage: boolean) => {
-    rmSync(join(root, "workspace"), { recursive: true, force: true });
+    for (const path of [join(root, "workspace"), environment.HOME]) rmSync(path, { recursive: true, force: true });
+    if (inImage) cpSync(imageHome, environment.HOME, { recursive: true, verbatimSymlinks: true }); else mkdirSync(environment.HOME);
     if (inImage) cpSync(image, join(root, "workspace"), { recursive: true, verbatimSymlinks: true }); else mkdirSync(checkout, { recursive: true });
     for (const args of [["init", "-q"], ["fetch", "-q", origin, revision], ["checkout", "-q", "--force", "--detach", "FETCH_HEAD"]]) git(checkout, ...args);
     const used = shell(checkout, useImageInstall);
     assert.equal(used.status, inImage ? 0 : 3, used.output);
     const { status, output } = shell(checkout, projectInstall(command), { ...packageCacheEnvironment, ...(inImage ? { EFFECT_CI_DEPENDENCY_KEY: "a" } : {}) });
-    return { status, output, tree: tree(checkout), why: /installing here: (.*)/.exec(output)?.[1] };
+    // Without node_modules, only Yarn knows where a package is.
+    const loads = yarn ? shell(checkout, "yarn node -p \"[require('gen'), require('dep')]\" && yarn tool") : undefined;
+    return { status, output, loads, tree: tree(checkout), why: /installing here: (.*)/.exec(output)?.[1] };
   };
-  for (const [name, { change, why, relock, fails, linked }] of Object.entries(later)) await t.test(name, () => {
+  for (const [name, { change, why, relock, fails: always, linked, yarn: inYarn }] of Object.entries(later).filter(([name]) => !yarn || forYarn.includes(name))) await t.test(name, () => {
+    const fails = always || yarn && inYarn === "refuses";
     git(origin, "reset", "-q", "--hard", landed);
     if (relock) { write(origin, change as Record<string, string>); lock(); }
     const revision = commit(change), own = check(revision, false), given = check(revision, true);
-    if (why && linked !== manager) assert.match(given.why ?? "it didn't install", why); else assert.equal(given.why, undefined, given.output);
+    if (why && linked !== manager && !(yarn && inYarn === "unread")) assert.match(given.why ?? "it didn't install", why); else assert.equal(given.why, undefined, given.output);
     assert.equal(own.status === 0, !fails, own.output);
     assert.equal(given.status, own.status, given.output);
     if (!fails) assert.deepEqual(given.tree, own.tree);
+    const edited = Object.entries(given.tree).some(([path, text]) => path.endsWith("node_modules/gen/make.js") && text.includes("EDITED"));
+    if (name === "only source" || change["config.txt"]) assert.equal(edited, name === "only source" && kind !== "yarn with Plug'n'Play");
+    if (!fails && yarn) {
+      assert.match(own.loads!.output, name.startsWith("another") ? /'NEXT'/ : /'OLD'/); assert.equal(own.loads!.status, 0, own.loads!.output);
+      assert.deepEqual(given.loads, own.loads);
+    }
   });
 });
 
 test("an install no other commit can have is never used: one that asks for the commit, changes Git's settings or a committed file, wasn't traced, or is another package manager's than proven", { skip: !traceBinary() && "no tracer here" }, () => {
-  for (const [script, why, install = "npm ci"] of [["true", /only pnpm's and npm's/, "yarn install --immutable"], ["git rev-parse HEAD > id.txt", /changed since/], ["git config core.hooksPath .husky", /changes Git's settings/], ["echo 2 > a.txt", /changes a file the project committed/]] as const) {
+  const yarn = [/only pnpm's, npm's and Yarn 4's/, "yarn install --immutable"] as const;
+  // This `yarn` says it is a version, and may leave a file.
+  for (const [script, why, install = "npm ci", fake = "", pnp = {}] of [["true", ...yarn, "echo 1.22.22"], ["true", ...yarn, "echo 3.8.7; touch .pnp.cjs"], ["true", ...yarn, "echo 4.19.0", { ".pnp.cjs": "" }], ["git rev-parse HEAD > id.txt", /changed since/], ["git config core.hooksPath .husky", /changes Git's settings/], ["echo 2 > a.txt", /changes a file the project committed/]] as const) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-never-"))), checkout = join(root, "workspace/repository"), cli = join(root, "cli");
     try {
       write(cli, { "effect-ci": "", "image-install-main.js": `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/image-install-main.ts", import.meta.url).href)})` });
-      write(cli, { yarn: "#!/bin/sh\nexit 0\n" });
+      write(cli, { yarn: `#!/bin/sh\n${fake}\n` });
       for (const name of ["effect-ci", "yarn"]) chmodSync(join(cli, name), 0o755);
-      write(join(root, "source"), { "package.json": manifest({ scripts: { prepare: script } }), "package-lock.json": JSON.stringify({ name: "r", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "r", version: "1.0.0" } } }), "a.txt": "1" });
+      write(join(root, "source"), { "package.json": manifest({ scripts: { prepare: script } }), "package-lock.json": JSON.stringify({ name: "r", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "r", version: "1.0.0" } } }), "a.txt": "1", ...pnp });
       mkdirSync(checkout, { recursive: true }); mkdirSync(join(root, "home"));
       const { EFFECT_CI_TRACED: _, ...inherited } = process.env;
       const shell = (text: string) => { const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, text), "sh", checkout], { cwd: checkout, encoding: "utf8", env: { ...inherited, PATH: `${cli}:${process.env.PATH}`, HOME: join(root, "home") } }); return { status, output: stdout + stderr }; };
       const build = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, install))![1]!);
       assert.equal(build.status, 0, build.output);
       // The same files, as another commit.
-      write(checkout, Object.fromEntries(["package.json", "package-lock.json", "a.txt"].map(path => [path, readFileSync(join(root, "source", path), "utf8")])));
+      write(checkout, Object.fromEntries(["package.json", "package-lock.json", "a.txt", ...Object.keys(pnp)].map(path => [path, readFileSync(join(root, "source", path), "utf8")])));
       for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "another"], ["checkout", "-q", "--detach"]]) execFileSync("git", args, { cwd: checkout });
       const used = shell(useImageInstall);
       assert.equal(used.status, 0, used.output); // macOS hides what its own Git reads from the tracer: that alone is a reason there.
@@ -292,14 +319,14 @@ test("what an install made outside the checkout goes with it, one that changes w
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("a download an install script edited isn't kept, nor any Bun can't check", () => {
+test("a download an install script edited isn't kept, nor any Bun or Yarn doesn't check", () => {
   const cache = mkdtempSync(join(tmpdir(), "effect-ci-store-"));
   try {
     const hash = createHash("sha512").update("good").digest("hex"), other = createHash("sha512").update("other").digest("hex");
     const at = (hash: string) => `pnpm/v11/files/${hash.slice(0, 2)}/${hash.slice(2)}`;
-    write(cache, { [at(hash)]: "good", [`${at(hash)}-exec`]: "edited", [at(other)]: "edited", "bun/a": "a", "npm/a": "a", "pnpm/v11/index.db": "x", "pnpm/v11/links/a/index.js": "a" });
-    checkDownloads(cache);
-    assert.deepEqual([at(hash), `${at(hash)}-exec`, at(other), "bun/a", "npm/a", "pnpm/v11/index.db", "pnpm/v11/links"].map(path => existsSync(join(cache, path))), [true, false, false, false, true, true, false]);
+    write(cache, { [at(hash)]: "good", [`${at(hash)}-exec`]: "edited", [at(other)]: "edited", "bun/a": "a", "npm/a": "a", "yarn/a.zip": "a", "home/.yarn/berry/index/ab/cd.dat": "edited", "pnpm/v11/index.db": "x", "pnpm/v11/links/a/index.js": "a" });
+    checkDownloads(cache, join(cache, "home"));
+    assert.deepEqual([at(hash), `${at(hash)}-exec`, at(other), "bun/a", "home/.yarn/berry/index", "npm/a", "yarn/a.zip", "pnpm/v11/index.db", "pnpm/v11/links"].map(path => existsSync(join(cache, path))), [true, false, false, false, false, true, true, true, false]);
   } finally { rmSync(cache, { recursive: true, force: true }); }
 });
 
