@@ -236,6 +236,6 @@ const approval = await application.fetch(new Request(approvalPath, {
 
 assert.equal(approval.status, 200)
 assert.deepEqual(sentEvents.at(-1), {
-  type: GitHubCloudflare.approvalEventType(requestId),
+  type: await GitHubCloudflare.approvalEventType(requestId),
   payload: { decision: "approved", actor: "reviewer@example.com" },
 })

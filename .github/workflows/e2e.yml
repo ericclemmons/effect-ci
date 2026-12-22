@@ -309,13 +309,14 @@ jobs:
         with:
           bun-version: 1.3.5
       - run: pnpm install
-      # Stable Rust, from packages/trace/rust-toolchain.toml.
+      # With our patched fspy, as shipped. The committed linux-x64 one goes back in place for the last step.
       - name: Build effect-ci-trace
-        working-directory: packages/trace
-        run: cargo build --release --locked
+        run: |
+          sh packages/trace/build.sh ${{ runner.arch == 'X64' && 'linux-x64' || 'linux-arm64' }}
+          git checkout -- packages/effect-ci/trace
       - name: Trace with the fresh build
         env:
-          EFFECT_CI_TRACE: ${{ github.workspace }}/packages/trace/target/release/effect-ci-trace
+          EFFECT_CI_TRACE: ${{ github.workspace }}/packages/trace/target/${{ runner.arch == 'X64' && 'x86_64' || 'aarch64' }}-unknown-linux-gnu/release/effect-ci-trace
         # One file at a time: Bun lists the home folder above the checkout, and the other tests' npm and effect-ci add to it.
         run: node --test --test-concurrency=1 examples/traced-cache/verification/traced-cache.test.ts packages/ci/src/trace.test.ts packages/cli/src/nested-trace.test.ts
       - name: Trace with the committed linux-x64 binary
