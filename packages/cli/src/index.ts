@@ -2,7 +2,7 @@ import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { gitFetch, gitPush, pushUntilFound, hasGitRemote, hostGitEnvironment, hostRepoName, hostRemote, remoteHead, useHostRemote, type HostRemote } from "./push.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
-import { traceBinary } from "@effect-ci/ci/trace"
+import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -13,6 +13,8 @@ import { projectEnvironment } from "./project-env.ts"
 import { determineAgent } from "@vercel/detect-agent"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import { nodeRequest, nodeSatisfies } from "@effect-ci/ci/project-node"
+import { nodeFolders } from "@effect-ci/ci/project-node-install"
 import * as Effect from "effect/Effect"
 import * as Logger from "effect/Logger"
 import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
@@ -1093,6 +1095,12 @@ export const main = async (
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(workflow).length > 0, overrides.source), ...overrides }
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
+    if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") {
+      const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)
+      if (request && nodeSatisfies(request.version, { version: process.versions.node, lts: process.release.lts }) === false) {
+        console.error(`effect-ci: this is Node.js ${process.versions.node}; ${request.source} asks for ${request.version}, which a host uses`)
+      }
+    }
     const isolate = makeLocalProjectChecks()
     const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
       Effect.provideService(ProjectChecks, isolate.service),
