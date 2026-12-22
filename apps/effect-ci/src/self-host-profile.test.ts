@@ -479,7 +479,7 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
   prepareStep?: (stepId: string, options: CI.StepOptions) => void,
-  stderr: (stepId: string) => string = () => "effect-ci: superseded\n") => {
+  stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {}) => {
   let runCheckouts = 0;
   const commands: Array<{ readonly stepId: string; readonly command: string; readonly started: number; readonly ended: number;
     readonly secrets: ReadonlyArray<string> }> = [];
@@ -522,7 +522,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
           }
           execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
-            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
+            env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...event, ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
             commands.push({ stepId, command, started, ended: Date.now(), secrets });
             resolve({ exitCode: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
@@ -560,6 +560,58 @@ test("the host plans a project in one Container, then runs each check in its own
     assert.ok(a.command.includes(checkRunMarker) && b.command.includes(checkRunMarker));
     assert.ok(a.started < b.ended && b.started < a.ended, "the two checks ran at the same time");
     assert.equal(commands.filter(({ command }) => command.includes("$r run")).length, 2, "nothing ran the whole workflow");
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+/** `twoChecks` with a gated deploy in its Push handler, as `gate` writes it. */
+const gatedDeploy = (gate: string) => {
+  const project = twoChecks();
+  writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const run = (command: string) => function* () { const source = yield* CI.Source; return yield* (yield* source.checkout()).exec(command) }
+export const test = CI.step("test", run("node check.mjs a"))
+export const deploy = CI.step("deploy", run("echo deployed"))
+export default CI.on({
+  Push: function* () { yield* test; yield* ${gate} },
+  MergeQueue: function* () { yield* test; yield* ${gate} },
+  Schedule: function* () { yield* test; yield* ${gate} },
+})\n`);
+  return project;
+};
+const hostEvent = (name: string, ref: string) => CIInternal.eventFromName(name, { provider: "cloudflare", ref });
+
+// proofs ffc8599: the host ran the steps planned before the throw and called it passed. Main landed it with no deploy.
+test("a workflow that throws partway through its plan fails the run with its error, and runs nothing", async () => {
+  for (const [throws, error] of [["CI.when(CI.Condition.ref('refs/heads/main') as any, deploy as any)", /couldn't be planned, so no check ran: CI\.when expects/],
+    ["(() => { throw new Error('half way') })()", /couldn't be planned, so no check ran: .*half way/]] as const) {
+    const project = gatedDeploy(throws);
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }));
+      assert.match(String(failure), error);
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")), []);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a sandbox plan with an error, or no steps, fails the run too", async () => {
+  const nodes = [{ id: "check-a", dependencies: [], after: [] }], targets = { checkA: "check-a" };
+  for (const planned of [{ plan: { ok: false, error: { code: "CI_WORKFLOW_FAILED", message: "half way" }, plan: { nodes } }, targets },
+    { plan: { plan: { nodes }, error: { message: "half way" } }, targets }, { plan: { plan: {} }, targets }, {}, undefined]) {
+    const { commands, failure } = await runSandboxed({ planned, reads: [], dirs: [], goals: [] });
+    assert.match(String(failure), /couldn't be planned, so no check ran/, JSON.stringify(planned));
+    assert.deepEqual(commands, []);
+  }
+});
+
+test("a gated deploy runs on a push to main, and not on a branch, in the merge queue or on a schedule", async () => {
+  const project = gatedDeploy('deploy.pipe(CI.when(CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"))))');
+  try {
+    for (const [name, ref, expected] of [["push", "refs/heads/main", ["deploy", "test"]], ["push", "refs/heads/feature", ["test"]],
+      ["merge_group", "refs/heads/effect-ci-queue/main/abc", ["test"]], ["schedule", "refs/heads/main", ["test"]]] as const) {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent(name, ref) }),
+        undefined, undefined, undefined, { EFFECT_CI_EVENT: name, GITHUB_REF: ref });
+      assert.equal(failure, undefined, String(failure));
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")).map(({ stepId }) => stepId).sort(), expected, `${name} ${ref}`);
+    }
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 

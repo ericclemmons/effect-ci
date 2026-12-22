@@ -413,7 +413,8 @@ const run = args => new Promise(resolve => exec(process.env.R + " " + args + " "
 const [plan, list] = await Promise.all([run("plan " + process.env.GOALS), run("list")])
 const names = (list?.targets ?? []).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/.test(name))
 const targets = await Promise.all(names.map(async name => {
-  const nodes = (await run("plan " + name))?.plan?.nodes ?? []
+  const own = await run("plan " + name)
+  const nodes = own?.ok ? own.plan?.nodes ?? [] : []
   const consumed = new Set(nodes.flatMap(node => node.dependencies))
   const roots = nodes.filter(node => !consumed.has(node.id))
   return [name, roots.length === 1 ? roots[0].id : undefined]
@@ -423,12 +424,12 @@ process.stdout.write(JSON.stringify({ plan, targets: Object.fromEntries(targets.
 /** The checks to fork from a project's plan (`planScript`'s output): the requested
  * goals (every action, without goals) that no other requested one runs on its way.
  * Each runs its own prerequisites in its own Container, as a GitHub job does. A
- * rollback runs only inside its own action's run. Undefined when there is no plan,
+ * rollback runs only inside its own action's run. Undefined when there is no plan (`planFailure`),
  * or a check is no target `effect-ci run` can select (its action isn't exported). */
 export const plannedChecks = (planned: unknown, goals: ReadonlyArray<string>, event?: CI.Event): ReadonlyArray<PlannedCheck> | undefined => {
   const { plan, targets = {} } = (planned ?? {}) as { readonly plan?: { readonly plan?: { readonly nodes?: unknown } }; readonly targets?: Record<string, unknown> };
   const nodes = plan?.plan?.nodes;
-  if (!Array.isArray(nodes)) return undefined;
+  if (planFailure(planned) !== undefined || !Array.isArray(nodes)) return undefined;
   const byId = new Map<string, PlanNodeShape>();
   for (const node of nodes as ReadonlyArray<PlanNodeShape>) {
     if (typeof node?.id !== "string" || !Array.isArray(node.dependencies) || !Array.isArray(node.after)) return undefined;
@@ -487,6 +488,17 @@ export const replacedCommit = (replaced: Replaced | undefined, stepId: string): 
   replaced && Object.hasOwn(replaced, stepId) ? replaced[stepId] : undefined;
 const planError = (planned: unknown) =>
   (planned as { readonly plan?: { readonly error?: { readonly message?: unknown } } } | undefined)?.plan?.error?.message;
+/** Why a project has no plan, or undefined when it has one. A workflow that throws partway still lists the steps it
+ * reached: those are no plan, or a run would pass without the ones after them (proofs ffc8599: a deploy that never ran). */
+export const planFailure = (planned: unknown): string | undefined => {
+  const plan = (planned as { readonly plan?: { readonly ok?: unknown; readonly error?: { readonly message?: unknown; readonly code?: unknown }; readonly plan?: { readonly nodes?: unknown } } } | undefined)?.plan;
+  if (!plan) return "it gave no answer";
+  if (plan.ok === false || plan.error !== undefined) return [plan.error?.message, plan.error?.code].find(text => typeof text === "string" && text !== "") as string | undefined ?? "it gave no reason";
+  return Array.isArray(plan.plan?.nodes) ? undefined : "its answer lists no steps";
+};
+/** The project can't be planned: nothing of it ran, so nothing of it passed. */
+export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
+const planFailed = (why: string) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}` });
 /** The CI.image a plan asks for (CI_IMAGE_REQUIRED). Read from the plan alone, never from what a command printed. */
 export const imageAsked = (planned: unknown): string | undefined => {
   const message = planError(planned);
@@ -598,8 +610,8 @@ export interface SandboxPlan {
  * With `containers`, the host runs each check: `project workflow` plans the project
  * in a Container (`effect-ci plan --format=json`) and each planned check runs in
  * its own Container from the run's image, with its own checkout, up to
- * `containers` at once. A plan the CLI can't make runs the whole workflow there,
- * as one action. Without `containers`, the whole workflow is one action. */
+ * `containers` at once. A plan the CLI can't make fails the run.
+ * Without `containers`, the whole workflow is one action. */
 export function standaloneProgram(root: string, targets: ReadonlyArray<string> = [], workflow?: string, verbose?: 1 | 2, force?: true,
   trusted?: () => Promise<ReadonlyArray<TrustedEvidence>>, report?: (lines: string) => Promise<unknown>,
   options: StandaloneOptions = {}) {
@@ -764,8 +776,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   });
 
   const fanOut = options.containers !== undefined;
-  /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
-   * workflow) runs the whole workflow here instead, so its error is the one shown. */
+  /** Plans the project here. A workflow that can't be planned fails the run with its error: nothing runs, lands or deploys.
+   * One whose plan lists a check that isn't exported runs whole here instead. */
   const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string; readonly image?: string }>("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // Planned with no Container: this commit's manifest (plan-manifest.ts), made for each run.
@@ -776,7 +788,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const isolated = sandboxed && (yield* Effect.promise(() => sandboxed));
     if (isolated && !("refused" in isolated)) {
       // Its CI.image: the host starts the run again in it, once the checks that come first and need no image have passed here.
-      const asked = planError(isolated.planned), imaged = (isolated.planned as { readonly imaged?: ReadonlyArray<string> }).imaged;
+      const asked = planError(isolated.planned), imaged = (isolated.planned as { readonly imaged?: ReadonlyArray<string> } | undefined)?.imaged;
       const image = typeof asked === "string" ? /"(image-[0-9a-f]{12})"/.exec(asked)?.[1] : undefined;
       if (image && imaged) {
         const whole = yield* Effect.promise(() => options.planInIsolate!(targets, workflow ?? ".agents/ci.ts", image).catch(() => ({ refused: "" })));
@@ -784,6 +796,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (before.length) return { checks: before, image: asked as string };
       }
       if (imageAsked(isolated.planned)) return { image: imageAsked(isolated.planned)! };
+      const failure = planFailure(isolated.planned);
+      if (failure !== undefined) return yield* planFailed(failure);
       const checks = plannedChecks(isolated.planned, isolated.goals, options.event);
       if (!checks?.length) {
         // It exports no step to run on its own: it runs whole, with nothing left to plan.
@@ -831,6 +845,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (imageAsked(plan)) return { image: imageAsked(plan)!, ...noticed };
       if (!plannedChecks(plan, goals, options.event)) plan = yield* planIn(installed = yield* install(repository));
       if (imageAsked(plan)) return { image: imageAsked(plan)!, ...noticed };
+      const failure = planFailure(plan);
+      if (failure !== undefined) return yield* planFailed(failure);
       const checks = plannedChecks(plan, goals, options.event);
       declared = planSecrets(plan);
       if (checks?.length) {
