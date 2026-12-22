@@ -29,6 +29,7 @@ test("a push before setup goes nowhere: blog's host is still there after shop ha
   const set = shop("ci setup");
   assert.equal(set.error, undefined);
   assert.ok(set.has.includes("worker effect-ci-shop") && set.has.includes("worker effect-ci-blog"));
+  assert.doesNotMatch(shop("ci setup --plan").text, /is shared/);
   const gone = shop("ci teardown --yes");
   assert.match(gone.text, /Removed Git remote cloudflare[^]*Removed host effect-ci-shop/);
   assert.deepEqual([gone.has, gone.done.remotes], [blogs, ["origin https://github.com/me/shop.git"]]);
@@ -37,13 +38,16 @@ test("a push before setup goes nowhere: blog's host is still there after shop ha
 test("a shared host: teardown needs its name, names every project first, and then removes it", t => {
   const { project } = projects(t), blog = project("blog", "https://github.com/me/blog.git"), shop = project("shop", "https://github.com/me/shop.git");
   blog("ci setup");
-  const { has } = shop("ci setup --name effect-ci-blog"), on = { name: "effect-ci-blog", on: ["blog", "shop"] };
+  const guest = shop("ci setup --name effect-ci-blog"), { has } = guest;
+  assert.equal(guest.said[0], "Host effect-ci-blog is shared, and was set up by github.com/me/blog: what setup changes, it changes for every project on it.");
+  const on = { name: "effect-ci-blog", on: ["blog", "shop"] };
   for (const command of ["ci teardown", "ci teardown --yes"]) {
     const guest = shop(command, on), owner = blog(command);
     unchanged(guest, has); unchanged(owner, has);
     assert.match(guest.error!, /This project is on host effect-ci-blog, which isn't named after it\. Nothing was deleted\.\nOn it, and without a host once it is gone:\n  blog\n  shop\n[^]*ci teardown --name effect-ci-blog$/);
     assert.match(owner.error!, /Host effect-ci-blog has other projects on it\. Nothing was deleted\.[^]*ci teardown --name effect-ci-blog$/);
   }
+  assert.equal(blog("ci setup --plan").said[0], "Host effect-ci-blog is shared: what setup changes, it changes for every project on it (blog, shop).");
   const listed = blog("ci teardown --name effect-ci-blog");
   assert.deepEqual([listed.changes, listed.has], [[], has]);
   assert.match(listed.text, /^These projects lose their host:\n  blog\n  shop\nHost effect-ci-blog would remove:/);
@@ -105,4 +109,13 @@ test("the remote of a host since set up again by another project isn't enough to
   const stopped = other("ci teardown --yes");
   unchanged(stopped, has);
   assert.match(stopped.error!, /Host effect-ci-foo was set up by \S*\/foo\/\.git, not by this project\. Nothing was deleted\.[^]*ci teardown --name effect-ci-foo$/);
+});
+
+test("a host whose state doesn't say who set it up needs its name, also from a project it is named after", t => {
+  const { run, project } = projects(t), { has } = run("setup", { name: "effect-ci-shop" }), shop = project("shop", "https://github.com/me/shop.git");
+  shop(`ci login ${url("effect-ci-shop")}`);
+  const stopped = shop("ci teardown --yes");
+  unchanged(stopped, has);
+  assert.match(stopped.error!, /Nothing says which project set host effect-ci-shop up\. Nothing was deleted\.[^]*ci teardown --name effect-ci-shop$/);
+  assert.deepEqual(shop("ci teardown --name effect-ci-shop --yes").has, []);
 });

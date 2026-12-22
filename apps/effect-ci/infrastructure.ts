@@ -31,7 +31,7 @@ import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
 import { deleteContainers, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers } from "./host-ownership.ts"
-import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, type HostProject } from "./host-project.ts"
+import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder, runsInProgress } from "./live-settings.ts"
@@ -105,6 +105,8 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
       if (options.project) refuseAnothers(name, record, options.project, "setup")
       refuseTaken(login, name, record, await hostThings(login, name, record, "setup"), "setup", origin)
       refuseHalfGone(name, record)
+      const notice = options.project && record.names.length ? sharedNotice(name, record, options.project, await hostProjects(login, process.env.EFFECT_CI_ARTIFACTS_NAMESPACE || name).catch(() => undefined)) : undefined
+      if (notice) console.error(notice)
       unfinished = record.unfinished.length > 0
       fresh = !record.names.length
     }

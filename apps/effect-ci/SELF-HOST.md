@@ -871,7 +871,8 @@ ci teardown --name effect-ci-team --yes   # another host, or a shared one
 
 Without `--name` it removes only this project's own host, in the account you are
 signed in to. When other projects have pushed to the host, it lists them and asks for
-`--name`: they all lose it. The project's `cloudflare` remote goes too.
+`--name`: they all lose it. A host that an earlier version set up needs `--name` too: its
+record doesn't say which project it is for. The project's `cloudflare` remote goes too.
 
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push

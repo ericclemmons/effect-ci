@@ -62,13 +62,21 @@ export const hostProjects = async (login: Login, namespace: string): Promise<Rea
   }
 }
 
+/** What setup says before it changes a host other projects use; undefined for the project's own, and a new one. */
+export const sharedNotice = (host: string, record: HostRecord, project: HostProject, projects: ReadonlyArray<string> = []): string | undefined => {
+  const anothers = record.startedBy !== undefined && !startedIt(record, project)
+  if (!record.names.length || !(anothers || projects.some(name => name !== project.repository))) return undefined
+  return `Host ${host} is shared${anothers ? `, and was set up by ${record.startedBy}` : ""}: what setup changes, it changes for every project on it${projects.length ? ` (${projects.join(", ")})` : ""}.`
+}
+
 /** Throws, for a teardown without --name, unless the host is the project's alone. Call it once everything by the host's names
  * is shown to be the host's (refuseTaken): the command it prints passes that too. */
 export const refuseShared = (host: string, record: HostRecord, project: HostProject, projects: ReadonlyArray<string> | undefined): void => {
   if (project.asked || (!record.names.length && !record.tearingDown)) return
   const others = projects?.filter(name => name !== project.repository)
   const why = host !== project.own ? `This project is on host ${host}, which isn't named after it`
-    : record.startedBy !== undefined && !startedIt(record, project) ? `Host ${host} was set up by ${record.startedBy}, not by this project`
+    : record.startedBy === undefined ? `Nothing says which project set host ${host} up`
+    : !startedIt(record, project) ? `Host ${host} was set up by ${record.startedBy}, not by this project`
     : !others ? `Which projects are on host ${host} couldn't be read`
     : others.length ? `Host ${host} has other projects on it` : undefined
   if (why) throw Error(`${why}. ${nothing("teardown")}\n${projects?.length ? `On it, and without a host once it is gone:\n${projects.map(name => `  ${name}`).join("\n")}\n` : ""}` +
