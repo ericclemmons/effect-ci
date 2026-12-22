@@ -582,9 +582,8 @@ export interface CheckoutBefore {
   readonly earlier?: ReadonlyArray<RawTrace>
   /** Every symlink in the checkout outside node_modules, before and after the check, with where it led.
    * Undefined: one of them couldn't be read, so what a path names isn't known. */
-  readonly links: CheckoutLinks | undefined
+  readonly links: Supersede.CheckoutLinks | undefined
 }
-type CheckoutLinks = Readonly<Record<string, ReadonlyArray<string>>>
 
 /** Where a host's install leaves its `InstallTrace`, one line of JSON. */
 export const installTracePath = "/workspace/.effect-ci-install.json"
@@ -658,48 +657,11 @@ const unexplained = (root: string, trace: Pick<RawTrace, "reads" | "readDirs">, 
   return trace.reads.map(relative).find(path => unknown(path, false)) ?? trace.readDirs.map(relative).find(path => unknown(path, true))
 }
 
-/** What a trace names, as a commit names it: each path with its links followed, and every link it went through.
- * Under a workspace package's link in node_modules, only the package's own path. */
-const followLinks = (root: string, packages: InstallTrace["links"], links: CheckoutLinks) => {
-  const at = new Map<string, { readonly to: ReadonlyArray<string>; readonly installed?: true }>()
-  for (const [link, to] of Object.entries(links)) at.set(`${root}/${link}`, { to })
-  for (const [link, folder] of Object.entries(packages)) at.set(`${root}/${link}`, { to: [`${root}/${folder}`], installed: true })
-  const walk = (path: string, through: Set<string>, ends: Set<string>, left: number): void => {
-    if (!left) throw new Error("a link in its checkout leads back to itself")
-    const parts = path.split("/")
-    let here = ""
-    for (const [index, part] of parts.entries()) {
-      if (part === "" || part === ".") continue
-      // The folder above where the link led, not above the link.
-      if (part === "..") { here = here.slice(0, Math.max(0, here.lastIndexOf("/"))); continue }
-      here += `/${part}`
-      const link = at.get(here)
-      if (!link) continue
-      if (!link.installed) through.add(here)
-      const from = here.slice(0, here.lastIndexOf("/")), rest = parts.slice(index + 1).join("/")
-      for (const to of link.to) walk(`${to.startsWith("/") ? to : `${from}/${to}`}/${rest}`, through, ends, left - 1)
-      return
-    }
-    ends.add(here || "/")
-  }
-  return <T extends Pick<RawTrace, "reads" | "readDirs" | "writes">>(trace: T): T => {
-    if (!at.size) return trace
-    const through = new Set<string>()
-    const follow = (paths: ReadonlyArray<string>) => {
-      const ends = new Set<string>()
-      for (const path of paths) walk(path.startsWith("/") ? path : `${root}/${path}`, through, ends, 40)
-      return [...ends]
-    }
-    const [reads, readDirs, writes] = [follow(trace.reads), follow(trace.readDirs), follow(trace.writes)]
-    return { ...trace, reads: [...new Set([...reads, ...through])], readDirs, writes }
-  }
-}
-
 /** What a check read, or why that isn't known. */
 const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefore): CheckReads | string => {
   if (raw.exitCode !== 0 || raw.incomplete) return raw.incomplete ?? "it failed"
   if (!before.links) return "a link in its checkout couldn't be read"
-  const { install } = before, follow = followLinks(root, install?.links ?? {}, before.links)
+  const { install } = before, follow = Supersede.followLinks(root, before.links, install?.links)
   const trace = follow(raw)
   if (install?.untraced) return install.untraced
   const lost = before.earlier?.find(trace => trace.incomplete)

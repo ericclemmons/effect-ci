@@ -86,6 +86,67 @@ export interface TracedPaths {
   readonly outputs?: Readonly<Record<string, unknown>>
 }
 
+/** The checkout's symlinks, by path, and where each leads: more than one place when it changed. */
+export type CheckoutLinks = Readonly<Record<string, ReadonlyArray<string>>>
+
+/** The symlinks `commit` holds. */
+const commitLinks = (root: string, commit: string): CheckoutLinks => Object.fromEntries((git(root, "ls-tree", "-r", "--full-tree", "-z", commit) ?? "").split("\0")
+  .flatMap(entry => {
+    const [, blob, path] = /^120000 blob ([0-9a-f]+)\t([^]+)$/.exec(entry) ?? []
+    const to = blob && git(root, "cat-file", "blob", blob)
+    return path && to ? [[path, [to]] as const] : []
+  }))
+
+/** What a trace names, as a commit names it: each path with its links followed, and every link it went through.
+ * Under a workspace package's link in node_modules (`packages`), only the package's own path. */
+export const followLinks = (root: string, links: CheckoutLinks, packages: Readonly<Record<string, string>> = {}) => {
+  const at = new Map<string, { readonly to: ReadonlyArray<string>; readonly installed?: true }>()
+  for (const [link, to] of Object.entries(links)) at.set(`${root}/${link}`, { to })
+  for (const [link, folder] of Object.entries(packages)) at.set(`${root}/${link}`, { to: [`${root}/${folder}`], installed: true })
+  const walk = (path: string, through: Set<string>, ends: Set<string>, left: number): void => {
+    if (!left) throw new Error("a link in its checkout leads back to itself")
+    const parts = path.split("/")
+    let here = ""
+    for (const [index, part] of parts.entries()) {
+      if (part === "" || part === ".") continue
+      // The folder above where the link led, not above the link.
+      if (part === "..") { here = here.slice(0, Math.max(0, here.lastIndexOf("/"))); continue }
+      here += `/${part}`
+      const link = at.get(here)
+      if (!link) continue
+      if (!link.installed) through.add(here)
+      const from = here.slice(0, here.lastIndexOf("/")), rest = parts.slice(index + 1).join("/")
+      for (const to of link.to) walk(`${to.startsWith("/") ? to : `${from}/${to}`}/${rest}`, through, ends, left - 1)
+      return
+    }
+    ends.add(here || "/")
+  }
+  return <T extends { readonly reads: ReadonlyArray<string>; readonly readDirs: ReadonlyArray<string>; readonly writes: ReadonlyArray<string> }>(trace: T): T => {
+    if (!at.size) return trace
+    const through = new Set<string>()
+    const follow = (paths: ReadonlyArray<string>) => {
+      const ends = new Set<string>()
+      for (const path of paths) walk(path.startsWith("/") ? path : `${root}/${path}`, through, ends, 40)
+      return [...ends]
+    }
+    const [reads, readDirs, writes] = [follow(trace.reads), follow(trace.readDirs), follow(trace.writes)]
+    return { ...trace, reads: [...new Set([...reads, ...through])], readDirs, writes }
+  }
+}
+
+/** `changedInput` of a command that read `record` at `from`, in this checkout. */
+export const changedSince = (root: string, record: TracedPaths | undefined, from: string, to: string): string | undefined => {
+  const changes = commitChanges(root, from, to), input = changedInput(record, changes)
+  if (!record || input !== undefined) return input
+  const links = commitLinks(root, from)
+  if (!Object.keys(links).length) return undefined
+  const below = (paths: ReadonlyArray<string>) => Object.fromEntries(paths.map(path => [path === root ? "" : path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path, true]))
+  try {
+    const { reads, readDirs, writes } = followLinks(root, links)({ reads: Object.keys(record.files), readDirs: Object.keys(record.dirs), writes: Object.keys(record.outputs ?? {}) })
+    return changedInput({ files: below(reads), dirs: below(readDirs), outputs: below(writes) }, changes)
+  } catch (error) { return error instanceof Error ? error.message : String(error) }
+}
+
 /**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
  * No record (no trace yet, or an untraced check) could have read anything, the commit's message too:
