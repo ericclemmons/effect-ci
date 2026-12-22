@@ -751,7 +751,8 @@ const holdsValue = (secrets: SecretWrites, absolute: string): boolean => {
   const values = [...secrets.values].filter(value => value.length >= 4)
   if (values.length === 0) return false
   try {
-    const content = readFileSync(absolute)
+    // A Buffer: under the Workers types its `includes` takes only a byte.
+    const content = readFileSync(absolute) as unknown as { includes(value: string): boolean }
     return values.some(value => content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)))
   } catch { return false }
 }
