@@ -207,7 +207,8 @@ export class WorkspaceContainer extends Base {
     for (const host of ["api.cloudflare.com", "registry.cloudflare.com"])
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();
-    this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry, (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME) };
+    this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry,
+      { host: (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME, time: (name, work) => this.timed(name, work) }) };
     const placeholders = Object.fromEntries(deployCredentialNames.filter(name => environment![name]).map(name => [name, deploymentToken]));
     return { ...environment, ...placeholders, NODE_EXTRA_CA_CERTS: interceptionCa };
   }

@@ -30,7 +30,7 @@ import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
+import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
@@ -508,7 +508,9 @@ const readRecord = (login: { readonly token: string }, host: string): Promise<Ho
 
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. One that stopped is gone on with by the next. */
-export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean; apps?: "delete" | "keep" | undefined }) => {
+export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean; apps?: "delete" | "keep" | undefined
+  /** The live sites the person was shown when they said delete: no other is deleted. */
+  shown?: ReadonlyArray<string> | undefined }) => {
   const login = await prepareDeployment({ host: true }), { project } = options
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", origin = await hostOrigin(login, host)
   if (project) refuseElsewhere(login, project, origin, "teardown")
@@ -550,14 +552,19 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       ...repositories.map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })),
       ...snapshots.length ? [{ action: "delete", resource: `${snapshots.length} Container snapshots` }] : []]
     let left = others.filter(({ ours }) => !ours), stopped: string | undefined
-    const appsDeleted: string[] = []
+    const appsDeleted: string[] = [], appsLeft: Array<{ name: string; why: string }> = []
     if (options.confirm && (resources.length || record.tearingDown)) {
       const tearingDown = { ids: record.ids, audiences: record.audiences, containers: record.containers, bucket: record.tearingDown?.bucket ?? bucketMade }
       // The sites first: once the host is gone, nothing could prove they are its.
+      // Each is read again right before its own delete, and one another Worker still uses is left: Cloudflare refuses it.
       if (options.apps === "delete") for (const app of proven) {
-        const response = yield* Effect.promise(() => fetch(`https://api.cloudflare.com/client/v4/accounts/${login.accountId}/workers/scripts/${encodeURIComponent(app.name)}?force=true`, { method: "DELETE", headers: { authorization: `Bearer ${login.token}` } }))
-        if (!response.ok && response.status !== 404) return yield* Effect.fail(Error(`Could not delete live site ${app.name}: Cloudflare API failed with HTTP ${response.status}. Nothing of the host was deleted.`))
-        appsDeleted.push(app.name)
+        if (options.shown && !options.shown.includes(app.name)) { appsLeft.push({ name: app.name, why: "not shown when you were asked" }); continue }
+        const changed = yield* Effect.promise(() => appChanged(login, host, app.name))
+        if (changed) { appsLeft.push({ name: app.name, why: changed }); continue }
+        const response = yield* Effect.promise(() => fetch(`https://api.cloudflare.com/client/v4/accounts/${login.accountId}/workers/scripts/${encodeURIComponent(app.name)}`, { method: "DELETE", headers: { authorization: `Bearer ${login.token}` } }))
+        if (response.ok || response.status === 404) { appsDeleted.push(app.name); continue }
+        const { errors } = yield* Effect.promise(() => response.json().catch(() => ({})) as Promise<{ errors?: ReadonlyArray<{ message?: string }> }>)
+        appsLeft.push({ name: app.name, why: `Cloudflare refused: ${errors?.[0]?.message ?? `HTTP ${response.status}`}` })
       }
       yield* keepTeardown(plan, tearingDown)
       // Access can still see a just-deleted application's policy using the agents
@@ -593,7 +600,7 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       }
     }
     const done = options.confirm && (resources.length > 0 || record.tearingDown !== undefined)
-    return { host, ...(origin ? { url: origin } : {}), projects, apps, appsDeleted, ...(options.apps ? { appsChoice: options.apps } : {}), deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
+    return { host, ...(origin ? { url: origin } : {}), projects, apps, appsDeleted, appsLeft, ...(options.apps ? { appsChoice: options.apps } : {}), deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
       // What is left is the host's own, and the next teardown tries it again.
       again: options.confirm && (stopped !== undefined || left.some(({ ours }) => ours)), artifactsNamespace }
   })

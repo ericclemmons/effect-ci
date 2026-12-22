@@ -266,7 +266,7 @@ export const setupText = (result: SetupResult, push?: string): string => {
 
 export interface TeardownDependencies {
   readonly host?: SetupDependencies["host"]
-  readonly destroy?: (source: HostSource, options: { confirm: boolean; project: HostProject; apps?: "delete" | "keep" | undefined }) => Promise<TeardownResult>
+  readonly destroy?: (source: HostSource, options: { confirm: boolean; project: HostProject; apps?: "delete" | "keep" | undefined; shown?: ReadonlyArray<string> | undefined }) => Promise<TeardownResult>
   /** A person is at the terminal (and not CI): only then does teardown ask. */
   readonly interactive?: boolean
   readonly ask?: Ask
@@ -296,6 +296,8 @@ export interface TeardownResult {
   /** The live sites the host's runs deployed; only `proven` ones can be deleted. */
   readonly apps?: ReadonlyArray<{ readonly name: string; readonly proven: boolean; readonly why?: string; readonly durableObjects: number }>
   readonly appsDeleted?: ReadonlyArray<string>
+  /** Asked to delete, and left live: why. */
+  readonly appsLeft?: ReadonlyArray<{ readonly name: string; readonly why: string }>
   readonly appsChoice?: "delete" | "keep"
   /** What Cloudflare still has by the host's names after it, or would have; `still`: what that can do or cost. */
   readonly left?: ReadonlyArray<{ readonly what: string; readonly still: string }>
@@ -322,6 +324,8 @@ and the task cache bucket. Nothing is deleted without --yes.
 
 At a terminal, ci teardown alone lists, then asks about the host and its live sites.
 Kept: Artifacts repositories (your pushed code), and any Worker the host didn't deploy itself.
+A live site is read again right before its delete; one another Worker still uses is left, with why.
+A host set up again under the same name finds the live sites the last one left, and asks about them too.
 The project's Git remote for the host goes too.`)
     return
   }
@@ -333,6 +337,7 @@ The project's Git remote for the host goes too.`)
   if (values.apps && values["keep-apps"]) throw Error("Choose one: --apps or --keep-apps")
   const json = (values.format ?? options.format) === "json"
   let apps: "delete" | "keep" | undefined = values.apps ? "delete" : values["keep-apps"] ? "keep" : undefined, confirm = values.yes ?? false
+  let shown: ReadonlyArray<string> | undefined
   const interactive = deps.interactive ?? (Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CI)
   if (!confirm && interactive && !json) {
     // A person: show it all, then ask. A live site is kept unless they say otherwise.
@@ -343,9 +348,11 @@ The project's Git remote for the host goes too.`)
     if (!await ask(`Delete host ${listing.host}?`)) return log("Nothing was deleted.")
     const proven = (listing.apps ?? []).filter(app => app.proven)
     apps ??= proven.length ? await ask(`Delete ${proven.length === 1 ? "this live site" : "these live sites"} too (${proven.map(({ name }) => name).join(", ")})?`) ? "delete" : "keep" : undefined
+    // Only the sites they saw: one a run deploys meanwhile stays.
+    shown = proven.map(({ name }) => name)
     confirm = true
   }
-  const result = await destroy(options.source, { confirm, project: host, ...apps ? { apps } : {} })
+  const result = await destroy(options.source, { confirm, project: host, ...apps ? { apps } : {}, ...shown ? { shown } : {} })
   // ci login / ci push point git at the host for its workers.dev origin: nothing answers there now.
   if (result.removed || result.deleted && !result.left?.some(({ what }) => what.startsWith("Worker "))) {
     for (const key of (deps.removeHelpers ?? removeGitCredentialHelpers)(result.host)) log(`Removed git ${key}`)
@@ -366,9 +373,11 @@ const appsText = (result: TeardownResult): ReadonlyArray<string> => {
   const apps = result.apps ?? [], proven = apps.filter(app => app.proven), named = apps.filter(app => !app.proven)
   if (!apps.length) return []
   const lines = (list: typeof apps) => list.map(({ name, durableObjects, why }) => `  ${name}${durableObjects ? ` (its ${durableObjects} Durable Object ${durableObjects === 1 ? "class" : "classes"} and all their data go with it)` : ""}${why ? `: ${why}` : ""}`)
-  return ["", ...result.appsDeleted?.length ? [`Deleted the live sites host ${result.host} deployed:`, ...result.appsDeleted.map(name => `  ${name}`)]
+  const asked = result.appsChoice === "delete" && result.deleted
+  return ["", ...asked ? [...result.appsDeleted?.length ? [`Deleted the live sites host ${result.host} deployed:`, ...result.appsDeleted.map(name => `  ${name}`)] : [],
+      ...result.appsLeft?.length ? ["Left live:", ...result.appsLeft.map(({ name, why }) => `  ${name}: ${why}`)] : []]
       : proven.length ? [result.appsChoice === "keep" || result.deleted ? `Kept live, deployed by host ${result.host}:` : `Live sites host ${result.host} deployed (asked separately, kept unless you say so):`, ...lines(proven)] : [],
-    ...proven.length && !result.appsDeleted?.length ? ["  Databases, KV namespaces and R2 buckets they use aren't touched either way."] : [],
+    ...proven.length && !asked ? ["  Databases, KV namespaces and R2 buckets they use aren't touched either way."] : [],
     ...named.length ? ["Kept, not proven to be the host's (delete by hand if you know they are):", ...lines(named)] : []]
 }
 

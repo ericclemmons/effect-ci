@@ -44,3 +44,15 @@ test("--apps deletes only the sites it proved, before the host, and names the re
   const deletes = gone.changes.filter(change => change.startsWith("DELETE /workers/scripts/"));
   assert.deepEqual(deletes.slice(0, 2).sort(), ["DELETE /workers/scripts/docs", "DELETE /workers/scripts/walkthrough"]);
 });
+
+test("a delete takes only the sites the person saw, with no force: one Cloudflare refuses stays live, with why", t => {
+  const { run } = account(t);
+  // `docs` was deployed after the question, so it wasn't shown; another Worker still binds to `walkthrough`.
+  run("setup", { sites });
+  const gone = run("teardown", { apps: "delete", shown: ["walkthrough"], fail: "DELETE /workers/scripts/walkthrough" });
+  assert.equal(gone.done.removed, true, JSON.stringify(gone.done));
+  assert.deepEqual(gone.done.appsDeleted, []);
+  assert.deepEqual(gone.done.appsLeft, [{ name: "walkthrough", why: "Cloudflare refused: another Worker still binds to it" }, { name: "docs", why: "not shown when you were asked" }]);
+  assert.deepEqual(workers(gone.has), ["worker admin", "worker blog", "worker docs", "worker walkthrough"]);
+  assert.ok(!gone.changes.some(change => change.includes("force")));
+});

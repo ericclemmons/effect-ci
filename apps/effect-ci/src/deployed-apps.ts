@@ -10,16 +10,21 @@ const deploymentPrefix = deploymentTag("")
 const marks = (tag: string) => tag.startsWith("effect-ci-host-") || tag.startsWith(deploymentPrefix)
 export const deploymentOf = (tags: ReadonlyArray<string>) => tags.find(tag => tag.startsWith(deploymentPrefix))?.slice(deploymentPrefix.length)
 
-/** The Worker a request writes, by name; undefined for a read or anything else. */
-export const workerWritten = (account: string, method: string, url: URL, body?: string): string | undefined => {
-  if (method === "GET" || method === "HEAD") return undefined
+/** Never a live site: Alchemy's state for every project in the account (and a host kept there) lives in it. */
+export const notAnApp = (name: string) => name === "alchemy-state-store"
+
+/** The Worker a request makes or deploys, by name, and whether it makes a deployment; undefined for anything else
+ * (a read, a secret, a version upload, a route). Only a write that deploys is marked: one that doesn't would claim
+ * a deployment someone else made. */
+export const workerWritten = (account: string, method: string, url: URL, body?: string): { readonly name: string; readonly deploys: boolean } | undefined => {
   const base = `/client/v4/accounts/${account}/workers/`
   if (!url.pathname.startsWith(base)) return undefined
-  const rest = url.pathname.slice(base.length), script = /^scripts\/([^/]+)/.exec(rest)?.[1]
-  if (script) return decodeURIComponent(script)
+  const rest = url.pathname.slice(base.length), script = /^scripts\/([^/]+)/.exec(rest)?.[1], name = script && decodeURIComponent(script)
+  const found = (name: string | undefined, deploys: boolean) => name && !notAnApp(name) ? { name, deploys } : undefined
+  if (name) return (method === "PUT" && rest === `scripts/${script}`) || (method === "POST" && rest === `scripts/${script}/deployments`) ? found(name, true) : undefined
   // The newer API makes the Worker first, by name; its versions and deployments follow under /scripts/<name>.
   if (rest === "workers" && method === "POST" && body) {
-    try { const { name } = JSON.parse(body) as { name?: unknown }; return typeof name === "string" ? name : undefined } catch { return undefined }
+    try { const { name } = JSON.parse(body) as { name?: unknown }; return typeof name === "string" ? found(name, false) : undefined } catch { return undefined }
   }
   return undefined
 }
@@ -37,7 +42,7 @@ export class AppMarker {
 
   /** Before the first write to `name`: whether this host may mark it. */
   seen(name: string): Promise<Whose> {
-    if (!this.before.has(name)) this.before.set(name, this.look(name).catch(() => "theirs" as const))
+    if (!this.before.has(name)) this.before.set(name, notAnApp(name) ? Promise.resolve("theirs") : this.look(name).catch(() => "theirs" as const))
     return this.before.get(name)!
   }
 
@@ -48,7 +53,7 @@ export class AppMarker {
     return (await tagsIn(response)).includes(hostTag(this.host)) ? "ours" : "theirs"
   }
 
-  /** After a write to `name` that succeeded: the host's mark, with its newest deployment. Never throws. */
+  /** After a deploy of `name` that succeeded: the host's mark, with its newest deployment. Never throws. */
   async mark(name: string): Promise<void> {
     try {
       if (await this.seen(name) === "theirs") return

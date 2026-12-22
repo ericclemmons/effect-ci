@@ -4,7 +4,7 @@
 import { applicationIds, bucketRule, type HostRecord } from "./host-record.ts"
 import { hostImageRepositories, registry, registryCatalog, registryCredential, tagsOf } from "./src/host-images.ts"
 import { snapshotsOf } from "./src/snapshot-sweep.ts"
-import { deploymentOf, hostTag, newest } from "./src/deployed-apps.ts"
+import { deploymentOf, hostTag, newest, notAnApp } from "./src/deployed-apps.ts"
 
 type Login = { readonly token: string; readonly accountId: string }
 type Op = "setup" | "teardown"
@@ -162,12 +162,25 @@ export interface App { readonly name: string; readonly proven: boolean; readonly
 export const hostApps = async (login: Login, host: string): Promise<ReadonlyArray<App>> => {
   const get = reader(login, "Could not look for the sites the host deployed")
   const scripts = await get<ReadonlyArray<{ id: string; tags?: ReadonlyArray<string> | null }>>("/workers/scripts") ?? []
-  const marked = scripts.filter(({ id, tags }) => id !== host && tags?.includes(hostTag(host)))
+  const marked = scripts.filter(({ id, tags }) => id !== host && !notAnApp(id) && tags?.includes(hostTag(host)))
   if (!marked.length) return []
   const namespaces = await get<ReadonlyArray<{ script?: string }>>("/workers/durable_objects/namespaces?per_page=1000") ?? []
   return Promise.all(marked.map(async ({ id, tags }) => {
-    const made = deploymentOf(tags ?? []), live = newest((await get<{ deployments?: ReadonlyArray<{ id?: string; created_on?: string }> }>(`/workers/scripts/${encodeURIComponent(id)}/deployments`))?.deployments ?? [])
-    const why = !made ? "no deployment of the host's is recorded on it" : made !== live ? "deployed by someone else after the host's last deploy" : undefined
+    const why = await notProven(get, host, id, tags ?? [])
     return { name: id, proven: !why, ...why ? { why } : {}, durableObjects: namespaces.filter(({ script }) => script === id).length }
   }))
+}
+
+/** Right before a site is deleted: why it no longer is the host's, read again; undefined if it still is. */
+export const appChanged = async (login: Login, host: string, name: string): Promise<string | undefined> => {
+  const get = reader(login, `Could not look at live site ${name} again`)
+  const settings = await get<{ tags?: ReadonlyArray<string> | null }>(`/workers/scripts/${encodeURIComponent(name)}/script-settings`)
+  if (!settings) return "it is gone already"
+  const tags = settings.tags ?? []
+  return tags.includes(hostTag(host)) ? notProven(get, host, name, tags) : "it no longer carries the host's mark"
+}
+
+const notProven = async (get: ReturnType<typeof reader>, host: string, name: string, tags: ReadonlyArray<string>): Promise<string | undefined> => {
+  const made = deploymentOf(tags), live = newest((await get<{ deployments?: ReadonlyArray<{ id?: string; created_on?: string }> }>(`/workers/scripts/${encodeURIComponent(name)}/deployments`))?.deployments ?? [])
+  return !made ? "no deployment of the host's is recorded on it" : made !== live ? "deployed by someone else after the host's last deploy" : undefined
 }
