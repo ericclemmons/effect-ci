@@ -173,6 +173,15 @@ test("a step that changes Git's refs runs every time, and says why", { skip: ski
   assert.equal(at.git("tag"), "built")
 })
 
+test("a step that moves Git's data, reads the commit there and moves it back runs every time, and says why", { skip }, () => {
+  using at = project(["cat in.txt && mv .git moved && cat moved/logs/HEAD && mv moved .git"], { "in.txt": "in\n" })
+  assert.match(at.run().output, /not cached: it moves Git's data/)
+  at.git("commit", "-q", "--allow-empty", "-m", "two")
+  const second = at.run()
+  assert.equal(second.reused, false)
+  assert.match(second.output, /commit: two/)
+})
+
 test("a file outside the checkout is an input", { skip }, () => {
   const outside = mkdtempSync(join(tmpdir(), "effect-ci-outside-"))
   try {

@@ -1,3 +1,4 @@
+import { gitQuestions, namesCommit } from "@effect-ci/ci/supersede"
 import { linkFollower } from "@effect-ci/ci/trace"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
@@ -46,7 +47,10 @@ const why = () => {
   if (trace.links) {
     // What was below these isn't named by the move: everything in the checkout, or a process's own folder.
     const odd = trace.moves.map(([from]) => path.resolve(from)).find(from => (root + "/").startsWith(from + "/") || (fs.realpathSync(root) + "/").startsWith(from + "/") || /^\/(proc|dev)\//.test(from))
-    return odd && "it moved '" + odd + "'"
+    if (odd) return "it moved '" + odd + "'"
+    // What it read of Git's data there names the commit, under a name that doesn't say so.
+    if (trace.moves.some(([from]) => follow(path.resolve(from)).paths.some(at => (at + "/").startsWith(path.join(root, ".git") + "/") || (at + "/").startsWith(path.join(fs.realpathSync(root), ".git") + "/")))) return "it moved Git's data"
+    return
   }
   // An older tracer: nothing says what a path that is gone was.
   // Made as a folder, and never as anything else: what was read below it was there, whatever became of it.
@@ -61,10 +65,40 @@ const why = () => {
     }
   }
 }
-if (!trace.incomplete) try {
+// What Git read to answer one of gitQuestions doesn't count, its answer does. Everything else it read does.
+const byGit = trace.git ?? []
+delete trace.git
+const putBack = reads => { for (const { path, listed } of reads) trace[listed ? "readDirs" : "reads"].push(path) }
+const answersOf = () => {
+  const own = [root, fs.realpathSync(root)].map(at => at + "/")
+  const data = name => { const at = own.find(at => name.startsWith(at + ".git/")); return at && name.slice(at.length) }
+  const git = "/usr/bin/git", { scripts = [] } = JSON.parse(fs.existsSync(installFile) && fs.readFileSync(installFile, "utf8") || "{}")
+  // Its answer now is the one it gave, unless Git's data or Git itself was written. Objects never change what they say.
+  const wrote = trace.writes.map(name => follow(path.resolve(name)).path)
+  const other = [...wrote.filter(name => !trace.folders?.includes(name)), ...scripts.flatMap(({ writes }) => writes)].some(name => name === git || git.startsWith(name + "/"))
+  const earlier = fs.readdirSync(path.dirname(file)).some(name => /^supersede-.*\.json$/.test(name) && name !== path.basename(file))
+  if (earlier || other || wrote.some(name => /^\.git\/(?!objects\/)/.test(data(name) ?? ""))) return putBack(byGit)
+  // Settings can include any file, Git's own HEAD too. So it read the usual ones, as they are now, and they include nothing.
+  const { HOME, XDG_CONFIG_HOME } = process.env, isSettings = /\/(\.gitconfig|git\/config)$/
+  const usual = [HOME + "/.gitconfig", (XDG_CONFIG_HOME || HOME + "/.config") + "/git/config"]
+  if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
+  try { if (/^include/im.test(execFileSync(git, ["config", "--list", "--name-only"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))) return putBack(byGit) } catch { return putBack(byGit) }
+  const answers = {}
+  putBack(byGit.filter(({ asked: [program, ...args], variables, path: name }) => {
+    const question = Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))
+    if (!question || program !== git || variables.length) return true
+    try { answers[question] ??= execFileSync(git, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
+    const read = data(path.resolve(name))
+    return !read || !(read === ".git/HEAD" || namesCommit(read))
+  }))
+  if (Object.keys(answers).length) trace.answers = answers
+}
+if (trace.incomplete) putBack(byGit)
+else try {
   const reason = why()
   if (reason) trace.incomplete = reason
   else {
+    answersOf()
     const real = fs.realpathSync(root), links = new Set()
     const named = name => name === real ? root : name.startsWith(real + "/") ? root + name.slice(real.length) : name
     const all = (list, paths) => [...new Set(list.flatMap(name => {
@@ -83,7 +117,8 @@ if (!trace.incomplete) try {
     Object.assign(trace, { reads: [...new Set([...reads, ...links, ...removed.map(name => path.join(root, name))])], readDirs: [...new Set([...readDirs, ...[...emptied].map(name => path.join(root, name))])], writes, followed: true })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
-fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => linkFollowerSource)
+fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => `${linkFollowerSource}
+const questions = ${JSON.stringify(gitQuestions)}, namesCommit = ${String(namesCommit)}`)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 /** Follows the links in `trace`, whatever the check's own result was. `commit` is a shell word: what was checked out when it started. */
