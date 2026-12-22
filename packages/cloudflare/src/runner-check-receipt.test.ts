@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import * as CI from "@effect-ci/ci"
+import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import { runnerCheckCache, runnerCheckFingerprint, runnerReceiptDigest, signRunnerCheckReceipt, verifyRunnerCheckReceipt,
@@ -28,8 +29,7 @@ test("CI.env reuses a signed check across rotations and records only scrubbed ou
   for (const [index, value] of values.entries()) {
     const name = index === 2 ? "OTHER_KEY" : "DEMO_KEY"
     const check = CI.step("test", function* () {
-      yield* CI.env(name)
-      yield* CI.Workspace.local(process.cwd()).exec(`printf %s "\${DEMO_KEY:-$OTHER_KEY}"`)
+      yield* CI.Workspace.local(process.cwd()).exec(`printf %s "\${DEMO_KEY:-$OTHER_KEY}"`).pipe(CI.env({ [name]: Config.Redacted(name) }))
     })
     await CI.runPromise(CI.workflow("demo", () => check), {
       event: request.event, output: "silent", onEvent: event => { events.push(event) },

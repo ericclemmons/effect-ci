@@ -7,7 +7,7 @@ import { artifactsRepoName, issueHostReceipts, reuseNamespacesOf, signReceipt, t
 const key = () => ({ EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })) });
 const subject: ReceiptSubject = { repo: "app", workflowId: "walkthrough", stepId: "lint", task: "lint",
   command: "PATH=\"$PATH:$PWD/node_modules/.bin\" vp run -v --cache 'lint'", scope: "inputs" };
-const evidence: InputEvidence = { root: ".", inputs: { "src/app.ts": { type: "file", sha256: "a".repeat(64) } }, env: {} };
+const evidence: InputEvidence = { root: ".", inputs: { "src/app.ts": { type: "file", sha256: "a".repeat(64) } }, env: {}, set: [] };
 const main = "refs/heads/main";
 
 test("the host trusts only receipts it signed, for the same subject and evidence", async () => {

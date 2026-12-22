@@ -31,12 +31,19 @@ export interface InputEvidence {
   /** The env vars the run's cache key includes, each unset (null). A run with one set leaves no
    * evidence: evidence is published, and even a hash lets anyone guess a short value. */
   readonly env: Readonly<Record<string, null>>
+  /** Which of the variables every command sees were set (see `setVariables`). */
+  readonly set: ReadonlyArray<string>
   /** Present when the run read `node_modules`. */
   readonly lockfile?: LockfileEvidence
   /** The files the run wrote, as Vite+ recorded them. Absent: unknown. Only a pass that wrote
    * nothing is skipped on its receipt; one that wrote files runs through Vite+, which restores them. */
   readonly writes?: ReadonlyArray<string>
 }
+
+/** The names of the set variables a check's command could have read: it sees PATH, HOME and CI, and a
+ * check that declares any other leaves no evidence. */
+export const setVariables = (env: Readonly<Record<string, string | undefined>>): ReadonlyArray<string> =>
+  ["CI", "HOME", "PATH"].filter(name => env[name] !== undefined)
 
 /** Whether a pass is known to have written no files, so skipping it leaves the workspace as it would be. */
 export const writesNothing = (evidence: InputEvidence): boolean =>
@@ -52,8 +59,8 @@ export interface EvidenceFileSystem {
   readonly kind: (path: string) => "file" | "dir" | "missing" | "other"
   readonly sha256: (path: string) => string
   readonly entries: (path: string) => ReadonlyArray<string>
-  /** Whether the env var is set. */
-  readonly env: (name: string) => boolean
+  /** The names of the variables that are set (see `setVariables`). */
+  readonly set: ReadonlyArray<string>
   readonly packageManager: () => string | undefined
 }
 
@@ -116,13 +123,16 @@ export function inputEvidenceMismatch(evidence: InputEvidence, fs: EvidenceFileS
             return `${path} entries changed (+${added.join(",")} -${removed.join(",")})`
           }
         }
+        break
       }
+      default:
+        return `${path} was recorded as something this version can't compare`
     }
   }
-  for (const [name, recorded] of Object.entries(evidence.env)) {
-    // An older version recorded a hash of the value: it never counts.
-    if (recorded !== null || fs.env(name)) return `env ${name} is set, or was when it passed`
-  }
+  // An older version recorded a hash of a value, or no names: neither counts.
+  if (!Array.isArray(evidence.set) || Object.values(evidence.env).some(value => value !== null)) return "an older version recorded it"
+  const known = new Set(evidence.set)
+  for (const name of fs.set) if (!known.has(name) || name in evidence.env) return `env ${name} is set now, and wasn't when it passed`
   return undefined
 }
 

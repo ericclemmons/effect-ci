@@ -197,7 +197,7 @@ const deployPermissions = ["Workers Scripts Write", "Workers Containers Write", 
   "Workers R2 Storage Write", "Account Settings Read"]
 
 /** `EFFECT_CI_SELF_DEPLOY=1`: the host deploys itself from its own project's `deploy host` step
- * (.agents/ci.ts). It gets what a deploy needs as operator secrets, `CI.secret("HOST_…")`, which the
+ * (.agents/ci.ts). It gets what a deploy needs as operator secrets, `Config.Redacted("HOST_…")`, which the
  * host grants only to runs of commits it landed on its default branch (standalone-worker.ts):
  * the deploy token and issuer this stack mints, the operators, and where to deploy. Each deploy
  * writes them again, so the step's own deploy keeps them. Needs EFFECT_CI_STATE_STORE=cloudflare. */

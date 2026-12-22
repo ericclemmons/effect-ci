@@ -7,12 +7,15 @@ import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual, promisify } from "node:util"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
+import * as Config from "effect/Config"
+import * as ConfigProvider from "effect/ConfigProvider"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import * as Semaphore from "effect/Semaphore"
@@ -28,9 +31,11 @@ import {
   stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, matchesCondition, packageCacheEnvironment, planRerun,
   StepCacheRoot, TraceBinary, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib,
+  memoryMib, readVariables,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
+import { baseEnvironment, hiddenNote } from "./command-env.ts"
+import { commandText, kindOf, readConfig } from "./config-read.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
 import { Event, type EventTag } from "./event.ts"
@@ -93,6 +98,7 @@ export interface CommandTrace {
 
 export interface ExecOptions {
   readonly [boundEnv]?: CommandBindings
+  readonly [declaredEnv]?: Readonly<Record<string, string>>
   /**
    * `false`: the command can't run under effect-ci's tracer, such as a test suite that starts
    * effect-ci or its tracer itself. It runs once, untraced, on every run, and its step never replays.
@@ -110,6 +116,8 @@ export interface ExecOptions {
 
 const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
 const boundEnv: unique symbol = Symbol("effect-ci/boundEnv")
+/** The plain variables a step declares for a command. */
+const declaredEnv: unique symbol = Symbol("effect-ci/declaredEnv")
 type CommandBindings = ReadonlyMap<string, Redacted.Redacted<string>>
 /**
  * A running step attempt's replay: `gate` runs before the step's first own operation and, when
@@ -120,18 +128,34 @@ interface StepAttemptReplay {
   readonly gate: Effect.Effect<void>
   readonly commands: Array<StepReplay.StepCommand>
   uncached: boolean
-  /** Whether the step reached an own operation: a command, CI.env or CI.secret. */
+  /** Whether the step reached an own operation: a command or a Config it read. */
   touched: boolean
   /** At an approval: the work after it is a new segment with its own record. */
   readonly split: () => void
 }
 
+/** Where this run's secrets may be on disk; `interpret` gives each run its own. */
+const SecretWrites = Context.Reference<Trace.SecretWrites>("@effect-ci/SecretWrites", { defaultValue: Trace.secretWrites })
+
 const StepEnvironment = Context.Reference<{
   stepId: string
-  bindings: Map<string, Redacted.Redacted<string>>
+  /** What the step gives every command (`CI.env` on the step), and each one read so far. */
+  variables: Variables
+  given: Map<string, GivenVariable>
+  /** What the step read from the environment, to pass on or for itself: an input of the step. */
+  reads: Map<string, StepReplay.VariableRead>
   supported: boolean
   replay?: StepAttemptReplay
 } | undefined>("@effect-ci/StepEnvironment", { defaultValue: () => undefined })
+
+/** What `CI.env` gives commands, by name: a fixed value, or a Config read when the command starts. */
+export type Variables = Readonly<Record<string, string | Config.Config<VariableValue | Option.Option<VariableValue> | undefined>>>
+type VariableValue = string | number | boolean | bigint | URL | Redacted.Redacted<string>
+/** A variable as a command gets it: `text` undefined leaves it unset. */
+type GivenVariable = { readonly secret: boolean; readonly text: string | undefined }
+/** The variables `CI.env` gives one command of the step. */
+const CommandVariables = Context.Reference<{ readonly stepId: string; readonly variables: Variables } | undefined>(
+  "@effect-ci/CommandVariables", { defaultValue: () => undefined })
 
 type InternalStepOptions = StepOptions
 
@@ -156,6 +180,8 @@ interface StepDefinition<A = unknown> {
   /** The body's source text and arguments: part of its replay key. Absent: never replayed. */
   readonly source?: string
   readonly body: Effect.Effect<A, unknown, Runtime | CurrentStep>
+  /** What `CI.env` gives every command of the step. */
+  readonly variables?: Variables
   readonly options: InternalStepOptions
   readonly rollback?: {
     readonly id: string
@@ -583,13 +609,14 @@ export class ApprovalError extends Error {
   }
 }
 
-export class SecretError extends Error {
-  readonly _tag = "SecretError"
-  readonly secret: string
+/** A variable a workflow declares that it can't have: it isn't set, or this host doesn't allow it. */
+export class VariableError extends Error {
+  readonly _tag = "VariableError"
+  readonly variable: string
 
-  constructor(secret: string, message = `Missing required secret: ${secret}`) {
+  constructor(variable: string, message = `${variable} is not set`) {
     super(message)
-    this.secret = secret
+    this.variable = variable
   }
 }
 
@@ -626,21 +653,21 @@ export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
 })
 
 export interface SecretResolver {
-  /** Names this host also permits commands to receive. Default: none. */
+  /** The secrets this host permits commands to receive, by name. Default: none. */
   readonly allowEnv?: readonly string[]
   readonly resolve: (
     name: string,
-  ) => Effect.Effect<Redacted.Redacted<string>, SecretError>
+  ) => Effect.Effect<Redacted.Redacted<string>, VariableError>
 }
 
 class SecretStore extends Context.Service<SecretStore, SecretResolver>()(
   "@effect-ci/SecretStore",
 ) {}
 
-/** Names and values `CI.secret` declared or resolved in this process. A name
- * marked here leaves the environment local commands inherit, and its value is
- * scrubbed from their output: an environment variable is only a secret once
- * `CI.secret` asks for it. */
+/** The default store, this process's environment: a workflow that declares a secret may pass it on. */
+const environmentStores = new WeakSet<SecretResolver>()
+
+/** The secrets this process declared, and the values it read: scrubbed from every command's output. */
 const markedSecrets = { names: new Set<string>(), values: new Set<string>() }
 
 /** `text` without the values bound to a command (any length) or any resolved secret value. */
@@ -670,47 +697,178 @@ const gateReplay = Effect.gen(function* () {
   if (replay) yield* replay.gate
 })
 
+/** Values a plan reads a secret as, so nothing of it is needed to plan. */
+const placeholders = ["", "0"]
+
 /**
- * Declares and resolves a secret without making its value plan-serializable.
- * Runners may back this with environment variables, Varlock, Cloudflare's
- * secret store, or an RPC capability that never enters the workload container.
+ * Reads a Config for the running step. A `Redacted` value is a secret: the plan lists its name, so the
+ * host grants it, and its value is scrubbed from output. Any other value is an input of the step.
+ * `passed`: only a command gets it, so a plan, which runs none, doesn't need it.
  */
-export const secret = (
-  name: string,
-): Effect.Effect<Redacted.Redacted<string>, SecretError, Runtime | CurrentStep | SecretStore> => {
-  if (!name.trim()) throw new Error("CI secret name cannot be empty")
-
-  return Effect.gen(function* () {
-    const runtime = yield* Runtime
-    const stepId = yield* CurrentStep
-    yield* runtime.requireSecret(stepId, name)
+const readVariable = (config: Config.Config<unknown>, passed = false): Effect.Effect<{ readonly value: unknown; readonly secret: boolean }, VariableError, Runtime | CurrentStep> => Effect.gen(function* () {
+  const runtime = yield* Runtime, stepId = yield* CurrentStep, store = yield* runtimeSecrets
+  const scope = yield* StepEnvironment
+  const own = scope?.stepId === stepId ? scope : undefined
+  const planning = runtime.mode === "plan"
+  // What it is, before its value: a step that replays never reads its secrets.
+  let declared: { readonly value: unknown; readonly names: ReadonlyArray<string> } | undefined
+  for (const placeholder of placeholders) {
+    const { exit, names } = yield* readConfig(config, () => Effect.succeed(placeholder), {})
+    if (Exit.isFailure(exit)) continue
+    declared = { value: exit.value, names: [...names.keys()] }
+    break
+  }
+  const kind = declared && kindOf(declared.value)
+  const label = declared?.names.join(", ") || "a Config"
+  if (kind === "mixed") return yield* Effect.fail(new VariableError(label, `${label}: a Config is one secret or plain values, not both. Read each on its own.`))
+  const secret = (names: Iterable<string>) => Effect.forEach(names, name => {
+    if (stepId === "$workflow") return Effect.fail(new VariableError(name, `Read the secret ${name} inside a step: a host grants it to the step that declares it`))
     markedSecrets.names.add(name)
-    yield* gateReplay
+    own?.reads.set(name, { secret: true, value: undefined })
+    return runtime.requireSecret(stepId, name)
+  }, { discard: true })
+  if (kind === "secret") yield* secret(declared!.names)
+  yield* gateReplay
+  if (planning && declared && (passed || kind === "secret")) return { value: declared.value, secret: kind === "secret" }
 
-    if (runtime.mode === "plan") {
-      return Redacted.make("", { label: name })
+  let refused: VariableError | undefined
+  const held = new Set<string>()
+  const fromStore = (name: string) => store.resolve(name).pipe(
+    Effect.map(value => {
+      if (!environmentStores.has(store) || store.allowEnv?.includes(name)) held.add(name)
+      return Redacted.value(value)
+    }),
+    Effect.catch(error => {
+      if (!environmentStores.has(store)) refused ??= error
+      return Effect.succeed(process.env[name])
+    }))
+  const lookup = (name: string) => planning || kind === "plain" && process.env[name] !== undefined ? Effect.succeed(process.env[name]) : fromStore(name)
+  let read = yield* readConfig(config, lookup, planning ? {} : process.env)
+  // A plan has no values: a plain one it can't know reads as empty.
+  if (planning && Exit.isFailure(read.exit)) read = yield* readConfig(config, name => Effect.succeed(process.env[name] ?? ""), {})
+  const { exit, names } = read
+  if (Exit.isFailure(exit)) {
+    const missing = [...names].filter(([, value]) => value === undefined).map(([name]) => name)
+    if (missing.length === 0) return yield* Effect.fail(new VariableError([...names.keys()].join(", "),
+      planning ? `${[...names.keys()].join(", ")} isn't set where this workflow is planned: give its Config a default`
+        : `${[...names.keys()].join(", ")} is set, but its value isn't what its Config expects`))
+    return yield* Effect.fail(refused ?? new VariableError(missing.join(", "), `${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} not set, and the workflow declares ${missing.length > 1 ? "them" : "it"}`))
+  }
+  if (kindOf(exit.value) === "secret") {
+    yield* secret(names.keys())
+    for (const value of names.values()) if (value) markedSecrets.values.add(value)
+    const text = commandText(exit.value)
+    if (text) markedSecrets.values.add(text)
+    return { value: exit.value, secret: true }
+  }
+  for (const name of names.keys()) {
+    // An optional secret that isn't set: setting it later runs the step again.
+    if (kind === "secret" && names.get(name) === undefined) {
+      own?.reads.set(name, { secret: false, value: undefined })
+      continue
     }
+    if (held.has(name) || store.allowEnv?.includes(name)) return yield* Effect.fail(new VariableError(name, `${name} is a secret: declare it with Config.Redacted("${name}")`))
+    if (!own?.reads.get(name)?.secret) own?.reads.set(name, { secret: false, value: process.env[name] })
+    readVariables.add(name)
+  }
+  return { value: exit.value, secret: false }
+})
 
-    const store = yield* SecretStore
-    return yield* store.resolve(name).pipe(Effect.tap(value => Effect.sync(() => {
-      markedSecrets.values.add(Redacted.value(value))
-    })))
-  })
+/** A Config yielded in a step reads through here, unless the workflow brought its own ConfigProvider. */
+const readYielded = (config: Config.Config<unknown>): Effect.Effect<unknown, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+  if ((yield* ConfigProvider.ConfigProvider) !== ambientConfig) return yield* config
+  return (yield* readVariable(config)).value
+})
+
+/** A step's own generator, reading the Configs it yields for the step. */
+const readingConfigs = <A>(body: Generator<any, A, any>): Generator<any, A, any> => {
+  const read = (result: IteratorResult<any, A>): IteratorResult<any, A> =>
+    !result.done && Config.isConfig(result.value) ? { done: false, value: readYielded(result.value) } : result
+  return {
+    next: (value: unknown) => read(body.next(value)),
+    return: (value: A) => read(body.return(value)),
+    throw: (error: unknown) => read(body.throw(error)),
+    [Symbol.iterator]() { return this },
+  } as Generator<any, A, any>
 }
 
-/** Bind a host-approved secret to subsequent commands in this step attempt. */
-export const env = (name: string) => Effect.gen(function* () {
-  yield* gateReplay
+const looksSecret = /TOKEN|SECRET|PASSWORD|KEY/
+
+/**
+ * A Config read inside another Effect (a library, `Effect.all`): nothing says whether it is a secret. The step
+ * isn't recorded, and a host's secret isn't given out this way.
+ */
+const ambientConfig: ConfigProvider.ConfigProvider = ConfigProvider.make(path => Effect.gen(function* () {
+  const name = path.map(String).join("_")
   const scope = yield* StepEnvironment
-  if (!scope || scope.stepId !== (yield* CurrentStep) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
-    name === "EFFECT_CI_EVENT_FD" || name === "EFFECT_CI_ENV") {
-    return yield* Effect.fail(new SecretError(name, "CI.env requires a valid variable name inside a step or action body"))
+  const store = yield* Effect.serviceOption(SecretStore)
+  const value = process.env[name]
+  if (name && store._tag === "Some" && store.value.allowEnv?.includes(name))
+    return yield* new ConfigProvider.SourceError({ message: `${name} is a secret: read it with yield* Config.Redacted("${name}") in the step itself` })
+  if (name && value !== undefined) {
+    if (scope?.replay) scope.replay.uncached = scope.replay.touched = true
+    readVariables.add(name)
+    if (looksSecret.test(name)) markedSecrets.values.add(value)
   }
-  if ((yield* Runtime).mode === "execute" && (!scope.supported || !(yield* SecretStore).allowEnv?.includes(name))) {
-    return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
-  }
-  scope.bindings.set(name, yield* secret(name))
+  return yield* ConfigProvider.fromEnvRecord(process.env).load(path)
+}))
+
+const runtimeSecrets = Effect.map(Effect.serviceOption(SecretStore), store => {
+  if (store._tag === "None") throw new Error("No secret store in this runtime")
+  return store.value
 })
+
+/** What this command gets: the step's variables, then its own. */
+const commandEnvironment = Effect.gen(function* () {
+  const stepId = yield* CurrentStep, scope = yield* StepEnvironment, command = yield* CommandVariables, store = yield* runtimeSecrets
+  const own = command?.stepId === stepId ? command.variables : {}
+  const step = scope?.stepId === stepId ? scope : undefined
+  const bindings = new Map<string, Redacted.Redacted<string>>(), declared: Record<string, string> = {}
+  for (const [name, variable] of Object.entries({ ...step?.variables, ...own })) {
+    const shared = !Object.hasOwn(own, name)
+    let given = shared ? step?.given.get(name) : undefined
+    if (!given) {
+      const read = typeof variable === "string" ? { value: variable, secret: false } : yield* readVariable(variable, true)
+      given = { secret: read.secret, text: commandText(read.value) }
+      if (shared) step?.given.set(name, given)
+    }
+    if ((yield* Runtime).mode === "execute") {
+      if (step && !step.supported) return yield* Effect.fail(new VariableError(name, `This runner can't pass ${name} to a command`))
+      if (given.secret && !environmentStores.has(store) && !store.allowEnv?.includes(name))
+        return yield* Effect.fail(new VariableError(name, `This host doesn't allow commands to get ${name}`))
+    }
+    if (given.text === undefined) continue
+    if (given.secret) bindings.set(name, Redacted.make(given.text, { label: name }))
+    else declared[name] = given.text
+  }
+  return { bindings: bindings.size ? bindings : undefined, declared: Object.keys(declared).length ? declared : undefined }
+})
+
+/**
+ * Gives commands variables: `workspace.exec("npm publish").pipe(CI.env({ NPM_TOKEN: Config.Redacted("NPM_TOKEN") }))`.
+ * On a step, every command it runs gets them, but no step it yields does. A command sees only what it is
+ * given, plus PATH, HOME and CI. A name given twice takes the last, and a command's own wins over its step's.
+ */
+export const env = (variables: Variables) => {
+  for (const name of Object.keys(variables)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name === "EFFECT_CI_EVENT_FD" || name === "EFFECT_CI_ENV") throw new Error(`CI.env can't set ${name}`)
+  }
+  return <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    const definition = actionDefinitions.get(self)
+    if (definition) {
+      if (!stepDefinitions.has(self)) throw new Error("CI.env expects a command or a CI step")
+      const effect = runStep<A>({ ...definition, variables: { ...definition.variables, ...variables } })
+      stepDefinitions.set(effect, definition.id)
+      return effect as unknown as Effect.Effect<A, E, R>
+    }
+    return Effect.gen(function* () {
+      const step = yield* Effect.serviceOption(CurrentStep)
+      const stepId = step._tag === "Some" ? step.value : "$workflow"
+      const outer = yield* CommandVariables
+      return yield* Effect.provideService(self, CommandVariables, { stepId, variables: { ...variables, ...(outer?.stepId === stepId ? outer.variables : {}) } })
+    })
+  }
+}
 
 export class RollbackError extends Error {
   readonly _tag = "RollbackError"
@@ -793,7 +951,7 @@ export class Workspace {
    * A step whose traced commands' inputs are unchanged since its last pass replays as a whole
    * (see step-replay.ts). `effect-ci run --force` runs every step.
    */
-  exec(command: string, options?: ExecOptions): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> {
+  exec(command: string, options?: ExecOptions): Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep> {
     const workspace = this
     return Effect.gen(function* () {
       const runtime = yield* Runtime
@@ -804,15 +962,16 @@ export class Workspace {
         let id = command
         for (let n = 2; runtime.definitions.has(id); n++) id = `${command} ${n}`
         // The node fails only as its command does: a workflow body is never inside a native checkpoint.
-        return yield* (runStep<Workspace>({ id, options: {}, body: workspace.exec(command, options) }) as
-          Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
+        const given = yield* CommandVariables
+        return yield* (runStep<Workspace>({ id, options: {}, body: workspace.exec(command, options), ...(given ? { variables: given.variables } : {}) }) as
+          Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep>)
       }
       const scope = yield* StepEnvironment
       const own = scope?.stepId === stepId ? scope : undefined
       if (own?.replay) yield* own.replay.gate
-      const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
+      const { bindings, declared } = yield* commandEnvironment
       const { trace, ...rest } = options ?? {}
-      const direct = { ...rest, ...(trace !== undefined ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
+      const direct = { ...rest, ...(declared ? { [declaredEnv]: declared } : {}), ...(trace !== undefined ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
       // A CI.always step's commands run every time: no Vite+ cache, trace or replay.
       const always = runtime.definitions.get(stepId)?.always === true
       if (always && own?.replay) own.replay.uncached = true
@@ -825,14 +984,16 @@ export class Workspace {
       // effect-ci started by a traced command runs its commands uncached instead of failing.
       if (cacheable && Trace.insideTrace(tracer)) {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
-      } else if (cacheable && !bindings && (yield* VitePlusAvailable)(workspace)) {
+      } else if (cacheable && !bindings && !declared && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
+        // Vite+ hides variables its own config doesn't name, so a script given one is traced too.
         return yield* vitePlusExec(workspace, command, tracer)
       } else if (tracer) {
-        return yield* traceExec(workspace, command, tracer, bindings)
+        return yield* traceExec(workspace, command, tracer, bindings, declared)
       }
       // A command the tracer doesn't see: its step can't be replayed.
       if (own?.replay) own.replay.uncached = true
+      if (bindings) (yield* SecretWrites).unseen = true
       return yield* runtime.execute(stepId, workspace, command, direct)
     })
   }
@@ -1088,9 +1249,9 @@ const vitePlusRun = (
  * Runs a command under fspy and records the files it touched (see trace.ts), for its step to
  * replay as a whole (see step-replay.ts).
  */
-const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>): Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}) } as const
+    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
     if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, shown)
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
@@ -1104,6 +1265,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
     const known = knownUntraceable(cwd, command)
     if (known || Trace.foundUntraceable(root, untraceable)) {
+      if (bindings) (yield* SecretWrites).unseen = true
       yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
@@ -1115,7 +1277,7 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     return yield* supersedeByInputs({
       root, label: command,
       prediction: record ?? Trace.readRecord(root, key),
-      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings)
+      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings, declared)
         .pipe(Effect.map(({ result, record }) => ({ result, reads: Effect.succeed(record) }))),
       // Its record would describe files it never read.
       stale: (rerun) => Effect.sync(() => {
@@ -1205,19 +1367,22 @@ const supersedeByInputs = <A, E, R>(options: {
 const supersedePoll = Duration.millis(500)
 
 /** One traced run of a command: its result and the record it stored, if any. */
-const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings) =>
+const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings,
+  declared?: Readonly<Record<string, string>>) =>
   Effect.gen(function* () {
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const replay = yield* ownReplay
+    const secretWrites = yield* SecretWrites
     const base = join(Trace.cacheDirectory(root), key)
-    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}) } as const
+    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
     const run = `${base}.run.json`
     const traced = runtime.execute(stepId, workspace,
       `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
     const before = Trace.beforeRun(root)
     // The tracer didn't start, so nothing ran yet: this is the command's one execution.
     const untraced = (note: Effect.Effect<void>) => note.pipe(
+      Effect.tap(() => Effect.sync(() => { if (bindings) secretWrites.unseen = true })),
       Effect.andThen(runtime.execute(stepId, workspace, command, shown)),
       Effect.map(result => ({ result, retried: true })))
     // The command ran traced and broke partway: its result stands, and the next run with this
@@ -1229,6 +1394,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
+        if (bindings) secretWrites.unseen = true
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
@@ -1247,9 +1413,10 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     }
     const result = outcome.result
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
-    const reads = Trace.recordRun(root, cwd, command, trace, before)
+    const reads = Trace.recordRun(root, cwd, command, trace, before, secretWrites, !!bindings)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
-    const next = changed === undefined ? reads : undefined
+    const secret = !!reads && Trace.holdsSecret(secretWrites, root, reads)
+    const next = changed === undefined && !secret ? reads : undefined
     // Stored as the run printed it: a replay must never show a secret, even one rotated since.
     const redact = redactBound(bindings)
     const captured = (stream: string) => existsSync(`${run}.${stream}`) ? redact(readFileSync(`${run}.${stream}`, "utf8")) : ""
@@ -1258,7 +1425,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
-      const reason = changed !== undefined ? `'${changed}' changed while it ran` : Trace.uncacheable(root, trace, before) ?? "it read nothing in the checkout"
+      const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ? "a file it read or wrote may hold a secret" : Trace.uncacheable(root, trace, before) ?? "it read nothing in the checkout"
       yield* Effect.logInfo(`${command}: not cached: ${reason}`)
     }
     return { result, record: reads }
@@ -1269,7 +1436,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
  * `vp run` or `vpr` inside it. Any other command, such as `cf deploy`, is traced like it is
  * without Vite+: it replays while the files it read, such as the build output, are unchanged.
  */
-const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
@@ -1302,7 +1469,7 @@ export interface NodeToolchain {
   readonly workspace: Workspace
   readonly exec: (
     command: string,
-  ) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
+  ) => Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep>
 }
 
 export interface MiseInstallOptions {
@@ -1313,10 +1480,10 @@ export interface MiseToolchain {
   readonly workspace: Workspace
   readonly install: (
     options?: MiseInstallOptions,
-  ) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
+  ) => Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep>
   readonly exec: (
     command: string,
-  ) => Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>
+  ) => Effect.Effect<Workspace, CommandFailure | VariableError, Runtime | CurrentStep>
 }
 
 const miseEnvironment = [
@@ -1385,7 +1552,7 @@ const resolveNode = (
 
 const node = (
   workspace: Workspace,
-): Effect.Effect<NodeToolchain, ToolchainError | CommandFailure, Runtime | CurrentStep> =>
+): Effect.Effect<NodeToolchain, ToolchainError | CommandFailure | VariableError, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const version = yield* resolveNode(workspace)
     const tool = `node@${version}`
@@ -1492,6 +1659,8 @@ const localSource: SourceService = {
 
 export interface CommandExecutionRequest {
   readonly bindings?: CommandBindings
+  /** The plain variables the step declares for this command. */
+  readonly declared?: Readonly<Record<string, string>>
   /** The host's secrets this command is granted, by name. An executor gives it no other. */
   readonly secrets?: ReadonlyArray<string>
   readonly command: string
@@ -1754,15 +1923,17 @@ const eventInput = (event: Event): string | undefined => {
 }
 
 const bodyToEffect = <A>(body: StepBody<A>): Effect.Effect<A, unknown, any> => {
+  if (Config.isConfig(body)) return readYielded(body) as Effect.Effect<A, unknown, any>
   if (Effect.isEffect(body)) return body as Effect.Effect<A, unknown, any>
 
   return Effect.suspend(() => {
     const result = body()
 
+    if (Config.isConfig(result)) return readYielded(result) as Effect.Effect<A, unknown, any>
     if (Effect.isEffect(result)) return result
 
     if (result && typeof result === "object" && "next" in result) {
-      return Effect.gen(() => result as Generator<any, A, any>)
+      return Effect.gen(() => readingConfigs(result as Generator<any, A, any>))
     }
 
     if (result && typeof result === "object" && "then" in result) {
@@ -1835,7 +2006,9 @@ const encodeStepValue = (root: string, value: unknown): StepReplay.StoredValue |
   }
   try {
     const json: unknown = JSON.parse(JSON.stringify(value))
-    return isDeepStrictEqual(json, value) ? { kind: "json", json } : undefined
+    // A value that holds a secret is never stored, so the step runs again.
+    const text = JSON.stringify(value) ?? ""
+    return isDeepStrictEqual(json, value) && scrubSecrets(text) === text ? { kind: "json", json } : undefined
   } catch {
     return undefined
   }
@@ -2117,22 +2290,13 @@ export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
     return provided
   }
 
-// What a host tells the CLI running its check (apps/effect-ci standalone-program.ts, standalone-worker.ts):
-// which image the run is in, that it is a host workspace. A command the check runs is
-// not on the host: a nested `effect-ci run` in it (a test, a package script) runs as it
-// would on any machine, and must not demand the host's image or its check cache.
-const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_UNTRACED_CHECK", "EFFECT_CI_HOSTED_APPROVALS"] as const
-
-const inheritedEnvironment = (): NodeJS.ProcessEnv => {
-  const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
-  for (const name of markedSecrets.names) delete inherited[name]
-  for (const name of hostControl) delete inherited[name]
-  return inherited
-}
+/** What a command inherits: never the event pipe, a secret or anything its step doesn't declare. A command
+ * is not on the host either: an `effect-ci run` it starts (a test, a package script) runs as on any machine. */
+const inheritedEnvironment = (): NodeJS.ProcessEnv => baseEnvironment()
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
   supportsEnv: true,
-  execute: ({ bindings, command, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  execute: ({ bindings, command, declared, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     // This descriptor belongs to the current runtime/reporter process pair.
@@ -2140,7 +2304,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     // Nested SDK/CLI processes must not write into a stale descriptor or
     // impersonate this workflow's events. The parent's emitter stays required.
     // Only explicit bindings can restore a marked name.
-    const commandEnvironment = inheritedEnvironment()
+    const commandEnvironment = { ...inheritedEnvironment(), ...declared }
     for (const [name, value] of bindings ?? []) commandEnvironment[name] = Redacted.value(value)
     // Vite+ keys a task's cache by a plain hash of each variable the task declares, and sends it to the
     // remote cache: a command given a secret never uses that cache.
@@ -2180,16 +2344,20 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     child.once("close", (code) => {
       // Buffer bound streams until exit: a write boundary may split a credential.
       const redact = redactBound(bindings)
+      const note = code === 0 ? undefined : hiddenNote([...bindings?.keys() ?? [], ...Object.keys(declared ?? {})], [command, ...stdout, ...stderr].join("\n"))
       const stdoutText = redact(stdout.join("")), stderrText = redact(stderr.join(""))
       if (bindings && stdoutText) onOutput("stdout", stdoutText)
       if (bindings && stderrText) onOutput("stderr", stderrText)
+      if (note) onOutput("stderr", `${note.text}\n`)
       // Agent failures need diagnostics from this attempt, not a second execution.
       // Keep only the tail of each stream in the error envelope (32K characters).
       const limit = 32 * 1024
       resume(code === 0
         ? Effect.succeed({ exitCode: 0, stderr: stderrText, stdout: stdoutText })
         : Effect.fail(new CommandError(stepId, command, workspace.cwd, code ?? 1, undefined, {
-            stdout: stdoutText.slice(-limit), stderr: stderrText.slice(-limit),
+            stdout: stdoutText.slice(-limit),
+            // What it didn't get belongs with the failure only when the command or its output names one.
+            stderr: `${stderrText}${note?.mentioned ? `${note.text}\n` : ""}`.slice(-limit),
             truncated: stdoutText.length > limit || stderrText.length > limit,
           })))
     })
@@ -2439,7 +2607,8 @@ const makeRuntime = (
               if (opened) return Effect.void
               opened = true
               const stored = StepReplay.readStep(root, segmentKey())
-              const changed = stored && Trace.changedInput(root, stored)
+              for (const [name, saw] of Object.entries(stored?.variables ?? {})) if (saw !== StepReplay.secretVariable) readVariables.add(name)
+              const changed = stored && (StepReplay.changedVariable(stored.variables, process.env) ?? Trace.changedInput(root, stored))
               if (!stored || changed !== undefined) {
                 return Effect.logInfo(`cache miss, ${stored ? `'${changed}' changed` : "no previous run"}`)
               }
@@ -2454,14 +2623,17 @@ const makeRuntime = (
           return { replay, root, key: segmentKey }
         })
         /** Stores the step for a replay. Returns a file that something else changed while it ran, if any: not stored. */
-        const recordStep = (attempt: { replay: StepAttemptReplay; root: string; key: () => string }, value: unknown): string | undefined => {
+        const recordStep = (attempt: { replay: StepAttemptReplay; root: string; key: () => string }, value: unknown,
+          reads: ReadonlyMap<string, StepReplay.VariableRead>): string | undefined => {
           const { replay, root, key } = attempt
+          // A plain variable that holds a secret: not even its hash may be stored, so nothing is.
+          if ([...reads.values()].some(({ secret, value }) => !secret && value !== undefined && scrubSecrets(value) !== value)) return
           const combined = replay.uncached ? undefined : StepReplay.combine(root, replay.commands)
           if (typeof combined === "string") return combined
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) return
           try {
-            StepReplay.writeStep(root, key(), { version: 7, ...combined, value: stored })
+            StepReplay.writeStep(root, key(), { version: 8, ...combined, variables: StepReplay.recordVariables(reads), value: stored })
           } catch {
             // The next run only loses the replay.
           }
@@ -2480,9 +2652,10 @@ const makeRuntime = (
           const effect = definition.body
           const leaf = Effect.gen(function* () {
             const attempt = yield* attemptReplay
+            const reads = new Map<string, StepReplay.VariableRead>()
             replayed = false
             const value = yield* Effect.provideService(effect, StepEnvironment, {
-              stepId: id, bindings: new Map(), supported: commandExecutor.supportsEnv === true,
+              stepId: id, variables: definition.variables ?? {}, given: new Map(), reads, supported: commandExecutor.supportsEnv === true,
               ...(attempt ? { replay: attempt.replay } : {}),
             }).pipe(Effect.catchCauseIf(cause => Cause.squash(cause) instanceof StepReplayed,
               cause => Effect.succeed((Cause.squash(cause) as StepReplayed).value)))
@@ -2491,7 +2664,7 @@ const makeRuntime = (
               const checkout = !attempt.replay.touched && node.executedCommands === 0 && node.approvals.length === 0
                 ? StepReplay.checkoutKey(attempt.root, attempt.key()) : undefined
               if (checkout === undefined) {
-                const changed = recordStep(attempt, value)
+                const changed = recordStep(attempt, value, reads)
                 if (changed !== undefined) yield* Effect.logInfo(`${id}: not cached: '${changed}' changed while it ran`)
               } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
               else StepReplay.rememberCheckout(attempt.root, checkout)
@@ -2870,7 +3043,8 @@ const makeRuntime = (
         // command is keyed by the command the step wrote, not by its wrapper.
         // Every step is reused by default, so every command but a CI.always step's asks.
         const stepDefinition = definitions.get(stepId)
-        const asks = stepDefinition && !stepDefinition.always && !execOptions?.diagnostic
+        // A check cache's evidence says nothing of a variable's value: a command given one never asks.
+        const asks = stepDefinition && !stepDefinition.always && !execOptions?.diagnostic && !execOptions?.[declaredEnv]
         const checkCacheRequest: CheckCacheRequest | undefined = asks
           ? { command: execOptions?.[displayedCommand] ?? command, event, stepId, workflowId, workspace,
             ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),
@@ -2896,6 +3070,7 @@ const makeRuntime = (
             const definitionOptions = definition?.options
             return commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
+              ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
               command,
               commandIndex,
@@ -3214,10 +3389,11 @@ const interpret = <A>(
       resolve: (name) => {
         const value = typeof process === "undefined" ? undefined : process.env[name]
         return value === undefined
-          ? Effect.fail(new SecretError(name))
+          ? Effect.fail(new VariableError(name))
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }
+    if (!options.secrets) environmentStores.add(secrets)
     const report = makeEventEmitter(options.onEvent, options.observers)
     // Notifiers are presentation: planning never posts, and delivery follows required reporting.
     const notifiers = mode === "execute"
@@ -3348,6 +3524,8 @@ const interpret = <A>(
       Effect.provideService(WorkflowEvent, event),
       Effect.provideService(Approval, approval),
       Effect.provideService(SecretStore, secrets),
+      Effect.provideService(SecretWrites, Trace.secretWrites()),
+      Effect.provideService(ConfigProvider.ConfigProvider, ambientConfig),
       Effect.exit,
     )
 

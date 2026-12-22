@@ -15,6 +15,7 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
       import * as Cause from 'effect/Cause';
       import * as CI from '@effect-ci/ci';
       import * as Redacted from 'effect/Redacted';
+      import * as Config from 'effect/Config';
       import {makeRunner,WorkspaceContainer} from './index.ts';
       export default {async fetch(request){
         const input=await request.json();let calls=0;
@@ -49,7 +50,7 @@ test("container commands isolate bound secrets and distinguish RPC failure from 
           const streams=[];
           const workflow=CI.workflow('host',function*(){
             const w=CI.Workspace.remote('fixture','/workspace');
-            yield* CI.step('test',function*(){yield* CI.env('DEMO_KEY');yield* w.exec('node check.mjs')});
+            yield* CI.step('test',function*(){yield* w.exec('node check.mjs').pipe(CI.env({DEMO_KEY:Config.Redacted('DEMO_KEY')}))});
             yield* CI.step('other',function*(){yield* w.exec('node check.mjs')});
           });
           const cache=new Map();let hits=0;

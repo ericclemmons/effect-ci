@@ -95,10 +95,10 @@ test("agent JSON reports the steps that passed beside the failure, with secrets 
   const ci = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
   const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
   try {
-    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};
+    writeFileSync(join(root, "workflow.ts"), `import * as CI from ${JSON.stringify(ci)};import * as Config from "effect/Config";
       const checkout=CI.step('checkout',function*(){const source=yield*CI.Source;return yield* source.checkout()});
       const lint=CI.step('lint',function*(){const w=yield*checkout;return yield*w.exec('node -e "console.log(1)"')});
-      const test=CI.step('test',function*(){const w=yield*lint;yield*CI.env('FIXTURE_TOKEN');return yield*w.exec('node -e "console.error(process.env.FIXTURE_TOKEN);process.exit(3)"')});
+      const test=CI.step('test',function*(){const w=yield*lint;return yield*w.exec('node -e "console.error(process.env.FIXTURE_TOKEN);process.exit(3)"')}).pipe(CI.env({FIXTURE_TOKEN:Config.Redacted('FIXTURE_TOKEN')}));
       export default CI.workflow('passed-then-failed',function*(){yield*test});`)
     const result = spawnSync(process.execPath, [bin, "run", "--force", "--workflow", join(root, "workflow.ts")], {
       cwd: root, encoding: "utf8", timeout: 30000,

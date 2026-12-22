@@ -108,7 +108,7 @@ test("Slack gets the run card: a summary with progress and source, and a threade
       secrets: {
         resolve: (name) => name === "SLACK_BOT_TOKEN"
           ? Effect.succeed(Redacted.make("xoxb-test"))
-          : Effect.fail(new CI.SecretError(name)),
+          : Effect.fail(new CI.VariableError(name)),
       },
     })
   } finally {

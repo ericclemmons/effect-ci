@@ -81,7 +81,8 @@ const isSubject = (value: unknown): value is Omit<ReceiptSubject, "repo"> => {
 const isEvidence = (value: unknown): value is InputEvidence => {
   const evidence = value as Record<string, unknown> | undefined;
   return !!evidence && typeof evidence.root === "string" && !!evidence.inputs && typeof evidence.inputs === "object" &&
-    // Only unset variables: an older CLI reports a hash of a value, which must not be stored.
+    // An older CLI, which names no set variables, reports hashes of values and of untracked files: never stored.
+    Array.isArray(evidence.set) && evidence.set.every(name => typeof name === "string") &&
     !!evidence.env && typeof evidence.env === "object" && Object.values(evidence.env).every(value => value === null);
 };
 

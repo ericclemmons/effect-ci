@@ -269,6 +269,12 @@ export const matchesCondition = (
   }
 }
 
+/** Where a host reads which variables a check read (`readVariables`): set only by the host, for its own CLI. */
+export const hostVariablesName = "EFFECT_CI_HOST_VARIABLES"
+
+/** The name of every plain variable this process's steps read. Shared by every loaded copy of the SDK. */
+export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/readVariables")] ??= new Set()) as Set<string>
+
 /** In a Container that started from its host's fallback image, not the one the host chose: nothing it
  * runs may be reused as if it ran there. */
 export const otherImageFile = "/tmp/effect-ci-other-image"

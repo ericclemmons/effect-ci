@@ -4,7 +4,7 @@
 // variable. Then everything stored or sent is searched for the PIN and its plain hashes: the output, the
 // report to the host, its receipts, Git notes pushed to a remote, Vite+'s remote cache and Effect CI's cache.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -51,20 +51,28 @@ test("a short secret can't be guessed from anything a run stores or sends", { ti
   tasks: { declared: { command: "node scripts/read.js", cache: { env: ["PIN"] } } } } }\n`);
   writeFileSync(join(root, "scripts/read.js"), `import { readFileSync } from "node:fs"\nreadFileSync("src/app.txt")\nconsole.log("read", (process.env.PIN ?? "").length)\n`);
   writeFileSync(join(root, "scripts/env.js"), `import { readFileSync } from "node:fs"\nreadFileSync("src/app.txt"); readFileSync(".env.local")\n`);
+  writeFileSync(join(root, "scripts/write.js"), `import { writeFileSync } from "node:fs"\nwriteFileSync(process.argv[2] ?? "out.json", process.env.PIN)\n`);
+  writeFileSync(join(root, "scripts/copy.js"), `import { readFileSync, writeFileSync } from "node:fs"\nwriteFileSync(process.argv[3] ?? "copy.json", readFileSync(process.argv[2] ?? "out.json"))\n`);
   writeFileSync(join(root, "src/app.txt"), "hello\n");
   writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+import * as Config from "effect/Config"
+const PIN = CI.env({ PIN: Config.Redacted("PIN") })
 const lint = CI.step("lint", function* () { const w = yield* CI.workspace; yield* w.exec("npm run lint") })
 const inherited = CI.step("inherited", function* () { const w = yield* CI.workspace; yield* w.exec("npm run inherited") })
 const file = CI.step("file", function* () { const w = yield* CI.workspace; yield* w.exec("npm run env") })
 const traced = CI.step("traced", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/env.js") })
 const bound = CI.step("bound", function* () {
   const w = yield* CI.workspace
-  yield* CI.env("PIN")
-  yield* w.exec("node_modules/.bin/vp run --cache declared", { trace: false })
+  yield* w.exec("node_modules/.bin/vp run --cache declared", { trace: false }).pipe(PIN)
 })
-export default CI.workflow("pin", function* () { yield* lint; yield* inherited; yield* file; yield* traced; yield* bound })
+// What it writes holds the PIN, and so does what a later step without the secret makes from it.
+const write = CI.step("write", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/write.js").pipe(PIN); return yield* w.readFile("out.json") })
+const untraced = CI.step("untraced", function* () { const w = yield* CI.workspace; yield* w.exec("node scripts/write.js untraced.json", { trace: false }) }).pipe(PIN)
+const copyUntraced = CI.step("copy untraced", function* () { yield* copy; yield* untraced; const w = yield* CI.workspace; yield* w.exec("node scripts/copy.js untraced.json untraced-copy.json") })
+const copy = CI.step("copy", function* () { yield* write; const w = yield* CI.workspace; yield* w.exec("node scripts/copy.js") })
+export default CI.workflow("pin", function* () { yield* lint; yield* inherited; yield* file; yield* traced; yield* bound; yield* copy; yield* copyUntraced })
 `);
-  writeFileSync(join(root, ".gitignore"), "node_modules\n.effect-ci\n.env.local\n");
+  writeFileSync(join(root, ".gitignore"), "node_modules\n.effect-ci\n.env.local\n*.json\n!package.json\n");
   writeFileSync(join(root, ".env.local"), envFile);
   execFileSync("pnpm", ["install"], { cwd: root, stdio: "ignore" });
   git("init", "-q", "-b", "main");
@@ -134,6 +142,7 @@ export default CI.workflow("pin", function* () { yield* lint; yield* inherited; 
   assert.deepEqual([...there].filter(name => here.has(name)), []);
 
   // An older CLI's report, and a receipt from an older host, hold a hash: neither is stored or handed on.
+  for (const file of ["copy.json", "untraced-copy.json"]) assert.equal(readFileSync(join(root, file), "utf8"), pin, "both steps ran");
   const [line] = report.trim().split("\n").map(text => JSON.parse(text));
   const old = { ...line.evidence, env: { PIN: createHash("sha256").update(pin).digest("hex") } };
   assert.equal(await issueHostReceipts(host, exports, { repository }, "old", JSON.stringify({ ...line, evidence: old }), main, "image"), 0);
@@ -142,4 +151,55 @@ export default CI.workflow("pin", function* () { yield* lint; yield* inherited; 
   assert.ok(before.length > 0);
   receipts.push(await signReceipt(host, { ...receipts[0]!.claim.subject }, old, "host-run:old"));
   assert.deepEqual(await trusted(), before);
+});
+
+test("a check that passed with a variable unset can't see it once it is set, unless its step declares it: then it runs", { timeout: 300_000 }, async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-unset-variable-")));
+  const root = join(base, "project"), report = join(base, "report.jsonl"), trusted = join(base, "trusted.json");
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  mkdirSync(join(root, ".agents"), { recursive: true });
+  const write = (path: string, text: string) => writeFileSync(join(root, path), text);
+  write("package.json", JSON.stringify({ name: "unset", private: true, type: "module", packageManager: "pnpm@12.8.1",
+    scripts: { "check-named": "vp run named", "check-pattern": "vp run pattern" }, devDependencies: { "vite-plus": `link:${vitePlus}` } }));
+  write("vite.config.ts", `export default { run: { cache: { scripts: true, tasks: true }, tasks: {
+  named: { command: "node read.js", cache: { env: ["APP_MODE"] } }, pattern: { command: "node read.js", cache: { env: ["APP_*"] } } } } }\n`);
+  write("read.js", `import { readFileSync } from "node:fs"\nreadFileSync("package.json")\nif (process.env.APP_MODE === "broken") { console.error("APP_MODE is broken"); process.exit(1) }\n`);
+  write(".agents/ci.ts", `import * as CI from ${JSON.stringify(ci)}
+import * as Config from "effect/Config"
+const PIN = CI.env({ PIN: Config.Redacted("PIN") })
+const step = (name) => CI.step(name, function* () { const w = yield* CI.workspace; yield* w.exec("npm run check-" + name) })
+export const named = step("named")
+export const pattern = step("pattern")
+export const declared = CI.step("declared", function* () { const w = yield* CI.workspace; yield* w.exec("npm run check-named") }).pipe(CI.env({ APP_MODE: Config.String("APP_MODE").pipe(Config.option) }))
+export default CI.workflow("unset", function* () { yield* named; yield* pattern; yield* declared })
+`);
+  write(".gitignore", "node_modules\n.effect-ci\n");
+  execFileSync("pnpm", ["install"], { cwd: root, stdio: "ignore" });
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd: root, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  const run = (env: Readonly<Record<string, string>>, only: ReadonlyArray<string> = []) => {
+    // A fresh Container: nothing cached in it.
+    rmSync(join(root, ".effect-ci"), { recursive: true, force: true });
+    rmSync(join(root, "node_modules/.vite"), { recursive: true, force: true });
+    return spawnSync(process.execPath, [bin, "run", ...only, "--format=text"], { cwd: root, encoding: "utf8",
+      env: { ...process.env, AI_AGENT: "", EFFECT_CI_HOST_WORKSPACE: "1", ...env } });
+  };
+  const first = run({ EFFECT_CI_HOST_EVIDENCE: report });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const lines = readFileSync(report, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(lines.map(line => line.subject.stepId).sort(), ["declared", "named", "pattern"]);
+  const trust = () => { writeFileSync(trusted, JSON.stringify(lines.map(line => ({ ...line, agent: "host-run:main", issuedAt: "now" })))); return { EFFECT_CI_TRUSTED_EVIDENCE: trusted }; };
+  const same = run(trust());
+  assert.equal((same.stdout + same.stderr).match(/verified by the receipt/g)?.length, 3, same.stdout + same.stderr);
+  for (const name of ["named", "pattern"]) {
+    const hidden = run({ APP_MODE: "broken" }, [name]);
+    assert.equal(hidden.status, 0, hidden.stdout + hidden.stderr);
+    const reused = run({ ...trust(), APP_MODE: "broken" }, [name]);
+    assert.match(reused.stdout + reused.stderr, /verified by the receipt/);
+  }
+  const broken = run({ ...trust(), APP_MODE: "broken" }, ["declared"]);
+  assert.notEqual(broken.status, 0, broken.stdout + broken.stderr);
+  assert.match(broken.stdout + broken.stderr, /APP_MODE is broken/);
 });

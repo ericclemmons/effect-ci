@@ -2051,7 +2051,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
+      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2063,6 +2063,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           }
 
           changed.add(stepId)
+          // Plain variables go with the command's text, so a new value is another command.
+          const given = Object.entries(declared ?? {}).map(([name, value]) => `export ${name}='${value.replaceAll("'", `'\\''`)}'\n`).join("") + command
           const bound = bindings && Object.fromEntries(Array.from(bindings, ([key, value]) => [key, Redacted.value(value)]))
           const container = await containerFor(stepId, workspace)
           const input = await inputRevision(stepId, workspace)
@@ -2075,7 +2077,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
             const id = JSON.stringify(bound ? [stepId, sequence, Object.keys(bound).sort()] : [stepId, sequence])
-            const args: RecordedCommandArgs = [command, workspace.cwd, stepId,
+            const args: RecordedCommandArgs = [given, workspace.cwd, stepId,
               input, cachePolicy?.paths, targetDirectory, stepContainer(stepId)]
             const recorded = await executeRecordedCommandStep(options.step,
               { command, stepId, workspace, options: stepOptions, sensitive: !!bound }, `command:${id}`, {
@@ -2127,7 +2129,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             // launch's result, never the check's: it launches again in a fresh Container, the step's
             // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).
             const earlier = launched.get(stepId) ?? []
-            let outcome = await launch(name, command, supersede, bound)
+            let outcome = await launch(name, given, supersede, bound)
             // Only a forked check's Container can start fresh: the run's own primary holds its state.
             const route = "error" in outcome ? await routes.get(stepId) : undefined
             const fork = route !== undefined && route !== primaryName
@@ -2143,9 +2145,9 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               outcome = replayed && "exitCode" in replayed
                 // An earlier command that passed before fails now: that is its own result, not a fault.
                 ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr }
-                : replayed ?? await launch(at, command, supersede, bound)
+                : replayed ?? await launch(at, given, supersede, bound)
             }
-            launched.set(stepId, [...earlier, { command, ...(bound ? { bound } : {}) }])
+            launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}) }])
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd, memoryHint(stepId))
             const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
@@ -2164,7 +2166,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const execute = async () => {
             try {
               await forkFrom(stepId, container, input)
-              return killed(stepId, await run(command))
+              return killed(stepId, await run(given))
             } catch {
               // Redact the host cause before crossing any native checkpoint.
               throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)

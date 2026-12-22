@@ -2,13 +2,13 @@
 // `secrets.*` story. The operator sets each one once on the host Worker
 // (`cf workers secrets bulk-edit`, see SELF-HOST.md), then redeploys:
 //
-//   EFFECT_CI_SECRET_GITHUB_TOKEN   → CI.secret("GITHUB_TOKEN")
+//   EFFECT_CI_SECRET_GITHUB_TOKEN   → Config.Redacted("GITHUB_TOKEN")
 //   EFFECT_CI_OUTBOUND_CREDENTIAL   → injected for credential.ci
 //
 // `EFFECT_CI_SECRET_<NAME>` reaches only the project workflow's command as
-// `<NAME>` (as a GitHub step's `env:`), where `CI.secret("<NAME>")` resolves it.
+// `<NAME>` (as a GitHub step's `env:`), where `Config.Redacted("<NAME>")` reads it.
 // Never argv, never a snapshot or Workflow checkpoint value; the host scrubs every
-// value from command output (secretValues), and CI.secret keeps the variable from
+// value from command output (secretValues), and declaring it keeps the variable from
 // the commands the CLI runs. A secret the operator lists hosts for
 // (`EFFECT_CI_SECRET_HOSTS_<NAME>`, secret-proxy.ts) never enters the container at all: its
 // commands see a placeholder, which the host replaces on HTTPS to those hosts only.

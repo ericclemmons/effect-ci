@@ -1,4 +1,5 @@
 import * as CI from "effect-ci";
+import * as Config from "effect/Config";
 
 export const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace;
@@ -20,9 +21,10 @@ export const deploy = CI.step("deploy", function* () {
     title: "Ship it?",
     summary: "Lint and build passed.",
   });
-  // The commands after this line get CLOUDFLARE_API_TOKEN in their environment.
-  yield* CI.env("CLOUDFLARE_API_TOKEN");
-  yield* workspace.exec("pnpm exec cf deploy --prebuilt");
+  // Only this command gets CLOUDFLARE_API_TOKEN.
+  yield* workspace.exec("pnpm exec cf deploy --prebuilt").pipe(
+    CI.env({ CLOUDFLARE_API_TOKEN: Config.Redacted("CLOUDFLARE_API_TOKEN") }),
+  );
 });
 
 export default CI.on({

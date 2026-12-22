@@ -536,5 +536,5 @@ exported actions and workflows run by name, such as `ci run nightly`.
 | `EFFECT_CI_NO_LOCAL` | `1` does what `--no-local` does. |
 | `EFFECT_CI_REVISION` | Commit a local run reports. Default `GITHUB_SHA`. |
 | `EFFECT_CI_BASE_REVISION` | Commit `source.changes()` compares against, for example `HEAD~1`. |
-| `EFFECT_CI_ENV` | Comma-separated names the local run allows for [CI.env](../ci/SECRET.md#cienv). |
+| `EFFECT_CI_ENV` | Comma-separated names that are secrets: reading one as a plain [Config](../ci/SECRET.md#secrets) fails. A host sets it. |
 | `EFFECT_CI_APPROVAL`, `EFFECT_CI_APPROVAL_<TITLE>`, `EFFECT_CI_APPROVAL_<STEP>` | Answer approvals without a prompt: `approved` (or `true`) or `rejected` (or `false`). The approval's own (`EFFECT_CI_APPROVAL_SHIP_IT` for "Ship it?") wins, then its step's, then `EFFECT_CI_APPROVAL` for all. |
