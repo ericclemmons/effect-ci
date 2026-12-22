@@ -7,7 +7,7 @@ import test from "node:test";
 import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, landedDependencies, lockedProjects, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
-import { dependencyMarker, dependencyScripts, projectInstall } from "./standalone-program.ts";
+import { dependencyMarker, dependencyScripts, projectInstall, standaloneSetup } from "./standalone-program.ts";
 
 const lock = (extra = "") => `---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\n---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    devDependencies:\n      left-pad:\n        specifier: ^1.3.0\n        version: 1.3.0\n\n  'packages/@scope/lib': {}\n\n  packages/app:\n    dependencies:\n      lib:\n        specifier: workspace:*\n        version: link:../@scope/lib\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-${extra}}\n`;
 const project = (): Record<string, string> => ({
@@ -275,6 +275,31 @@ test("the image's layers get the checkout only as a mount, and no credential; th
   assert.doesNotMatch(command, /REGISTRY|TOKEN|PASSWORD/);
   assert.match(command, /Dockerfile\.dockerignore/);
   assert.equal(spawnSync("/bin/sh", ["-n", "-c", command]).status, 0);
+});
+
+test("an image whose CLI can't start, or is another version, isn't built", () => {
+  const root = mkdtempSync(join(tmpdir(), "image-cli-"));
+  try {
+    // The setup itself runs in Docker only: here, what the build does once it has installed the tools.
+    const after = (cliVersion: string) => {
+      const dockerfile = dependencyDockerfile({ manager: "pnpm", lockfile: "pnpm-lock.yaml", key: "a", scripts: [], builtPrograms: [], inputs: [], cliVersion } as unknown as Dependencies);
+      const setup = /DEPENDENCIES_SETUP'\n([\s\S]*?)\nDEPENDENCIES_SETUP/.exec(dockerfile)![1]!;
+      return `set -eu\nnpm=\n${setup.slice(setup.indexOf(standaloneSetup(cliVersion)) + standaloneSetup(cliVersion).length)}`;
+    };
+    const build = (cliVersion: string, cli: string) => {
+      writeFileSync(join(root, "effect-ci"), `#!/bin/sh\n${cli}\n`, { mode: 0o755 });
+      return spawnSync("/bin/sh", ["-c", after(cliVersion)], { env: { PATH: `${root}:/usr/bin:/bin` }, encoding: "utf8" });
+    };
+    const broken = "echo \"Cannot find module 'effect/Effect'\" >&2; exit 1";
+    assert.equal(build("1.2.3", "echo 1.2.3").status, 0);
+    assert.equal(build("latest", "echo 1.2.3").status, 0);
+    for (const version of ["1.2.3", "latest"]) {
+      const failed = build(version, broken);
+      assert.equal(failed.status, 1, version);
+      assert.match(failed.stderr, /Cannot find module[\s\S]*doesn't start in this image/);
+    }
+    assert.equal(build("1.2.3", "echo 1.2.2").status, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("a build whose processes are still alive fails before the push step gets the registry login", () => {

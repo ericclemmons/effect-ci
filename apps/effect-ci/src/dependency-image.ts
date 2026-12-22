@@ -326,6 +326,7 @@ RUN <<'DEPENDENCIES_SETUP'
 [ -e /root/.npm ] || npm=/root/.npm
 ${standaloneSetup(options.cliVersion)}
 rm -rf ${"${npm:-}"}
+${options.cliVersion === "latest" ? "effect-ci --version >/dev/null" : `[ "$(effect-ci --version)" = '${options.cliVersion}' ]`} || { echo "effect-ci ${options.cliVersion} doesn't start in this image" >&2; exit 1; }
 DEPENDENCIES_SETUP
 RUN --mount=type=bind,source=.,target=/mnt/source <<'DEPENDENCIES_INSTALL'
 set -eu
