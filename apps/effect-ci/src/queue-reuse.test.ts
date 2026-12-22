@@ -6,6 +6,7 @@ import test from "node:test";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { forcedRun } from "./artifacts-push.ts";
+import { commitChecks } from "./commit-checks.ts";
 import { run } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
@@ -77,7 +78,7 @@ test("a queued commit reruns every check, whatever landed before it: no earlier 
 
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 /** Main of one repository, whose `ship` asks for an approval, then ships. Its Containers answer as the CLI does. */
-const approvals = (records: string[] = []) => {
+const approvals = (records: string[] = [], outputs: unknown[] = []) => {
   const { commit, artifacts } = repository();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branches = new Map<string, BranchState>(), landed: string[] = [];
@@ -85,16 +86,16 @@ const approvals = (records: string[] = []) => {
   const plan = JSON.stringify({ plan: { plan: { nodes: [{ id: "ship", dependencies: [], after: [], secrets: ["TOKEN", "CLOUDFLARE_API_TOKEN"] }] } }, targets: { ship: "ship" } });
   let runs = 0;
   /** The run of `files`: how often a person was asked, and how often it shipped. */
-  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, asks = true,
+  return async (files: Readonly<Record<string, string>>, { title = "Ship it?", answer = "approved" as "approved" | "rejected" | "timeout", lands = true, late = false, asks = true, exits = 0,
     ends = "passes" as "passes" | "fails" | "stops", ref = "refs/heads/main", version = "1.2.3", token = "one", rotated = "", account = "0".repeat(32), signing = receiptKey } = {}) => {
     const revision = commit(files);
     let asked = 0, shipped = 0;
-    if (lands) landed.unshift(revision);
-    const { failure } = await run({ repository: url, revision, ref }, {
+    if (lands) landed.splice(late ? 1 : 0, 0, revision);
+    const { failure, output } = await run({ repository: url, revision, ref }, {
       plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
       environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted",
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
-      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), forRepository: async () => [] },
+      store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
       onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
@@ -102,7 +103,7 @@ const approvals = (records: string[] = []) => {
         // As the CLI does: the decision counts only for the request it was given for.
         const key = sha(title).slice(0, 16), approved = !asks || command.includes(`${CIInternal.approvedRequestEnvironmentName("ship")}=${key}`);
         assert.ok(!command.includes(token), "a secret's value is never in a command");
-        const exitCode = !approved ? 4 : ends === "fails" ? 1 : 0;
+        const exitCode = !approved ? 4 : ends === "fails" ? 1 : exits;
         return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
           execute: async () => {
             if (approved) shipped++;
@@ -114,6 +115,7 @@ const approvals = (records: string[] = []) => {
           .catch(() => ({ error: "Container stopped" }));
       },
     }, `approval-${++runs}`);
+    outputs.push(output);
     return `${failure ? "failed" : "passed"}: asked ${asked}, shipped ${shipped}`;
   };
 };
@@ -210,4 +212,20 @@ test("a secret changed while a run is going: what it shipped with is recorded, s
   assert.equal(await push(files, { ...plain, token: "one", rotated: "two" }), "passed: asked 0, shipped 1");
   assert.equal(await push({ ...files, "readme.txt": "2" }, { ...plain, token: "two" }), "passed: asked 0, shipped 1");
   assert.equal(await push({ ...files, "readme.txt": "3" }, { ...plain, token: "two" }), "passed: asked 0, shipped 0");
+});
+
+test("an older commit's deploy that a newer one beat shows as replaced, with the newer run, and only the host can say so", async () => {
+  const outputs: any[] = [], push = approvals([], outputs), plain = { asks: false };
+  await push(files, plain);
+  assert.equal(await push({ ...files, "app.txt": "3" }, plain), "passed: asked 0, shipped 1");
+  // It landed before that one, and its run gets to the deploy after it.
+  assert.equal(await push({ ...files, "app.txt": "2" }, { ...plain, late: true }), "passed: asked 0, shipped 0");
+  const { nodes } = outputs.at(-1), ship = nodes.find((node: any) => node.id === "ship");
+  assert.equal(ship.status, "skipped");
+  assert.match(ship.replacedBy.commit, /^[0-9a-f]{40}$/);
+  assert.match(ship.replacedBy.run, /^artifacts-landed-app-/);
+  const checks = commitChecks("run", { status: "complete", output: outputs.at(-1) });
+  assert.deepEqual([checks.status, checks.replacedBy], ["replaced", ship.replacedBy]);
+  // A command that ends the same way by itself failed.
+  assert.equal(await push({ ...files, "app.txt": "4" }, { ...plain, exits: 130 }), "failed: asked 0, shipped 1");
 });

@@ -10,6 +10,7 @@ interface RunNode {
   readonly status?: string;
   readonly dependencies?: ReadonlyArray<string>;
   readonly optional?: boolean;
+  readonly replacedBy?: { readonly commit: string; readonly run: string };
 }
 interface Run {
   readonly status: string;
@@ -21,6 +22,7 @@ const badge = (status: string | undefined) =>
   status === "complete" ? { variant: "success", label: "Passed" } as const
   : status === "errored" || status === "failed" || status === "terminated" ? { variant: "error", label: "Failed" } as const
   : status === "skipped" ? { variant: "neutral", label: "Skipped" } as const
+  : status === "replaced" ? { variant: "neutral", label: "Replaced" } as const
   : status === "waiting" ? { variant: "warning", label: "Waiting" } as const
   : { variant: "info", label: "Running" } as const;
 
@@ -69,7 +71,7 @@ export function RunPage({ id }: { id: string }) {
   const nodes = graphNodes.filter(node => node.id !== "checkout");
   // A finished run passes only when every required check passed or was skipped, as /api/checks reads it.
   const runStatus = run && "status" in run && run.status === "complete"
-    && nodes.some(node => !node.optional && badge(node.status).label === "Failed") ? "failed" : run && "status" in run ? run.status : undefined;
+    && nodes.some(node => !node.optional && badge(node.status).label === "Failed") ? "failed" : run && "status" in run && run.status === "complete" && nodes.some(node => node.replacedBy) ? "replaced" : run && "status" in run ? run.status : undefined;
   return (
     <div className="grid gap-4 rounded-lg border border-kumo-hairline bg-kumo-base p-4">
       <span className="flex flex-wrap items-center gap-2">
@@ -87,8 +89,9 @@ export function RunPage({ id }: { id: string }) {
           <div className="grid gap-1.5 text-xs" data-effect-ci="run-checks">
             {nodes.map(node => (
               <span key={node.id} className="flex items-center gap-2">
-                <Badge variant={badge(node.status).variant}>{badge(node.status).label}</Badge>
+                <Badge variant={badge(node.status).variant}>{badge(node.replacedBy ? "replaced" : node.status).label}</Badge>
                 <span>{node.id}</span>
+                {node.replacedBy && <a href={`/runs/${encodeURIComponent(node.replacedBy.run)}`} className="text-kumo-link hover:underline">by {node.replacedBy.commit.slice(0, 7)}, which landed later</a>}
                 {node.optional && <span className="text-kumo-subtle">optional</span>}
               </span>
             ))}

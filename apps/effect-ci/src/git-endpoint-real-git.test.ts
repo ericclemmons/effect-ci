@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { artifactsRunId, queueRunId } from "./artifacts-push.ts";
+import { artifactsRunId, landedRunId, queueRunId } from "./artifacts-push.ts";
 import { git, setup } from "./git-host.test-support.ts";
 
 test("real git: push to main through the host lands only green commits, with the reason on red", async t => {
@@ -42,6 +42,26 @@ test("real git: push to main through the host lands only green commits, with the
   assert.equal((await run(work, ["clone", "--quiet", remote, clone])).status, 0);
   assert.equal(git(clone, "rev-parse", "HEAD"), first);
   void red;
+});
+
+test("real git: a deploy a newer commit replaced isn't shown as a failure: the push says by which, with its run", async t => {
+  const { commit, push, outputs, close } = await setup();
+  t.after(close);
+  const older = commit("first"), newer = "b".repeat(40);
+  outputs.set(landedRunId("app", "main", older), { nodes: [{ id: "deploy", status: "skipped", replacedBy: { commit: newer, run: "run-of-newer" } }] });
+  const result = await push("main");
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /remote: effect-ci: ↷ \w{7} on main: replaced by bbbbbbb, which landed later: \S+\/runs\/run-of-newer/);
+  assert.doesNotMatch(result.output, /✗/);
+});
+
+test("real git: a push whose deploy waits for an earlier commit's says which run it waits for, once", async t => {
+  const { commit, push, waits, close } = await setup({ checks: async ({ id }) => { if (id.startsWith("artifacts-landed-")) await new Promise(resolve => setTimeout(resolve, 500)); return true; } });
+  t.after(close);
+  waits.set(landedRunId("app", "main", commit("first")), "deploy: waiting for its turn, after run earlier");
+  const result = await push("main");
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.output.match(/remote: effect-ci: deploy: waiting for its turn, after run earlier/g)?.length, 1, result.output);
 });
 
 test("real git: ci setup asks the host for the project's image, follows its build, and sends no source", async t => {

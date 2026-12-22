@@ -426,8 +426,10 @@ commit the branch ran since then.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
-If the newer one passed first, the older one doesn't run, and its run says why. A
-check with no secret never waits. If two runs of it overlapped, the next commit
+If the newer one passed first, the older one doesn't run: its run shows it as
+replaced, with a link to the newer commit's run. Declare a deploy step's credential
+(`CI.env`), because that is what makes deploys take turns: a check with no secret
+never waits. If two runs of it overlapped, the next commit
 runs it again.
 
 A check that is granted a secret also runs again when the secret's value changed, or

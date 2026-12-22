@@ -9,7 +9,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type ImageAsk } from "./standalone-program.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, pushedBranch, queueRef, forcedRun, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -21,7 +21,7 @@ import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
-import { checksRoute } from "./commit-checks.ts";
+import { checksRoute, markReplaced } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
@@ -254,6 +254,10 @@ async function route(request: Request, environment: Environment, context: Execut
         workflow: effectCIWorkflow(context),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
+        waiting: async (repo, branch, id) => {
+          const repository = await artifactsRemote(environment.ARTIFACTS!, repo), namespace = (context.exports as unknown as { readonly Branch: DurableObjectNamespace }).Branch;
+          return repository ? Cloudflare.branchCoordinator(namespace, repository, branch).waiting(id) : [];
+        },
         setupImage: repo => setupImage(environment, context.exports, repo),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
@@ -503,6 +507,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
             { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: instanceId, commit: parameters.revision });
         },
+        replaced: async stepId => (await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId))?.[stepId],
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
         askImage: ask => { imageAsks.set(parameters, ask); },
         planInIsolate }).workflow;
@@ -755,6 +760,14 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
   return built;
 };
 
+/** The run's result, with the steps it left to a commit that landed later, and that commit's run. */
+const withReplaced = async <A>(environment: Environment, exports: unknown, { instanceId, payload }: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, result: A): Promise<A> => {
+  const branch = payload.ref?.replace(/^refs\/heads\//, ""), repo = artifactsRepoName(environment, payload.repository);
+  if (!branch || !repo || payload.ref !== await defaultRef(environment, payload)) return result;
+  const by = await (await runSupersede(environment, { exports, parameters: payload }))?.coordinator.replaced(instanceId).catch(() => undefined);
+  return by && Object.keys(by).length ? markReplaced(result, by, commit => landedRunId(repo, branch, commit)) : result;
+};
+
 /** The run, then revocation of any deploy token it minted, whatever the outcome. */
 export class EffectCIWorkflow extends RunWorkflow {
   /** The run once: as pushed, in its CI.image, or building one. A failed one may leave the Container
@@ -807,7 +820,7 @@ export class EffectCIWorkflow extends RunWorkflow {
         (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
         needed => choose(`${needed.image}: dependencies`, needed));
       passed = true;
-      return result;
+      return await withReplaced(environment, this.ctx.exports, event, result);
     }
     finally {
       const environment = this.env as unknown as Environment;
