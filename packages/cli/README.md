@@ -64,17 +64,16 @@ failed one `× <step>  <time>  failed`. `--format=json` keeps each step's
 `durationMs` in its plan node.
 
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+
-traces the files a script reads, so the next run can replay unchanged scripts
-without input or output lists:
+traces the files a script reads, so there are no input or output lists to write.
+While nothing a step read has changed, the next run starts nothing for it:
 
 ```console
 $ ci run lint build
-  lint    │ $ vp lint src ⚡ cached
-  build   │ $ vp build ⚡ cached
-…
-✓ lint ⚡ reused depends on install
-✓ build ⚡ reused depends on install
+↺ lint  reused
+↺ build  reused
 ```
+
+When something did change, the step runs, and Vite+ still replays its unchanged tasks.
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
 Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
@@ -89,6 +88,10 @@ A script that starts several Vite+ tasks says how many of them were reused:
 
 - Opt a script out of the cache with a Vite+ task that sets `cache: false` in
   `vite.config.ts`.
+- Vite+ doesn't see files outside the workspace: a script that reads one is
+  reused after it changes.
+- A script with a task that sets `cache: false`, or a pattern such as `MY_*` in
+  its `env`, runs every time.
 - Cached scripts get a clean environment. `PATH`, `HOME`, `CI`, `*_TOKEN` and
   similar pass through.
 - When Vite+ can't trace a tool (TypeScript 7.0's `tsc` on macOS), the run

@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { constants as fsConstants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { isAbsolute, join, relative } from "node:path"
+import { isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual, promisify } from "node:util"
 import * as Cache from "effect/Cache"
@@ -48,7 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { projectNodeHome } from "./project-node.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
+import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -1252,6 +1252,45 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const vp = `PATH="$PWD/node_modules/.bin:$PATH" vp`
 
 /**
+ * What a cached `vp run` that just passed read and wrote, or why that isn't known. Vite+'s run plan lists it
+ * for each task. Tracing the dry run that prints the plan adds what Vite+ read to make it: its config, the
+ * manifests, the lockfile. A dry run starts no task, so there is no trace inside a trace.
+ */
+const vitePlusRecord = (run: {
+  readonly root: string; readonly workspace: Workspace; readonly name: string; readonly shown: string; readonly tracer: string
+  readonly before: Trace.Before; readonly held: ReturnType<typeof Trace.heldBefore>; readonly secretWrites: Trace.SecretWrites
+}): Effect.Effect<Trace.TraceRecord | string> => Effect.gen(function* () {
+  const { root, before, secretWrites } = run
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-plan-")), file = join(directory, "trace.json")
+  const found = yield* Effect.tryPromise(async () => {
+    const { stdout } = await promisify(execFile)(run.tracer, [file, "sh", "-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(run.name)}`],
+      { cwd: run.workspace.cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: inheritedEnvironment() })
+    return { tasks: planTrace(stdout, root), vitePlus: JSON.parse(readFileSync(file, "utf8")) as Trace.RawTrace }
+  }).pipe(Effect.orElseSucceed(() => undefined), Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))))
+  if (!found) return "Vite+ didn't say what it read"
+  const { tasks, vitePlus } = found
+  if (typeof tasks === "string") return tasks
+  if (vitePlus.incomplete) return vitePlus.incomplete
+  const planned = vitePlus.reads.map(path => resolve(run.workspace.cwd, path))
+  // Vite+ lists only the variables that were set, so another one that matches would go unseen.
+  const pattern = planned.filter(path => /\/vite\.config\.[cm]?[jt]s$/.test(path) && !path.includes("/node_modules/"))
+    .flatMap(path => StepReplay.moduleTexts(path, root)).map(envPattern).find(Boolean)
+  if (pattern) return `a task may use every variable named ${pattern}`
+  const wrote = new Set(tasks.writes)
+  const record = Trace.recordRun(root, realpathSync(run.workspace.cwd), run.shown, {
+    exitCode: 0, incomplete: null,
+    // Vite+ looks at each output too: only a task that read one depends on it.
+    reads: [...planned.filter(path => !wrote.has(path)), ...tasks.reads].filter(path => !vitePlusOwn(path, wrote)),
+    readDirs: [...vitePlus.readDirs, ...tasks.readDirs],
+    writes: tasks.writes.filter(path => !vitePlusOwn(path, wrote)),
+  }, before, secretWrites, false, run.held)
+  if (!record) return "a task installs, removes a file or changes Git's data"
+  const changed = Trace.changedWhileRunning(root, record, before)
+  if (changed !== undefined) return `'${changed}' changed while it ran`
+  return Trace.holdsSecret(secretWrites, root, record) ?? { ...record, env: Object.fromEntries(tasks.env.map(name => [name, Trace.variableDigest(name)])) }
+})
+
+/**
  * Runs a script or Vite+ task with `vp run`. A dry run first logs whether each step would
  * hit the cache, and every change behind a miss; at Debug, also the cached run's inputs and
  * outputs. A forced run (`effect-ci run --force`) adds `--no-cache`, so every step runs.
@@ -1262,7 +1301,7 @@ const vitePlusRun = (
   cache: boolean,
   // For a `workspace.exec` command: what the plan shows. `alias`: one task of a script that only
   // starts Vite+ tasks, which runs that task directly (no nested-task check).
-  adHoc?: { readonly command: string; readonly alias?: boolean },
+  adHoc?: { readonly command: string; readonly alias?: boolean; readonly tracer?: string | undefined },
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
@@ -1312,28 +1351,48 @@ const vitePlusRun = (
   }
   const shown = adHoc?.command ?? `vp run ${name}`
   const node = (yield* Runtime).nodes.get(yield* CurrentStep)
+  let printed = { stdout: "", stderr: "" }
   const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     [displayedCommand]: shown,
     [vitePlusTasks]: true,
     // The summary says what Vite+ reused: by its own mark on each replayed task, since a dry run can't always tell.
-    [commandPrinted]: ({ stdout }) => {
+    [commandPrinted]: ({ stdout, stderr }) => {
+      printed = { stdout: presentCacheHits(stdout), stderr }
       if (node && tasks) node.tasks = { reused: (node.tasks?.reused ?? 0) + Math.min(tasks, cacheHits(stdout)), total: (node.tasks?.total ?? 0) + tasks }
     },
+  })
+  const replay = yield* ownReplay, mark = replay?.commands.length ?? 0, uncachedBefore = replay?.uncached ?? true
+  /** Runs it once. A cached pass gives the step its record, so an unchanged step starts no `vp` next time. */
+  const recorded = (flags: string, trace: boolean) => Effect.gen(function* () {
+    if (!executing || !replay || !adHoc?.tracer || flags !== " --cache") return yield* once(flags, trace)
+    const secretWrites = yield* SecretWrites, before = Trace.beforeRun(root), held = Trace.heldBefore(secretWrites, root, before)
+    const result = yield* once(flags, trace)
+    const record = yield* vitePlusRecord({ root, workspace, name, shown, tracer: adHoc.tracer, before, held, secretWrites })
+    if (typeof record === "string") yield* Effect.logInfo(`${shown}: not cached: ${record}`)
+    else {
+      replay.uncached = uncachedBefore
+      replay.commands.push(ran({ root, record, ...printed }))
+    }
+    return result
   })
   // Superseded by its inputs like a traced command (see supersedeByInputs): Vite+'s plan says what it read.
   const run = (flags: string, trace: boolean) => !executing ? once(flags, trace) : supersedeByInputs({
     root, label: shown, prediction,
-    attempt: once(flags, trace).pipe(Effect.map(result => ({ result,
+    attempt: recorded(flags, trace).pipe(Effect.map(result => ({ result,
       reads: flags === " --cache"
         ? readPlan.pipe(Effect.map(body => planInputs(body, root)), Effect.orElseSucceed(() => prediction))
         : Effect.succeed(prediction) }))),
     // Vite+ fingerprints a task's inputs after it ran, so it cached this pass for files that changed
     // while it ran. It can't drop one task's entry: clear its cache, so no run replays that pass.
-    stale: () => flags !== " --cache" ? Effect.void : Effect.logWarning(
+    stale: (rerun) => Effect.sync(() => {
+      if (!replay) return
+      if (rerun) replay.commands.length = mark
+      else replay.uncached = true
+    }).pipe(Effect.andThen(flags !== " --cache" ? Effect.void : Effect.logWarning(
       `${shown}: its inputs changed while it ran, and Vite+ cached the run for the new files: clearing the Vite+ cache (vp cache clean)`,
     ).pipe(Effect.andThen(Effect.tryPromise(() => promisify(execFile)("sh", ["-c", `${vp} cache clean`],
-      { cwd: workspace.cwd, env: inheritedEnvironment() })).pipe(Effect.ignore))),
+      { cwd: workspace.cwd, env: inheritedEnvironment() })).pipe(Effect.ignore))))),
   })
   if (!adHoc || adHoc.alias || noCache === " --no-cache") return yield* run(noCache, traced)
   // A cached `vp run` or `vpr` started inside a traced task can't spawn its own task on macOS
@@ -1559,10 +1618,10 @@ const vitePlusExec = (workspace: Workspace, command: string, tracer: string | un
     const tasks = script ? aliasTasks(workspace.cwd, script) : undefined
     if (tasks) {
       // The plan shows the command the workflow wrote (`pnpm lint`), not the task it starts.
-      for (const task of tasks) yield* vitePlusRun(workspace, task, true, { command, alias: true })
+      for (const task of tasks) yield* vitePlusRun(workspace, task, true, { command, alias: true, tracer })
       return workspace
     }
-    if (script) return yield* vitePlusRun(workspace, script, true, { command })
+    if (script) return yield* vitePlusRun(workspace, script, true, { command, tracer })
     if (tracer) return yield* traceExec(workspace, command, tracer)
     return yield* workspace.exec(command, { [uncached]: true })
   }).pipe(Effect.catchIf(

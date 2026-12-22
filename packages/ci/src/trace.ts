@@ -67,6 +67,8 @@ export interface TraceRecord {
   readonly folders?: ReadonlyArray<string>
   /** What `npm ci` left in `node_modules`: never copied, so it counts only while it is still there, untouched. */
   readonly installed?: Installed
+  /** The variables a Vite+ task declares, by keyed hash; null when unset. */
+  readonly env?: Readonly<Record<string, string | null>>
 }
 
 /** Each `node_modules` folder an `npm ci` made. `by`: the Node, npm and npm settings it ran with. */
@@ -162,6 +164,9 @@ export const keyed = (value: string | Buffer): string => {
   }
   return createHmac("sha256", machineKey).update(value).digest("hex")
 }
+
+/** One variable of this process, never in plain text. */
+export const variableDigest = (name: string): string | null => process.env[name] === undefined ? null : keyed(process.env[name])
 
 /** The variables that key a cached run, sorted. A credential counts by its name only, and any other
  * value that could be secret by this machine's keyed hash. */
@@ -1094,7 +1099,8 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
  * Any other must hold what the run left there, or be missing as it was before the run: anything else
  * is someone's change, which a replay would overwrite.
  */
-export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed">): string | undefined => {
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed" | "env">): string | undefined => {
+  for (const [name, digest] of Object.entries(record.env ?? {})) if (variableDigest(name) !== digest) return `$${name}`
   const replaced = new Set(record.replaced)
   for (const [path, digest] of Object.entries(record.outputs)) {
     // An input too: what the step found there is checked below.
