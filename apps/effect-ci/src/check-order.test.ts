@@ -4,6 +4,7 @@ import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { MinimumLogLevel } from "effect/References";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,8 +16,10 @@ import { type NextChecks, splitPlan, type PlannedCheck } from "./standalone-prog
 
 /** A use of step `to`: optional, behind a gate, or with its failure caught. */
 interface Use { readonly to: number; readonly how: ReadonlyArray<string> }
-/** What a body does, in order: one use, several beside each other (`CI.all`), or a command of its own. */
-type Uses = ReadonlyArray<Use | ReadonlyArray<Use> | "command">
+/** The second in a finalizer of the first; or the first in a fork, joined after the second. */
+interface Pair { readonly pair: "finally" | "fork"; readonly uses: readonly [Use, Use] }
+/** What a body does, in order: one use, several beside each other (`CI.all`), a pair, or a command of its own. */
+type Uses = ReadonlyArray<Use | ReadonlyArray<Use> | Pair | "command">
 interface Shape { readonly top: Uses; readonly steps: ReadonlyArray<{ readonly uses: Uses; readonly fails: boolean | "crashes" }>; readonly event: readonly [name: string, ref: string] }
 
 const gates: Readonly<Record<string, CI.Condition>> = { main: CI.Condition.ref("refs/heads/main"), push: CI.Condition.event("Push"), queue: CI.Condition.event("MergeQueue") };
@@ -35,7 +38,11 @@ const randomShape = (random: () => number, commands = 0): Shape => {
     }
     // In any order: a workflow may ask for a step, then for one that uses it.
     const mixed = found.map(use => [random(), use] as const).sort(([a], [b]) => a - b).map(([, use]) => use), out: Array<Uses[number]> = [];
-    while (mixed.length) if (from >= 0 && random() < commands) out.push("command"); else out.push(mixed.length > 1 && random() < 0.3 ? mixed.splice(0, 2) : mixed.shift()!);
+    while (mixed.length) if (from >= 0 && random() < commands) out.push("command"); else {
+      if (mixed.length < 2 || random() > 0.4) { out.push(mixed.shift()!); continue; }
+      const uses = mixed.splice(0, 2) as [Use, Use], kind = random();
+      out.push(kind < 0.5 ? uses : { pair: kind < 0.75 ? "finally" : "fork", uses });
+    }
     return out;
   };
   return { steps: Array.from({ length: count }, (_, index) => ({ uses: uses(index), fails: random() < 0.3 && (random() < 0.25 ? "crashes" as const : true) })), top: uses(-1), event: pick(events) };
@@ -55,7 +62,10 @@ const expected = ({ steps, top }: Shape, event: CI.Event) => {
     if (end === "needs" || (end === "fails" && !how.includes("optional"))) unmet.add(by);
     return end === "ok" || (end === "fails" && how.includes("optional")) || how.includes("caught");
   };
-  const all = (uses: Uses, by?: number) => uses.every(each => each === "command" ? true : "to" in each ? use(each, by) : each.map(one => use(one, by)).every(Boolean));
+  const all = (uses: Uses, by?: number) => uses.every(each => each === "command" ? true : "pair" in each
+    // What a finalizer asks for may fail, but not crash.
+    ? each.pair === "finally" ? [use(each.uses[0], by), use(each.uses[1], by) || !crashed.has(by ?? -1)].every(Boolean) : [use(each.uses[0], by), use(each.uses[1], by)].every(Boolean)
+    : "to" in each ? use(each, by) : each.map(one => use(one, by)).every(Boolean));
   const run = (id: number) => {
     // Its own error, that no command gave, counts as theirs when one it needs failed.
     if (!ended.has(id)) { const ready = all(steps[id]!.uses, id); if (ready) ran.push(id); ended.set(id, !ready ? crashed.has(id) ? "crashes" : "needs" : steps[id]!.fails === "crashes" ? "crashes" : steps[id]!.fails ? unmet.has(id) ? "needs" : "fails" : "ok"); }
@@ -71,7 +81,13 @@ const planned = async ({ steps, top, event: [name, ref] }: Shape, cwd: string, o
     const step = how.reduce((step, each) => each === "caught" ? step : each === "optional" ? CI.optional(step) : step.pipe(CI.when(gates[each]!)), made[to]);
     return how.includes("caught") ? step.pipe(Effect.catch(() => Effect.void)) : step;
   };
-  const all = function* (uses: Uses): any { for (const each of uses) yield* each === "command" ? command() : "to" in each ? use(each) : CI.all(each.map(use)); };
+  const pair = function* ({ pair, uses: [first, second] }: Pair): any {
+    if (pair === "finally") return yield* use(first).pipe(Effect.ensuring(Effect.ignore(use(second))));
+    const fork: any = yield* Effect.forkChild(use(first));
+    yield* use(second);
+    yield* Fiber.join(fork);
+  };
+  const all = function* (uses: Uses): any { for (const each of uses) yield* each === "command" ? command() : "pair" in each ? pair(each) : "to" in each ? use(each) : CI.all(each.map(use)); };
   for (let id = steps.length - 1; id >= 0; id--) made[id] = CI.step(`s${id}`, function* (): any {
     yield* all(steps[id]!.uses);
     yield* own(id);
@@ -139,9 +155,20 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
     const body = (uses: Uses, name: string): End => {
       for (const [index, each] of uses.entries()) {
         if (each === "command") { did.add(`${name}'s command ${index}`); continue; }
-        const ends = ("to" in each ? [each] : each).map(one => { const end = runs(one) ? step(one.to) : "ok"; return end === "waits" || end === "ok" ? end : one.how.includes("caught") || (end === "fails" && one.how.includes("optional")) ? "ok" : "needs"; });
+        const several = "to" in each ? [each] : "pair" in each ? each.uses : each;
+        const one = (one: Use): End => { const end = runs(one) ? step(one.to) : "ok"; return end === "waits" || end === "ok" ? end : one.how.includes("caught") || (end === "fails" && one.how.includes("optional")) ? "ok" : "needs"; };
+        let end: End | undefined;
+        if ("pair" in each) {
+          const first = one(several[0]!);
+          // The finalizer only starts once the first ended, and may fail. A fork is joined last.
+          if (each.pair === "finally") end = first === "waits" ? first : one(several[1]!) === "waits" ? "waits" : first === "ok" ? undefined : first;
+          else { const second = one(several[1]!); end = second === "ok" ? first === "ok" ? undefined : first : second; }
+          if (end) return end;
+          continue;
+        }
+        const ends = several.map(one);
         // What runs beside it ends first.
-        const end = ends.find(end => end === "waits") ?? ends.find(end => end === "needs");
+        end = ends.find(end => end === "waits") ?? ends.find(end => end === "needs");
         if (end) return end;
       }
       return "ok";
@@ -172,7 +199,7 @@ const early = async (shape: Shape, cwd: string): Promise<string | undefined> => 
 
 const text = ({ steps, top, event }: Shape) => {
   const one = ({ to, how }: Use) => [`s${to}`, ...how].join("|");
-  const uses = (all: Uses) => all.map(each => each === "command" ? each : "to" in each ? one(each) : `all(${each.map(one).join(", ")})`).join("; ");
+  const uses = (all: Uses) => all.map(each => each === "command" ? each : "pair" in each ? `${each.pair}(${each.uses.map(one).join(", ")})` : "to" in each ? one(each) : `all(${each.map(one).join(", ")})`).join("; ");
   return `${event.join(" ")}: ${uses(top)}\n${steps.map((step, id) => `  s${id}${step.fails ? ` (${step.fails === true ? "fails" : step.fails})` : ""}: ${uses(step.uses)}`).join("\n")}`;
 };
 

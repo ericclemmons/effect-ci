@@ -557,7 +557,7 @@ const Together = Context.Reference<{ readonly parent: string; readonly ids: Read
 const plainAsk: Ask = { conditions: [], live: true, optional: false }
 const Asking = Context.Reference<Ask>("@effect-ci/Asking", { defaultValue: () => plainAsk })
 /** The steps this run fails with (StepsNeeded), and the first that failed. */
-const Needed = Context.Reference<{ readonly ids: ReadonlySet<string>; readonly fail: () => void; readonly failed: Deferred.Deferred<never, unknown> } | undefined>("@effect-ci/Needed", { defaultValue: () => undefined })
+const Needed = Context.Reference<{ readonly ids: ReadonlySet<string>; readonly fail: () => void; readonly failed: Deferred.Deferred<never, unknown>; over: boolean } | undefined>("@effect-ci/Needed", { defaultValue: () => undefined })
 /** While a plan finds its checks: how the steps the workflow asks for end (plan-checks.ts). */
 const PlanGate = Context.Reference<Gate | undefined>("@effect-ci/PlanGate", { defaultValue: () => undefined })
 /** Ends a step the workflow asked for as `gate` says. Its body was planned, or is now. */
@@ -2064,6 +2064,8 @@ const runStep = <A>(
         `Step ${id} is yielded inside another step's native checkpoint; give that step checkpoint "command" or the default`,
       ))
     }
+    // A step that has to pass before this one failed. What a finalizer asks for now, the workflow never got to.
+    if ((yield* Needed)?.over) return yield* Effect.interrupt
     const runtime = yield* Runtime, parent = yield* CurrentStep, gate = parent === "$workflow" ? yield* PlanGate : undefined
     // Asked for again by another evaluation of the same workflow, which makes a step in its body anew.
     if (gate && runtime.nodes.has(id)) return (yield* gated(gate, id, Cache.get(runtime.cache, id))) as A
@@ -2086,7 +2088,7 @@ const runStep = <A>(
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
     const asked = Cache.get(runtime.cache, id).pipe(Effect.provideService(Asking, plainAsk),
-      needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.never)))) : (self) => self)
+      needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
     const value = instead?.id === id ? instead.value as A : own
     // An install does what these files say; what the step's commands read of it is recorded as ever.
@@ -2981,7 +2983,7 @@ const makeRuntime = (
             received.delete(id)
             work.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
-            const watched = Effect.provideService(Effect.provideService(effect, WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, effect), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
@@ -3918,7 +3920,7 @@ const interpret = <A>(
     for (const name of secrets.allowEnv ?? []) markedSecrets.names.add(name)
     const secretWrites = Trace.secretWrites(markedSecrets.values)
     runningWorkflows++
-    const needs = yield* StepsNeeded, needed = needs.ids.length ? { ids: new Set(needs.ids), fail: needs.failed, failed: yield* Deferred.make<never, unknown>() } : undefined
+    const needs = yield* StepsNeeded, needed = needs.ids.length ? { ids: new Set(needs.ids), fail: needs.failed, failed: yield* Deferred.make<never, unknown>(), over: false } : undefined
     const evaluate = <A, E, R>(effect: Effect.Effect<A, E, R>) => runtime.root(effect).pipe(
       Effect.provideService(Needed, needed),
       Effect.provideService(Runtime, runtime),
@@ -3931,12 +3933,15 @@ const interpret = <A>(
       Effect.provideService(SecretStore, secrets),
       Effect.provideService(SecretWrites, secretWrites),
     )
-    const result = yield* evaluate((needed ? Effect.raceFirst(workflowDefinition.effect, Deferred.await(needed.failed)) : workflowDefinition.effect).pipe(
+    const result = yield* evaluate((needed ? Effect.forkDetach(workflowDefinition.effect).pipe(Effect.flatMap((fiber) => Effect.raceFirst(Fiber.join(fiber), Deferred.await(needed.failed)).pipe(
+      // Not waited for once a needed step failed: a finalizer may wait for that step. The process ends when its commands have.
+      Effect.ensuring(Effect.suspend(() => needed.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber)))))) : workflowDefinition.effect).pipe(
       // `Effect.validate` lets concurrent actions finish and fails with every error.
       // A failure shared by several branches is one failure.
       Effect.mapError((error) => Array.isArray(error) && error.length > 0 ? failedTogether(error) : error),
       Effect.catchCauseIf(cause => Cause.hasFails(cause) || Cause.hasDies(cause),
         cause => runtime.unwind(Cause.squash(cause)).pipe(
+          Effect.provideService(Needed, undefined),
           Effect.flatMap(() => Effect.failCause(cause)),
         )),
     )).pipe(

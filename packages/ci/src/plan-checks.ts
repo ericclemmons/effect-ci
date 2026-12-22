@@ -47,7 +47,7 @@ export interface Gate {
   readonly looked: Set<string>
   /** The code waits for a step that never ends. */
   open: boolean
-  /** Until when it waits for promises. After that, nothing can be told of this workflow (`gaveUp`). */
+  /** Until when it runs. After that, nothing can be told of this workflow (`gaveUp`). */
   readonly deadline: number
   gaveUp: boolean
   /** The code went as far as it gets. What a finalizer asks for once it's interrupted doesn't count. */
@@ -124,17 +124,15 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: Gate): Ef
       cancel()
       cancel = () => {}
       const states = [...live.values()]
-      if (!states.length || states.includes("runs")) return
-      if (states.includes("outside")) {
-        const timer = setTimeout(() => { gate.gaveUp = true; resume(Effect.undefined) }, Math.max(0, gate.deadline - Date.now()))
-        cancel = () => clearTimeout(timer)
-        // A fiber that ended is gone just before the one that waits for it goes on: first whatever Effect has scheduled.
-      } else cancel = nextTurn(quiet)
+      // A fiber that ended is gone just before the one that waits for it goes on: first whatever Effect has scheduled.
+      if (states.length && states.every((state) => state === "waits")) cancel = nextTurn(quiet)
     }
     check()
-    return Effect.sync(() => { cancel(); check = () => {} })
+    // A promise that takes too long, or code that never ends (`retry` with no limit).
+    const late = setTimeout(() => { gate.gaveUp = true; resume(Effect.undefined) }, Math.max(0, gate.deadline - Date.now()))
+    return Effect.sync(() => { cancel(); clearTimeout(late); check = () => {} })
   })
-  return Clock.clockWith((real) => Effect.forkChild(Effect.withSupervisor(effect.pipe(Effect.provideService(Clock.Clock, clock(real))), supervisor))).pipe(Effect.flatMap((fiber) =>
+  return Clock.clockWith((real) => Effect.forkDetach(Effect.withSupervisor(effect.pipe(Effect.provideService(Clock.Clock, clock(real))), supervisor))).pipe(Effect.flatMap((fiber) =>
     Effect.raceFirst(Fiber.await(fiber).pipe(Effect.map((exit) => exit._tag === "Success")), quiet).pipe(
       // Not waited for: a finalizer may wait for a step that never ends here.
       Effect.ensuring(Effect.sync(() => { gate.over = true; fiber.interruptUnsafe() })))))
@@ -150,16 +148,14 @@ export const planChecks = <R>(down: ReadonlyArray<FailedCheck>, first: ReadonlyA
   // A check may have started before the last failure, so a later plan never counts on more from it than an earlier one asked.
   const deadline = Date.now() + 10_000
   let plan = yield* planOnce([], bodies, run, undefined, deadline)
-  // Something the code keeps between runs (a value at the top of ci.ts) would hide steps from every run but the first.
-  // So whatever the reason: each step the plan itself asked for is run by a check, or there are no checks.
-  const run2 = plan.varies ? plan : yield* planOnce([], undefined, run, undefined, deadline)
-  if (plan.varies || run2.varies || !same(plan.asked, first) || !same(plan.asked, run2.asked) || !first.every((id) => plan.checks.some(({ runs }) => runs.includes(id)))) return { ...plan, varies: true }
-  for (let count = 1; count <= down.length; count++) plan = yield* planOnce(down.slice(0, count), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])), deadline)
+  // Whatever the reason: each step the plan itself asked for is run by a check, or there are no checks.
+  if (plan.varies || !same(plan.asked, first) || !first.every((id) => plan.checks.some(({ runs }) => runs.includes(id)))) return { ...plan, varies: true }
+  for (let count = 1; count <= down.length && !plan.varies; count++) plan = yield* planOnce(down.slice(0, count), bodies, run, new Map(plan.checks.map(({ id, needs = [] }) => [id, new Set(needs)])), deadline)
   return plan
 })
 const same = (some: ReadonlyArray<string>, others: ReadonlyArray<string>) => some.length === others.length && some.every((id) => others.includes(id))
 interface Bodies { readonly opens: (from: string, id: string, earlier: (other: string) => boolean) => boolean; readonly runs: (id: string) => ReadonlySet<string> }
-const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies | undefined, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
+const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gate: Gate) => Effect.Effect<boolean | undefined, never, R>, before: ReadonlyMap<string, ReadonlySet<string>> | undefined, deadline: number): Effect.Effect<PlanChecks, never, R> => Effect.gen(function* () {
   const failed = new Map(down.flatMap((check) => check.stuck ? [] : [[check.id, check] as const])), stuck = new Set(down.flatMap((check) => check.stuck ? [check.id] : []))
   const looked = new Set<string>()
   let gaveUp = false
@@ -171,8 +167,6 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies | undefine
     return { passed, reached: gate.reached, looked: gate.looked.size > 0 }
   })
   const whole = yield* evaluate(() => false)
-  const varies = whole.passed === undefined && (gaveUp || !stuck.size) ? { varies: true as const } : {}
-  if (!bodies) return { checks: [], asked: [...whole.reached], passes: false, ...varies }
   const ids = [...whole.reached].filter((id) => !failed.has(id) && !stuck.has(id)), after = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]))
   for (const id of ids) {
     const { reached } = yield* evaluate((other) => other === id)
@@ -184,16 +178,21 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies | undefine
     if (!(yield* evaluate((other) => !before.has(other))).reached.has(id))
       for (const other of ids.slice(0, index)) before.add(other)
   }
-  const recovers = new Map<string, "own" | "any">(), looks = new Set<string>()
+  const recovers = new Map<string, "own" | "any">(), looks = new Set<string>(), twice: Array<readonly [reached: ReadonlySet<string>, also: ReadonlyArray<FailedCheck>]> = [[whole.reached, []]]
   for (const id of ids) for (const own of [true, false]) {
     const { passed, reached, ...saw } = yield* evaluate(() => false, [{ id, own }])
+    twice.push([reached, [{ id, own }]])
     if (saw.looked) { looks.add(id); break }
     if (!passed && ![...reached].some((other) => other !== id && !failed.has(other) && !stuck.has(other) && (!after.has(other) || after.get(other)!.has(id)))) break
     recovers.set(id, own ? "own" : "any")
   }
   // Whatever the reason, one that waits for itself would never start.
   const loops = (id: string, from = id, seen = new Set<string>()): boolean => [...after.get(from) ?? []].some((other) => other === id || (!seen.has(other) && !!seen.add(other) && loops(id, other, seen)))
-  if (gaveUp || ids.some((id) => loops(id))) return { checks: [], asked: [...whole.reached], passes: false, varies: true }
+  // Something the code keeps between runs (a value at the top of ci.ts) would hide steps from every run but the first: so each
+  // way it may end is tried again, and has to ask for the same.
+  let varies = whole.passed === undefined && !stuck.size
+  for (const [reached, also] of twice) varies ||= !same([...reached], [...(yield* evaluate(() => false, also)).reached])
+  if (gaveUp || varies || ids.some((id) => loops(id))) return { checks: [], asked: [...whole.reached], passes: false, varies: true }
   // A step that everything after it starts with, and that another check runs, needs no Container of its own.
   // One the code goes on without does: what comes next may not wait for it.
   // That one runs it too when it doesn't get to it, so nothing else may still have to come before.
@@ -216,5 +215,5 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies | undefine
     const needed = needs(id)
     return { id, after: nearest(id), runs: [id, ...bodies.runs(id)], ...(recovers.has(id) ? { recovers: recovers.get(id)! } : {}), ...(looks.has(id) ? { looks: true as const } : {}), ...(needed.length ? { needs: needed } : {}) }
   }),
-    asked: [...whole.reached], passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}), ...varies }
+    asked: [...whole.reached], passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}) }
 })

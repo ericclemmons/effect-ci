@@ -1431,9 +1431,46 @@ test("the host orders what a workflow asks for however its code waits: forks, pa
   const ensured = function* () { yield* test.pipe(Effect.ensuring(Effect.ignore(cleanup))); yield* deploy; };
   assert.equal(await planned(ensured), "test[] cleanup[test] deploy[cleanup]");
   assert.equal(await planned(ensured, failed), "cleanup[] fails");
+  // A finalizer that does several things at once waits for its own.
+  for (const several of [CI.all([cleanup, rollback]), Effect.timeout(CI.all([cleanup, rollback]), "1 minute"), Effect.flatMap(Effect.forkChild(CI.all([cleanup, rollback])), fork => Fiber.join(fork as any))] as ReadonlyArray<any>)
+    assert.equal(await planned(function* () { yield* test.pipe(Effect.ensuring(Effect.ignore(several))); yield* deploy; }), "test[] cleanup[test] rollback[test] deploy[cleanup,rollback]");
   assert.equal(await planned(function* () { yield* test; yield* deploy.pipe(Effect.onError(() => Effect.ignore(rollback))); }), "test[] deploy[test]");
   assert.equal(await planned(function* () { yield* test.pipe(Effect.onExit(exit => Effect.ignore(Exit.isSuccess(exit) ? deploy : rollback))); }), "test[] deploy[test]");
   assert.equal(await planned(function* () { yield* Effect.acquireUseRelease(lint, () => test, () => Effect.ignore(cleanup)); yield* deploy; }), "lint[] test[lint] cleanup[test] deploy[cleanup]");
+});
+
+test("a step whose code started something beside a needed step never replaces that step's own check", async () => {
+  const test = CI.step("test", running("test")), deploy = CI.step("deploy", running("deploy")), promise = Effect.promise(async () => {});
+  const order = async (body: () => Generator<any, any, any>) => {
+    const ship = CI.step("ship", body);
+    return (await checksOf(function* () { yield* test; yield* ship; }, { test, deploy, ship }))!.map(({ stepId, after }) => `${stepId}[${after}]`).join(" ");
+  };
+  assert.equal(await order(function* () { yield* test; yield* deploy; }), "ship[]");
+  for (const body of [
+    function* (): any { const fork = yield* Effect.forkChild(deploy); yield* test; yield* Fiber.join(fork as any); },
+    function* (): any { const fork = yield* Effect.forkDetach(deploy); yield* test; yield* Fiber.join(fork as any); },
+    function* (): any { const fork = yield* Effect.forkScoped(deploy); yield* test; yield* Fiber.join(fork as any); },
+    function* (): any { const fork = yield* Effect.forkChild(Effect.promise(async () => {})); yield* CI.all([test]); yield* Fiber.join(fork as any); },
+    function* (): any { yield* promise; yield* test; },
+    function* (): any { yield* CI.all([deploy, test]); },
+    function* (): any { yield* Effect.raceFirst(deploy, test); },
+  ]) assert.equal(await order(() => (Effect.scoped(Effect.gen(body)) as any)[Symbol.iterator]()), "test[] ship[test]", body.toString());
+});
+
+test("planning ends, whatever the code does after a failure", { timeout: 60_000 }, async () => {
+  const test = CI.step("test", running("test")), deploy = CI.step("deploy", running("deploy")), started = Date.now();
+  assert.equal(await checksOf(function* () { yield* Effect.retry(test as any, { while: () => true }); yield* deploy; }, { test, deploy }), undefined);
+  assert.ok(Date.now() - started < 30_000);
+});
+
+test("steps kept at the top of ci.ts for after a failure are never lost", async () => {
+  const step = (id: string): any => CI.step(id, running(id)), test = step("test"), lint = step("lint"), deploy = step("deploy"), strict = step("strict");
+  for (const catches of [[lint], [lint, test]]) for (const failed of [[], [{ id: "lint", own: true }], [{ id: "test", own: true }, { id: "lint", own: true }]]) {
+    const once: any = Effect.runSync(Effect.cached(CI.all([strict]) as any));
+    const body = function* (): any { for (const each of catches) yield* each.pipe(Effect.catch(() => once)); if (catches.length === 1) yield* CI.optional(test); yield* deploy; };
+    const plan = splitPlan(JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), test, lint, deploy, strict }, [], process.cwd(), undefined, failed))));
+    assert.ok(plan && "varies" in plan && plan.varies, JSON.stringify(plan));
+  }
 });
 
 test("a workflow that asks for less the second time never deploys without its tests", async () => {

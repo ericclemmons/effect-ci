@@ -1045,7 +1045,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     if (failure !== undefined) return yield* planFailed(failure);
     const next = splitPlan(planned, options.event), looked = (planned as { readonly plan: { readonly plan: { readonly next?: CIInternal.PlanChecks } } }).plan.plan.next?.looked;
     if (looked?.length) return yield* new PlanFailed({ message: looksAt(looked) });
-    if (!next || !("checks" in next)) return yield* new PlanFailed({ message: `after ${failed.map(({ id }) => id).join(" and ")} failed, ci.ts makes a step while it runs, so it can't run in a Container of its own${next ? `: ${next.made.join(", ")}` : ""}` });
+    if (!next || !("checks" in next)) return yield* new PlanFailed({ message: `after ${failed.map(({ id }) => id).join(" and ")} failed, ci.ts ${next && next.made.length ? `makes a step while it runs, so it can't run in a Container of its own: ${next.made.join(", ")}` : "asks for other steps each time it runs, so a host can't tell what comes next"}` });
     return next;
   });
   return {

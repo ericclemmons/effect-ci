@@ -11,6 +11,8 @@ import * as Supervisor from "effect/Supervisor"
 interface Sequence {
   /** The body itself, not a branch beside others. */
   readonly own: boolean
+  /** It started a fiber, or waited for something outside, before its first demand: that may do anything meanwhile. */
+  busy: boolean
   frontier: ReadonlyArray<string>
   readonly forks: Array<Fork>
 }
@@ -48,12 +50,13 @@ export const makeDemandOrder = () => {
   const supervisor: Supervisor.Supervisor = {
     onStart: (fiber, parent) => {
       // The supervisor runs only inside `root`, which provides a sequence.
-      if (!parent) return void (raced.add(fiber), sequences.set(fiber, Context.getUnsafe(fiber.context, CurrentSequence)))
-      const from = sequences.get(parent)
+      const from = parent ? sequences.get(parent) : Context.getUnsafe(fiber.context, CurrentSequence)
       if (!from) return
+      from.busy = true
+      if (!parent) return void (raced.add(fiber), sequences.set(fiber, from))
       const earlier = from.forks.filter((fork) => fork.resumption !== resumptions.get(parent))
       const sequence: Sequence = {
-        own: false,
+        own: false, busy: false,
         frontier: [...new Set([...from.frontier, ...earlier.flatMap((fork) => completed(fork.sequence))])],
         forks: [],
       }
@@ -61,7 +64,7 @@ export const makeDemandOrder = () => {
       sequences.set(fiber, sequence)
     },
     onEnd: () => {},
-    onBlock: () => {},
+    onBlock: (fiber, blockedOn) => { const sequence = sequences.get(fiber); if (sequence && !blockedOn) sequence.busy = true },
     onUnblock: (fiber) => { resumptions.set(fiber, {}) },
   }
 
@@ -72,13 +75,13 @@ export const makeDemandOrder = () => {
      */
     root: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
       Effect.forkChild(Effect.withFiber((fiber) => {
-        const sequence: Sequence = { own: true, frontier: [], forks: [] }
+        const sequence: Sequence = { own: true, busy: false, frontier: [], forks: [] }
         sequences.set(fiber, sequence)
         return Effect.provideService(effect, CurrentSequence, sequence)
       })).pipe(Effect.flatMap(Fiber.join), Effect.provide(Supervisor.layer(supervisor))),
     /** Runs an action's body, or a rollback, as a sequence of its own that starts empty. */
     sequence: <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.withFiber((fiber) => {
-      const sequence: Sequence = { own: true, frontier: [], forks: [] }
+      const sequence: Sequence = { own: true, busy: false, frontier: [], forks: [] }
       sequences.set(fiber, sequence)
       return Effect.provideService(effect, CurrentSequence, sequence)
     }),
@@ -86,7 +89,7 @@ export const makeDemandOrder = () => {
      * Records that the current sequence demands `id`, and returns what a first
      * demand must start after. A repeated demand adds no order to `id`; it only
      * completes before the sequence's next demand. `opens`: the body asks for it
-     * before any other, and waits for it alone. Every demand runs inside `root`,
+     * before it does anything else, and waits for it alone. Every demand runs inside `root`,
      * so its fiber has a sequence.
      */
     demand: (id: string, live = true, reached: () => boolean = () => true): Effect.Effect<{ readonly before: ReadonlyArray<string>; readonly holds: boolean; readonly opens: boolean }> => Effect.yieldNow.pipe(
@@ -94,7 +97,7 @@ export const makeDemandOrder = () => {
       // resumes before the next `Effect.all`, even when no action waits.
       Effect.andThen(Effect.withFiber((fiber) => {
         const sequence = sequences.get(fiber)!
-        const before = [...new Set(completed(sequence))], opens = !before.length && sequence.own && !raced.has(fiber)
+        const before = [...new Set(completed(sequence))], opens = !before.length && !sequence.busy && sequence.own && !raced.has(fiber)
         if (!live || !reached()) {
           // A use the event skips orders nothing: what comes next still waits for what came before it.
           // In a body only a skipped use asked for, the order of its own steps stands.
@@ -111,7 +114,13 @@ export const makeDemandOrder = () => {
     /** The body is about to ask for its first steps, and waits for them all. */
     opening: Effect.withFiber((fiber) => {
       const sequence = sequences.get(fiber)
-      return Effect.succeed(!!sequence && sequence.own && !raced.has(fiber) && !completed(sequence).length)
+      return Effect.succeed(!!sequence && sequence.own && !sequence.busy && !raced.has(fiber) && !completed(sequence).length)
+    }),
+    /** The body's own code starts here: what the runtime did before isn't its doing. */
+    begins: Effect.withFiber((fiber) => {
+      const sequence = sequences.get(fiber)
+      if (sequence) sequence.busy = false
+      return Effect.void
     }),
     demanded: (id: string): boolean => demanded.has(id),
     /** Counts `id` as demanded; false when it already was. */

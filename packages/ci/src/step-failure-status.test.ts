@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as CI from "./index.ts";
+import { StepsNeeded } from "./internal.ts"
 import * as Effect from "effect/Effect";
 
 test("thrown and typed failures mark their origin failed and blocked dependents skipped", async () => {
@@ -68,4 +69,18 @@ test("an optional step may fail; what it needs may not, one or several together"
   assert.deepEqual(await run(function* () { throw new Error("crashed") }), ["Failure", "failed"])
   const together = CI.step("both", function* () { yield* CI.all([fails("lint"), fails("types")]) })
   assert.deepEqual(await run(function* () { yield* together }), ["Failure", "skipped"])
+})
+
+test("a needed step that fails ends the run, also when a finalizer waits for it; no other step starts", { timeout: 20_000 }, async () => {
+  const fails = CI.step("lint", function* () { yield* Effect.fail(new Error("lint broke")) }), ran: Array<string> = []
+  const cleanup = CI.step("cleanup", function* () { yield* Effect.sync(() => { ran.push("cleanup") }) })
+  const run = async (body: Effect.Effect<any, any, any>) => {
+    let needed = false
+    const exit = await Effect.runPromiseExit(CI.run(CI.workflow("ci", CI.step("deploy", () => body)), { output: "silent" }).pipe(Effect.provideService(StepsNeeded, { ids: ["lint"], failed: () => { needed = true } })) as Effect.Effect<any>)
+    return [exit._tag, needed, ran.join()]
+  }
+  const again = Effect.ignore(CI.optional(fails))
+  for (const body of [CI.optional(fails).pipe(Effect.ensuring(again)), Effect.void.pipe(Effect.ensuring(again)), Effect.void.pipe(Effect.ensuring(Effect.ignore(CI.all([CI.optional(fails), Effect.sleep(5)])))),
+    fails.pipe(Effect.ensuring(Effect.ignore(cleanup)))])
+    assert.deepEqual(await run(body), ["Failure", true, ""])
 })
