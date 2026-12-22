@@ -1,22 +1,64 @@
 # CI.step
 
-Use `CI.step(id, body, options?)` for a named operation that owns its
+Use `CI.step(id, body)` for a named operation that owns its
 prerequisites. The step is an Effect: yield it from another step or a workflow,
 or export it as a CLI target. A step yielded twice in one run runs once.
 
 The body yields what it needs, then does the work. Returning a workspace
-carries its revision to dependent steps. Use `CI.step<Result>` when the result
-is intentionally another type.
+carries its revision to dependent steps. The step's type carries what the body
+returns, how it can fail, and the services it needs.
 
 [Example](../../examples/exported-actions/.agents/ci/actions.ts#symbol=check "source")
 
 A direct `effect-ci run check` still resolves checkout because the step owns
 that dependency. Ordering only in a default workflow cannot provide this guarantee.
 
-Retries and timeouts belong in the third argument. The runtime retries and
-times the whole body. On a host, each command is its own durable checkpoint.
+Policy is piped on. Each operator returns a step, and they apply in order:
 
-[Retry and timeout options](./src/index.ts#symbol=WorkflowStepConfig "source")
+```ts
+export const test = CI.step("test", function* () { … }).pipe(
+  CI.timeout("10 minutes"), // each attempt
+  CI.retry({ times: 2, schedule: Schedule.exponential("1 second") }),
+  CI.memory("8 GiB"),
+)
+```
+
+`CI.retry` takes the options of `Effect.retry`. It repeats the body, not the
+steps the body yields: each of those runs once. On a host, each command is its
+own durable checkpoint.
+
+## Errors
+
+A step's type says how it can fail. Catch a failure by its tag; the step shows ⚠
+and the run passes:
+
+```ts
+yield* lint.pipe(Effect.catchTag("CommandError", (error) => Effect.log(error.exitCode)))
+```
+
+| Tag | From |
+| --- | --- |
+| `CI.CommandError` | `workspace.exec`: the command's `exitCode` and `output` |
+| `CI.WorkspaceError` | Reading, checkpointing or restoring files |
+| `CI.SourceError` | `source.checkout` |
+| `CI.SecretError` | `CI.env` and `CI.secret` |
+| `CI.ApprovalRejected`, `CI.ApprovalUnavailable` | `CI.approval` |
+| `CI.StepCanceled` | `CI.concurrency` |
+| `CI.StepsFailed` | `CI.all`: every failure, in `errors` |
+| `TimeoutError` | `CI.timeout`, from Effect |
+
+A Promise becomes an Effect with an error of its own, so the step's type has it too:
+
+```ts
+class FetchError extends Schema.TaggedError<FetchError>()("FetchError", { cause: Schema.Defect() }) {}
+
+export const notes = CI.step("notes", function* () {
+  return yield* Effect.tryPromise({
+    try: (signal) => fetch("https://example.com/notes.md", { signal }).then((response) => response.text()),
+    catch: (cause) => new FetchError({ cause }),
+  }).pipe(CI.whenPlanning(() => ""))
+})
+```
 
 A step depends on what its body yields, in the order it yields them. Yield
 every step it depends on, including gates such as tests before a publication,
@@ -49,7 +91,9 @@ original failure:
 
 ## One step at a time across runs
 
-`{ concurrency: group }` puts a step in a group. Across runs that share a
+`.pipe(CI.concurrency(group))` puts a step in a group. Yield the steps it needs
+in the workflow, before it: a step can't yield another while it holds a group.
+Across runs that share a
 coordinator, the group runs one step at a time, first come first served. The
 group is a string, or a function of the event. Names ignore case.
 

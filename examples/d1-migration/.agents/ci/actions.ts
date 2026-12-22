@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as Schedule from "effect/Schedule"
 
 export const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
@@ -34,6 +35,4 @@ export const deploy = CI.step("deploy worker", function* () {
   return yield* workspace.exec(
     "npx cf deploy --prebuilt --mode production --dry-run",
   )
-}, {
-  retries: { limit: 2, delay: "1 second", backoff: "exponential" },
-})
+}).pipe(CI.retry({ times: 2, schedule: Schedule.exponential("1 second") }))

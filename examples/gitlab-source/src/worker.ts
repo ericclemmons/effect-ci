@@ -13,7 +13,7 @@ export class GitLabSourceWorkflow extends WorkflowEntrypoint<{}, unknown> {
     const runner = Cloudflare.makeRunner({ binding, step, workspaceId: event.instanceId, repository, revision,
       container: { image: "workspace", instance: "standard-1" }, reuseWorkspace: false });
     const result = await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source: runner.source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence });
     return { repository, revision, verified: true, plan: result.plan };
   }

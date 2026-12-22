@@ -13,6 +13,7 @@
   "global-json": 2,
   "global-json-in-effect": 1,
   "new-promise": 2,
+  "new-schema-class": 7,
   "no-try": 4,
   "node-builtin-import": 1,
   "prefer-schema-over-json": 1,
@@ -54,6 +55,7 @@
   "global-date": 2,
   "global-fetch": 2,
   "global-json": 9,
+  "instance-of-schema": 7,
   "no-throw": 54,
   "no-try": 19,
   "node-builtin-import": 3,
@@ -61,14 +63,14 @@
   "strict-effect-provide": 1
  },
  "packages/cli/src/infrastructure.ts": {
-  "async-function": 6,
+  "async-function": 7,
   "global-console": 1,
   "global-date": 2,
   "global-json": 5,
   "global-timers": 1,
   "new-promise": 1,
-  "no-throw": 11,
-  "no-try": 2,
+  "no-throw": 12,
+  "no-try": 3,
   "node-builtin-import": 2,
   "process-env": 4
  },
@@ -103,6 +105,7 @@
  "packages/cli/src/plan.ts": {
   "global-json": 1,
   "missed-pipeable-opportunity": 5,
+  "new-schema-class": 3,
   "no-throw": 3
  },
  "packages/cli/src/profile.ts": {

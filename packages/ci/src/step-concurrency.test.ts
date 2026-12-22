@@ -26,7 +26,7 @@ const fixture = () => {
         return yield* Effect.fail({ _tag: "BuildFailed" })
       }
       return id
-    }).pipe(Effect.ensuring(Effect.sync(() => { log.push(`end ${id}`) }))), { concurrency: group })
+    }).pipe(Effect.ensuring(Effect.sync(() => { log.push(`end ${id}`) })))).pipe(CI.concurrency(group))
     const run = CI.workflow(`flow-${id}`, function* () {
       const runs = yield* CI.runs(group)
       if (options.decide && !(yield* options.decide(runs))) return "skipped"
@@ -111,7 +111,7 @@ test("keep latest drops the waiting runs; skip-if-running skips; same-branch can
 })
 
 test("planning reads an empty group and takes no turn; execution needs a coordinator", async () => {
-  const step = CI.step("post", Effect.void, { concurrency: "main" })
+  const step = CI.step("post", Effect.void).pipe(CI.concurrency("main"))
   const workflow = CI.workflow("ship", function* () {
     const runs = yield* CI.runs("main")
     yield* step

@@ -84,7 +84,7 @@ export const benchWorkflow = (options: BenchOptions) => {
       const body = yield* planned.readFile(".turbo-graph.json")
       if (!body) return yield* Effect.fail(Error("Turbo did not produce a task graph"))
       const graph = new Map(JSON.parse(body) as Array<[string, Array<string>]>)
-      type Task = Effect.Effect<unknown, unknown, any>
+      type Task = Effect.Effect<unknown, unknown, CI.StepServices>
       const factories = new Map<string, Task>()
       const factory = (id: string): Task => {
         const existing = factories.get(id)

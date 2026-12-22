@@ -1,14 +1,17 @@
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as CI from "@effect-ci/ci"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { readArtifactSource } from "../../../../packages/cloudflare/src/artifacts-source.ts"
 import workflow from "../../../../examples/artifacts-source/.agents/ci.ts"
 
-class ArtifactsSourceError extends Error {
-  readonly _tag = "ArtifactsSourceError"
+class ArtifactsSourceError extends Schema.TaggedError<ArtifactsSourceError>()("ArtifactsSourceError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): ArtifactsSourceError {
-    return new ArtifactsSourceError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new ArtifactsSourceError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -34,7 +37,7 @@ export class ArtifactsSourceWorkflow extends WorkflowEntrypoint<{ ARTIFACTS: Art
       }),
     }
     return (await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence })).plan
   }
 }

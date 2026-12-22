@@ -53,14 +53,14 @@ test("platform deployments get the full Workflows step budget for slow image pre
     event: { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" },
     source: { checkout: Effect.sync(() => CI.Workspace.local("/repo")) },
     executor: { execute: input => {
-      if (input.command === "./node_modules/.bin/cf deploy --prebuilt") budgets.set(input.stepId, input.options?.timeout);
+      if (input.command === "./node_modules/.bin/cf deploy --prebuilt") budgets.set(input.stepId, input.timeout);
       return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
     } },
   });
   // A single Cloudflare image preparation took 11 minutes and timed out a
   // 15-minute deploy. 30 minutes is the native Workflows step maximum.
   assert.deepEqual(Object.fromEntries(budgets),
-    Object.fromEntries(platformApps.map(app => [`deploy ${app}`, "30 minutes"])));
+    Object.fromEntries(platformApps.map(app => [`deploy ${app}`, 1_800_000])));
 });
 
 test("failed trigger registration prevents rollout and every later app", async () => {
@@ -82,7 +82,7 @@ test("a failed app build stops CD before that deployment and every later target"
   const { commands, run } = await capture(workflow,
     "pnpm build", { _tag: "Push", raw: { provider: "github" }, ref: "refs/heads/main" });
   await assert.rejects(run, error => {
-    assert.ok(error instanceof AggregateError);
+    assert.ok(error instanceof CI.StepsFailed);
     assert.equal(error.errors.length, 2, "both independent build validations retain their failures");
     for (const failure of error.errors) {
       assert.ok(failure instanceof CI.CommandError);

@@ -203,9 +203,9 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
   assert.equal(onPullRequest.status, 0, onPullRequest.stderr)
   assert.doesNotMatch(onPullRequest.stdout, /○ deploy/)
 
-  const advisory = CI.step<void>("a-b", () => Effect.void)
+  const advisory = CI.step("a-b", () => Effect.void)
   // A sequential yield follows the one before it.
-  const required = CI.step<void>("a_b", () => Effect.void)
+  const required = CI.step("a_b", () => Effect.void)
   const ordering = await CI.runPromise(CI.workflow("ordering", function* () {
     yield* CI.optional(advisory)
     yield* required
@@ -217,8 +217,8 @@ test("renders the planned action graph as Mermaid and DOT", async () => {
   assert.match(formatPlanDot(ordering.plan), /label="after"/)
 
   // An approval is its own node: the prerequisites point at the question, and only "approved" continues.
-  const build = CI.step<void>("build", () => Effect.void)
-  const deploy = CI.step<void>("deploy", function* () {
+  const build = CI.step("build", () => Effect.void)
+  const deploy = CI.step("deploy", function* () {
     yield* build
     const approval = yield* CI.Approval
     yield* approval.request({ title: "Ship it?", summary: "Build passed." })

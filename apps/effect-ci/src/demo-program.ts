@@ -55,7 +55,7 @@ export function makeDemoProgram(
   targets?: ReadonlyArray<string>,
 ) {
   const selection = targets === undefined ? undefined : demoRemoteSelection({ targets });
-  const publish = CI.step<{ revision: string; digest: string; url: string }>(
+  const publish = CI.step(
     "publish site",
     function* () {
       // Publication depends on the whole suite, so the plan shows it.
@@ -83,9 +83,8 @@ export function makeDemoProgram(
         catch: demoPublicationError,
       });
     },
-    { retries: { limit: 0, delay: "1 second" }, timeout: "1 minute" },
-  );
-  const prepare = CI.step<DemoCandidateReceipt>(
+  ).pipe(CI.timeout("1 minute"));
+  const prepare = CI.step(
     "prepare release",
     function* () {
       const published = yield* publish;
@@ -116,8 +115,7 @@ export function makeDemoProgram(
           catch: demoReleaseError,
         });
     },
-    { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" },
-  );
+  ).pipe(CI.timeout("2 minutes"));
   return {
     ...inferred,
     workflow: CI.workflow(manifest.name, function* () {

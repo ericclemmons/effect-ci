@@ -116,9 +116,8 @@ export const environmentApprovalHandler = (
       const answer = boundDecision(environment, request)
       if (request.command && (hosted || (!answer && !prompt))) {
         // The command belongs to the approver, not to a container or an agent.
-        return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable",
-          `${[request.title, request.summary].filter(Boolean).join(" ")}\n  Approve: ${request.command.join(" ")}` +
-          (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentNames(request)[0]}=true`)))
+        return Effect.fail(new CI.ApprovalUnavailable({ stepId: request.stepId, message: `${[request.title, request.summary].filter(Boolean).join(" ")}\n  Approve: ${request.command.join(" ")}` +
+          (hosted ? "" : `\n  Or run it here: ${approvalEnvironmentNames(request)[0]}=true`) }))
       }
       // Say which variable answered: an agent or a log reader sees why the gate passed.
       if (answer) return runApprovalCommand(request, answer.decision, environment).pipe(Effect.map(result => ({ ...result, via: answer.via })))
@@ -144,15 +143,13 @@ export const environmentApprovalHandler = (
               linked.delete(request.requestId)
             }
           },
-          catch: (error) => new CI.ApprovalError(request.stepId, "unavailable",
-            `${request.stepId} was not answered: ${error instanceof Error ? error.message : String(error)}`),
+          catch: (error) => new CI.ApprovalUnavailable({ stepId: request.stepId, message: `${request.stepId} was not answered: ${error instanceof Error ? error.message : String(error)}` }),
         })
       }
       if (prompt && !hosted) {
         return Effect.tryPromise({
           try: (signal) => ask(request, signal),
-          catch: (error) => new CI.ApprovalError(request.stepId, "unavailable",
-            `Could not ask for approval of ${request.stepId}: ${error instanceof Error ? error.message : String(error)}`),
+          catch: (error) => new CI.ApprovalUnavailable({ stepId: request.stepId, message: `Could not ask for approval of ${request.stepId}: ${error instanceof Error ? error.message : String(error)}` }),
         }).pipe(Effect.flatMap((decision) => runApprovalCommand(request, decision, environment)))
       }
       if (hosted) {
@@ -162,11 +159,11 @@ export const environmentApprovalHandler = (
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
         }
         process.stderr.write(`${approvalRequestMarker}${JSON.stringify(report)}\n`)
-        const reported = new CI.ApprovalError(request.stepId, "unavailable", `${request.stepId} waits for the host's approval: ${request.title}`)
+        const reported = new CI.ApprovalUnavailable({ stepId: request.stepId, message: `${request.stepId} waits for the host's approval: ${request.title}` })
         hostedApprovals.add(reported)
         return Effect.fail(reported)
       }
-      return Effect.fail(new CI.ApprovalError(request.stepId, "unavailable", agentApprovalHint(request, rerun)))
+      return Effect.fail(new CI.ApprovalUnavailable({ stepId: request.stepId, message: agentApprovalHint(request, rerun) }))
     }),
   }
 }
@@ -202,10 +199,10 @@ const runApprovalCommand = (
   delete env.EFFECT_CI_ENV
   return Effect.callback<CI.ApprovalResult, CI.ApprovalError>((resume) => {
     const child = spawn(file, args, { stdio: "inherit", env })
-    child.once("error", (error) => resume(Effect.fail(new CI.ApprovalError(request.stepId, "unavailable", `${command}: ${error.message}`))))
+    child.once("error", (error) => resume(Effect.fail(new CI.ApprovalUnavailable({ stepId: request.stepId, message: `${command}: ${error.message}` }))))
     child.once("close", (code) => resume(code === 0
       ? Effect.succeed({ decision })
-      : Effect.fail(new CI.ApprovalError(request.stepId, "rejected", `${request.stepId} was not approved: ${command} exited ${code ?? 1}`))))
+      : Effect.fail(new CI.ApprovalRejected({ stepId: request.stepId, message: `${request.stepId} was not approved: ${command} exited ${code ?? 1}` }))))
   })
 }
 

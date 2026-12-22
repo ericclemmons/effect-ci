@@ -636,7 +636,7 @@ export const eventLines = (event: RunEvent): string[] => {
     // A failed command's error is a JSON line (stepId, command, output): show its output, not the JSON.
     // Before that line comes the command's own text (the host's install is a 20-line script) and its stderr again.
     const failed = event.error.message.trim(), encoded = failed.indexOf("[effect-ci-command-error-v1]{");
-    const message = (failed.startsWith("Command failed (") && encoded > 0 ? failed.slice(encoded) : failed).split("\n").map(line => {
+    const message = (/^(CommandError: )?Command failed \(/.test(failed) && encoded > 0 ? failed.slice(encoded) : failed).split("\n").map(line => {
       const json = line.match(/\[effect-ci-command-error-v1\](\{.*\})\s*$/)?.[1];
       if (!json) return line;
       try {

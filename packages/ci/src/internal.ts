@@ -9,14 +9,14 @@ import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { NotifierLayer } from "./notify.ts"
-import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
+import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Step, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 /** The event tags a `CI.on` workflow handles: the host starts a run only for these. Empty for `CI.workflow` (every event). */
-export const routesOf = (workflow: Workflow<unknown>): ReadonlyArray<Event["_tag"]> => workflowRoutes.get(workflow) ?? []
+export const routesOf = (workflow: object): ReadonlyArray<Event["_tag"]> => workflowRoutes.get(workflow) ?? []
 /** The event tags each `CI.on` workflow handles. */
 export const workflowRoutes = new WeakMap<object, ReadonlyArray<Event["_tag"]>>()
 /** Names an unnamed `CI.on` workflow: the CLI passes the project's name for a default export, the export name otherwise. */
-export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
+export const nameWorkflow = (workflow: Workflow<unknown, unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
@@ -31,21 +31,12 @@ export { SlackCard }
 export { handleApprovalLink, mintApprovalLinks, readApprovalLink, type ApprovalLinkCheck, type ApprovalLinkClaims, type ApprovalLinks, type PendingApprovals } from "./approval-links.ts"
 export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type GroupRequest, type GroupState, type GroupStatus } from "./step-concurrency.ts"
 import { imageInputs } from "./image-inputs.ts"
+import { WorkflowPlanError } from "./errors.ts"
+export { CommandCheckpointError, CommandExecutionError, ImageRequiredError, isApprovalError, WorkflowPlanError } from "./errors.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 export { hideEventVariables, startedWith } from "./event-inputs.ts"
-
-/** Steps `CI.step` created, with their ids; `isStep` recognizes them. */
-export const stepDefinitions = new WeakMap<object, string>()
-
-export class WorkflowPlanError extends Error {
-  readonly _tag = "WorkflowPlanError"
-
-  constructor(message: string) {
-    super(message)
-  }
-}
 
 /**
  * Selects the requested nodes and everything that transitively consumes them.
@@ -62,7 +53,7 @@ export const planRerun = (
 
   for (const id of uniqueRequested) {
     if (!nodes.has(id)) {
-      throw new WorkflowPlanError(`Unknown workflow node: ${id}`)
+      throw new WorkflowPlanError({ message: `Unknown workflow node: ${id}` })
     }
   }
 
@@ -90,45 +81,6 @@ export const planRerun = (
     requested: plan.nodes.filter((node) => requestedIds.has(node.id)).map((node) => node.id),
     rerun: plan.nodes.filter((node) => affected.has(node.id)).map((node) => node.id),
     reuse: plan.nodes.filter((node) => !affected.has(node.id)).map((node) => node.id),
-  }
-}
-
-/** The provider did not acknowledge the checkpoint; no process exit is known. */
-export class CommandCheckpointError extends Error {
-  readonly _tag = "CommandCheckpointError"
-  readonly stage = "checkpoint-ack"
-  readonly processExitCode = null
-  readonly effects = "unknown"
-  readonly stepId: string
-  readonly command: string
-  readonly cwd: string
-  readonly checkpoint: string | undefined
-  constructor(stepId: string, command: string, cwd: string, checkpoint?: string) {
-    super(`Native command checkpoint acknowledgement failed (stage=checkpoint-ack; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically`)
-    this.name = "CommandCheckpointError"
-    this.stepId = stepId
-    this.command = command
-    this.cwd = cwd
-    this.checkpoint = checkpoint
-  }
-}
-
-/** The container executor returned no process result. This is not an exit 1. */
-export class CommandExecutionError extends Error {
-  readonly _tag = "CommandExecutionError"
-  readonly stage = "container-execution"
-  readonly processExitCode = null
-  readonly effects = "unknown"
-  readonly stepId: string
-  readonly command: string
-  readonly cwd: string
-  /** `hint`: what the host knows that may explain it, such as the Container running out of memory. */
-  constructor(stepId: string, command: string, cwd: string, hint?: string) {
-    super(`Container command result unavailable (stage=container-execution; process exit unknown): ${command}. External effects may already exist; reconcile the same identity, never retry automatically${hint ? `. ${hint}` : ""}`)
-    this.name = "CommandExecutionError"
-    this.stepId = stepId
-    this.command = command
-    this.cwd = cwd
   }
 }
 
@@ -186,21 +138,6 @@ export const imageName = (dockerfile: string | Uint8Array, context?: string): st
 
 /** The image name for the Dockerfile at `path`, built with its directory as the context. */
 export const dockerfileImageName = (path: string): string => imageName(readFileSync(path), dirname(path))
-
-export class ImageRequiredError extends Error {
-  readonly _tag = "ImageRequiredError"
-  readonly image: string
-  /** The step that asks, when the whole workflow doesn't. */
-  readonly step: string | undefined
-
-  /** `dockerfile` is relative to the project: a host that lacks the image
-   * builds it from the run's own checkout. */
-  constructor(dockerfile: string, image: string, current: string, step?: string) {
-    super(`CI_IMAGE_REQUIRED: this workflow runs in the host's "${image}" image (${dockerfile}), not "${current}"`)
-    this.image = image
-    this.step = step
-  }
-}
 
 /**
  * Package-manager caches under `.effect-ci/cache`, which remote runners persist between runs.
@@ -297,18 +234,24 @@ export const workflowDefinitions = new WeakSet<object>()
 /** The notifier layers each workflow was given with `CI.provide`. */
 export const workflowNotifiers = new WeakMap<object, ReadonlyArray<NotifierLayer>>()
 
-export const notifiersOf = (workflow: Workflow<unknown>): ReadonlyArray<NotifierLayer> =>
+export const notifiersOf = (workflow: object): ReadonlyArray<NotifierLayer> =>
   workflowNotifiers.get(workflow) ?? []
 
 export const isWorkflow = (value: unknown): value is Workflow<unknown> =>
   typeof value === "object" && value !== null && workflowDefinitions.has(value)
 
-/** Identifies steps exported as direct CLI targets. */
-export const isStep = (value: unknown): value is Effect.Effect<unknown, unknown, any> =>
-  typeof value === "object" && value !== null && stepDefinitions.has(value)
+/** Marks what `CI.step` returns, so a step is recognized across copies of this package. */
+export const StepTypeId = "~@effect-ci/ci/Step"
+
+/** Identifies steps exported as direct CLI targets: not one that `CI.when` or `CI.optional` makes conditional. */
+export const isStep = (value: unknown): value is Step<unknown, unknown> => {
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, StepTypeId)) return false
+  const { condition, optional } = (value as Step<unknown>)[StepTypeId]
+  return condition === undefined && !optional
+}
 
 /** The id of a step `isStep` recognizes. */
-export const stepIdOf = (step: object): string | undefined => stepDefinitions.get(step)
+export const stepIdOf = (step: object): string | undefined => isStep(step) ? step.id : undefined
 
 /** Identifies action factories exported as direct CLI targets. */
 

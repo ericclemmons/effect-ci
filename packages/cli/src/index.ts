@@ -76,7 +76,7 @@ class CliFailure extends Error {
   }
 }
 
-type Target = Effect.Effect<unknown, unknown, any> | CI.Workflow<unknown>
+type Target = Effect.Effect<unknown, unknown, CI.StepServices> | CI.Workflow<unknown>
 
 /** Exported steps and workflows, each runnable by its export name. */
 const runTargets = (steps: Program["steps"]): Readonly<Record<string, Target>> =>
@@ -921,12 +921,12 @@ const classifyFailure = (error: unknown): CliFailure => {
   if (error instanceof CliFailure) return error
   if (error instanceof LocalIsolateUnavailable) return new CliFailure(error.code, ExitCode.providerUnavailable, error.message)
 
-  if (error instanceof CI.ApprovalError) {
+  if (CIInternal.isApprovalError(error)) {
     return new CliFailure(
-      error.decision === "rejected" ? "CI_APPROVAL_REJECTED" : "CI_APPROVAL_UNAVAILABLE",
+      error._tag === "ApprovalRejected" ? "CI_APPROVAL_REJECTED" : "CI_APPROVAL_UNAVAILABLE",
       ExitCode.approval,
       error.message,
-      { decision: error.decision, stepId: error.stepId },
+      { decision: error._tag === "ApprovalRejected" ? "rejected" : "unavailable", stepId: error.stepId },
     )
   }
 
@@ -1157,7 +1157,7 @@ export const main = async (
     return ExitCode.success
   } catch (error) {
     const failure = classifyFailure(error)
-    const question = error instanceof CI.ApprovalError ? asked.get(error.stepId) : undefined
+    const question = CIInternal.isApprovalError(error) ? asked.get(error.stepId) : undefined
     const details = question && failure.details && typeof failure.details === "object"
       ? { ...failure.details, approval: approvalDetails(error as CI.ApprovalError, question) }
       : failure.details
@@ -1174,7 +1174,7 @@ export const main = async (
         ...(failedPlan ? { workflow: failedPlan.workflowId, steps: stepOutcomes(failedPlan), plan: failedPlan } : {}),
         ...(logs.length ? { logs } : {}),
       })
-    } else if (!(error instanceof CI.ApprovalError && hostedApprovals.has(error))) {
+    } else if (!(CIInternal.isApprovalError(error) && hostedApprovals.has(error))) {
       console.error(`Error [${failure.code}]: ${failure.message}`)
     }
 

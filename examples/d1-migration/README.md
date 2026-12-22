@@ -24,7 +24,7 @@ Add the migration that creates the table:
 
 Create `.agents/ci/actions.ts`. Check out and build the Worker:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L13 "source")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts#L1-L14 "source")
 
 The migrate step requires the build and applies migrations to local D1:
 

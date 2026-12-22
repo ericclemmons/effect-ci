@@ -7,7 +7,7 @@ import { commandCheckpointError } from "./action-checkpoint-error.ts"
 /** One sequence per action, reset when the Workflow interpreter is replayed. */
 export const makeCommandStepExecutor = (step: Pick<WorkflowStep, "do">) => {
   const sequences = new Map<string, number>()
-  return (request: Pick<CI.CommandExecutionRequest, "command" | "commandIndex" | "stepId" | "workspace" | "options"> & { sensitive?: boolean },
+  return (request: Pick<CI.CommandExecutionRequest, "command" | "commandIndex" | "stepId" | "workspace" | "timeout"> & { sensitive?: boolean },
     execute: () => Promise<CI.CommandExecutionResult>) => {
     const sequence = request.commandIndex ?? (sequences.get(request.stepId) ?? 0) + 1
     sequences.set(request.stepId, sequence)
@@ -20,17 +20,18 @@ export const makeCommandStepExecutor = (step: Pick<WorkflowStep, "do">) => {
 /** The native checkpoint must see a command failure before it records success. */
 export const executeCommandStep = async (
   step: Pick<WorkflowStep, "do">,
-  request: Pick<CI.CommandExecutionRequest, "command" | "stepId" | "workspace" | "options"> & { sensitive?: boolean },
+  request: Pick<CI.CommandExecutionRequest, "command" | "stepId" | "workspace" | "timeout"> & { sensitive?: boolean },
   execute: () => Promise<CI.CommandExecutionResult>,
   checkpointName = request.stepId,
 ): Promise<CI.CommandExecutionResult> => {
   const config = {
     ...(request.sensitive ? { sensitive: "output" } : {}),
-    retries: request.options.retries ?? { limit: 0, delay: 0, backoff: "constant" },
-    ...(request.options.timeout === undefined ? {} : { timeout: request.options.timeout }),
+    // Effect retries the step's body; a checkpoint never repeats a command on its own.
+    retries: { limit: 0, delay: 0, backoff: "constant" },
+    ...(request.timeout === undefined ? {} : { timeout: request.timeout }),
   } as WorkflowStepConfig
   return step.do(checkpointName, config, async () => {
-    const result = await execute()
+    const result = await execute().catch((error: unknown) => { throw nativeCommandError(error) })
     if (result.exitCode !== 0) {
       throw nativeCommandError(commandFailure(request, result))
     }
@@ -47,8 +48,7 @@ export const executeCommandStep = async (
     if (match) {
       const prefix = `${match[0]}${request.command}`
       if (message === prefix || message.startsWith(`${prefix}\n`)) {
-        throw new CI.CommandError(request.stepId, request.command, request.workspace.cwd,
-          Number(match[1]), message.slice(prefix.length).trimStart() || undefined)
+        throw new CI.CommandError({ stepId: request.stepId, command: request.command, cwd: request.workspace.cwd, exitCode: Number(match[1]), details: message.slice(prefix.length).trimStart() || undefined })
       }
     }
     throw error

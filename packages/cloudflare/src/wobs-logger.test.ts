@@ -4,12 +4,14 @@ import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as Exit from "effect/Exit"
 import * as Cause from "effect/Cause"
+import * as Schema from "effect/Schema"
 import { wobsLoggerLayer, withWobsLogging } from "./wobs-logger.ts"
 import { makeActionExecutor } from "./action-step.ts"
 
-class FixtureError extends Error {
-  readonly _tag = "FixtureError"
-}
+class FixtureError extends Schema.TaggedError<FixtureError>()("FixtureError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
 
 test("host logger preserves levels/context and redacts secrets without invoking getters", async () => {
   const records: { level: string; record: any }[] = []
@@ -36,7 +38,7 @@ test("native retry fibers retain the host logger and actual attempt", async () =
     try { return await body({ attempt: 1 }) } catch { return body({ attempt: 2 }) }
   } } as any, new Set())
   const result = await Effect.runPromise(executor.execute({ stepId: "flaky", options: { retries: { limit: 1, delay: 0 } },
-    run: (attempt: number) => Effect.logInfo("attempt").pipe(Effect.andThen(attempt === 1 ? Effect.fail(new FixtureError("retry"))
+    run: (attempt: number) => Effect.logInfo("attempt").pipe(Effect.andThen(attempt === 1 ? Effect.fail(new FixtureError({ message: "retry" }))
       : Effect.succeed({ value: "done", commands: [] }))) } as any)
     .pipe(Effect.provide(wobsLoggerLayer({ workflow: "ci", instance: "retry" }, {}, sink))) as Effect.Effect<any, unknown>)
   assert.equal(result.value, "done")

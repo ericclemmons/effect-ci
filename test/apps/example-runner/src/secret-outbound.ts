@@ -48,7 +48,7 @@ export class SecretOutboundWorkflow extends WorkflowEntrypoint<unknown, Cloudfla
     })
     const result = await CI.runPromise(workflow, {
       ci: true, env: "cloudflare", output: "silent", source: runner.source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence,
     })
     return result.plan

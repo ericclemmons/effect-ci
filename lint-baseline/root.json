@@ -1,10 +1,6 @@
 {
  ".agents/ci.ts": {
-  "any-unknown-in-error-context": 36,
   "global-fetch-in-effect": 1
- },
- ".agents/ci/app-cd.ts": {
-  "any-unknown-in-error-context": 5
  },
  ".github/actions/cloudflare-auth/client.mjs": {
   "async-function": 2,
@@ -130,7 +126,7 @@
   "async-function": 3,
   "global-console": 3,
   "global-date": 4,
-  "global-json": 1,
+  "global-json": 2,
   "global-timers": 1,
   "new-promise": 1,
   "no-throw": 2,

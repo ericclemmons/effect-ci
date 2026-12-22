@@ -1,5 +1,5 @@
 import type * as CI from "@effect-ci/ci";
-import type { Runner } from "@effect-ci/cloudflare";
+import type { ActionExecutionResult, Runner } from "@effect-ci/cloudflare";
 import { runnerCheckCache, type RunnerCheckAuthority } from "@effect-ci/cloudflare/runner-check-receipt";
 import { syntaxCommand, syntaxIdentity, syntaxRepository, syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
 import { testCommand, testIdentity } from "@effect-ci/cloudflare/demo-test-check";
@@ -12,7 +12,7 @@ export function demoRunnerCheckCache(runner: Runner, runId: string, authority: R
     const result = await Effect.runPromise(runner.actionExecutor.execute({
       stepId, options: { retries: { limit: 0, delay: 0, backoff: "constant" } },
       run: () => Effect.promise(async () => ({ value: await operation(), commands: [] })),
-    }) as Effect.Effect<CI.ActionExecutionResult, unknown>);
+    }) as Effect.Effect<ActionExecutionResult, unknown>);
     return result.value as A;
   };
   return runnerCheckCache({ runId, repository: syntaxRepository,
@@ -27,7 +27,7 @@ export function demoRunnerCheckCache(runner: Runner, runId: string, authority: R
         // preserve both before/after observations across Workflow replay.
         commandIndex: phase === "before" ? 0 : 2,
         command: demoRunnerInspectCommand(suite),
-        workspace: request.workspace, options: {}, onOutput: () => {},
+        workspace: request.workspace, onOutput: () => {},
       }));
       const identity = await (suite ? testIdentity : syntaxIdentity)(request.event.sha!, result.stdout);
       return { ...identity, policyDigest: await demoRunnerPolicyDigest(suite) };

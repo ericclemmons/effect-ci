@@ -15,7 +15,7 @@ end.
 Create `.agents/ci/actions.ts`. The check reads a file from the checked-out
 workspace. It does not know where the source came from:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {11}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {9}")
 
 Create `.agents/ci.ts` to run it:
 
@@ -40,7 +40,7 @@ In your Worker, import the
 [durable-source adapter](../../packages/cloudflare/src/durable-source.ts) and
 export its `SourceRevisions` Durable Object:
 
-[`src/worker.ts`](./src/worker.ts#L1-L10 "source {6,9}")
+[`src/worker.ts`](./src/worker.ts#L1-L10 "source {7-8}")
 
 The Workflow seeds a revision with `storage.put`, then gives Effect CI a source
 whose `checkout` reads that revision and materializes its files in the

@@ -3,7 +3,6 @@ import { createAppJwt } from "../../../packages/github/src/app.ts";
 import { publishSmallChange, readSmallChange, type SmallChangeHost, type SmallChangeOperation, type SmallChangeStore } from "../../../packages/github/src/small-change-host.ts";
 import type { SmallChangeDecision, SmallChangeEvidence } from "../../../packages/github/src/small-change.ts";
 import * as CI from "@effect-ci/ci";
-import { makeActionExecutor } from "../../../packages/cloudflare/src/action-step.ts";
 import { policyId, pullRequestPolicy, smallChangePolicy } from "./pull-request-policy.ts";
 import { syntaxRepository, syntaxWorkflow } from "@effect-ci/cloudflare/node-syntax-check";
 import { testCommand } from "@effect-ci/cloudflare/demo-test-check";
@@ -148,9 +147,7 @@ export class SmallChangeReviewWorkflow extends WorkflowEntrypoint<Environment, {
       read: () => owner.read(event.payload.number, revision),
       publish: (evidence, decision) => owner.publish(event.payload.number, evidence, decision, revision),
     });
-    const { value, plan } = await CI.runPromise(policy.workflow, { source: policy.source, env: "cloudflare", ci: true, output: "silent",
-      actionExecutor: makeActionExecutor(step, new Set()),
-    });
+    const { value, plan } = await CI.runPromise(policy.workflow, { source: policy.source, env: "cloudflare", ci: true, output: "silent", });
     return { ...(value ?? { state: "unchanged" as const }), workflowPlan: plan };
   }
 }

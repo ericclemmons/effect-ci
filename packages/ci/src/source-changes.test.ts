@@ -22,8 +22,8 @@ test("a source query drives an ordinary if/else from an actual committed Git dif
     writeFileSync(join(root, "apps/site/index.html"), "after")
     git("add", "."); git("commit", "--quiet", "-m", "site change")
 
-    const deploy = CI.step<string>("deploy", function* () { return "deployed" })
-    const skip = CI.step<string>("no-deploy", function* () { return "unchanged" })
+    const deploy = CI.step("deploy", function* () { return "deployed" })
+    const skip = CI.step("no-deploy", function* () { return "unchanged" })
     const workflow = CI.workflow("source-if", function* () {
       const source = yield* CI.Source
       if (yield* source.changed("apps/site/**")) return yield* deploy
@@ -247,5 +247,5 @@ test("checkout effects defer work and execute again when reused", async () => {
   const unavailable = { _tag: "RevisionUnavailable" } as const
   await assert.rejects(CI.runPromise(workflow, {
     output: "silent", source: { checkout: Effect.fail(unavailable) },
-  }), unavailable)
+  }), (error) => error instanceof CI.SourceError && error.message === "RevisionUnavailable" && error.cause === unavailable)
 })

@@ -2,6 +2,9 @@
  "apps/effect-ci/access.config.ts": {
   "no-throw": 2
  },
+ "apps/effect-ci/alchemy.run.ts": {
+  "process-env": 1
+ },
  "apps/effect-ci/budget.ts": {
   "async-function": 4,
   "global-console": 1,
@@ -27,9 +30,7 @@
   "no-throw": 2
  },
  "apps/effect-ci/host-access.ts": {
-  "global-json": 2,
-  "no-throw": 1,
-  "process-env-in-effect": 2
+  "global-json": 2
  },
  "apps/effect-ci/host-ownership.ts": {
   "async-function": 2,
@@ -49,7 +50,7 @@
  },
  "apps/effect-ci/infrastructure.ts": {
   "any-unknown-in-error-context": 1,
-  "async-function": 8,
+  "async-function": 10,
   "effect-try-without-catch": 1,
   "global-console-in-effect": 3,
   "global-fetch": 2,
@@ -60,24 +61,20 @@
   "missed-pipeable-opportunity": 1,
   "nested-effect-gen-yield": 1,
   "new-promise": 1,
-  "no-throw": 17,
+  "no-throw": 16,
   "node-builtin-import": 4,
   "prefer-schema-over-json": 1,
-  "process-env": 19,
-  "process-env-in-effect": 12,
+  "process-env": 18,
+  "process-env-in-effect": 10,
   "promise-all-in-effect": 1,
   "strict-effect-provide": 1,
-  "unsafe-effect-type-assertion": 1,
-  "yield-in-call-argument": 1
+  "unsafe-effect-type-assertion": 1
  },
  "apps/effect-ci/live-settings.ts": {
-  "async-function": 6,
-  "global-console": 7,
-  "global-fetch": 2,
-  "global-timers": 1,
-  "new-promise": 1,
-  "no-throw": 10,
-  "no-try": 1
+  "async-function": 3,
+  "global-console": 2,
+  "global-fetch": 1,
+  "no-throw": 5
  },
  "apps/effect-ci/models/approval.tla.ts": {
   "typescript(TS2454)": 2
@@ -216,8 +213,15 @@
   "no-throw": 1,
   "node-builtin-import": 1
  },
- "apps/effect-ci/src/actions.ts": {
-  "any-unknown-in-error-context": 3
+ "apps/effect-ci/sign-in.ts": {
+  "async-function": 6,
+  "global-console": 9,
+  "global-fetch": 2,
+  "global-json": 2,
+  "global-timers": 1,
+  "new-promise": 1,
+  "no-throw": 8,
+  "no-try": 2
  },
  "apps/effect-ci/src/artifacts-push.ts": {
   "async-function": 35,
@@ -275,12 +279,12 @@
   "no-try": 1
  },
  "apps/effect-ci/src/demo-program.ts": {
-  "any-unknown-in-error-context": 16,
+  "any-unknown-in-error-context": 4,
   "async-function": 2,
   "no-throw": 2
  },
  "apps/effect-ci/src/demo-release-error.ts": {
-  "extends-native-error": 2
+  "new-schema-class": 2
  },
  "apps/effect-ci/src/demo-release.ts": {
   "async-function": 8,
@@ -319,7 +323,7 @@
  "apps/effect-ci/src/demo-workspace-result-cache.ts": {
   "any-unknown-in-error-context": 2,
   "async-function": 8,
-  "extends-native-error": 1,
+  "new-schema-class": 1,
   "no-try": 1
  },
  "apps/effect-ci/src/dependency-image.ts": {
@@ -411,7 +415,7 @@
   "no-try": 3
  },
  "apps/effect-ci/src/host-object.ts": {
-  "async-function": 36,
+  "async-function": 37,
   "global-console": 3,
   "global-date": 7,
   "no-try": 1,
@@ -510,8 +514,9 @@
   "node-builtin-import": 1
  },
  "apps/effect-ci/src/plan-runtime.ts": {
-  "any-unknown-in-error-context": 3,
+  "any-unknown-in-error-context": 4,
   "async-function": 4,
+  "instance-of-schema": 2,
   "missed-pipeable-opportunity": 1,
   "no-throw": 4,
   "no-try": 1
@@ -540,10 +545,9 @@
   "no-throw": 1
  },
  "apps/effect-ci/src/pull-request-policy.ts": {
-  "any-unknown-in-error-context": 3,
   "async-function": 1,
   "effect-try-without-catch": 1,
-  "extends-native-error": 1
+  "new-schema-class": 1
  },
  "apps/effect-ci/src/rebase.ts": {
   "async-function": 11,
@@ -600,7 +604,7 @@
  "apps/effect-ci/src/showcase-check-cache.ts": {
   "any-unknown-in-error-context": 1,
   "async-function": 4,
-  "extends-native-error": 1
+  "new-schema-class": 1
  },
  "apps/effect-ci/src/showcase-check-policy.ts": {
   "async-function": 2,
@@ -621,9 +625,9 @@
   "schema-sync": 7
  },
  "apps/effect-ci/src/showcase-modeled-repair.ts": {
-  "any-unknown-in-error-context": 6,
   "async-function": 4,
-  "extends-native-error": 1,
+  "instance-of-schema": 1,
+  "new-schema-class": 1,
   "schema-sync": 1,
   "yield-in-call-argument": 1
  },
@@ -632,15 +636,14 @@
   "schema-sync": 2
  },
  "apps/effect-ci/src/showcase-program.ts": {
-  "any-unknown-in-error-context": 1,
   "effect-try-without-catch": 1,
   "no-throw": 1,
   "no-try": 1,
   "schema-sync": 1
  },
  "apps/effect-ci/src/showcase-protocol.ts": {
-  "extends-native-error": 1,
   "map-map-error-to-map-both": 1,
+  "new-schema-class": 1,
   "schema-sync": 1
  },
  "apps/effect-ci/src/showcase-release.ts": {
@@ -676,8 +679,8 @@
   "no-try": 2
  },
  "apps/effect-ci/src/snapshot-sweep.ts": {
-  "async-function": 5,
-  "no-throw": 3
+  "async-function": 4,
+  "no-throw": 1
  },
  "apps/effect-ci/src/spend.ts": {
   "global-console": 1,
@@ -686,11 +689,12 @@
   "no-try": 1
  },
  "apps/effect-ci/src/standalone-program.ts": {
-  "any-unknown-in-error-context": 40,
+  "any-unknown-in-error-context": 12,
   "async-function": 1,
   "effect-try-without-catch": 1,
   "global-json": 1,
   "global-json-in-effect": 3,
+  "instance-of-schema": 3,
   "missing-concurrency-option": 1,
   "no-throw": 3,
   "no-try": 2,
@@ -698,7 +702,7 @@
   "prefer-schema-tagged-error": 1
  },
  "apps/effect-ci/src/standalone-worker.ts": {
-  "async-function": 55,
+  "async-function": 57,
   "crypto-random-uuid": 2,
   "global-console": 19,
   "global-date": 12,
@@ -725,11 +729,10 @@
   "no-throw": 1
  },
  "apps/effect-ci/src/workflow.ts": {
-  "any-unknown-in-error-context": 5,
   "no-throw": 1
  },
  "apps/effect-ci/src/workflows/pull-request.ts": {
-  "any-unknown-in-error-context": 5,
+  "any-unknown-in-error-context": 1,
   "no-throw": 1
  },
  "apps/effect-ci/standalone-runtime.ts": {

@@ -14,7 +14,7 @@ The snippets on this page come from this example's files, which CI tests.
 The actions do not know where the source comes from. They call `CI.Source`, and
 the host decides what checkout means. Create `.agents/ci/actions.ts`:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {5-6}")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source {8-9}")
 
 Create `.agents/ci.ts`:
 
@@ -62,7 +62,7 @@ The workflow accepts only an object key under `source/` and a SHA-256 digest. Th
 In `src/worker.ts`, import the Effect CI host packages, the R2 reader, and the
 workflow to run:
 
-[`src/worker.ts`](./src/worker.ts#L1-L8 "source")
+[`src/worker.ts`](./src/worker.ts#L1-L9 "source")
 
 The workflow entrypoint builds a `CI.SourceService` whose `checkout` reads the
 manifest from the bucket, checks its digest, and writes the files into the

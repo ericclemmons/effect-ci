@@ -14,7 +14,7 @@ const checkout = CI.step("checkout", function* () {
 const install = CI.step("install", function* () {
   const workspace = yield* checkout;
   return yield* workspace.exec("pnpm install --frozen-lockfile");
-}, { timeout: "10 minutes", retries: { limit: 0, delay: "1 second" }, checkpoint: "command" });
+}).pipe(CI.timeout("10 minutes"));
 
 export const check = CI.step("check", function* () {
   const workspace = yield* install;
@@ -30,7 +30,7 @@ export const check = CI.step("check", function* () {
 const group = (name: string) => CI.step(`test ${name}`, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/test.ts ${name}`);
-}, { timeout: "30 minutes", checkpoint: "command" });
+}).pipe(CI.timeout("30 minutes"));
 export const testSmall = group("small");
 export const testSdk = group("sdk");
 export const testHost = group("host");
@@ -41,18 +41,18 @@ const shards = [1, 2] as const
 const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/test.ts rest ${shard}/${shards.length}`, { trace: false });
-}, { timeout: "30 minutes", checkpoint: "command" }));
+}).pipe(CI.timeout("30 minutes")));
 export const [test1, test2] = tests;
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
 export const oraclesTraced = CI.step("oracles traced", function* () {
   const workspace = yield* install;
   yield* workspace.exec("node scripts/oracles.ts traced");
-}, { timeout: "20 minutes", checkpoint: "command" });
+}).pipe(CI.timeout("20 minutes"));
 const oracles = shards.map(shard => CI.step(`oracles ${shard} of ${shards.length}`, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${shards.length}`, { trace: false });
-}, { timeout: "20 minutes", checkpoint: "command" }));
+}).pipe(CI.timeout("20 minutes")));
 export const [oracles1, oracles2] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
@@ -84,9 +84,9 @@ const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* (
   // before the Worker upload. A deploy normally takes ~8.5 minutes, but one
   // image preparation alone has taken 11 minutes. 30 minutes is the Workflows
   // step maximum: https://developers.cloudflare.com/workflows/build/rules-of-workflows/#limit-timeouts-to-30-minutes-or-less
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }));
+}).pipe(CI.timeout("30 minutes")));
 
-export const deploy = CI.step<void>("deploy", function* () {
+export const deploy = CI.step("deploy", function* () {
   yield* validate;
   for (const deployment of deployments) yield* deployment;
 });
@@ -116,7 +116,7 @@ export const deployHost = CI.step("deploy host", function* () {
   ].join(" "));
   // The deploy builds the repository browser and bundles the Worker: in the default 4 GiB it peaked
   // at 3.99 GiB and the Container killed it (effect-ci-checks, 2026-12-21).
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, memory: "8 GiB" });
+}).pipe(CI.timeout("30 minutes"), CI.memory("8 GiB"));
 
 const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
 

@@ -3,6 +3,7 @@ import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import workflow, { SiteHost } from "../.agents/ci.ts";
 import {
   LIMITS,
@@ -17,9 +18,7 @@ import {
   type Site,
 } from "./site.ts";
 
-class WorkerError extends Error {
-  readonly _tag = "WorkerError"
-}
+class WorkerError extends Schema.TaggedError<WorkerError>()("WorkerError", { message: Schema.String }) {}
 const SITE_ORIGIN = "https://effect-ci-containerless-site.ericclemmons.workers.dev";
 const REVISIONS = "containerless-site-v1";
 export class SiteRevisions extends DurableObject {
@@ -107,7 +106,7 @@ export class ContainerlessSiteWorkflow extends WorkflowEntrypoint<
               throw new NonRetryableError(`Containerless site step failed: ${name}`);
             }
           }),
-        catch: () => new WorkerError(`Containerless site step failed: ${name}`),
+        catch: () => new WorkerError({ message: `Containerless site step failed: ${name}` }),
       }).pipe(Effect.map((value) => value as T));
     const result = await CI.runPromise(
       {
@@ -132,7 +131,7 @@ export class ContainerlessSiteWorkflow extends WorkflowEntrypoint<
                     response.headers.get("x-site-digest") !== site.assetDigest ||
                     (await readBounded(response, LIMITS.outputBytes)) !== expected
                   )
-                    throw new WorkerError("Served bytes mismatch");
+                    throw new WorkerError({ message: "Served bytes mismatch" });
                 }
                 return `${origin}/r/${revision}/index.html`;
               }),

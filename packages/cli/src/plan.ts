@@ -23,14 +23,14 @@ const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<GraphNode, PlanEdg
     const first = new Map<string, string>()
     const last = new Map<string, { readonly id: string; readonly approval: boolean }>()
     const add = (node: GraphNode) => {
-      if (indices.has(node.id)) throw new WorkflowPlanError(`Duplicate workflow node: ${node.id}`)
+      if (indices.has(node.id)) throw new WorkflowPlanError({ message: `Duplicate workflow node: ${node.id}` })
       indices.set(node.id, Graph.addNode(graph, node))
     }
     const connect = (source: string, target: string, kind: PlanEdge): void => {
       const sourceIndex = indices.get(source)
       const targetIndex = indices.get(target)
       if (sourceIndex === undefined || targetIndex === undefined) {
-        throw new WorkflowPlanError(`Unknown workflow node: ${sourceIndex === undefined ? source : target}`)
+        throw new WorkflowPlanError({ message: `Unknown workflow node: ${sourceIndex === undefined ? source : target}` })
       }
       Graph.addEdge(graph, sourceIndex, targetIndex, kind)
     }
@@ -50,7 +50,7 @@ const toPlanGraph = (plan: WorkflowPlan): Graph.DirectedGraph<GraphNode, PlanEdg
     // What follows an approval continues only if it is approved.
     const follow = (source: string, target: string, kind: PlanEdge): void => {
       const tail = last.get(source)
-      if (!tail) throw new WorkflowPlanError(`Unknown workflow node: ${source}`)
+      if (!tail) throw new WorkflowPlanError({ message: `Unknown workflow node: ${source}` })
       connect(tail.id, target, tail.approval ? "approved" : kind)
     }
     for (const step of plan.nodes) {

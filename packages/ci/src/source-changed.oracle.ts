@@ -75,9 +75,7 @@ import * as Schema from "effect/Schema"
 import * as fc from "fast-check"
 import type * as CI from "./index.ts"
 
-class FixtureError extends Error {
-  readonly _tag = "FixtureError"
-}
+class FixtureError extends Schema.TaggedError<FixtureError>()("FixtureError", { message: Schema.String }) {}
 
 /** The production module, loaded inside each driver: a module that fails to load is an observation, not a broken file. */
 const loadCI = () => import("./index.ts")
@@ -120,7 +118,7 @@ const BASE = "a".repeat(40), HEAD = "b".repeat(40)
 const provider = (comparison: Comparison) => {
   switch (comparison.kind) {
     case "known": return () => Effect.succeed({ status: "known", base: BASE, head: HEAD, paths: comparison.paths } as CI.SourceChanges)
-    case "fails": return () => Effect.fail(new FixtureError("provider offline"))
+    case "fails": return () => Effect.fail(new FixtureError({ message: "provider offline" }))
     case "dies": return () => Effect.die(new Error("provider defect"))
     case "throws": return () => { throw new Error("provider callback throws") }
     case "interrupted": return () => Effect.interrupt

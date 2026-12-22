@@ -1,6 +1,6 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -43,7 +43,7 @@
+@@ -40,7 +40,7 @@
        return;
      const [, workspace] = yield* CI.all([lint, build]);
      if (!(yield* workspace.changed(".cloudflare/output/**"))) return;

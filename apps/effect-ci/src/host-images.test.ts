@@ -8,7 +8,7 @@ import {
 
 const dockerfile = "FROM node:24\nCOPY --from=oven/bun:1.3.5 /usr/local/bin/bun /usr/local/bin/bun\n";
 const image = CIInternal.imageName(dockerfile);
-const required = new CIInternal.ImageRequiredError(".agents/ci/Dockerfile", image, "default");
+const required = new CIInternal.ImageRequiredError({ dockerfile: ".agents/ci/Dockerfile", image, current: "default" });
 const account = "0db135ec469e2f216fcea26426f29755";
 const digest = `sha256:${"a".repeat(64)}`;
 const built = `registry.cloudflare.com/${account}/effect-ci-bench-ci-images@${digest}`;

@@ -8,9 +8,7 @@ import { showcaseAuthorityName, showcaseRoot } from "./showcase-runner-policy.ts
 import { ShowcaseDigest, ShowcaseRevision } from "./showcase-protocol.ts";
 import { showcaseExecutionContext, showcaseExecutionIdentity, showcaseExecutionVersion, type ShowcaseExecutionAuthority } from "./showcase-execution.ts";
 
-class ShowcaseModeledRepairError extends Error {
-  readonly _tag = "ShowcaseModeledRepairError"
-}
+class ShowcaseModeledRepairError extends Schema.TaggedError<ShowcaseModeledRepairError>()("ShowcaseModeledRepairError", { message: Schema.String }) {}
 
 const path = "packages/greeting/message.ts";
 const before = Schema.Literals(['export const greeting = "";', 'export const greeting = "";\n']);
@@ -23,7 +21,7 @@ const Summary = Schema.Struct({ mode: Schema.Literal("modeled-off"), originalCi:
   modelCalled: Schema.Literal(false), pullRequestCreated: Schema.Literal(false), deploymentPerformed: Schema.Literal(false),
 });
 const digest = (text: string) => Effect.tryPromise({ try: async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
-  new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, "0")).join(""), catch: () => new ShowcaseModeledRepairError("Modeled candidate digest unavailable") });
+  new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, "0")).join(""), catch: () => new ShowcaseModeledRepairError({ message: "Modeled candidate digest unavailable" }) });
 const decodeSource = <S extends Schema.Top>(schema: S, input: unknown) => Schema.decodeUnknownEffect(schema)(input).pipe(
   Effect.mapError(() => Error("Modeled candidate source is not enrolled")),
 );
@@ -43,7 +41,7 @@ export async function followUpShowcaseFailure(context: HostFailure): Promise<voi
     yield* decodeSource(before, yield* prepared.readFile(path));
     yield* prepared.exec(showcaseInspectCommand);
     return yield* prepared.exec(command);
-  }), once);
+  }));
   const verification = CI.step("verify repair", function* () {
     const candidate = yield* proposal;
     yield* candidate.exec(showcaseInspectCommand);
@@ -52,8 +50,8 @@ export async function followUpShowcaseFailure(context: HostFailure): Promise<voi
     yield* candidate.exec(showcaseTestCommand);
     yield* candidate.exec(command + " --verify");
     return yield* candidate.exec(showcaseInspectCommand);
-  }, once);
-  const modeled = CI.step<typeof Summary.Encoded>("modeled PR proposal", function* () {
+  });
+  const modeled = CI.step("modeled PR proposal", function* () {
     const candidate = yield* verification;
     const original = yield* decodeSource(before, yield* prepared.readFile(path));
     const fixed = yield* decodeSource(after, yield* candidate.readFile(path));
@@ -61,11 +59,11 @@ export async function followUpShowcaseFailure(context: HostFailure): Promise<voi
       beforeDigest: yield* digest(original), afterDigest: yield* digest(fixed), verification: "independent-lint-and-direct-vitest",
       modelCalled: false, pullRequestCreated: false, deploymentPerformed: false };
     return Schema.encodeSync(Summary)(yield* Schema.decodeUnknownEffect(Summary)(value));
-  }, once);
+  });
   let presentation = 0;
   await CI.runPromise(CI.workflow("demo-repair", () => modeled), {
     output: "silent", ci: true, env: "cloudflare", executor: context.runner.executor,
-    actionExecutor: context.runner.actionExecutor, workspaceFileSystem: context.runner.fileSystem,
+    workspaceFileSystem: context.runner.fileSystem,
     workspacePersistence: context.runner.persistence,
     onAttempt: async attempt => {
       const subject = showcaseExecutionContext(context.parameters, "modeled-repair");

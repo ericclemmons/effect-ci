@@ -3,6 +3,7 @@ import test from "node:test"
 import * as CI from "./index.ts"
 import * as CIInternal from "./internal.ts"
 import * as Effect from "effect/Effect"
+import * as Schedule from "effect/Schedule"
 
 const event = (i = 0): CI.RuntimeEvent => ({ type: "step.output", workflowId: "owned", stepId: "business",
   stream: "stderr", text: "secret output must not be delivered", timestamp: String(i) })
@@ -27,10 +28,10 @@ test("throw, rejection and timeout are redacted, independently bounded and quara
 test("observers cannot replace success, original business failure, or trigger rollback", async () => {
   for (const fail of [false, true]) {
     let rolledBack = 0, runs = 0, conclusion: string | undefined
-    const rollback = CI.step<void>("rollback", function* () { rolledBack++ })
-    const first = CI.step<number>("first", function* () { return 1 }).pipe(CI.rollback(rollback))
+    const rollback = CI.step("rollback", function* () { rolledBack++ })
+    const first = CI.step("first", function* () { return 1 }).pipe(CI.rollback(rollback))
     const original = Error("Original business failure")
-    const business = CI.step<string>("business", function* () { runs++; if (fail) return yield* Effect.fail(original); return "done" })
+    const business = CI.step("business", function* () { runs++; if (fail) return yield* Effect.fail(original); return "done" })
     const workflow = CI.workflow("observer-isolation", function* () { yield* first; return yield* business })
     const observers = CIInternal.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("Observer defect") } }], 10)
     const promise = CI.runPromise(workflow, { output: "silent", observers, onAttempt(attempt) { conclusion = attempt.conclusion } })
@@ -44,12 +45,12 @@ test("observers cannot replace success, original business failure, or trigger ro
 })
 
 test("required onEvent/onAttempt failures and approval rejection still fail closed", async () => {
-  const workflow = CI.workflow("required", () => "done")
+  const workflow = CI.workflow("required", Effect.succeed("done"))
   const observers = CIInternal.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("presentation") } }])
   await assert.rejects(CI.runPromise(workflow, { output: "silent", observers, onEvent() { throw Error("Required event persistence") } }), /Required event persistence/)
   assert.equal(observers.snapshot().receipts.length, 0)
   await assert.rejects(CI.runPromise(workflow, { output: "silent", observers, onAttempt() { throw Error("Required attempt persistence") } }), /Required attempt persistence/)
-  const review = CI.step<void>("review", function* () {
+  const review = CI.step("review", function* () {
     yield* (yield* CI.Approval).request({ title: "Owned review", summary: "Never approve on missing notification" })
   })
   const gated = CI.workflow("required-review", () => review)
@@ -60,11 +61,11 @@ test("required onEvent/onAttempt failures and approval rejection still fail clos
 
 test("presentation failure does not consume or add business retries", async () => {
   let calls = 0
-  const action = CI.step<string>("retry-business", function* () {
+  const action = CI.step("retry-business", function* () {
     calls++
     if (calls === 1) return yield* Effect.fail(Error("Retryable business error"))
     return "recovered"
-  }, { retries: { limit: 1, delay: 1 } })
+  }).pipe(CI.retry({ times: 1, schedule: Schedule.spaced(1) }))
   const observers = CIInternal.makeRuntimeObservers([{ id: "broken", deliver() { throw Error("Do not retry business") } }])
   const result = await CI.runPromise(CI.workflow("retry-contract", () => action), { output: "silent", observers })
   assert.equal(result.value, "recovered")

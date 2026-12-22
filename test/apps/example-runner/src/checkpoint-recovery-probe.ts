@@ -1,11 +1,10 @@
 import * as CI from "@effect-ci/ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 
-class CheckpointRecoveryProbeError extends Error {
-  readonly _tag = "CheckpointRecoveryProbeError"
-}
+class CheckpointRecoveryProbeError extends Schema.TaggedError<CheckpointRecoveryProbeError>()("CheckpointRecoveryProbeError", { message: Schema.String }) {}
 
 const checkout = CI.step("checkout", function* () {
   const source = yield* CI.Source
@@ -18,7 +17,7 @@ const recover = CI.step("recoverable workspace", function* () {
     yield* workspace.exec("test -f README.md")
     return yield* workspace.exec(`printf attempt-${attempt} > .checkpoint-result`)
   })
-}, { retries: { limit: 1, delay: 0 } })
+}).pipe(CI.retry({ times: 1 }))
 const verify = CI.step("verify recovery", function* () {
   const workspace = yield* recover
   yield* workspace.exec('test "$(cat .checkpoint-result)" = attempt-2 && echo recovery-verified')
@@ -40,7 +39,7 @@ export class CheckpointRecoveryWorkflow extends WorkflowEntrypoint<Cloudflare.Wo
     })
     const result = await CI.runPromise(workflow, {
       ci: true, env: "cloudflare", output: "silent",
-      source: runner.source, actionExecutor: runner.actionExecutor,
+      source: runner.source, 
       executor: runner.executor, workspaceFileSystem: runner.fileSystem,
       workspacePersistence: {
         ...runner.persistence,
@@ -49,13 +48,13 @@ export class CheckpointRecoveryWorkflow extends WorkflowEntrypoint<Cloudflare.Wo
             ? yield* runner.fileSystem.readFile(request.workspace, ".checkpoint-result", request.stepId)
             : undefined
           if (marker === "attempt-1") {
-            if (!request.workspace.revision) return yield* Effect.fail(new CheckpointRecoveryProbeError("Missing input snapshot"))
+            if (!request.workspace.revision) return yield* new CheckpointRecoveryProbeError({ message: "Missing input snapshot" })
             yield* runner.persistence.restore({
               stepId: request.stepId,
               workflowId: request.workflowId,
               checkpoint: new CI.WorkspaceCheckpoint("input", request.workspace, request.workspace.revision),
             })
-            return yield* Effect.fail(new CheckpointRecoveryProbeError("expected-checkpoint-failure-after-container-replacement"))
+            return yield* new CheckpointRecoveryProbeError({ message: "expected-checkpoint-failure-after-container-replacement" })
           }
           return yield* runner.persistence.commit(request)
         }),

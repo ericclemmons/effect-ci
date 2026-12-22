@@ -240,7 +240,7 @@ const states = (h: UntraceableHistory, e: Owed): Array<string> => {
 const lab = {} as { ci: typeof CI; project: string }
 
 // One step body per command, each with its own source, so each keeps its own record.
-const bodies: Record<Kind, () => Generator<any, unknown, any>> = {
+const bodies: Record<Kind, () => Generator<Effect.Effect<any, any, CI.StepServices>, unknown, any>> = {
   *tool() { return yield* lab.ci.Workspace.local(lab.project).exec("tool in.txt") },
   *vp() { return yield* lab.ci.Workspace.local(lab.project).exec("vp run --cache lint") },
   *vpr() { return yield* lab.ci.Workspace.local(lab.project).exec("vpr lint") },

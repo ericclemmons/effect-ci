@@ -3,16 +3,16 @@ import test from "node:test"
 import * as CI from "./index.ts"
 
 test("sequential yields add no dependency between independent actions", async () => {
-  const install = CI.step<void>("install", function* () {})
+  const install = CI.step("install", function* () {})
   const lint = CI.step("lint", function* () {
     yield* install
     
   })
-  const build = CI.step<string>("build", function* () {
+  const build = CI.step("build", function* () {
     yield* install
     return "output"
   })
-  const deploy = CI.step<void>("deploy", function* () {
+  const deploy = CI.step("deploy", function* () {
     yield* build
     
   })

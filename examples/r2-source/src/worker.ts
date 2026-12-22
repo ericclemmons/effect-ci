@@ -1,16 +1,19 @@
 import * as Cloudflare from "@effect-ci/cloudflare";
 import * as CI from "@effect-ci/ci";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { readR2Source } from "@effect-ci/cloudflare/r2-source";
 import workflow from "../.agents/ci/standalone.ts";
 import { sourceParameters } from "./parameters.ts";
 
-class WorkerError extends Error {
-  readonly _tag = "WorkerError"
+class WorkerError extends Schema.TaggedError<WorkerError>()("WorkerError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): WorkerError {
-    return new WorkerError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new WorkerError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -37,7 +40,7 @@ export class R2SourceWorkflow extends WorkflowEntrypoint<{ SOURCE_BUCKET: R2Buck
       }, catch: WorkerError.from }),
     };
     const result = await CI.runPromise(workflow, { ci: true, env: "cloudflare", output: "silent", source,
-      actionExecutor: runner.actionExecutor, executor: runner.executor,
+      executor: runner.executor,
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence });
     return { source: { bucket: "effect-ci-r2-source-input", key: parameters.repository, digest: parameters.revision },
       plan: result.plan, verified: true, storageCredentialsGivenToContainer: false };

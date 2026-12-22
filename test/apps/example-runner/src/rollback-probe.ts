@@ -1,12 +1,11 @@
 import * as CI from "@effect-ci/ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import workflow from "../../../../examples/rollback-compensation/.agents/ci.ts"
 
-class RollbackProbeError extends Error {
-  readonly _tag = "RollbackProbeError"
-}
+class RollbackProbeError extends Schema.TaggedError<RollbackProbeError>()("RollbackProbeError", { message: Schema.String }) {}
 
 // Failure injection belongs only to this authenticated test host. The consumer
 // workflow and its rollback policy remain unchanged; no deployment occurs.
@@ -24,10 +23,9 @@ export class RollbackExhaustionWorkflow extends WorkflowEntrypoint<Cloudflare.Wo
     })
     const result = await CI.runPromise(workflow, {
       ci: true, env: "cloudflare", output: "silent",
-      source: runner.source, actionExecutor: runner.actionExecutor,
+      source: runner.source, 
       workspaceFileSystem: runner.fileSystem, workspacePersistence: runner.persistence,
       executor: {
-        handlesStepOptions: true,
         execute: (request) => runner.executor.execute({
           ...request,
           command: request.command === "echo deploy"
@@ -40,16 +38,16 @@ export class RollbackExhaustionWorkflow extends WorkflowEntrypoint<Cloudflare.Wo
   }
 }
 
-const rollbackFirst = CI.step<string>("rollback first", () => Effect.succeed("first reverted"), { timeout: 1000 })
-const first = CI.step<string>("release first", () => Effect.succeed("first released"), { timeout: 1000 }).pipe(CI.rollback(rollbackFirst))
-const rollbackSecond = CI.step<string>("rollback second", () => Effect.succeed("second reverted"), { timeout: 1000 })
-const second = CI.step<string>("release second", function* () {
+const rollbackFirst = CI.step("rollback first", () => Effect.succeed("first reverted")).pipe(CI.timeout(1000))
+const first = CI.step("release first", () => Effect.succeed("first released")).pipe(CI.timeout(1000), CI.rollback(rollbackFirst))
+const rollbackSecond = CI.step("rollback second", () => Effect.succeed("second reverted")).pipe(CI.timeout(1000))
+const second = CI.step("release second", function* () {
   yield* first
   return yield* Effect.succeed("second released")
-}, { timeout: 1000 }).pipe(CI.rollback(rollbackSecond))
-const health = CI.step<void>("health gate", function* () {
+}).pipe(CI.timeout(1000), CI.rollback(rollbackSecond))
+const health = CI.step("health gate", function* () {
   yield* second
-  return yield* Effect.fail(new RollbackProbeError("expected-health-regression"))
-}, { retries: { limit: 1, delay: 0 } })
+  return yield* new RollbackProbeError({ message: "expected-health-regression" })
+}).pipe(CI.retry({ times: 1 }))
 
 export const reverseRollbackProbe = CI.workflow("reverse-rollback", () => health)

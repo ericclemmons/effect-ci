@@ -58,12 +58,11 @@ toolchains. It expands a native graph during execution, not ordinary planning.
 
 - `CI.Source` supplies checkout. It may come from Git, a local directory, R2,
   Artifacts or a stored revision; steps do not choose provider credentials.
-- A step returns a `CI.Workspace` by default. Use `CI.step<void>` for an
-  intentional non-workspace result.
+- A step returns what its body returns: often a `CI.Workspace`, sometimes nothing.
 - Workspace revisions carry dependency lineage. A checkpoint restores one exact
   revision; a cache restores only its owned paths into the current revision.
-- Retry and timeout policy belongs to the step. The runner applies it locally
-  or lowers it to native Workflow steps.
+- Retry and timeout policy belongs to the step. Effect applies it, on
+  your laptop and on a host.
 - [CI.env](./SECRET.md#cienv) passes a host-approved secret to subsequent commands
   in one step. `CI.secret` reads a redacted value in workflow code. `CI.Artifact` transfers a checked
   output when it must cross to another workload.

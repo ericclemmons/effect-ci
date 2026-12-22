@@ -83,7 +83,7 @@ test("replay after the deadline returns an already journaled completion without 
   const backend = { launch: async () => { launches++; return true }, result: async () => {
     reads++; return reads === 1 ? { state: "pending" as const } : { state: "complete" as const, result }
   } }
-  const timed = { ...request, options: { timeout: "10 seconds" as const } }
+  const timed = { ...request, timeout: 10_000 }
   assert.deepEqual(await executeRecordedCommandStep(step as any, timed, "command:test", backend), result)
   now = 99_000
   assert.deepEqual(await executeRecordedCommandStep(step as any, timed, "command:test", backend), result)

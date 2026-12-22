@@ -15,6 +15,7 @@ import {
 } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
+import * as Schema from "effect/Schema"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { capturedCommand, readCapturedCommand } from "./captured-command.ts"
@@ -22,10 +23,11 @@ import { makeHostAttemptHandler, type HostAttemptHandler } from "./host-attempt.
 export { makeHostAttemptHandler, type HostAttemptHandler, type HostAttemptContext } from "./host-attempt.ts"
 import { makeCommandStepExecutor } from "./command-step.ts"
 import { executeRecordedCommandStep } from "./recorded-command-step.ts"
-import { commandFailure, nativeCommandError } from "./command-error.ts"
+import { commandFailure, describedCommandError } from "./command-error.ts"
 import { cacheIdentity } from "./cache-identity.ts"
 import { taskCacheProgram } from "@effect-ci/ci/task-cache"
-import { makeActionExecutor } from "./action-step.ts"
+import { makeActionExecutor, type ActionExecutor } from "./action-step.ts"
+export type { ActionExecutionResult, ActionExecutor } from "./action-step.ts"
 import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
@@ -41,10 +43,12 @@ export {
   type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
-class RunnerOperationError extends Error {
-  readonly _tag = "RunnerOperationError"
+class RunnerOperationError extends Schema.TaggedError<RunnerOperationError>()("RunnerOperationError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): RunnerOperationError {
-    return new RunnerOperationError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new RunnerOperationError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 export { wobsLoggerLayer, withWobsLogging } from "./wobs-logger.ts"
@@ -214,7 +218,7 @@ interface WorkspaceContainerStub {
 
 /** A Container's size: a named instance type, or vCPU, memory and disk of its own (durable_object
  * scheduling only). https://developers.cloudflare.com/durable-objects/api/container/ */
-/** `instance` with the memory a step asked for (`CI.step(…, { memory })`), its vCPU and disk kept. */
+/** `instance` with the memory a step asked for (`CI.memory`), its vCPU and disk kept. */
 export const withMemory = (instance: ContainerInstance, memoryMib: number): ContainerInstance => {
   const { vcpu, diskMb } = instanceSize(instance)
   return { vcpu, memoryMib, diskMb }
@@ -1669,7 +1673,7 @@ export interface Runner {
     readonly inspect: (workspace: CI.Workspace, patterns: ReadonlyArray<string>) => Effect.Effect<{ snapshot: RunnerWorkspaceResult; manifest: OutputManifest }, unknown>
     readonly read: (snapshot: RunnerWorkspaceResult, patterns: ReadonlyArray<string>) => Effect.Effect<OutputManifest, unknown>
   }
-  readonly actionExecutor: CI.ActionExecutor
+  readonly actionExecutor: ActionExecutor
   readonly executor: CI.CommandExecutor
   readonly fileSystem: CI.WorkspaceFileSystem
   readonly persistence: CI.WorkspacePersistence
@@ -1800,13 +1804,12 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return options.step.do(`file:${JSON.stringify([stepId, sequence, kind])}`, operation as () => Promise<any>) as Promise<A>
   }
   const executeCommand = makeCommandStepExecutor(options.step)
-  // Each step's own Container size: the run's, with the memory the step asked for (CI.step's
-  // `memory`). Known before the step reads a file or runs a command (`prepareStep`).
+  // Each step's own Container size: the run's, with the memory the step asked for (`CI.memory`). Known before the step reads a file or runs a command (`prepareStep`).
   const stepMemory = new Map<string, number>()
   /** Exit 137 (SIGKILL, the kernel's OOM killer) or no result at all: the likeliest cause is memory. */
   const memoryHint = (stepId: string) => {
     const mib = instanceMemoryMib(stepContainer(stepId)?.instance ?? defaultInstance)
-    return `The step's Container (${mib / 1024} GiB) may have run out of memory. If it needs more, set \`memory\` on the step: CI.step(${JSON.stringify(stepId)}, …, { memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })`
+    return `The step's Container (${mib / 1024} GiB) may have run out of memory. If so, give the step ${JSON.stringify(stepId)} more: .pipe(CI.memory("${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB"))`
   }
   /** A killed command's result names the step's memory as the likely cause. No retry: it would be killed again. */
   const killed = <R extends CI.CommandExecutionResult>(stepId: string, result: R): R =>
@@ -2045,14 +2048,13 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       },
     },
     executor: {
-      handlesStepOptions: true,
       supportsEnv: true,
       prepareStep: (stepId, stepOptions) => {
         const memory = CIInternal.memoryMib(stepOptions.memory)
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], stepId, workspace }) => Effect.tryPromise({
+      execute: ({ bindings, command, commandIndex, declared, onOutput, secrets = [], stepId, timeout, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2074,14 +2076,14 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const supersede = !activeBodies.has(stepId) &&
             (options.supersede?.check ? options.supersede.check(stepId, command) : checks.has(stepId))
             ? options.supersede : undefined
-          if (options.durableCommands && !supersede && !activeBodies.has(stepId) && (stepOptions.retries?.limit ?? 0) === 0) {
+          if (options.durableCommands && !supersede && !activeBodies.has(stepId)) {
             const sequence = commandIndex ?? (commandSequences.get(stepId) ?? 0) + 1
             commandSequences.set(stepId, sequence)
             const id = JSON.stringify(bound ? [stepId, sequence, Object.keys(bound).sort()] : [stepId, sequence])
             const args: RecordedCommandArgs = [given, workspace.cwd, stepId,
               input, cachePolicy?.paths, targetDirectory, stepContainer(stepId)]
             const recorded = await executeRecordedCommandStep(options.step,
-              { command, stepId, workspace, options: stepOptions, sensitive: !!bound }, `command:${id}`, {
+              { command, stepId, workspace, ...(timeout === undefined ? {} : { timeout }), sensitive: !!bound }, `command:${id}`, {
                 launch: async () => {
                   const container = await containerFor(stepId, workspace)
                   await forkFrom(stepId, container, input)
@@ -2118,10 +2120,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               })
               try {
                 return (await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
-                  { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })).payload
+                  { type: checkEventType(id), timeout: timeout ?? "1 hour" })).payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
-                throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
+                throw new CIInternal.CommandExecutionError({ stepId, command, cwd: workspace.cwd })
               }
             }
             await slot(stepId)
@@ -2149,10 +2151,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 : replayed ?? await launch(at, given, supersede, bound)
             }
             launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}) }])
-            if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd, memoryHint(stepId))
+            if ("error" in outcome) throw new CIInternal.CommandExecutionError({ stepId, command, cwd: workspace.cwd, hint: memoryHint(stepId) })
             const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr })
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
-            if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
+            if (result.exitCode !== 0) throw describedCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)
             if (result.stderr) onOutput("stderr", result.stderr)
             return result
@@ -2170,11 +2172,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               return killed(stepId, await run(given))
             } catch {
               // Redact the host cause before crossing any native checkpoint.
-              throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
+              throw new CIInternal.CommandExecutionError({ stepId, command, cwd: workspace.cwd })
             }
           }
           const result = activeBodies.has(stepId) ? await execute() : await executeCommand(
-            { command, ...(commandIndex === undefined ? {} : { commandIndex }), stepId, workspace, options: stepOptions, sensitive: !!bound },
+            { command, ...(commandIndex === undefined ? {} : { commandIndex }), stepId, workspace, ...(timeout === undefined ? {} : { timeout }), sensitive: !!bound },
             execute,
           )
           if (result.exitCode !== 0) throw commandFailure({ stepId, command, workspace }, result)
@@ -2188,7 +2190,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           ? error
           // RPC/setup/output failures do not establish a child process exit.
           // Do not copy arbitrary provider causes (which may contain secrets).
-          : new CIInternal.CommandExecutionError(stepId, command, workspace.cwd),
+          : new CIInternal.CommandExecutionError({ stepId, command, cwd: workspace.cwd }),
       }),
     },
     fileSystem: {
@@ -2432,7 +2434,6 @@ export const workflowEntrypoint = <
       env: "cloudflare",
       event: runEvent,
       executor: runner.executor,
-      actionExecutor: runner.actionExecutor,
       ...(options.onAttempt ? { onAttempt: makeHostAttemptHandler(step, options.onAttempt, {
         environment: this.env, exports: this.ctx.exports,
         instanceId: event.instanceId, parameters,

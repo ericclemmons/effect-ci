@@ -47,22 +47,20 @@ export function createDemoProgram<Receipt>(delivery: DemoDelivery<Receipt>) {
     const workspace = yield* prepared();
     return yield* workspace.exec("pnpm build");
   });
-  const deploy = CI.step<Receipt>(
+  const deploy = CI.step(
     delivery.publishStep,
     function* () {
       const workspace = yield* build;
       return yield* delivery.publish(workspace);
     },
-    { retries: { limit: 0, delay: "1 second" } },
   );
-  const release = CI.step<Receipt>(
+  const release = CI.step(
     "progressive rollout",
     function* () {
       const receipt = yield* deploy;
       yield* delivery.release!(receipt);
       return receipt;
     },
-    { retries: { limit: 0, delay: "1 second" } },
   );
   return {
     checkout,

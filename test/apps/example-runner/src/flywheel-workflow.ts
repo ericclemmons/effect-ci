@@ -54,7 +54,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
           path => Effect.runPromise(runner.fileSystem.readFile(request.workspace, path, "proof-identity")),
           async () => (await Effect.runPromise(runner.executor.execute({ command: runtimeCommand,
             workspace: request.workspace, stepId: "proof-runtime", workflowId: request.workflowId,
-            options: {}, onOutput() {} }))).stdout, trust.sourceDigest)
+            onOutput() {} }))).stdout, trust.sourceDigest)
         return measuredIdentity
       },
     })
@@ -64,7 +64,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
       // Keep source preparation and host identity measurements as native steps;
       // none of these actions has a retry policy requiring a native action body.
       output: "silent",
-      executor: { handlesStepOptions: true, execute: request => Effect.gen(function* () {
+      executor: { execute: request => Effect.gen(function* () {
         const start = Date.now()
         const result = yield* runner.executor.execute(request)
         executions.push({ step: request.stepId, command: request.command, elapsedMs: Date.now() - start })
@@ -81,7 +81,7 @@ export class FlywheelWorkflow extends WorkflowEntrypoint<{ RELEASE_MANAGER: Brok
           const fetched = yield* runner.executor.execute({
             command: `git fetch --no-tags origin refs/notes/effect-ci-hosted-checks-v1:refs/notes/effect-ci-hosted-checks-v1 >&2 && git rev-parse refs/notes/effect-ci-hosted-checks-v1 && git notes --ref=refs/notes/effect-ci-hosted-checks-v1 show ${revision} | head -c 24577`,
             workspace: request.workspace, workflowId: request.workflowId, stepId: "proof-note",
-            options: { retries: { limit: 0, delay: "1 second" }, timeout: "30 seconds" }, onOutput() {},
+            timeout: 30_000, onOutput() {},
           }).pipe(Effect.orElseSucceed(() => undefined))
           if (fetched) {
             const [notesCommit, ...lines] = fetched.stdout.split("\n")

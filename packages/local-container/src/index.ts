@@ -6,11 +6,14 @@ import { fileURLToPath } from "node:url"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
-class LocalContainerError extends Error {
-  readonly _tag = "LocalContainerError"
+class LocalContainerError extends Schema.TaggedError<LocalContainerError>()("LocalContainerError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
   static from(cause: unknown): LocalContainerError {
-    return new LocalContainerError(cause instanceof Error ? cause.message : String(cause), { cause })
+    return new LocalContainerError({ message: cause instanceof Error ? cause.message : String(cause), cause })
   }
 }
 
@@ -73,7 +76,7 @@ const buildImage = async (
   onOutput?: (stream: "stdout" | "stderr", text: string) => void,
 ): Promise<string> => {
   const path = fileURLToPath(dockerfile)
-  if (!existsSync(path)) throw new CI.ImageNotFoundError(path)
+  if (!existsSync(path)) throw new CI.ImageNotFoundError({ dockerfile: path })
   const tag = `effect-ci/${CIInternal.dockerfileImageName(path)}`
   if ((await run(engine, ["image", "inspect", tag])).exitCode === 0) return tag
 
@@ -188,20 +191,20 @@ export const makeRunner = (options: RunnerOptions): Runner => {
           const result = await execute(workspace, command, onOutput)
 
           if (result.exitCode !== 0) {
-            throw new CI.CommandError(
+            throw new CI.CommandError({
               stepId,
               command,
-              workspace.cwd,
-              result.exitCode,
-              result.stderr || result.stdout,
-            )
+              cwd: workspace.cwd,
+              exitCode: result.exitCode,
+              details: result.stderr || result.stdout,
+            })
           }
 
           return result
         },
         catch: (error) => error instanceof CI.CommandError
           ? error
-          : new CI.CommandError(stepId, command, workspace.cwd, 1),
+          : new CI.CommandError({ stepId, command, cwd: workspace.cwd, exitCode: 1 }),
       }),
     },
     workspaceFileSystem: {

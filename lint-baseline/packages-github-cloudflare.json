@@ -8,9 +8,9 @@
  },
  "packages/github-cloudflare/src/github-comment.ts": {
   "async-function": 2,
-  "extends-native-error": 1,
   "global-json": 2,
   "global-json-in-effect": 1,
+  "new-schema-class": 11,
   "no-throw": 11,
   "no-try": 2,
   "prefer-schema-over-json": 1
@@ -27,15 +27,16 @@
  "packages/github-cloudflare/src/index.ts": {
   "any-unknown-in-error-context": 3,
   "async-function": 19,
-  "extends-native-error": 1,
   "global-console": 4,
+  "instance-of-schema": 1,
+  "new-schema-class": 6,
   "no-throw": 17,
   "no-try": 11
  },
  "packages/github-cloudflare/src/notification-delivery.ts": {
   "async-function": 1,
-  "extends-native-error": 1,
   "global-console": 1,
+  "instance-of-schema": 1,
   "no-throw": 1,
   "no-try": 1
  },

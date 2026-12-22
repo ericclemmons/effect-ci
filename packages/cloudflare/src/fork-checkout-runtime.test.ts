@@ -66,7 +66,7 @@ test("forks of the checkout check out for themselves; forks of a changed workspa
         const {workspaceFanout}=await import('./workspace-fanout.ts');
         runner.planned([...workspaceFanout(plan)]);
         await Effect.runPromise(CI.run(definition,{ci:true,env:'cloudflare',event,output:'silent',source:runner.source,
-          executor:runner.executor,actionExecutor:runner.actionExecutor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));
+          executor:runner.executor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));
         return Response.json(events);
       }};`,
     },

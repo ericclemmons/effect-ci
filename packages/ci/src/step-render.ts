@@ -130,7 +130,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       // Quiet unless it showed something, or its result is news: reused, failed, a warning.
       if (status === "reused" || status === "verified") emit(stepId, `${paint.gray("↺")} ${stepId}  ${paint.gray("reused")}`)
       else if (status === "failed") emit(stepId, `${paint.orange("×")} ${paint.bold(stepId)}${took}  ${paint.orange("failed")}`)
-      else if (status === "warning") emit(stepId, `${paint.orange("⚠")} ${stepId}${took}  ${paint.orange("failed (optional)")}`)
+      else if (status === "warning") emit(stepId, `${paint.orange("⚠")} ${stepId}${took}  ${paint.orange("failed (allowed)")}`)
       else if (status === "skipped") { if (step.shown) emit(stepId, `${paint.gray("–")} ${stepId}  ${paint.gray("skipped")}`) }
       else if (step.shown) emit(stepId, `${paint.gray("✓")} ${stepId}${took}`)
       steps.delete(stepId)

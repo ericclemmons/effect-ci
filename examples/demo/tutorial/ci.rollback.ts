@@ -31,8 +31,7 @@ export const deploy = CI.step(
 
     yield* workspace.exec('echo "Deploying…" && exit 1');
   },
-  { retries: { limit: 2, delay: 0 } },
-).pipe(CI.rollback(deleteBuild));
+).pipe(CI.retry({ times: 2 }), CI.rollback(deleteBuild));
 
 export default CI.on({
   Push: function* () {

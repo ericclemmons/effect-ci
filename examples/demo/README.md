@@ -615,7 +615,7 @@ retries, Effect CI undoes every step that finished, newest first, and still
 reports the original failure. Here `announce` says the release started, and
 `deploy` fails three times:
 
-[`.agents/ci.ts`](./tutorial/ci.rollback.ts "source {13,34-35}")
+[`.agents/ci.ts`](./tutorial/ci.rollback.ts "source {13,34}")
 
 Each rollback is its own node, with a `rollback` edge from the step it undoes:
 

@@ -1,8 +1,8 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -18,6 +18,11 @@
+@@ -15,6 +15,11 @@
  
- const deploy = CI.step<DirectoryDeploymentReceipt | undefined>("publish local site", function* () {
+ const deploy = CI.step("publish local site", function* () {
    const workspace = yield* build;
 +  const approval = yield* CI.Approval;
 +  yield* approval.request({

@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 
 // An exported step or workflow (the CLI's Target).
-type Target = any;
+type Target = CI.Step<unknown, unknown> | CI.Workflow<unknown>;
 
 /** What `effect-ci run <target>` can select (the CLI's runTargets). */
 const runTargets = (module: Readonly<Record<string, unknown>>): Readonly<Record<string, Target>> =>
@@ -63,7 +63,7 @@ export const planProgram = async (module: Readonly<Record<string, unknown>>, goa
   const message = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
   if (message !== undefined && !message.includes("CI_IMAGE_REQUIRED:")) throw error;
   // Only some steps ask for another image: the targets that do, each planned on its own. The host runs the others in this one.
-  const asks = error instanceof AggregateError ? error.errors : [error];
+  const asks = error instanceof CI.StepsFailed ? error.errors : [error];
   const imaged = message === undefined || !asks.every(ask => ask instanceof CIInternal.ImageRequiredError && ask.step !== undefined) ? undefined
     : (await Promise.all(Object.keys(targets).map(async name =>
       await planOf(selected(workflow as CI.Workflow<unknown>, targets, [name]), cwd, event).then(planned => planned.error !== undefined, () => true) ? [name] : []))).flat();

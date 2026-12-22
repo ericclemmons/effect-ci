@@ -1,6 +1,6 @@
 --- a/.agents/ci.ts
 +++ b/.agents/ci.ts
-@@ -11,6 +11,11 @@
+@@ -8,6 +8,11 @@
  });
  export const local: CI.RunConfiguration = { workspaceChanges: site.changes };
  
@@ -12,7 +12,7 @@
  export const build = CI.step("build", function* () {
    const workspace = yield* CI.workspace;
    return yield* workspace.exec("pnpm build");
-@@ -36,9 +41,9 @@
+@@ -33,9 +38,9 @@
        changes.paths.every((path) => path.endsWith(".md"))
      )
        return;

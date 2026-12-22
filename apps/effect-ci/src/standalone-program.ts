@@ -709,14 +709,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // environment gate. The workspace is checkpointed so no container is held
     // while it waits, and restored to run again with that one step approved.
     // Rejection fails the run.
-    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, any> =>
+    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, CI.StepServices> =>
       target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
           const request = approvalRequestOf(error)!;
           const next = nextApproval(approved, request);
-          if (!next) return yield* Effect.fail(error);
+          if (!next) return yield* error;
           // The step's last run asked the same and was approved, and nothing it read changed since.
           if (check && marks.stepId && options.approved && !force &&
             (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets }).catch(() => false)))) {
@@ -755,7 +755,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const fanOut = options.containers !== undefined;
   /** Plans the project here; a plan the CLI can't make (an older CLI, a broken
    * workflow) runs the whole workflow here instead, so its error is the one shown. */
-  const project = CI.step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string; readonly image?: string }>("project workflow", function* () {
+  const project: CI.Step<{ readonly checks?: ReadonlyArray<PlannedCheck>; readonly checkedOut?: true; readonly notice?: string; readonly image?: string }, unknown> = CI.step("project workflow", function* () {
     const planning = (yield* CI.executionMode) === "plan";
     // Planned with no Container: this commit's manifest (plan-manifest.ts), made for each run.
     const sandboxed: Promise<SandboxPlan | { readonly refused: string }> | undefined = !fanOut || planning ? undefined
@@ -831,14 +831,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   });
   /** One planned check, in its own Container: a fresh checkout of the commit in the
    * run's image, its install, then `effect-ci run <target>`. */
-  const checks = new Map<string, Effect.Effect<unknown, unknown, any>>();
+  const checks = new Map<string, Effect.Effect<unknown, unknown, CI.StepServices>>();
   /** What each check that ran here did, for `ended`. */
   const seen = new Map<string, Partial<CheckEnd>>();
   const saw = (check: PlannedCheck, what: Partial<CheckEnd>) => { seen.set(check.stepId, { ...seen.get(check.stepId), ...what }); };
-  const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, any> => {
+  const checkAction = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Effect.Effect<unknown, unknown, CI.StepServices> => {
     let action = checks.get(check.stepId);
     if (action) return action;
-    const step = CI.step<{ readonly check: string; readonly replaced?: string }>(check.stepId, function* () {
+    const base = CI.step(check.stepId, function* () {
       const already = replacedCommit(options.alreadyReplaced, check.stepId);
       if (already) return { check: check.target, replaced: already };
       for (const before of check.after) {
@@ -873,7 +873,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }), release);
-    }, check.memory ? { memory: check.memory } : {});
+    });
+    const step = check.memory ? base.pipe(CI.memory(check.memory)) : base;
     action = check.optional ? CI.optional(step) : step;
     checks.set(check.stepId, action);
     return action;
@@ -908,7 +909,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(check.optional ? { optional: true as const } : {}) });
       }))),
         { concurrency: Math.max(1, options.containers ?? defaultRunContainers), discard: true });
-      const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, any>;
+      const results = yield* Effect.forEach(checks, check => checkAction(check, all)) as Effect.Effect<ReadonlyArray<{ readonly replaced?: string } | undefined>, unknown, CI.StepServices>;
       const replaced: Replaced = Object.fromEntries(checks.flatMap((check, index) => results[index]?.replaced ? [[check.stepId, results[index].replaced]] : []));
       if (image) yield* ask(checks.map(check => check.stepId).filter(stepId => !replacedCommit(replaced, stepId)), replaced);
       options.onReplaced?.(replaced);
