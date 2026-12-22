@@ -120,7 +120,7 @@ test("images no run used in 14 days are pruned, never the one being built", () =
   assert.deepEqual(staleImages(images, image, now).map(entry => entry.name), ["image-000000000001"]);
 });
 
-test("the registry calls: digest of the pushed tag, preparation until ready, delete by digest", async () => {
+test("the registry calls: digest of the pushed tag, preparation until ready", async () => {
   const target = registry(account, "effect-ci-bench");
   assert.equal(target.repository, `${account}/effect-ci-bench-ci-images`);
   const calls: Array<string> = [];
@@ -135,12 +135,10 @@ test("the registry calls: digest of the pushed tag, preparation until ready, del
   const credential = { username: "u", password: "p" };
   assert.equal(await pushedImage(target, image, credential, fetcher), built);
   assert.equal(await prepareImage(target, built, "token", { fetch: fetcher, wait: async () => {} }), built);
-  await deleteImage(built, credential, fetcher);
   assert.deepEqual(calls, [
     `HEAD https://registry.cloudflare.com/v2/<account>/effect-ci-bench-ci-images/manifests/${image}`,
     "POST https://api.cloudflare.com/client/v4/accounts/<account>/containers/image-preparations",
     "POST https://api.cloudflare.com/client/v4/accounts/<account>/containers/image-preparations",
-    `DELETE https://registry.cloudflare.com/v2/<account>/effect-ci-bench-ci-images/manifests/${digest}`,
   ]);
 });
 
@@ -159,19 +157,22 @@ test("teardown finds exactly a host's registry repositories, never a longer-name
   assert.deepEqual(hostImageRepositories(a, "effect-ci-bench", catalog), []);
 });
 
-test("teardown deletes a repository's tags by digest, and pages through the catalog", async () => {
+test("an image is deleted by its tag: the registry answers a delete by digest and keeps the image", async () => {
   const { deleteRepositoryImages, registryCatalog } = await import("./host-images.ts");
-  const digest = `sha256:${"a".repeat(64)}`, calls: string[] = [];
+  const [one, two] = ["a", "b"].map(x => `sha256:${x.repeat(64)}`), images = new Map([["one", one], ["also-one", one], ["two", two]]);
   const fetcher = (async (url: string, init?: RequestInit) => {
-    calls.push(`${init?.method ?? "GET"} ${url.replace("https://registry.cloudflare.com", "")}`);
-    if (url.includes("tags/list")) return Response.json({ tags: ["one", "two"] });
+    if (url.includes("tags/list")) return Response.json({ tags: [...images.keys()] });
     if (url.includes("_catalog?n=1000")) return Response.json({ repositories: ["a/x"] }, { headers: { link: '</v2/_catalog?last=x&n=1000>; rel="next"' } });
     if (url.includes("_catalog?last")) return Response.json({ repositories: ["a/y"] });
-    if (init?.method === "HEAD") return new Response(null, { headers: { "docker-content-digest": digest } });
-    return new Response(null, { status: 202 });
+    const tag = url.split("/").pop()!;
+    if (init?.method === "HEAD") return new Response(null, { headers: { "docker-content-digest": images.get(tag)! } });
+    images.delete(tag);
+    return new Response(null, { status: 204 });
   }) as typeof fetch;
   const credential = { username: "u", password: "p" };
+  await deleteImage(`registry.cloudflare.com/a/x@${one}`, credential, fetcher);
+  assert.deepEqual([...images.keys()], ["two"]);
   assert.equal(await deleteRepositoryImages("a/x", credential, fetcher), 1);
-  assert.deepEqual(calls, ["GET /v2/a/x/tags/list", "HEAD /v2/a/x/manifests/one", "HEAD /v2/a/x/manifests/two", `DELETE /v2/a/x/manifests/${digest}`]);
+  assert.equal(images.size, 0);
   assert.deepEqual(await registryCatalog(credential, fetcher), ["a/x", "a/y"]);
 });

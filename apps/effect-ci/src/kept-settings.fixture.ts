@@ -5,6 +5,7 @@ import * as Alchemist from "alchemy/Alchemist";
 import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,11 +26,15 @@ globalThis.fetch = async (input: string | URL | Request) => {
   const result = ({
     "/client/v4/user": { id: "1".repeat(32), email: "login@example.invalid" }, "/client/v4/user/tokens": [], [`${account}/tokens`]: [],
     "/client/v4/user/tokens/permission_groups": groups, [`${account}/tokens/permission_groups`]: groups, [`${account}/r2/buckets`]: { buckets: [] },
-    ...(live ? { [`${account}/workers/scripts/effect-ci/settings`]: live.worker, [`${account}/workflows/effect-ci/versions`]: live.versions, [`${account}/access/apps`]: live.applications } : {}),
+    ...(live ? { [`${account}/workers/scripts/effect-ci/settings`]: live.worker, [`${account}/workflows/effect-ci/versions`]: live.versions, [`${account}/access/apps`]: live.applications,
+      [`${account}/workers/scripts/effect-ci/deployments`]: { deployments: [{ versions: [{ version_id: "live", percentage: 100 }] }] },
+      [`${account}/workers/scripts/effect-ci/versions/live`]: { resources: { script_runtime: { containers: live.containers } } } } : {}),
   } as Record<string, unknown>)[pathname];
   return result ? Response.json({ success: true, errors: [], messages: [], result }) : Response.json({ success: false, errors: [{ code: 10007, message: "not found" }] }, { status: 404 });
 };
 const app = fileURLToPath(new URL("..", import.meta.url));
+// `SETUP_PROJECT`: the repository setup runs in.
+if (process.env.SETUP_PROJECT) process.chdir(process.env.SETUP_PROJECT);
 // `SETUP_VERSION`: a packaged CLI of that version (`ci setup`). Without it, this checkout (`deploy host`).
 const { SETUP_VERSION } = process.env;
 const source = SETUP_VERSION ? { kind: "prebuilt", template: app, cliVersion: SETUP_VERSION } as const : { kind: "source", app } as const;
@@ -41,10 +46,15 @@ try {
   const { env } = resources.Host.Props, secrets = Object.keys(resources.RunSecrets?.Props.secrets ?? {}).sort();
   const policies = resources.Access.Props.policies, concurrency = resources.Run.Props.concurrency;
   const plain = Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string" && /^EFFECT_CI_/.test(entry[0]));
+  // As a deploy leaves them: a Dockerfile's image under a new digest, one named by digest unchanged.
+  const images = Object.fromEntries(Object.entries(resources).filter(([id]) => id.startsWith("image-")).map(([id, { Props }]) =>
+    [id, Props.image ?? `registry.cloudflare.com/${"0".repeat(32)}/effectci-${id}-effect-ci-abcdefgh@sha256:${createHash("sha256").update(`${env.EFFECT_CI_IMAGES} ${id}`).digest("hex")}`]));
   console.log(JSON.stringify({
+    images, built: Object.keys(images).filter(id => resources[id].Props.dockerfile).sort(),
     settings: { ...Object.fromEntries(plain), maxRuns: concurrency.limit, secrets, operators: policies[0].include.map((rule: any) => rule.email.email),
       image: resources.workspace.Props.image ?? "default", tokens: Object.keys(resources).filter(id => /^(TokenIssuer|DeployToken|ContainersToken)$/.test(id)).sort() },
     live: {
+      containers: [{ class_name: "WorkspaceContainer", images }],
       worker: { bindings: [...plain.map(([name, text]) => ({ name, type: "plain_text", text })), { name: "EFFECT_CI_ACCESS_AUD", type: "plain_text", text: "audience" },
         // Cloudflare keeps the secrets a later upload leaves out, but Alchemy deletes the issuer it no longer binds.
         ...["CLOUDFLARE_TOKEN_ISSUER", "CLOUDFLARE_CONTAINERS_TOKEN"].filter(name => name in env).map(name => ({ name, type: "secret_text" })),
