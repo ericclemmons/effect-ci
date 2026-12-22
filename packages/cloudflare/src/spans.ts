@@ -14,7 +14,8 @@ export interface SpanAttributes {
 const machineAttributes = (facts: MachineFacts | undefined) =>
   Object.fromEntries(Object.entries(facts ?? {}).map(([name, value]) => [`ci.machine.${name}`, value]))
 
-/** Runs `work` in a span of Cloudflare's own trace. The only way the host opens one: `Effect.withSpan`
+/** Runs `work` in a span of Cloudflare's own trace, for a host that turns `observability.traces` on. Ours doesn't:
+ * Cloudflare then also records the full address of every fetch, and a secret for a webhook sits in its path (secret-proxy.ts). The only way the host opens one: `Effect.withSpan`
  * alone writes a failure's message and stack into the trace, and those can hold a command's output.
  * So the tracer never sees the error, only that there was one. */
 export const span = async <A>(name: string, attributes: SpanAttributes, work: () => Promise<A>, machine: (value: A) => MachineFacts | undefined = () => undefined): Promise<A> => {
