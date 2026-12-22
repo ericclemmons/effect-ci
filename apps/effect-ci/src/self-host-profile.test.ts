@@ -889,7 +889,7 @@ test("a project's checks are the actions nothing else runs on its way; ordering 
   const planned = (exported: Readonly<Record<string, string>> = targets) => plannedChecks({ plan: { plan: { nodes: exportedAs(nodes, exported) } } });
   assert.deepEqual(planned(), [
     { target: "lint", stepId: "lint", after: [], optional: false, secrets: [] },
-    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [] },
+    { target: "test", stepId: "unit tests", after: [], optional: false, secrets: [], followed: true },
     // Its prerequisites' secrets too: one `effect-ci run deploy` runs build on its way.
     { target: "deploy", stepId: "deploy", after: ["unit tests"], optional: false, secrets: ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN"] },
     { target: "e2e", stepId: "e2e", after: [], optional: true, secrets: ["NPM_TOKEN"] },
@@ -916,6 +916,26 @@ test("a step the run's event skips (CI.when) is no check: a gated deploy runs on
   assert.deepEqual(checks("schedule", "refs/heads/main"), ["test"]);
   // Without a known event (a direct workflow binding), nothing is filtered, as before.
   assert.deepEqual(checks(), ["deploy"]);
+});
+
+test("a check waits for what's ahead of a step the event skips, and for what that step yields", async () => {
+  const { planProgram } = await import("./plan-runtime.ts");
+  const run = (command: string) => function* () { yield* (yield* CI.workspace).exec(command); };
+  const [tests, build, deploy] = ["tests", "build", "deploy"].map(id => CI.step(id, run(id))) as any[];
+  const nightly = CI.step("nightly", run("nightly")), full = CI.step("full", function* () { yield* tests; yield* run("full")(); });
+  const nightlyOnly = CI.when(CI.Condition.event("Schedule"));
+  const smoke = CI.step("smoke", function* () { yield* tests; yield* run("smoke")(); });
+  const checks = async (body: () => Generator<any, any, any>) => {
+    const planned = JSON.parse(JSON.stringify(await planProgram({ default: CI.workflow("ci", body), tests, nightly, full, build, deploy, smoke }, [], process.cwd(), { name: "push", ref: "refs/heads/main" })));
+    return plannedChecks(planned, CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" }))!;
+  };
+  const after = async (body: () => Generator<any, any, any>) => (await checks(body)).find(check => check.target === "deploy")?.after;
+  assert.deepEqual(await after(function* () { yield* tests; yield* nightly.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
+  assert.deepEqual(await after(function* () { yield* tests; yield* nightly.pipe(nightlyOnly); yield* build.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
+  assert.deepEqual(await after(function* () { yield* tests; yield* full.pipe(nightlyOnly); yield* deploy; }), ["tests"]);
+  // `smoke` runs `tests` too, but after the deploy: `tests` is a check of its own, or the two would wait for each other.
+  assert.deepEqual((await checks(function* () { yield* tests; yield* deploy; yield* smoke; })).map(check => [check.target, check.after]),
+    [["deploy", ["tests"]], ["smoke", ["deploy"]], ["tests", []]]);
 });
 
 test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", () => {
