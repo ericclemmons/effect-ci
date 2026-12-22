@@ -65,7 +65,7 @@ const host = (t: TestContext) => {
     landed: async (_repo: string, branch: string) => branch === "main", landings: async () => landings,
     create: async ({ id, params }: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
       started.push(id);
-      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: bakedRef, key: params.dependencyBuild.key });
+      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
     },
     dependencyImage: async (slot: string) => baked.has(slot) ? { image: baked.get(slot) } : undefined,
     dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
@@ -73,6 +73,8 @@ const host = (t: TestContext) => {
   };
   const baked = new Map<string, { name: string; ref: string; key: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
   const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
+  /** The one built on the project's own CI.image. */
+  const ownRef = bakedRef.replace(/d{64}$/, "e".repeat(64));
   const digest = (text: string) => `sha256:${createHash("sha256").update(text.trim()).digest("hex")}`;
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
@@ -126,7 +128,7 @@ const host = (t: TestContext) => {
     return { image, built: builds.length - before, receipts, record: keys[0], failure: result.failure, output: result.output, ends: result.ends,
       steps: Object.fromEntries([...result.images].flatMap(([container, image]) => container.includes(":step=") ? [[container.split(":step=")[1]!, image]] : [])) };
   };
-  return { repo, push, landings, ran, branches, started, running, baked, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
+  return { repo, push, landings, ran, branches, started, running, baked, bakedRef, ownRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
 };
 const receiptKey = JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }));
 const passed = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "a", command: "node a.mjs", scope: "inputs" },
@@ -204,7 +206,7 @@ test("the host and its deploy name a Dockerfile's content alike, and neither nam
   });
 
 test("only the step that asks for a CI.image runs in it: the checks before it run once, in the host's own image and its dependency image", async t => {
-  const { repo, push, bakedRef, is } = host(t);
+  const { repo, push, bakedRef, ownRef, is } = host(t);
   const { commit } = repo("app");
   const label = "image-0123456789ab";
   const project: Files = { ...main, ".agents/ci.ts": "export default 1\n", "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
@@ -223,7 +225,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
     [`${label}:check:"ship"`]: { check: "ship", result: "passed" } });
   const next = await run(commit({ ...project, "app.txt": "2" }));
   assert.equal(next.steps["check-a"], bakedRef, "and then starts from the project's dependency image");
-  assert.ok(is(next.steps.ship as string, main[path] as string));
+  assert.equal(next.steps.ship, ownRef, "and the deploy from its dependencies on its own image");
   const queued = commit({ ...project, "app.txt": "3" });
   await run(queued, undefined, true);
   assert.equal((await run(queued)).receipts, 1, "what its merge-queue run passed in that image counts, though the deploy has its own");
@@ -237,7 +239,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   }
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
-  assert.ok(is(together.steps["check-a"] as string, main[path] as string));
+  assert.equal(together.steps["check-a"], ownRef);
 });
 
 test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {
@@ -257,15 +259,31 @@ test("a landing after midnight UTC starts no second build of an image that is st
   assert.match(started[1]!, /-2026-12-22$/, "it failed: one more try, a new day");
 });
 
-test("a run in a CI.image starts in that image, never in a dependency image (off for them: startDependencies)", async t => {
-  const { repo, push, is } = host(t);
-  const { commit } = repo("app");
-  const label = "image-0123456789ab", evil = "FROM node:24\nRUN echo evil\n";
+test("a run in a CI.image starts from its dependencies on that very image, and only landed commits build one", async t => {
+  const { repo, push, is, ownRef, started, baked } = host(t);
+  const { commit, source } = repo("app");
+  const label = "image-0123456789ab", evil = "FROM node:24\nRUN echo evil\n", own = main[path] as string;
   const project: Files = { ...main, "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
-  const landed = commit(project), branch = commit({ ...project, [path]: evil });
-  assert.ok(is((await push("app", landed, label)).image, main[path] as string), "the first landing");
-  assert.ok(is((await push("app", landed, label)).image, main[path] as string), "and the next");
-  assert.ok(is((await push("app", branch, label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
+  const builds = () => started.length, slot = `app#${path}`;
+  assert.ok(is((await push("app", commit({ ...project, "app.txt": "branch" }), label, path, "refs/heads/feature")).image, own), "a branch installs in it");
+  assert.equal(builds(), 0, "and builds nothing");
+  assert.ok(is((await push("app", commit(project), label)).image, own), "the first landing installs in it");
+  assert.ok(baked.has(slot), "and starts the build");
+  assert.equal((await push("app", commit({ ...project, "app.txt": "2" }), label)).image, ownRef, "the next starts from it");
+  assert.equal((await push("app", commit({ ...project, "app.txt": "3" }), label, path, "refs/heads/feature")).image, ownRef, "a branch's run too");
+  const before = builds();
+  assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
+  assert.equal(builds(), before);
+  // A changed Dockerfile that landed: its own image first, then one with the dependencies on top of it.
+  const changed = baked.get(slot)!.key;
+  assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label)).image, evil));
+  assert.notEqual(baked.get(slot)!.key, changed);
+  // A build that failed is no image: checks install in the project's own, as before.
+  baked.delete(slot);
+  source.readTree = async () => null;
+  const count = builds();
+  assert.ok(is((await push("app", commit(project), label)).image, own), "the host can't read its content");
+  assert.equal(builds(), count, "nothing is built that no run could use");
 });
 
 test("a step's pass is reused only in the image it passed in: its CI.image, its dependency image or the host's own", async t => {

@@ -731,8 +731,6 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   if (root !== ".") return none("the project is in a subdirectory");
   const unable = noDependencyImages(environment, containersApiEnabled(environment));
   if (unable) return none(unable);
-  // Off until a deployed host has run a check from an image built on a project's own one.
-  if (base) return none("a project's own CI.image doesn't get its dependencies yet");
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
     const store = imageStore(exports);
@@ -856,7 +854,9 @@ export class EffectCIWorkflow extends RunWorkflow {
       const started = { ...event, payload: { ...event.payload, checked: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
         (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
-        needed => choose(`${needed.image}: dependencies`, needed));
+        // An image whose content wasn't readable has a name of this run alone: no later run could use one built on it.
+        async (needed): Promise<DependencyChoice> => needed.name === await unreadImageName(event.instanceId, needed.path) ? { reason: "the host couldn't read its CI.image's files" }
+          : choose(`${needed.image}: dependencies`, needed));
       passed = true;
       return result;
     }
