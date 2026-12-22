@@ -1,7 +1,6 @@
 // Setups of a host against a fake Cloudflare: what each would deploy (`settings`), and the host that leaves
 // behind (`live`), which the next one is given. Nothing is planned or applied. All in the test's own process:
 // loading Alchemy takes five times as long as a setup.
-import { hostStack, prepareDeployment } from "../infrastructure.ts";
 import * as Alchemist from "alchemy/Alchemist";
 import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
@@ -13,6 +12,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 
+/** `SETUP_CODE`: a release's bundle of it (packages/effect-ci `test:setup`). */
+const { hostStack, prepareDeployment } = await import(process.env.SETUP_CODE || "../infrastructure.ts") as typeof import("../infrastructure.ts");
 const account = `/client/v4/accounts/${"0".repeat(32)}`;
 const groups = ["API Tokens Write", "Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write", "Workers R2 Storage Write", "Account Settings Read",

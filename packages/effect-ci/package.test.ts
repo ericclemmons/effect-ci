@@ -1,11 +1,14 @@
 // Runs after `node build.ts`: the published layout must be self-contained.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { builtinModules } from "node:module"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { buildSync } from "esbuild"
 import { fileURLToPath } from "node:url"
+import { pack } from "./pack.ts"
 
 const root = fileURLToPath(new URL(".", import.meta.url))
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
@@ -33,13 +36,33 @@ test("dist inlines workspace packages and keeps npm dependencies external", () =
       assert.doesNotMatch(source, /from\s+"\.{1,2}\/[^"]+\.ts"/, `${file} must import .js specifiers`)
       continue
     }
-    for (const [, specifier] of source.matchAll(/(?:\bfrom|\bimport\()\s*"([@\w.][\w@./:-]*)"/g)) {
-      if (specifier!.startsWith(".") || specifier!.startsWith("node:")) continue
+    if (!file.endsWith(".js")) continue
+    // esbuild parses it: code that Alchemy carries as text isn't taken for an import.
+    const { metafile } = buildSync({ entryPoints: [file], bundle: true, write: false, metafile: true, external: ["*"], platform: "node", format: "esm", logLevel: "silent" })
+    for (const { path: specifier, kind } of Object.values(metafile.inputs).flatMap(input => input.imports)) {
+      // A CommonJS package inside asks for an optional one (`require`) that its caller does without, and Alchemy for
+      // `cloudflare:workers` only in a Worker.
+      if (/^(\.|cloudflare:)/.test(specifier) || kind === "require-call" || builtinModules.includes(specifier.replace(/^node:/, ""))) continue
       // The SDK loader names both SDK specifiers; they resolve to this package.
       if (/^(effect-ci|@effect-ci\/ci)(\/|$)/.test(specifier!)) continue
       const name = specifier!.startsWith("@") ? specifier!.split("/").slice(0, 2).join("/") : specifier!.split("/")[0]!
       assert.ok(allowed.has(name), `${file} imports undeclared ${specifier}`)
     }
+  }
+})
+
+// The host names a project's image after package.json's list (dependencyImageName): were the published one another,
+// a project would keep an image with the old packages, and each of its checks would install the CLI again.
+test("npm gets the dependencies package.json lists", () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-package-"))
+  // dist is built already.
+  process.env.pnpm_config_ignore_scripts = "true"
+  try {
+    const published = JSON.parse(execFileSync("tar", ["-xzOf", pack(directory), "package/package.json"], { encoding: "utf8" }))
+    assert.deepEqual([published.dependencies, published.optionalDependencies], [manifest.dependencies, manifest.optionalDependencies])
+  } finally {
+    delete process.env.pnpm_config_ignore_scripts
+    rmSync(directory, { recursive: true, force: true })
   }
 })
 

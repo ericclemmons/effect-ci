@@ -37,6 +37,13 @@ export const testHost = group("host");
 export const testApps = group("apps");
 export const testSetup = group("setup");
 
+/** Setup and teardown as a release ships them: the bundle with Alchemy inside, on a fake Cloudflare account. */
+export const testPackage = CI.step("test package", function* () {
+  const workspace = (yield* install).directory("packages/effect-ci");
+  yield* workspace.exec("node build.ts");
+  yield* workspace.exec("pnpm test:setup");
+}, { timeout: "30 minutes", checkpoint: "command" });
+
 // Three shards: on a runner of its own each of two took about 8 minutes, the other checks at most 2.5.
 const shards = [1, 2, 3] as const
 const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, function* () {
@@ -60,7 +67,7 @@ const oracles = oracleShards.map(shard => CI.step(`oracles ${shard} of ${oracleS
 export const [oracles1, oracles2] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
-export const checkNames = ["check", "test small", "test sdk", "test host", "test apps", "test setup", ...shards.map(shard => `test ${shard} of ${shards.length}`),
+export const checkNames = ["check", "test small", "test sdk", "test host", "test apps", "test setup", "test package", ...shards.map(shard => `test ${shard} of ${shards.length}`),
   "build", "test and build tutorial"];
 
 export const build = CI.step("build", function* () {
@@ -76,7 +83,7 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, ...tests, build, tutorial]);
+export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, testPackage, ...tests, build, tutorial]);
 
 // After each release, once, on main as it is then (a dispatch: publish.yml starts it on GitHub; the run names the commit).
 export const afterRelease = CI.all([oraclesTraced, ...oracles]);
