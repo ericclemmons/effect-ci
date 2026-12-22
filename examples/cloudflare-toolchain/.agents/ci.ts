@@ -3,12 +3,7 @@ import * as LocalContainer from "@effect-ci/local-container"
 
 import * as actions from "./ci/actions.ts"
 
-export default CI.on({
-  Push: build,
-  PullRequest: build,
-  MergeQueue: build,
-  Dispatch: build,
-})
+export default CI.on(["Push", "PullRequest", "MergeQueue", "Dispatch"], build)
 
 function* build() {
   // A Worker runner has no import.meta.url; cloudflare.config.ts names the same Dockerfile.

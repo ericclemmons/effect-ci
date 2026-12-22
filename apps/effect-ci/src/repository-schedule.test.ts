@@ -7,10 +7,11 @@ const remote = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.ne
 const [first, second] = ["1".repeat(40), "2".repeat(40)];
 
 const workflowFile = (schedule: string) => `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
 
 ${schedule}
 
-export default CI.on({ Schedule: () => CI.ignore })
+export default CI.on({ Schedule: Effect.void })
 `;
 
 /** An Artifacts repository whose commits each hold one `.agents/ci.ts`. */

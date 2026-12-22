@@ -28,7 +28,7 @@ export const deploy = CI.step("deploy", function* () {
 export default CI.on({
   Push: function* () {
     yield* CI.all([lint, build]);
-    yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy);
+    yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")));
   },
-  MergeQueue: () => CI.all([lint, build]),
+  MergeQueue: CI.all([lint, build]),
 });

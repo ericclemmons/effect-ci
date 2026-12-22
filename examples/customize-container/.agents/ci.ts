@@ -12,7 +12,7 @@ const workflow = CI.on({
   Push: function* () {
     yield* CI.image(new URL("./ci/Dockerfile", import.meta.url))
 
-    return yield* CI.when(CI.Condition.ref("refs/heads/main"), actions.runWithBun)
+    return yield* actions.runWithBun.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
   PullRequest: runWithBun,
   MergeQueue: runWithBun,

@@ -19,7 +19,4 @@ const turboCI = CI.step("Turbo CI", function* () {
   return yield* turbo.tags("ci")
 })
 
-export default CI.on({
-  Push: () => turboCI,
-  MergeQueue: () => turboCI,
-})
+export default CI.on(["Push", "MergeQueue"], turboCI)

@@ -13,8 +13,4 @@ export const build = CI.step("build", function* () {
   const workspace = yield* checkout
   return yield* workspace.exec("cp worker.mjs candidate.mjs")
 })
-export default CI.on({
-  Push: () => build,
-  MergeQueue: () => build,
-  Dispatch: () => build,
-})
+export default CI.on(["Push", "MergeQueue", "Dispatch"], build)

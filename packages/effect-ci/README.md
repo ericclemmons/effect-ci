@@ -22,10 +22,7 @@ export const build = CI.step("build", function* () {
   return yield* workspace.exec("pnpm build")
 })
 
-export default CI.on({
-  Push: () => build,
-  MergeQueue: () => build,
-})
+export default CI.on(["Push", "MergeQueue"], build)
 ```
 
 ## Remote host

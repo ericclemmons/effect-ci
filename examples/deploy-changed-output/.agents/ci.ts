@@ -26,5 +26,5 @@ export default CI.on({
     if (yield* workspace.changed("dist/**")) return yield* deploy
     return workspace
   },
-  MergeQueue: () => build,
+  MergeQueue: build,
 })

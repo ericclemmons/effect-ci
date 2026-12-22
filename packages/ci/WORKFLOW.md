@@ -42,10 +42,25 @@ dotted edge is order: `deploy` waits for the `CI.all` before it.
 
 ## Choose work from the event
 
-`CI.on` gives each event its own handler, like `Effect.catchTags`. Each key is a
-`CI.Event` tag, and its handler gets that event, narrowed to its kind. A
-handler returns an action, a generator, a workflow, or `CI.ignore`. An event
-with no handler runs nothing; on a host, it starts no run at all.
+Several events can share a handler, like `Effect.catchTag`:
+
+```ts
+export default CI.on(["Push", "MergeQueue"], checks)
+```
+
+Or each event gets its own, like `Effect.catchTags`:
+
+```ts
+export default CI.on({
+  MergeQueue: checks,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
+})
+```
+
+A handler is a step or any other effect, a workflow, or a function of the event
+that returns one. Each key is a `CI.Event` tag, and a function gets that event,
+narrowed to its kind. An event with no handler runs nothing; on a host, it
+starts no run at all.
 
 The run's name is the project's: the `name` in its `package.json`.
 
@@ -180,7 +195,7 @@ filesystem depends on the runner.
 ## when
 
 An `if` decides at run time, so the plan shows only the branch that was taken.
-`CI.when(condition, action())` puts the condition in the plan instead:
+`deploy.pipe(CI.when(condition))` puts the condition in the plan instead:
 
 [Deploy on main](../../examples/ordered-deploy/.agents/ci.ts "source {6}")
 
@@ -209,7 +224,7 @@ $ EFFECT_CI_EVENT=push effect-ci run
 ✓ test
 ```
 
-`CI.ignore` skips an event from inside its handler, as `FlagChanged` does when
+`Effect.void` skips an event from inside its handler, as `FlagChanged` does when
 a flag is turned off.
 
 ## Nightly runs

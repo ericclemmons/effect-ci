@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
 
 export const test = CI.step("test", function* () {
   const workspace = yield* CI.workspace
@@ -29,10 +30,10 @@ const release = CI.workflow("release", function* () {
 })
 
 export default CI.on({
-  Push: ({ ref }) => (ref === "refs/heads/main" ? release : CI.ignore),
-  PullRequest: () => release,
+  Push: ({ ref }) => (ref === "refs/heads/main" ? release : Effect.void),
+  PullRequest: release,
   // A commit waiting to land on main: check it, deploy after it lands (its Push).
-  MergeQueue: () => nightly,
-  Dispatch: () => release,
-  Schedule: () => nightly,
+  MergeQueue: nightly,
+  Dispatch: release,
+  Schedule: nightly,
 })

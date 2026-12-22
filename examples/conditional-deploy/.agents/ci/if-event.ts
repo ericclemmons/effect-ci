@@ -16,5 +16,5 @@ export default CI.on({
       yield* actions.deploy
     }
   },
-  MergeQueue: () => test,
+  MergeQueue: test,
 })

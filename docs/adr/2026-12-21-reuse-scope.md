@@ -9,7 +9,7 @@ from depends on the branch:
 |---|---|---|
 | a branch | that branch's earlier runs, and main | that branch only |
 | main | main | main, and every branch |
-| the merge queue (main's candidate) | its own candidate, and main | main once it lands |
+| the merge queue (main's candidate) | its own candidate, earlier candidates that landed, and main | main once it lands |
 | a tag or detached commit | main | nobody |
 
 There are two mechanisms, and the scope is the same for both:
@@ -17,7 +17,8 @@ There are two mechanisms, and the scope is the same for both:
 - **Branch coordinator** (`reusedResult`, packages/cloudflare/src/branch-supersede.ts): the
   branch's own earlier attempts.
   - A traced check is reused when none of its reads changed.
-  - An untraced check (`trace: false`) is reused only when the tree is the same (#762).
+  - An untraced check (`trace: false`) is reused only for the same commit: it may
+    have read the commit's message, which no file holds.
 - **Receipts** (`reuseNamespacesOf`, apps/effect-ci/src/check-receipts.ts): signed by the host for
   each step that passed.
   - A run reads its own branch's namespace and main's, and writes only its own.
@@ -32,12 +33,11 @@ There are two mechanisms, and the scope is the same for both:
 - **Small cost:** a new branch's commit with the same tree as another unlanded branch is rare.
   Measured: dogfood/noop-2 had the same tree as dogfood/after-8 and ran in full, $0.036.
   - A branch off landed main reuses main's passes.
-  - A new commit on the same branch with the same tree reuses everything: 4.7 s, $0
-    (artifacts-effect-ci-1cf85bc…).
+  - A new commit on the same branch with the same tree reuses every traced check.
 
 ## Known gap
 
 An untraced check has no receipt, because its reads are unknown. A new branch off main therefore
 always reruns this repo's `test` and `oracles`, about 70% of a push's CPU, even when main passed
-them on the same files. A receipt keyed by the whole tree would cover only the identical-tree
-case, so it isn't built.
+them on the same files. A receipt keyed by the whole tree isn't built: the check may have read the
+commit itself.

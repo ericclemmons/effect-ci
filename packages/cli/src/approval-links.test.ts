@@ -83,6 +83,8 @@ test("an expired link is refused, and the run stops waiting for it", async () =>
   const run = await runExample({ EFFECT_CI_APPROVAL_LINK_TTL_MS: "300" })
   try {
     assert.match(await run.settled, /deploy was not answered: its approval links expired/)
+    // The run's timer may fire a millisecond before the link's own time is up.
+    await new Promise(resolve => setTimeout(resolve, 50))
     const late = await fetch(run.approve.url, { method: "POST" })
     assert.equal(late.status, 410)
     assert.match(await late.text(), /This approval link expired/)

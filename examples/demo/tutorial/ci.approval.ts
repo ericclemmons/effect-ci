@@ -40,5 +40,5 @@ export default CI.on({
     if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
     return yield* deploy;
   },
-  MergeQueue: () => build,
+  MergeQueue: build,
 });

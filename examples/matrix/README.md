@@ -46,7 +46,7 @@ Replace that command with your own check.
 Create `.agents/ci.ts`. Each combination is independent, so they
 all run at once:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {5-7}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {4}")
 
 ## Run it
 

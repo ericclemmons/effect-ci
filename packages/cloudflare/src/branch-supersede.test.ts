@@ -181,7 +181,7 @@ for (const [name, aStart, aTakes, bStart, bTakes] of [["the older one ends last"
 for (const deploys of [true, false]) test(`a run stopped from outside never holds up a later one: ${deploys ? "a deploy waiting its turn" : "a check waiting for its result"}`, async () => {
   const main = newState(), asked: string[] = []
   const start = (run: string, commit: string, alive: boolean, execute: () => Promise<CheckResult>, forced = false) => runSuperseded({ ...branch(main, "main"), forced,
-    ...(deploys ? { landed: async () => ["c3", "c2"] } : {}), alive: async name => { if (name === "stopped") asked.push(name); return name !== "stopped" || alive } }, {
+    ...(deploys ? { landed: async () => ["c2"] } : {}), alive: async name => { if (name === "stopped") asked.push(name); return name !== "stopped" || alive } }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
     readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
@@ -190,9 +190,8 @@ for (const deploys of [true, false]) test(`a run stopped from outside never hold
   await start("first", "c2", true, passes)
   void start("stopped", "c2", true, () => new Promise(() => {}), true)
   await new Promise(resolve => setTimeout(resolve, 20))
-  await main.push("c3")
   asked.length = 0
-  assert.equal((await start("next", "c3", false, passes)).exitCode, 0)
+  assert.equal((await start("next", "c2", false, passes)).exitCode, 0)
   assert.deepEqual(asked, ["stopped"], "asked once, not polled")
   assert.ok((await main.timeline()).some(line => line.includes("run stopped was stopped, and so is its Container")))
 })
@@ -201,7 +200,7 @@ for (const deploys of [true, false]) test(`its run is stopped while a later one 
   const main = newState()
   let alive = true
   const start = (run: string, commit: string, execute: () => Promise<CheckResult>, forced = false) => runSuperseded({ ...branch(main, "main"), forced,
-    ...(deploys ? { landed: async () => ["c3", "c2"] } : {}), alive: async name => name !== "stopped" || alive }, {
+    ...(deploys ? { landed: async () => ["c2"] } : {}), alive: async name => name !== "stopped" || alive }, {
     stepId: "deploy", command: "deploy", root, cwd: root, run, commit, interrupt: async () => {}, execute,
     ...(deploys ? { variables: { TOKEN: { secret: true, seen: "x" } } } : {}),
     readFile: async () => JSON.stringify({ exitCode: 0, incomplete: null, reads: [`${root}/a/input.txt`], readDirs: [], writes: [] }) })
@@ -209,14 +208,13 @@ for (const deploys of [true, false]) test(`its run is stopped while a later one 
   await main.push("c2")
   void start("stopped", "c2", () => new Promise(() => {}))
   await new Promise(resolve => setTimeout(resolve, 20))
-  await main.push("c3")
-  const waiting = start("waiting:node", "c3", passes)
+  const waiting = start("waiting:node", "c2", passes)
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.match((await main.timeline()).join("\n"), /waiting for .*run stopped\. If someone stopped that run, start this step again: both go on/)
   assert.deepEqual(await main.waiting("waiting"), ["deploy: waiting for the result of run stopped. If someone stopped that run, start this step again: both go on"])
   assert.deepEqual(await main.waiting("wait"), [], "another run")
   alive = false
-  assert.equal((await start("again", "c3", passes, true)).exitCode, 0)
+  assert.equal((await start("again", "c2", passes, true)).exitCode, 0)
   assert.equal((await waiting).exitCode, 0)
   assert.deepEqual(await main.waiting("waiting"), [])
 })
@@ -435,7 +433,7 @@ test("a check that can't run under a tracer (trace: false) runs as is, and passe
   assert.ok(timeline.some(line => line.endsWith("passed untraced: no trace")), timeline.join("\n"))
 })
 
-test("an untraced check that passed counts for a later commit with the same tree, and reruns once the tree changed", async () => {
+test("an untraced check that passed counts for its own commit only, not for one with the same files", async () => {
   const feature = newState()
   const executed: Array<string> = []
   const run = async (name: string, commit: string) => {
@@ -447,10 +445,10 @@ test("an untraced check that passed counts for a later commit with the same tree
     })
   }
   await run("run1", "c2")
-  assert.equal((await run("run2", "c3")).stdout, "tested c2\n", "c3's tree is c2's: nothing it could read changed")
+  assert.equal((await run("run2", "c2")).stdout, "tested c2\n", "the same commit")
   assert.deepEqual(executed, ["c2"])
-  await run("run3", "c1")
-  assert.deepEqual(executed, ["c2", "c1"], "no trace says what it reads, so any change reruns it")
+  await run("run3", "c3")
+  assert.deepEqual(executed, ["c2", "c3"], "c3 has c2's files, but the check may have read the commit's message")
 })
 
 test("main's own run of a commit the merge queue landed reuses the queue run's pass of that exact commit, not of another", async () => {
@@ -569,8 +567,7 @@ test("a branch idle past the snapshot sweep still reuses its pass, before any Co
   const now = Date.now
   Date.now = () => now() + 25 * 60 * 60 * 1000 // a day later: every snapshot of the branch swept
   try {
-    await feature.push("c3") // c2's tree
-    assert.equal((await reusedResult(branch(feature, "feature"), { ...check, run: "run2", commit: "c3" }))?.stdout, "tested c2\n",
+    assert.equal((await reusedResult(branch(feature, "feature"), { ...check, run: "run2", commit: "c2" }))?.stdout, "tested c2\n",
       "the pass, found before any Container or snapshot")
   } finally { Date.now = now }
   assert.deepEqual(executed, ["c2"])
@@ -580,18 +577,19 @@ test("a branch idle past the snapshot sweep still reuses its pass, before any Co
 const mergeQueue = () => {
   const objects = new Map<string, EventedState>(), landed: Array<string> = [], executed: Array<string> = []
   const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, newState()).get(name)! } as unknown as DurableObjectNamespace
-  const options = (commit: string, queue: boolean, environment: string): SupersedeRun => {
+  const options = (commit: string, queue: boolean, environment: string, forced: boolean): SupersedeRun => {
     const found = branchSupersede({ namespace, repository: "repo", ref: queue ? undefined : "refs/heads/main", revision: commit,
-      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => landed, defaultBranch: "main", environment, changes })!
+      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => landed, defaultBranch: "main", environment, changes, ...(forced ? { forced } : {}) })!
     return { ...branch(found.coordinator as EventedState, found.branch), ...found }
   }
   /** Runs check-a (it reads a/) as the host does: asks for a pass first, then in its Container. */
-  const run = async (commit: string, { queue = true, environment = "image", exitCode = 0, command = "node check.mjs a", container = false } = {}) => {
-    const name = `${queue ? "queue" : "main"}-run@${commit}`
+  const run = async (commit: string, { queue = true, environment = "image", exitCode = 0, command = "node check.mjs a", container = false, forced = false, by = "" } = {}) => {
+    const name = `${queue ? "queue" : "main"}-run@${commit}${by}`
     const check = { stepId: "check-a", command, cwd: root, run: name, commit }
-    if (!container && await reusedResult(options(commit, queue, environment), check)) return "reused"
+    if (!container && await reusedResult(options(commit, queue, environment, forced), check)) return "reused"
     const before = executed.length
-    await runSuperseded(options(commit, queue, environment), { ...check, root,
+    if (!queue) await options(commit, queue, environment, forced).coordinator.push(commit)
+    await runSuperseded(options(commit, queue, environment, forced), { ...check, root,
       execute: async () => { executed.push(name); return { exitCode, stdout: "", stderr: "" } },
       readFile: async path => path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
       interrupt: async () => {} })
@@ -607,12 +605,37 @@ test("a merge queue run reuses the pass that landed an earlier commit when the c
     land("c0")
     assert.equal(await run("c1", { container }), "ran", "c1 changed a/")
     land("c1")
+    assert.equal(await run("c1", { queue: false, container }), "reused", "main's run takes the pass that landed it")
     assert.equal(await run("c4", { container }), "reused", "c4 changed only b/")
     // c4's own record holds it, so main's run of c4 and the next candidate find it there.
     land("c4")
     assert.equal(await run("c4", { queue: false, container }), "reused")
     assert.equal(await run("c5", { container }), "reused", "c5 changed only b/ again")
   }
+})
+
+test("a merge queue run never reuses a pass from before something else landed for the same check", async () => {
+  const back = mergeQueue()
+  await back.run("c2")
+  back.land("c2")
+  back.land("c1") // its run never asked for this check
+  assert.equal(await back.run("c3"), "ran", "c1 changed a/ in between, and c3 is c2's tree again")
+
+  const image = mergeQueue()
+  await image.run("c1")
+  image.land("c1")
+  await image.run("c4", { environment: "another image" })
+  image.land("c4")
+  assert.equal(await image.run("c5"), "ran", "the check last ran in another image")
+})
+
+test("main runs a check whose pass the merge queue reused, when main ran something else since", async () => {
+  const { run, land } = mergeQueue()
+  for (const commit of ["c0", "c1"]) { await run(commit); land(commit); assert.equal(await run(commit, { queue: false }), "reused") }
+  assert.equal(await run("c0", { queue: false, forced: true, by: " by hand" }), "ran", "someone ships c0 again")
+  assert.equal(await run("c4"), "reused", "in the queue: c1's pass")
+  land("c4")
+  assert.equal(await run("c4", { queue: false }), "ran", "c0 is what main ran last")
 })
 
 test("a merge queue run reuses only a landed candidate's pass, in the same image: not main's own run's, nor one that failed or never landed", async () => {

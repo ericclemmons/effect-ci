@@ -21,6 +21,6 @@
      if (!(yield* workspace.changed(".cloudflare/output/**"))) return;
      return yield* deploy;
    },
--  MergeQueue: () => build,
-+  MergeQueue: () => CI.all([lint, build]),
+-  MergeQueue: build,
++  MergeQueue: CI.all([lint, build]),
  });

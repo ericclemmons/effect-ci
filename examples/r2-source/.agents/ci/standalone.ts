@@ -20,7 +20,4 @@ const verify = CI.step("verify restored R2 bytes", function* () {
   const script = `const fs=require('node:fs'),crypto=require('node:crypto');const b=fs.readFileSync('source.txt');if(b.toString('utf8')!=='source from r2\\n')throw Error('Restored bytes mismatch');const keys=['SOURCE_BUCKET','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','R2_ACCESS_KEY_ID','R2_SECRET_ACCESS_KEY','CLOUDFLARE_API_TOKEN'];if(keys.some(k=>process.env[k]))throw Error('Storage capability reached container environment');console.log(JSON.stringify({verified:true,bytes:b.length,sha256:crypto.createHash('sha256').update(b).digest('hex'),storageCredentialsPresent:false}));`;
   return yield* workspace.exec(`node -e ${JSON.stringify(script)}`);
 });
-export default CI.on({
-  Push: () => verify,
-  MergeQueue: () => verify,
-});
+export default CI.on(["Push", "MergeQueue"], verify);

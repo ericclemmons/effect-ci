@@ -133,9 +133,9 @@ const announce = (flag: string) => CI.step(`announce ${flag}`, function* () {
 export default CI.on({
   Push: function* () {
     yield* validate;
-    yield* CI.when(mainPush, deployHost);
+    yield* deployHost.pipe(CI.when(mainPush));
   },
-  PullRequest: () => validate,
-  MergeQueue: () => validate,
-  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : CI.ignore,
+  PullRequest: validate,
+  MergeQueue: validate,
+  FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
 });

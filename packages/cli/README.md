@@ -386,13 +386,16 @@ Ask only on main, or every branch push asks too:
 ```ts
 Push: function* () {
   yield* CI.all([lint, build])
-  yield* CI.when(CI.Condition.ref("refs/heads/main"), deploy)
+  yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
 },
 ```
 
 Enter leaves the run waiting: answer later on its run page, from another
 terminal, or in Slack. The push keeps following it; main already moved, so
 Ctrl-C undoes nothing.
+
+Main doesn't ask again while nothing changed: the same question, already approved,
+and the same files, image and secrets as when the step last ran. A run you start by hand always asks.
 
 A local `ci run` asks `Approve? [y/N]`. It can't wait, so Enter rejects.
 Without a terminal it fails unless a variable answers. Each approval's id is

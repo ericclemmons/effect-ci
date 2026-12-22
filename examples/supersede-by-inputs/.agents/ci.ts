@@ -22,7 +22,4 @@ export const checkB = CI.step("check-b", function* () {
   return yield* workspace.exec("node check.mjs b")
 })
 
-export default CI.on({
-  Push: () => CI.all([checkA, checkB]),
-  MergeQueue: () => CI.all([checkA, checkB]),
-})
+export default CI.on(["Push", "MergeQueue"], CI.all([checkA, checkB]))

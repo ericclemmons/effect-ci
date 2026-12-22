@@ -426,9 +426,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
     variables: { given: secrets => givenSecrets(host, exports, parameters, secrets), plain: () => givenPlain(host, exports, parameters), seal: Cloudflare.variableSeal(namespace, parameters.repository) },
-    // No `landings`: a queued commit reruns every check. A check's reads can name a file its install
-    // built, which no commit holds, so a change to its source looks like no change; that must never land one.
-    ...(queue ? { queue } : {}),
+    ...(queue ? { queue, landings: async () => await runIndex(exports).landings?.(repo, queue.base) ?? [] } : {}),
     namespace,
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     alive: async run => !await runEnded(effectCIWorkflow({ exports }) as unknown as Parameters<typeof runEnded>[0], run.replace(/:.*$/, "")),
@@ -541,6 +539,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return !!supersede && !!await Cloudflare.reusedResult(supersede,
             { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: instanceId, commit: parameters.revision });
         },
+        // A scheduled run always asks: its step may do something else than on a push.
+        ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
+          const supersede = await runSupersede(environment, { exports, parameters });
+          return !!supersede && !!await Cloudflare.approvedResult(supersede, { stepId: check.stepId, command: check.command, asked: check.asked, cwd: check.cwd,
+            variables: await Cloudflare.sealedVariables(supersede, check.secrets), run: workspace, commit: parameters.revision });
+        } }),
         replaced: async stepId => (await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId))?.[stepId],
         checked: (parameters as { readonly checked?: ReadonlyArray<string> }).checked ?? [],
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},

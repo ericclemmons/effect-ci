@@ -26,7 +26,7 @@ dependencies installed, once per run. See the
 Create `.agents/ci.ts`. Export a `local` runner that names the
 image. `effect-ci run` uses it for local runs:
 
-[`.agents/ci.ts`](./.agents/ci.ts "source {2,18-19}")
+[`.agents/ci.ts`](./.agents/ci.ts "source {2,14-15}")
 
 ## Run it
 
