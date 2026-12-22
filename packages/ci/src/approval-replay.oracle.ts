@@ -42,7 +42,7 @@
  * the approval sees, stage's status, the run's conclusion and whether the plan
  * says `⚡ previously approved`. The driver runs real workflows through
  * `CI.runPromise` with the real tracer on a Git checkout in a temporary
- * directory; a counter outside the checkout makes every real stage ID new.
+ * directory. Every real stage takes a random ID and logs it, and the driver names each by its place in that log.
  *
  * Limits: the shape of the approval's plan node (its id, label and edges)
  * belongs to the Shape A split and is not compared beyond the marker; a stage
@@ -252,12 +252,13 @@ const states = (h: ApprovalHistory, e: Owed): Array<string> => {
 // Driver: real workflows, the real tracer, a real Git checkout.
 
 /** What the step bodies read. Module-level so each body keeps one source text across runs. */
-const lab = {} as { ci: typeof CI; project: string; log: string; counter: string; title: string; second: boolean; stage: Effect.Effect<CI.Workspace, unknown, never> }
+const lab = {} as { ci: typeof CI; project: string; log: string; title: string; second: boolean; stage: Effect.Effect<CI.Workspace, unknown, never> }
 
 function* stageBody() {
   const workspace = lab.ci.Workspace.local(lab.project)
-  // Like `npm stage publish`: every real run gets a new stage ID from outside the checkout.
-  return yield* workspace.exec(`n=$(($(cat '${lab.counter}') + 1)) && echo $n > '${lab.counter}' && echo "v$(cat src/version.txt)-$n" > stage.json && echo stage >> '${lab.log}'`)
+  // Like `npm stage publish`: every real run gets a new stage ID. A random one: a step that read its own
+  // last ID would depend on what it left there, and never be reused.
+  return yield* workspace.exec(`n=$(od -An -N8 -tx8 /dev/urandom | tr -d ' ') && echo "v$(cat src/version.txt)-$n" > stage.json && echo "stage $n" >> '${lab.log}'`)
 }
 function* approveBody() {
   const workspace = yield* lab.stage
@@ -280,7 +281,7 @@ function* approveBodyV2() {
 
 const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: unknown) => void) => {
   const root = mkdtempSync(join(tmpdir(), "oracle-approval-replay-"))
-  const project = join(root, "project"), log = join(root, "log"), counter = join(root, "counter")
+  const project = join(root, "project"), log = join(root, "log")
   const approvals = join(project, ".effect-ci/cache/node_modules/approvals")
   const trace = await import("./trace.ts") as typeof Trace
   const arch = Object.getOwnPropertyDescriptor(process, "arch")!
@@ -290,7 +291,6 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
     writeFileSync(join(project, "src/version.txt"), "0\n")
     writeFileSync(join(project, "src/unrelated.txt"), "0\n")
     writeFileSync(log, "")
-    writeFileSync(counter, "0\n")
     mkdirSync(join(project, ".agents"))
     const workflowFile = join(project, ".agents/ci.ts")
     writeFileSync(workflowFile, `import { value } from "./helper.ts"\nexport default value\n`)
@@ -313,7 +313,7 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
         delete process.env.CLOUDFLARE_API_TOKEN
       }
       const stage = ci.step("stage", stageBody)
-      Object.assign(lab, { ci, project, log, counter, title: TITLES[r.title], second: r.second, stage })
+      Object.assign(lab, { ci, project, log, title: TITLES[r.title], second: r.second, stage })
       const approve = ci.step("approve", r.variant ? approveBodyV2 : approveBody)
       const effect = ci.workflow("publish", function* () {
         yield* approve
@@ -343,7 +343,11 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
       } catch {
         conclusion = "failure"
       }
-      const executed = readFileSync(log, "utf8").split("\n").filter(Boolean).slice(before)
+      const logged = readFileSync(log, "utf8").split("\n").filter(Boolean)
+      const ids = logged.filter(line => line.startsWith("stage ")).map(line => line.slice(6))
+      // The nth real stage's ID as n.
+      const named = (text: string) => text.replace(/-([0-9a-f]{16})$/, (_, id: string) => `-${ids.indexOf(id) + 1}`)
+      const executed = logged.slice(before).map(line => line.startsWith("stage ") ? "stage" : named(line))
       // The gate workflow: one step that only asks, with nothing upstream.
       const twice = r.twice
       const gateStep = ci.step("gate", function* () {
@@ -369,7 +373,7 @@ const driver = async (h: ApprovalHistory, observe: (checkpoint: string, value: u
         // A refusal fails the gate run; the asks counted are what matters.
       }
       runs.push({
-        executed, asked,
+        executed, asked: asked.map(named),
         stage: statuses.stage ?? "missing",
         conclusion,
         previouslyApproved: plan.split("\n").filter(line => line.includes("⚡ previously approved")).length,
