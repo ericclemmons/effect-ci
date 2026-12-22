@@ -620,6 +620,43 @@ test("a gated deploy runs on a push to main, and not on a branch, in the merge q
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+test("a merge queue run that reaches no step fails, and says what to add", async () => {
+  const queue = hostEvent("merge_group", "refs/effect-ci/queue/main/abc");
+  const gate = 'CI.when(CI.Condition.ref("refs/heads/main"))';
+  for (const [workflow, line] of [["CI.on({ Push: test })", undefined], ["CI.workflow('w', function* () {})", undefined],
+    [`CI.workflow('w', function* () { yield* test.pipe(${gate}); yield* deploy.pipe(${gate}) })`, "test: skipped, only on main"]] as const) {
+    const project = gatedDeploy("deploy");
+    writeFileSync(join(project, ".agents/ci.ts"), readFileSync(join(project, ".agents/ci.ts"), "utf8").replace(/export default [\s\S]*/, `export default ${workflow}\n`));
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: queue }),
+        undefined, undefined, undefined, { EFFECT_CI_EVENT: "merge_group", GITHUB_REF: "refs/effect-ci/queue/main/abc" });
+      assert.match(String(failure), /nothing was checked, so nothing lands: .*CI\.on\(\["Push", "MergeQueue"\], checks\)/, workflow);
+      if (line) assert.ok(String(failure).includes(line), String(failure));
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")), []);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a failing optional check lets the run pass, and one the workflow needs that it runs on its way doesn't", async () => {
+  for (const [body, failing, passes] of [["yield* deploy; yield* CI.optional(test)", "test", true],
+    ["yield* test; yield* CI.optional(coverage)", "coverage", true], ["yield* test; yield* CI.optional(coverage)", "test", false]] as const) {
+    const project = gatedDeploy("deploy");
+    writeFileSync(join(project, ".agents/ci.ts"), readFileSync(join(project, ".agents/ci.ts"), "utf8").replace(/export default [\s\S]*/,
+      `export const coverage = CI.step("coverage", function* () { yield* test; yield* run("echo covered")() })\nexport default CI.workflow("w", function* () { ${body} })\n`));
+    try {
+      const { failure, commands } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }),
+        stepId => stepId === failing ? 7 : undefined);
+      assert.equal(failure === undefined, passes, `${body}: ${failure}`);
+      if (body.includes("coverage")) assert.deepEqual(commands.filter(({ command }) => command.includes("$r run ")).map(({ stepId }) => stepId).sort(), ["coverage", "test"]);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
+test("a goal that stands for several steps runs each of them", () => {
+  const nodes = ["lint", "a", "b"].map(id => ({ id, target: id, dependencies: [], after: [] }));
+  assert.deepEqual(plannedChecks({ plan: { plan: { nodes } } })?.map(check => check.target), ["lint", "a", "b"]);
+});
+
 test("a project whose effect-ci isn't the host's is told so, and a failed plan names both", async () => {
   for (const [version, throws] of [["0.1.5", false], ["0.1.9", false], ["0.1.5", true]] as const) {
     const project = gatedDeploy(throws ? "(() => { throw new Error('half way') })()" : "deploy");
