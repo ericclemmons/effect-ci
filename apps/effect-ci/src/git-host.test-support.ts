@@ -56,6 +56,10 @@ export interface StorageOptions {
   readonly artifacts?: boolean;
   /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
   readonly holdMs?: number;
+  /** The host times its calls, as standalone-worker.ts does. */
+  readonly calls?: boolean;
+  /** The password a Git request needs. Default: none is asked. */
+  readonly signIn?: string;
   /** Runs a run's checks for real: whether they passed. Default: red when a text file says "broken". */
   readonly checks?: (run: { readonly id: string; readonly params: RunParameters; readonly storage: string }) => Promise<boolean>;
 }
@@ -190,9 +194,18 @@ export const setup = async (options: StorageOptions = {}) => {
     const body = request.method === "POST" ? new ReadableStream<Uint8Array>({
       async start(controller) { for await (const chunk of request) controller.enqueue(new Uint8Array(chunk as Buffer)); controller.close(); },
     }) : undefined;
+    const received = Date.now(), spans: Array<{ name: string; where: "worker"; start: number; end: number }> = [];
+    if (options.signIn && request.headers.authorization !== `Basic ${Buffer.from(`ci:${options.signIn}`).toString("base64")}`) {
+      request.resume();
+      return void response.writeHead(401, { "www-authenticate": 'Basic realm="effect-ci"' }).end();
+    }
+    const calls = options.calls ? { calls: {
+      time: async <A>(where: string, name: string, work: () => Promise<A>) => { const start = Date.now(); try { return await work(); } finally { spans.push({ name, where: where as "worker", start, end: Date.now() }); } },
+      log: () => ({ received, answered: Date.now(), calls: spans.splice(0) }),
+    } } : {};
     const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      environment, workflow, queue, pollMs: 20,
+      ...calls, environment, workflow, queue, pollMs: 20,
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();

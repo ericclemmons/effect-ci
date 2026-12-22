@@ -103,7 +103,7 @@ export interface TimelineRow {
 /** CI, from when the host had the code; without `push`, from when the first run's Workflow is created. */
 export interface Timeline {
   /** Before it, in negative time. */
-  readonly push?: { readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
+  readonly push?: { readonly hostOnly?: true; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
   readonly runs: ReadonlyArray<string>; readonly totalMs: number; readonly uncoveredMs: number; readonly rows: ReadonlyArray<TimelineRow> }
 
 /** The call a Workflow step is, and whose. An unknown step keeps its own name. */
@@ -211,7 +211,7 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
   // What no run accounts for before the first one starts is in that run; after the last one it is the push's.
   rows.push(...notCovered(gapsIn(runs.length ? [{ startMs: 0, endMs: Math.max(...runs.map(run => run.to)) - t0 }, ...answering] : answering, 0, totalMs)))
   const began = Math.min(0, ...before.map(row => row.startMs)), pushGaps = gapsIn(before, began, 0)
-  return { push: { totalMs: -began, uncoveredMs: total(pushGaps), rows: [...before, ...notCovered(pushGaps)].sort(inOrder) },
+  return { push: { ...(push.hostOnly ? { hostOnly: true } : {}), totalMs: -began, uncoveredMs: total(pushGaps), rows: [...before, ...notCovered(pushGaps)].sort(inOrder) },
     runs: runs.map(run => run.id), totalMs, uncoveredMs, rows: [...rows.filter(row => row.runId === "push").sort(inOrder), ...rows.filter(row => row.runId !== "push")] }
 }
 /** A split row first, then what is inside it. */
@@ -241,7 +241,8 @@ export const renderTimeline = ({ push, runs, totalMs, uncoveredMs, rows }: Timel
   }
   const answering = rows.filter(row => row.runId === "push")
   return [`In seconds. ${push ? "0 = the code is stored on the host. PUSH is before it, CI after it." : "0 = the first run's Workflow is created. The push before it isn't in here: only this checkout's last ci push is timed."}`,
-    ...(push ? [...table("PUSH", push.rows, -push.totalMs, push.totalMs), `PUSH total: ${(push.totalMs / 1000).toFixed(2)} s, not covered: ${(push.uncoveredMs / 1000).toFixed(2)} s`] : []),
+    ...(push ? [...table("PUSH", push.rows, -push.totalMs, push.totalMs), `PUSH total: ${(push.totalMs / 1000).toFixed(2)} s, not covered: ${(push.uncoveredMs / 1000).toFixed(2)} s`,
+      ...(push.hostOnly ? ["This is the host's part of the push. Git's own isn't measured when it runs a hook or a trace of yours."] : [])] : []),
     ...(answering.length ? table("CI, the host for the push itself", answering, 0, totalMs) : []),
     ...runs.flatMap(runId => table(`run ${runId}`, rows.filter(row => row.runId === runId), 0, totalMs)),
     "", `CI total: ${(totalMs / 1000).toFixed(2)} s, not covered: ${(uncoveredMs / 1000).toFixed(2)} s`].join("\n")
