@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderTimeline, timelineOf } from "../../../packages/cli/src/profile.ts";
+import { BranchState, branchSupersede } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { makeCommandStepExecutor } from "../../../packages/cloudflare/src/command-step.ts";
 
@@ -84,6 +85,24 @@ test("a fork's start returns when its Container answers; its checkout waits for 
   await Promise.all(background);
 });
 
+/** A Container Object whose Container is this machine: `bin` first on its PATH. */
+const realShellFork = (bin: string, stored: Map<string, unknown>, background: Promise<unknown>[], supersede?: unknown, notified?: (outcome: any) => void) => {
+  const container = { running: false, images: {}, start() { this.running = true; }, setInactivityTimeout: async () => {},
+    exec: async (argv: string[], options: { cwd?: string; env?: Record<string, string> } = {}) => {
+      const output = new Promise<any>((resolve, reject) => {
+        const child = spawn(argv[0]!, argv.slice(1).map(part => part === "/proc/sys/kernel/random/boot_id" ? join(bin, "boot") : part), { cwd: options.cwd, env: { ...process.env, ...options.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
+        const out: Buffer[] = [], err: Buffer[] = [];
+        child.stdout.on("data", bytes => out.push(bytes)); child.stderr.on("data", bytes => err.push(bytes));
+        child.on("error", reject); child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
+      });
+      return { output: () => output };
+    } };
+  return new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); } async notifyRun(_run: string, _type: string, outcome: unknown) { notified?.(outcome); } async checkSupersede() { return supersede; } secretValues() { return ["hunter2-hunter2"]; } })({ container, exports: {}, id: "fork",
+    waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+    storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, sync: async () => {}, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
+      put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } }) as any;
+};
+
 test("a check's machine start, setup items and Git commands each have a time in ci push --profile, and none holds an address, a token or output", async t => {
   const root = await mkdtemp(join(tmpdir(), "effect-ci-check-times-")), source = join(root, "source"), workspace = join(root, "workspace"), bin = join(root, "bin");
   const stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
@@ -93,20 +112,7 @@ test("a check's machine start, setup items and Git commands each have a time in 
   await writeFile(join(bin, "date"), `#!/bin/sh\necho "\${1#+}" | sed "s/%s%3N/$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')/"\n`, { mode: 0o755 });
   await writeFile(join(bin, "nproc"), "#!/bin/sh\necho 4\n", { mode: 0o755 });
   git("init", "-q"); await writeFile(join(source, "a.txt"), "a"); git("add", "."); git("commit", "-qm", "first");
-  const container = { running: false, images: {}, start() { this.running = true; },
-    exec: async (argv: string[], options: { cwd?: string; env?: Record<string, string> } = {}) => {
-      const output = new Promise<any>((resolve, reject) => {
-        const child = spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: { ...process.env, ...options.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
-        const out: Buffer[] = [], err: Buffer[] = [];
-        child.stdout.on("data", bytes => out.push(bytes)); child.stderr.on("data", bytes => err.push(bytes));
-        child.on("error", reject); child.on("close", exitCode => resolve({ exitCode, stdout: Buffer.concat(out), stderr: Buffer.concat(err) }));
-      });
-      return { output: () => output };
-    } };
-  const fork = new (class extends WorkspaceContainer { constructor(ctx: any) { super(ctx, {}); } async notifyRun() {} })({ container, exports: {},
-    waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
-    storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), delete: async () => true, sync: async () => {}, getAlarm: async () => null, setAlarm: async () => {}, deleteAlarm: async () => {},
-      put: async (key: any, value: unknown) => { if (typeof key === "string") stored.set(key, value); else for (const [k, v] of Object.entries(key)) stored.set(k, v); } } }) as any;
+  const fork = realShellFork(bin, stored, background);
   try {
     const options = { loginShell: false, setupCommand: timedSetup([["apt-get install git", "sleep 0.2; echo SECRET"], ["npm install --global pnpm", "sleep 0.3"]]) }, began = Date.now();
     await fork.startFork("live:1", source, git("rev-parse", "HEAD"), options);
@@ -128,6 +134,51 @@ test("a check's machine start, setup items and Git commands each have a time in 
     const gaps = timeline.rows.filter(row => row.uncovered && row.startMs >= from).reduce((sum, row) => sum + row.endMs - row.startMs, 0);
     assert.ok(gaps < (timeline.totalMs - from) / 2, renderTimeline(timeline, { leastMs: 0 }));
   } finally { await Promise.all(background); await rm(root, { recursive: true, force: true }); }
+});
+
+test("what runs inside a check's ci run is in ci profile: each command as the output shows it, the host's own work around it, and no secret", { timeout: 120_000 }, async t => {
+  const root = realpathSync(await mkdtemp(join(tmpdir(), "effect-ci-inside-"))), source = join(root, "source"), bin = join(root, "bin"), stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: source, encoding: "utf8" }).trim();
+  await mkdir(join(source, ".agents"), { recursive: true }); await mkdir(bin);
+  await writeFile(join(bin, "date"), `#!/bin/sh\necho "\${1#+}" | sed "s/%s%3N/$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')/"\n`, { mode: 0o755 });
+  await writeFile(join(bin, "boot"), "this-machine");
+  // In the tracer's place: it runs the command, and traces nothing.
+  await writeFile(join(bin, "tracer"), `#!/bin/sh\nwhile [ "$1" != /bin/sh ]; do shift; done; exec "$@"\n`, { mode: 0o755 });
+  await writeFile(join(source, "package.json"), '{"type":"module"}'); await writeFile(join(source, ".gitignore"), ".effect-ci\n");
+  await writeFile(join(source, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(new URL("../../../packages/ci/src/index.ts", import.meta.url).href)}
+export const build = CI.step("build", function* () { const w = yield* CI.workspace; yield* w.exec("sleep 0.5; echo [$EFFECT_CI_CALLS] hunter2-hunter2 >&2"); yield* w.exec(": " + "x".repeat(188) + " hunter2-hunter2") })
+export default CI.on(["Push"], build)\n`);
+  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "first");
+  const commit = git("rev-parse", "HEAD"), objects = new Map<string, any>();
+  const memory = () => { const kept = new Map<string, any>(); return { get: async (key: string) => kept.get(key), delete: async () => true, list: async ({ prefix = "" } = {}) => new Map([...kept].filter(([key]) => key.startsWith(prefix))),
+    put: async (key: any, value: unknown) => { for (const [k, v] of typeof key === "string" ? [[key, value]] : Object.entries(key)) kept.set(k as string, v); } } as any; };
+  const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, Object.assign(new BranchState(memory()), { watch: async () => {}, unwatch: async () => {} })).get(name) } as any;
+  const supersede = { ...branchSupersede({ namespace, repository: "r", ref: "refs/heads/feature", revision: commit, defaultBranch: "main", environment: "image", tracer: join(bin, "tracer"), changes: async () => { throw Error("no newer commit"); } } as any)! };
+  const id = crypto.randomUUID();
+  let outcome: any;
+  const fork = realShellFork(bin, stored, background, supersede, sent => { outcome = sent; });
+  try {
+    const began = Date.now(), cli = realpathSync(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
+    await fork.container().start();
+    await fork.launchCheck({ id, instance: "run-1", cwd: source, stepId: "build", root: source, supersede: { run: "run-1", commit, context: null },
+      command: `# effect-ci run build\nEFFECT_CI_NO_LOCAL=1 EFFECT_CI_HOST_WORKSPACE=1 '${process.execPath}' '${cli}' run build --format=text` }, undefined, undefined, { loginShell: false });
+    await Promise.all(background);
+    assert.equal(outcome?.exitCode, 0, JSON.stringify(outcome));
+    assert.deepEqual(outcome.because, { reason: "first-run" }, "its run hears why it ran");
+    assert.match(outcome.stdout + outcome.stderr, /\[\] /, "the project's command doesn't see where its times go");
+    const timeline = timelineOf([{ id: "run-1", events: [
+      { type: "wait_started", timestamp: began, stepName: 'command:["build",1]:result-1' }, { type: "wait_completed", timestamp: Date.now(), stepName: 'command:["build",1]:result-1' },
+      { type: "step_completed", timestamp: Date.now(), stepName: 'command:["build",1]:launch-1', output: { exec: "ci run build", spans: [] } },
+      { type: "step_completed", timestamp: Date.now(), stepName: 'check:"build"-1', output: { check: "build", result: "passed", spans: outcome.calls } }] }]);
+    t.diagnostic(renderTimeline(timeline, { leastMs: 10 }));
+    const inside = timeline.rows.filter(row => row.inside);
+    for (const name of ["git ls-files --others", "node: load ci", "import ci.ts", "$ sleep 0.5; echo [$EFFECT_CI_CALLS] [REDACTED] >&2", "node: follow the links it read"])
+      assert.equal(inside.filter(row => row.name === name).length, 1, `${name} in ${JSON.stringify(inside.map(row => row.name))}`);
+    const own = inside.find(row => row.name.startsWith("$ sleep"))!;
+    assert.ok(own.endMs - own.startMs >= 500 && timeline.rows.find(row => row.name === "ci run build")?.split);
+    assert.ok(inside.some(row => row.name.startsWith("$ : xxx")));
+    assert.ok(!JSON.stringify(outcome.calls).includes("hunter2"), "also of one where a long line is cut");
+  } finally { await Promise.all(background); await rm(`/tmp/effect-ci-check-${id}`, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }); }
 });
 
 // A Container nobody stops bills on and holds back the host's cap.

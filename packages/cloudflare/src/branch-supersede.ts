@@ -623,6 +623,8 @@ export interface SupersededCommand {
   readonly container?: string
   /** Stops everything running in the check's Container. */
   readonly interrupt: (reason: string) => Promise<void>
+  /** It runs, and this is why. */
+  readonly because?: (why: Because) => void
 }
 
 /** The most bytes the host reads back to know what a check and its install read: above it the check counts for no other commit. */
@@ -826,8 +828,7 @@ const adopt = async (options: SupersedeOptions, check: AskedCheck, proven: Check
   // Why that one ran is no reason of this run's.
   const { because: _because, ...pass } = proven
   await options.coordinator.start({ ...pass, ...(reused ? { reused } : {}), id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
-  await options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) })
-  await checkLog(options, check)(why)
+  await Promise.all([options.coordinator.update(id, { state: "passed", result, ...(proven.reads ? { reads: proven.reads } : {}) }), checkLog(options, check)(why)])
   return result
 }
 
@@ -899,18 +900,20 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
  * The result of an earlier run's passed attempt of this check whose reads this commit didn't
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
  * first, so a host can ask before it prepares a Container for the check at all.
+ * `already`: called when the pass is of this very commit, or of the same files: from its branch, or the queue that landed it.
  */
-export const reusedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<CheckResult | undefined> => {
+export const reusedResult = async (options: SupersedeOptions, check: AskedCheck, already?: () => void): Promise<CheckResult | undefined> => {
   if (runsAlways(check) || options.forced) return undefined
   const landed = await landedResult(options, check)
-  if (landed) return landed
+  if (landed) { already?.(); return landed }
   const earlier = await options.coordinator.latest(checkKey(options, check), check.run)
-  if (!earlier) return await pushedResult(options, check) ?? await queuedResult(options, check) ?? await mainResult(options, check)
+  const pushed = earlier ? undefined : await pushedResult(options, check)
+  if (pushed) { already?.(); return pushed }
+  if (!earlier) return await queuedResult(options, check) ?? await mainResult(options, check)
   if (earlier.state !== "passed" || !earlier.result) return undefined
   const since = await changedSince(options, earlier, check)
   if ("input" in since) return undefined
-  await options.coordinator.update(earlier.id, { countFor: check.commit, through: since.through })
-  await checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)
+  await Promise.all([options.coordinator.update(earlier.id, { countFor: check.commit, through: since.through }), checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: inputs unchanged, reused`)])
   return earlier.result
 }
 
@@ -1013,6 +1016,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
+  if (because) check.because?.(because)
   await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
   if (inTurn) {
     await turn(options, check, id, say)
@@ -1047,10 +1051,12 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const plain = await options.variables?.plain?.()
   const variablesPath = `.effect-ci/cache/variables-${crypto.randomUUID()}.json`
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
-  const traced = report + marked + (check.command.includes(untracedCheckMarker) ? "" : describeCheckout(check.root, beforePath)) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
+  const calls = `made() { [ -z "$${CIInternal.callsName}" ] || { n=$(date +%s%3N); [ -z "$1" ] || printf '["%s",%s,%s]\\n' "$1" "$m" "$n" >>"$${CIInternal.callsName}"; m=$n; }; }; made; `
+  const traced = calls + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?\n${followTrace(tracePath, check.root, installTracePath, '"$checked"')}${summarizeReads(tracePath, check.root)}(exit $c); ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; made\n${followTrace(tracePath, check.root, installTracePath, '"$checked"')}made "node: follow the links it read"; ${summarizeReads(tracePath, check.root)}made "node: check-reads-main.js"; (exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.

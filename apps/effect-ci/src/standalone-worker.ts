@@ -10,7 +10,7 @@ import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, 
 import { answers, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type Answer, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -43,7 +43,7 @@ export { Host } from "./host-object.ts";
 import { containerSlotEventType } from "./container-budget.ts";
 export { Branch } from "./branch-object.ts";
 import { armRepositorySchedule } from "./repository-schedule.ts";
-import { Branch, mergeQueue, nudgeQueue, scheduleAlarm } from "./branch-object.ts";
+import { Branch, mergeQueue, nudgeQueue, scheduleAlarm, wakeQueue } from "./branch-object.ts";
 import { settleRun } from "./merge-queue.ts";
 import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
 import type { Host } from "./host-object.ts";
@@ -259,8 +259,11 @@ async function route(request: Request, environment: Environment, context: Execut
       if (!environment.ARTIFACTS || !environment.EFFECT_CI_ARTIFACTS_NAMESPACE) return new Response("This host has no Artifacts namespace\n", { status: 404 });
       const origin = new URL(request.url).origin;
       return gitEndpoint(request, {
-        calls: { time: calls.time.bind(calls), log: (request, more) =>
-          console.info("[phase] push calls", { request, ...more, ms: Date.now() - received, calls: callLines(calls.take(), received) }) },
+        calls: { time: calls.time.bind(calls), log: (request, more) => {
+          const made = { received, answered: Date.now(), calls: calls.take() };
+          console.info("[phase] push calls", { request, ...more, ms: made.answered - received, calls: callLines(made.calls, received) });
+          return made;
+        } },
         environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
         later: work => context.waitUntil(work),
         workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
@@ -272,6 +275,9 @@ async function route(request: Request, environment: Environment, context: Execut
         },
         answered: answered(environment, context.exports, calls),
         setupImage: repo => setupImage(environment, context.exports, repo),
+        prepare: (repo, repository, landing) => Promise.all([
+          calls.time("worker", "defaultRef", () => defaultRef(environment, { trigger: "remote", repository } as GitHubCloudflare.WorkflowParameters)),
+          landing && calls.time("worker", "wake the queue", () => wakeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, { repo, repository, ...landing, origin }))]),
         queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch, origin),
         events: (id, cursor) => {
           // The host's own event stream, under a one-request API token (as operatorRemote does).
@@ -451,8 +457,9 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   const host = environment as Environment;
   const repo = artifactsRepoName(host, parameters.repository);
   if (!repo || !host.ARTIFACTS || GitHubCloudflare.runBuild(parameters)) return undefined;
-  using artifacts = await host.ARTIFACTS.get(repo);
-  const { defaultBranch } = await artifacts.info();
+  const known = (await defaultRef(host, parameters))?.slice("refs/heads/".length);
+  const ask = async () => { using artifacts = await host.ARTIFACTS!.get(repo); return (await artifacts.info()).defaultBranch; };
+  const defaultBranch = known ?? await ask();
   const queue = parameters.trigger === "remote" ? parameters.queue : undefined, dependencies = runDependencies(parameters);
   const namespace = (exports as { readonly Branch: DurableObjectNamespace }).Branch;
   return Cloudflare.branchSupersede({
@@ -535,6 +542,8 @@ const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
+/** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
+const checksRan = new WeakMap<object, Map<string, Cloudflare.CommandRan>>();
 
 /** How each attempt was planned and what it asked, by the attempt's own parameters (kept-plan.ts). */
 const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> }>();
@@ -566,9 +575,17 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
   const supersede = plain && { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
     ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
     ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}) };
-  return supersede && { changes: (from: string) => supersede.changes(from, parameters.revision),
+  let already = false;
+  return supersede && { already: () => already, changes: (from: string) => supersede.changes(from, parameters.revision),
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
-      variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }) };
+      variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }, () => { already = true; }) };
+};
+/** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
+const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, by: AnsweredBy): Promise<Answer> => {
+  const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
+  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { ...by, run, why: `already passed on ${pushed!.branch}` };
+  // Its checks passed one by one, over more than one run.
+  return { ...by, why: "checks passed" };
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run. */
 export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog()): Answered => async ({ repository, ref, revision, queue }) => {
@@ -586,8 +603,9 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const by = question && await answers(kept, check => calls.time("worker", "reuse question", () => question.ask(check)), question.changes) ? { run: kept.run, commit: kept.commit } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
+    const own = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { ...by, why: passedInQueue } : by;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
-    return by;
+    return own;
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
 };
 Branch.answered = answered as unknown as NonNullable<typeof Branch.answered>;
@@ -660,7 +678,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         alreadyReplaced: (parameters as { readonly replaced?: Replaced }).replaced ?? {},
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
-        ended: end => checkEnds.get(parameters)?.(end),
+        ended: end => {
+          const { calls: spans, because } = checksRan.get(parameters)?.get(end.check) ?? {};
+          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
+        },
         versions: () => cliVersions(environment as unknown as Environment, parameters),
         planInIsolate }).workflow;
   },
@@ -674,6 +695,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Each command runs in its Container's Durable Object, which sends the run its result
     // (WorkspaceContainer.notifyRun): the run waits on an event, never on an RPC or a poll.
     checkEvents: true,
+    commandRan: (parameters, stepId, what) => { checksRan.set(parameters, (checksRan.get(parameters) ?? new Map()).set(stepId, what)); },
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
     containerSlots: (environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {

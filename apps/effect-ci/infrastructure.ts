@@ -502,6 +502,12 @@ const runAlchemist = <A>(program: Effect.Effect<A, unknown, any>) =>
   Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true),
     Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped) as Effect.Effect<A>)
 
+/** All that failed is the task cache's bucket, which an unfinished upload holds: only R2's rule for it (`TaskCache`) clears that. */
+const heldByUpload = (error: unknown) => {
+  const failed = String(error instanceof Error ? error.message : error).split("\n").filter(line => line.trimStart().startsWith("✗"))
+  return failed.length === 1 && /TaskCache .*multipart uploads/.test(failed[0]!)
+}
+
 /** A destroy plan reads the record alone, and asks Cloudflare nothing. */
 const readRecord = (login: { readonly token: string }, host: string): Promise<HostRecord> =>
   runAlchemist(Alchemist.plan({ stack: Alchemy.Stack("EffectCI", { providers: providers(login.token), state: hostState() }, Effect.void), stage: host, operation: "destroy" }).pipe(Effect.flatMap(hostRecord)))
@@ -569,7 +575,7 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       yield* keepTeardown(plan, tearingDown)
       // Access can still see a just-deleted application's policy using the agents
       // service token (service_token_in_use): plan what is left and delete it again.
-      const destroyed = yield* Alchemist.apply(plan).pipe(Effect.catch(error => Effect.gen(function* () {
+      const destroyed = yield* Alchemist.apply(plan).pipe(Effect.catchIf(error => !heldByUpload(error), error => Effect.gen(function* () {
         for (let attempt = 1; ; attempt++) {
           yield* Effect.sleep(`${5 * attempt} seconds`)
           const rest = yield* destroyPlan
@@ -577,7 +583,8 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
             Effect.catch(next => attempt < 4 ? Effect.succeed(false) : Effect.fail(next ?? error)))
           if (done) return
         }
-      })), Effect.as(undefined), Effect.catch(error => Effect.succeed(error instanceof Error ? error.message : String(error))))
+      })), Effect.as(undefined), Effect.catch(error => Effect.succeed(heldByUpload(error)
+        ? `R2 didn't delete the bucket ${host}-cache: an upload that never finished holds it, and R2 drops that within two days. Run teardown again then, for the bucket and what is left with it.` : error instanceof Error ? error.message : String(error))))
       // Listed again: an image still building when teardown started was pushed after the first listing.
       const deleted = yield* Effect.result(Effect.tryPromise({ try: async () => {
         if (destroyed === undefined) await deleteContainers(login, applicationIds(unrecorded))

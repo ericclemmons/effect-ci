@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import type { HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
@@ -669,6 +670,12 @@ export interface CheckEnd {
   readonly why?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
+  /** The checks it waited for. */
+  readonly after?: ReadonlyArray<string>;
+  /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
+  readonly because?: HostStep["because"];
+  /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
+  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
 }
 
 /** Whether a check installed, and why, from what `projectInstall` printed. */
@@ -1160,7 +1167,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (!planned.checks) return;
       // Those that passed in the run's first image, before it started again in this one.
       const passed = new Set(options.checked), started = new Set<string>(), failed: Array<CIInternal.FailedCheck> = [];
-      const planning = (yield* CI.executionMode) === "plan", replaced: Record<string, string> = {}, errors: Array<Cause.Cause<unknown>> = [];
+      const planning = (yield* CI.executionMode) === "plan", replaced: Record<string, string> = {}, errors: Array<Cause.Cause<unknown>> = [], stopped: Array<Cause.Cause<unknown>> = [];
       const slots = yield* Semaphore.make(Math.max(1, options.containers ?? defaultRunContainers));
       let next = planned, lost = false;
       const runCheck = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>) => Effect.gen(function* () {
@@ -1171,13 +1178,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
-          options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...what,
+          options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...(check.after.length ? { after: check.after } : {}), ...what,
             ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}) });
         }
         if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }
         // What comes first in this image runs again in the next one, where its failure counts.
         if (image && recovers) return;
-        errors.push((exit as Exit.Failure<unknown, unknown>).cause);
+        // One a newer commit cancelled is the run's error only when nothing failed (superseded.ts).
+        (seen.get(check.stepId)?.result === "cancelled" ? stopped : errors).push((exit as Exit.Failure<unknown, unknown>).cause);
         options.planned?.(undefined);
         failed.push({ id: check.id ?? check.stepId, own, ...(typed ? {} : { stuck: true as const }) });
         if (!recovers) {
@@ -1202,6 +1210,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return Effect.forEach(ready, check => runCheck(check, all).pipe(Effect.andThen(go)), { concurrency: "unbounded", discard: true });
       });
       yield* go;
+      errors.push(...stopped);
       if (!planning) for (const check of next.checks!) if (!started.has(check.stepId) && !passed.has(check.stepId)) {
         const before = check.after.find(id => !passed.has(id));
         options.ended?.({ check: check.stepId, result: "cancelled", why: before && failed.some(({ id }) => hostStep(id) === before) ? `${before} failed` : `${before} was cancelled` });

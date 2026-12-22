@@ -25,9 +25,8 @@ test("normal local CLI executes unchanged portable project workflow in real work
   const result = invoke(join(root, "examples/dynamic-project-checks/.agents/ci.ts"))
   assert.equal(result.code, 0, JSON.stringify(result))
   // Every step is reused by default: a later local run replays this one from .effect-ci/cache.
-  for (const node of result.json.plan.nodes as Array<{ status: string }>) assert.match(node.status, /^(complete|reused)$/)
-  assert.equal(result.json.plan.nodes.length, 2)
-  assert.ok(result.json.plan.nodes.every((n: { commands: unknown[] }) => n.commands.length === 0))
+  for (const step of result.json.steps as Array<{ status: string }>) assert.equal(step.status, "ran")
+  assert.equal(result.json.steps.length + (result.json.reused?.length ?? 0), 2)
 })
 test("normal CLI planning is module-free; hostile modules stay inside real workerd", { timeout: 90000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "effect-ci-local-project-")), marker = join(dir, "must-not-exist")

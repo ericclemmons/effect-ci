@@ -23,6 +23,13 @@ const standIns: Readonly<Record<string, ReadonlyArray<string>>> = {
   "@puppeteer/browsers": ["Browser", "CDP_WEBSOCKET_ENDPOINT_REGEX", "Cache", "detectBrowserPlatform", "install", "launch", "resolveBuildId"],
   sharp: ["default"],
 }
+/** Alchemy's one use of the AWS SDK (160 MB in every project): deleting a bucket, it ends unfinished uploads by R2's S3 API.
+ * Without it teardown says that such an upload holds the bucket, and the bucket's own rule ends it within two days. */
+const awsSdk = "@distilled.cloud/aws"
+const usesAwsSdk = ["lib/R2/internal/MultipartUploads.js", "src/R2/internal/MultipartUploads.ts"]
+const withoutAwsSdk = `import * as Effect from "effect/Effect"
+export const abortMultipartUploads = () => Effect.succeed({ skipped: "effect-ci has no S3 client" })
+`
 
 interface Manifest { name: string; version: string; dependencies?: Record<string, string>; [field: string]: unknown }
 const read = (directory: string) => JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as Manifest
@@ -50,10 +57,15 @@ export const pack = (destination: string): string => {
       cpSync(from, to, { recursive: true, filter: path => !path.slice(from.length).startsWith("/node_modules") && !/\.(map|d\.[cm]?ts)$/.test(path) })
       const { dependencies: own = {}, devDependencies: _dev, scripts: _scripts, ...rest } = read(to)
       for (const [dependency, range] of Object.entries(own)) {
-        if (shipped.some(([name]) => name === dependency) || dependency in standIns) continue
+        if (shipped.some(([name]) => name === dependency) || dependency in standIns || dependency === awsSdk) continue
         dependencies[dependency] ??= range
       }
       write(to, rest)
+    }
+    for (const file of usesAwsSdk) {
+      const path = join(vendored, providers, file)
+      if (!readFileSync(path, "utf8").includes("export const abortMultipartUploads = ")) throw new Error(`${file} isn't what this replaces`)
+      writeFileSync(path, withoutAwsSdk)
     }
     for (const [name, exports] of Object.entries(standIns)) {
       const to = join(vendored, name)

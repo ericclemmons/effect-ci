@@ -115,16 +115,17 @@ export default CI.on({ Push: () => CI.all([one, two]) })
         cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, AI_AGENT: "" }, timeout: 120_000,
       })
       assert.equal(result.status, 0, result.stdout + result.stderr)
-      return result.stdout.split("\n").filter(line => /^✓ \w+( ⚡.*)?$/.test(line))
+      const [, reused] = /^ {2}⚡ \d+ reused {2}(.*)$/m.exec(result.stdout) ?? [], [, some] = /(\d of \d tasks reused)/.exec(result.stdout) ?? []
+      return reused ?? some ?? (/^✓ nothing they read changed/m.test(result.stdout) ? args.join(", ") : "none")
     }
-    assert.deepEqual(run("one"), ["✓ one"])
-    assert.deepEqual(run("one"), ["✓ one ⚡ reused"])
-    assert.deepEqual(run("both"), ["✓ both ⚡ 1 of 2 Vite+ tasks reused"])
-    assert.deepEqual(run("one", "two"), ["✓ one ⚡ reused", "✓ two ⚡ reused"])
-    assert.deepEqual(run("both"), ["✓ both ⚡ reused"])
+    assert.deepEqual(run("one"), "none")
+    assert.deepEqual(run("one"), "one")
+    assert.deepEqual(run("both"), "1 of 2 tasks reused")
+    assert.deepEqual(run("one", "two"), "one, two")
+    assert.deepEqual(run("both"), "both")
     // Its other command ran, so the step wasn't reused.
-    assert.deepEqual(run("plain"), ["✓ plain ⚡ 1 of 1 Vite+ tasks reused"])
-    assert.deepEqual(run("one", "--force"), ["✓ one"])
+    assert.deepEqual(run("plain"), "1 of 1 tasks reused")
+    assert.deepEqual(run("one", "--force"), "none")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
