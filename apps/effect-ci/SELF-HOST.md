@@ -277,7 +277,7 @@ start from it:
 - **Only landed commits build images**, and the build gets no secrets. A branch that changes the
   lockfile installs until it lands.
 - **These install in each check:**
-  - steps that run in their own `CI.image`, for now
+  - a `CI.image` without Node.js, `apt-get` or a `node` user, or built from the repository's root
   - Yarn and Bun projects, and projects in a subdirectory
   - an `.npmrc` that needs a credential
   - a pnpmfile, Prisma's client, injected workspace packages, `link:` to a folder outside the workspace, native code in a workspace package
