@@ -3670,14 +3670,21 @@ const toPlan = (
 
   // An ordering edge that a dependency or another path already implies adds nothing.
   const firm = new Map([...dependencies].map(([id, all]) => [id, all.filter((dependency) => !mayMiss(id, dependency))] as const))
-  const before = (id: string) => [...(firm.get(id) ?? []), ...(after.get(id) ?? [])]
-  const reaches = (from: string, to: string, seen = new Set<string>()): boolean =>
-    from === to || (!seen.has(from) && seen.add(from) &&
-      // One that may fail says nothing about what it ran.
-      (isOptional(from) ? after.get(from) ?? [] : before(from)).some((next) => reaches(next, to, seen)))
-  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) ||
-    before(id).some((other) => other !== target && reaches(other, target))
-  const ahead = (id: string) => [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).some((other) => reaches(other, target))).sort()
+  /** One use of it may have let it fail: what comes after it may not count on its pass. */
+  const mayFail = (id: string) => runtime.optionalSteps.has(id) && asksOf(id).some((ask) => ask.optional)
+  /** `to` passed by the time `from` ended. What a step uses passed only if the step did, and what's ahead of it did either way. */
+  const reaches = (from: string, to: string, passed: boolean, seen = new Set<string>()): boolean => {
+    const key = `${passed} ${from}`
+    if (from === to) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    return (passed ? firm.get(from) ?? [] : []).some((next) => reaches(next, to, true, seen)) ||
+      (after.get(from) ?? []).some((next) => reaches(next, to, !mayFail(next), seen))
+  }
+  const uses = (id: string, target: string) => (firm.get(id) ?? []).some((other) => other !== target && reaches(other, target, true))
+  const implied = (id: string, target: string) => (firm.get(id) ?? []).includes(target) || uses(id, target) ||
+    (after.get(id) ?? []).some((other) => other !== target && reaches(other, target, !mayFail(other)))
+  const ahead = (id: string) => [...(after.get(id) ?? [])].filter((target) => (firm.get(id) ?? []).includes(target) || uses(id, target)).sort()
 
   /** All that has to pass before `id` starts. */
   const awaited = new Map<string, ReadonlySet<string>>()
