@@ -17,7 +17,7 @@
  * retries it. Images a run built are kept while a run used them in the last 14
  * days; each build deletes the rest from the registry and the host's list. */
 
-import { checkedBefore } from "./standalone-program.ts"
+import type { ImageAsk } from "./standalone-program.ts"
 
 /** The Workflow step API the image path uses. */
 export interface ImageSteps {
@@ -63,12 +63,18 @@ export const retryCommand = "effect-ci push"
 const repositoryRoot = "/workspace/repository/"
 const required = /CI_IMAGE_REQUIRED: this workflow runs in the host's "(image-[0-9a-f]{12})" image \(([^)\n]{1,300})\)/
 
-/** CI_IMAGE_REQUIRED from the project's workflow. `root` is the project inside
+/** A run ended because its plan asks for a CI.image. Only the host makes one (`askImage`): no error text counts. */
+export class ImageAsked extends Error {
+  readonly ask: ImageAsk
+  constructor(ask: ImageAsk) { super(ask.message); this.ask = ask }
+}
+
+/** CI_IMAGE_REQUIRED from the project's plan. `root` is the project inside
  * the checkout, where the CLI names the Dockerfile from (or a `file:` URL, from
  * CLIs before 0.1.30). The path is project-controlled: it must stay inside the
  * checkout and be a plain path, since the build step passes it to docker. */
-export const requiredImage = (error: unknown, root = "."): RequiredImage | undefined => {
-  const match = required.exec(error instanceof Error ? error.message : String(error))
+export const requiredImage = (message: string, root = "."): RequiredImage | undefined => {
+  const match = required.exec(message)
   if (!match) return undefined
   let url: URL
   try { url = new URL(match[2]!, new URL(root === "." ? repositoryRoot : `${repositoryRoot}${root}/`, "file://")) } catch { return undefined }
@@ -86,14 +92,14 @@ export const missingImage = ({ image, path }: RequiredImage, reason: string) =>
  * in that image, building the image in this run first when the host lacks it. */
 export const inRequiredImage = async <P, R>(
   host: ImageHost, event: { readonly payload: P }, step: ImageSteps, root: string,
-  /** `image` is set on the run again in a CI.image; it needs step names of its own. */
+  /** Fails with ImageAsked when the plan asks for an image. `image` is set on the run again in it; it needs step names of its own. */
   run: (event: { readonly payload: P }, image: string | undefined) => Promise<R>,
   /** The project's dependencies on top of that image (dependency-image.ts), and the image to start instead of it. */
   dependencies: (image: IdentifiedImage) => Promise<{ readonly imageRef?: string }>,
 ): Promise<R> => {
   try { return await run(event, undefined) }
   catch (error) {
-    const asked = requiredImage(error, root)
+    const asked = error instanceof ImageAsked ? requiredImage(error.ask.message, root) : undefined
     if (!asked || host.current(event.payload)) throw error
     const { image, path } = asked
     const found = await step.do(`${image}: available`, () => host.resolve(asked))
@@ -117,7 +123,7 @@ export const inRequiredImage = async <P, R>(
         return []
       }))
     }
-    const chosen = await dependencies(needed), checked = checkedBefore(error)
+    const chosen = await dependencies(needed), { checked } = (error as ImageAsked).ask
     return await run({ ...event, payload: { ...event.payload, image, ...(checked.length ? { checked } : {}), imageName: needed.name, imageRef: chosen.imageRef ?? ref,
       dependencies: { ...chosen, fallback: ref } } as P }, image)
   }

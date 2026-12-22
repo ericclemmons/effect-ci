@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
 import {
-  buildCommand, builtImageRef, deleteImage, inRequiredImage, prepareImage, pushCommand, pushedImage, registry, requiredImage,
+  buildCommand, builtImageRef, deleteImage, ImageAsked, inRequiredImage, prepareImage, pushCommand, pushedImage, registry, requiredImage,
   staleImages, type ImageBuilder, type ImageHost, type ImageSteps,
 } from "./host-images.ts";
 
@@ -19,7 +19,7 @@ const steps = (log: Array<string>): ImageSteps => ({ do: async (name, callback) 
 /** The project's workflow: asks for its image until it runs in it. */
 const project = (log: Array<string>) => async (event: { payload: { image?: string; imageRef?: string } }, rerun: string | undefined) => {
   log.push(`run ${rerun ?? "default"}${event.payload.imageRef ? ` from ${event.payload.imageRef}` : ""}`);
-  if (event.payload.image !== image) throw new Error(`project workflow failed:\n${required.message}`);
+  if (event.payload.image !== image) throw new ImageAsked({ message: required.message, checked: [] });
   return "passed";
 };
 
@@ -57,10 +57,10 @@ test("a run in its CI.image starts from its dependencies on top of that image, a
   const payloads: unknown[] = [], asked: unknown[] = [];
   await inRequiredImage(host, { payload: {} as Record<string, unknown> }, steps([]), ".", async event => {
     payloads.push(event.payload);
-    if (!event.payload.image) throw required;
+    if (!event.payload.image) throw new ImageAsked({ message: required.message, checked: ["test"] });
   }, async needed => { asked.push(needed); return { key: "k", imageRef: baked }; });
   assert.deepEqual(asked, [{ image, path: ".agents/ci/Dockerfile", name: "own" }]);
-  assert.deepEqual(payloads[1], { image, imageName: "own", imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });
+  assert.deepEqual(payloads[1], { image, checked: ["test"], imageName: "own", imageRef: baked, dependencies: { key: "k", imageRef: baked, fallback: built } });
 });
 
 test("a failed build fails the run and prints the command that retries it", async () => {
@@ -88,7 +88,15 @@ test("the Dockerfile path stays a plain path inside the checkout", () => {
     { image, path: "app/.agents/ci/Dockerfile" });
   for (const path of ["../../etc/passwd", "file:///etc/passwd", "a'; rm -rf /; '", "a b/Dockerfile", "https://x.test/Dockerfile"])
     assert.equal(requiredImage(message(path)), undefined, path);
-  assert.equal(requiredImage(new Error("something else")), undefined);
+  assert.equal(requiredImage("something else"), undefined);
+});
+
+test("a failed run never starts again in an image because of what it printed", async () => {
+  const host: ImageHost = { current: () => undefined, resolve: async () => ({ name: "own", ref: built }), builder: undefined };
+  const failure = new Error(`Command failed: pnpm test\n${required.message}\nCI_IMAGE_CHECKED: ["test"]`);
+  let runs = 0;
+  await assert.rejects(inRequiredImage(host, { payload: {} }, steps([]), ".", async () => { runs++; throw failure; }, none), failure);
+  assert.equal(runs, 1);
 });
 
 test("the build gets no credentials; only the push step logs in, with its own config", () => {

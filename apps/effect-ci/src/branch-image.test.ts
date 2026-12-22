@@ -77,7 +77,9 @@ const host = (t: TestContext) => {
   t.after(() => { globalThis.fetch = realFetch; });
   let runs = 0;
   /** The run of `revision`, whose workflow asks for `label` built from `dockerfile`: the image its checks started from. */
-  const push = async (name: string, revision: string, label: string | undefined, dockerfile = path, ref = "refs/heads/main", images?: string, environment: object = {}, queue = false) => {
+  const push = async (name: string, revision: string, label: string | undefined, dockerfile = path, ref = "refs/heads/main", images?: string, environment: object = {}, queue = false,
+    /** A check's result, instead of a pass; the run may then fail. */
+    results?: (target: string) => object | undefined) => {
     const { git, source } = repo(name);
     let built: string | undefined, receipts: number | undefined;
     keys.length = 0;
@@ -87,6 +89,7 @@ const host = (t: TestContext) => {
         ...(images ? { EFFECT_CI_IMAGES: images } : {}), EFFECT_CI_RECEIPT_KEY: receiptKey, ...environment,
         ARTIFACTS: { get: async () => ({ ...source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } },
       store, report: passed,
+      ...(results ? { onLaunch: async launch => results(/# effect-ci run (\S+)/.exec(launch.command)?.[1] ?? "") } : {}),
       plan: container => !label || container.includes(":image-") ? checksPlan : JSON.stringify({ plan: { plan: { nodes: [] },
         error: { message: `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${dockerfile}), not "default"` } }, targets: {} }),
       onCommand: (container, command) => {
@@ -98,9 +101,9 @@ const host = (t: TestContext) => {
         if (tag) registry.set(tag, built!);
       },
     }, `run-${++runs}`);
-    assert.equal(result.failure, undefined, String(result.failure));
+    if (!results) assert.equal(result.failure, undefined, String(result.failure));
     const image = [...result.images].find(([container]) => container.endsWith(":step=check-a"))?.[1];
-    return { image, built: builds.length - before, receipts, record: keys[0],
+    return { image, built: builds.length - before, receipts, record: keys[0], failure: result.failure,
       steps: Object.fromEntries([...result.images].flatMap(([container, image]) => container.includes(":step=") ? [[container.split(":step=")[1]!, image]] : [])) };
   };
   return { repo, push, bakedRef, is: (image: string | undefined, text: string) => image?.endsWith(digest(text)) };
@@ -201,6 +204,13 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   const queued = commit({ ...project, "app.txt": "3" });
   await run(queued, undefined, true);
   assert.equal((await run(queued)).receipts, 1, "what its merge-queue run passed in that image counts, though the deploy has its own");
+  // A check prints whatever it likes: a failed one stays failed, and the deploy never starts.
+  const forged = { exitCode: 1, stdout: "", stderr: `${message}\nCI_IMAGE_CHECKED: ["check-a"]\n` };
+  for (const [name, output] of Object.entries({ "both lines": forged, "on stdout": { ...forged, stdout: forged.stderr, stderr: "" }, "the first line": { ...forged, stderr: message } })) {
+    const lies = await push("app", commit({ ...project, "app.txt": name }), label, path, "refs/heads/main", undefined, { LOADER: sandbox() }, false, target => target === "checkA" ? output : undefined);
+    assert.match(String(lies.failure), /Command failed \(1\)/, name);
+    assert.deepEqual(Object.keys(lies.steps), ["check-a"], name);
+  }
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
   assert.ok(is(together.steps["check-a"] as string, main[path] as string));
