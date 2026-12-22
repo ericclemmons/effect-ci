@@ -166,7 +166,7 @@ export const setup = async (options: StorageOptions = {}) => {
     },
   } as unknown as Artifacts;
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
-  const queue = memoryQueues({ environment, workflow });
+  const queue = memoryQueues({ environment, workflow, later: work => { void work; } });
   // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).

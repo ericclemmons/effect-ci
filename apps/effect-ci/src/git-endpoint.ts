@@ -598,7 +598,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     let next = reader.read();
     for (;;) {
       const quiet = Symbol("quiet");
-      const result = await Promise.race([next, new Promise<typeof quiet>(resolve => setTimeout(() => resolve(quiet), quietMs))]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([next, new Promise<typeof quiet>(resolve => { timer = setTimeout(() => resolve(quiet), quietMs); })]);
+      clearTimeout(timer);
       if (result === quiet) {
         if (await stop()) { cancel(); count++; break; }
         if (news) for (const line of await waiting?.().catch(() => []) ?? []) if (!shown.has(line)) { shown.add(line); progress(line); }

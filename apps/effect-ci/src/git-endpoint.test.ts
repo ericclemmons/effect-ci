@@ -112,6 +112,7 @@ const host = () => {
     const lines = commands.lines.map(line => new TextDecoder().decode(line).split("\0")[0]!.trim());
     // Live Artifacts answers a push that asked for `quiet` with an empty body: no report at all.
     if (commands.lines[0] && new TextDecoder().decode(commands.lines[0]).split("\0")[1]?.split(" ").includes("quiet")) return new Response("");
+    if (lines.some(line => line.split(" ")[1] === zero)) await deletes;
     const answers = lines.map(line => {
       const [before, after, ref] = line.split(" ") as [string, string, string];
       if ((refs.get(ref) ?? zero) !== before) return `ng ${ref} stale ref`;
@@ -151,6 +152,9 @@ const host = () => {
   states.set(artifactsRunId("walkthrough", branchTip), "complete");
 
   /** `git push` through the host: one ref update, side-band on. Returns what Git prints and its report. */
+  /** What storage waits for before it deletes a ref, and what the queue left for after the answer. */
+  let deletes: Promise<void> = Promise.resolve(), leaves = false;
+  const left: Promise<unknown>[] = [];
   let answered: Answered | undefined, pollMs = 5;
   let events: (id: string, cursor?: number) => Promise<Response> = async () => new Response("");
   const push = (ref: string, before: string, after: string, onLine?: (line: string) => void) => pushAll([[ref, before, after]], "quiet", onLine);
@@ -178,7 +182,7 @@ const host = () => {
     const report = readPkts(reportBytes).lines.map(line => new TextDecoder().decode(line).trimEnd());
     return { progress, report };
   };
-  const queue = memoryQueues({ environment, workflow, index, answered: async pushed => answered?.(pushed), runUrl: id => `https://host.invalid/runs/${id}` });
+  const queue = memoryQueues({ environment, workflow, index, get later() { return leaves ? (work: Promise<unknown>) => { left.push(work); } : undefined; }, answered: async pushed => answered?.(pushed), runUrl: id => `https://host.invalid/runs/${id}` });
   const dispatch = async (after: string) => {
     const before = refs.get("refs/heads/main")!;
     refs.set("refs/heads/main", after);
@@ -191,7 +195,7 @@ const host = () => {
     for (let at: string | undefined = refs.get("refs/heads/main"); at; at = commits.get(at)?.parents[0]) messages.push(commits.get(at)!.message);
     return messages;
   };
-  return { refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
+  return { left, leave: (until: Promise<void>) => { leaves = true; deletes = until; }, refs, states, created, params, workflow, queue, push, pushAll, answerWith: (next: Answered) => { answered = next; }, pollEvery: (ms: number) => { pollMs = ms; }, setEvents: (next: typeof events) => { events = next; }, dispatch, environment, index, commit, filesAt, history, release,
     holdRuns: () => { hold = "running"; }, holdForApproval: () => { hold = "waiting"; }, restore: () => { globalThis.fetch = realFetch; } };
 };
 
@@ -441,6 +445,33 @@ test("non-fast-forward pushes and deleting main are refused before anything runs
   assert.match((await push("refs/heads/main", base, zero)).report[1]!, /protected/);
   assert.equal(refs.get("refs/heads/main"), base);
   assert.deepEqual(created, []);
+});
+
+test("a commit that landed is answered before the queue's own ref of it is gone", async t => {
+  const { push, answerWith, refs, left, leave, restore } = host();
+  t.after(restore);
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
+  let go!: () => void;
+  leave(new Promise(resolve => { go = resolve; }));
+  const { report } = await push("refs/heads/main", base, fresh);
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  const own = `refs/effect-ci/queue/main/${fresh}`;
+  assert.ok(refs.has(own));
+  go();
+  await Promise.all(left);
+  assert.ok(!refs.has(own));
+});
+
+test("a commit that failed is answered only once the queue's own ref of it is gone: pushed again, it gets a new one", async t => {
+  const { push, commit, refs, left, leave, restore } = host();
+  t.after(restore);
+  leave(new Promise(resolve => setTimeout(resolve, 100)));
+  const broken = commit(base, { "broken.txt": 9 }, "broken");
+  const { report } = await push("refs/heads/main", base, broken);
+  assert.match(report.join("\n"), /checks failed/);
+  assert.ok(![...refs.keys()].some(ref => ref.startsWith("refs/effect-ci/queue/")));
+  assert.equal(left.length, 0);
 });
 
 test("git push of a branch moves the branch at once and streams its run", async t => {
