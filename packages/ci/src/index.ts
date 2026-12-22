@@ -48,7 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { projectNodeHome } from "./project-node.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, presentCacheHits, untracedHits } from "./vite-plus.ts"
+import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, planWhy, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -1052,13 +1052,16 @@ export class Workspace {
       if (always && own?.replay) own.replay.uncached = true
       const cacheable = !always && !options?.[uncached] && !options?.diagnostic && trace === undefined &&
         workspace.kind === "local"
-      if (trace === false && workspace.kind === "local")
+      if (trace === false && workspace.kind === "local") {
+        recordNotKept(stepId, "the workflow runs a command with trace: false")
         yield* Effect.logInfo(`${command}: not cached (untraceable): the workflow runs it with trace: false`)
+      }
       const found = cacheable ? (yield* TraceBinary)() : undefined
       // fspy can't trace inside a trace (on Linux at all; Vite+ 1.9 and earlier anywhere), so an
       // effect-ci started by a traced command runs its commands uncached instead of failing.
       const nested = cacheable && Trace.insideTrace(found)
       const tracer = !nested && Trace.cannotStart(found) ? undefined : found
+      if (found && !tracer) recordNotKept(stepId, tracerCannotStart)
       if (found && !tracer && !saidCannotStart) {
         saidCannotStart = true
         yield* Effect.logWarning(`not reused: ${tracerCannotStart}`)
@@ -1286,6 +1289,7 @@ const vitePlusRun = (
     const file = `node_modules/.effect-ci-vite-plus-run-plan-${name.replaceAll(/[^\w-]/g, "_")}.json`
     const dryRun = `${vp} run --dry-run --json${noCache} -vv ${shellQuote(name)}`
     // A workspace.exec command is local, and its plan shows only the command itself.
+    const asked = Date.now()
     const body = adHoc ? yield* Effect.tryPromise(async () => (await promisify(execFile)("sh", ["-c", dryRun], {
       cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
       env: inheritedEnvironment(),
@@ -1301,6 +1305,9 @@ const vitePlusRun = (
         "and needs Vite+ 1.8 or later; the diagnostic log shows which vp ran", { cause: error })))
     for (const line of lines) yield* line.level === "Info" ? Effect.logInfo(line.message) : Effect.logDebug(line.message)
     prediction = planInputs(body, root)
+    recordCall("ask Vite+ what changed", asked, Date.now(), yield* CurrentStep)
+    const why = noCache === " --no-cache" ? undefined : planWhy(body, root)
+    if (why) recordWhy(yield* CurrentStep, why)
     tasks = cachedTasks(body)
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
@@ -3078,11 +3085,17 @@ const makeRuntime = (
           // A step it started before its first command, and that ended after it, counts as a later one. Not the install: its files are inputs already (runStep).
           const later = laterWork(id, new Set([...replay.later, ...[...received.get(id)?.keys() ?? []].filter(from => !(from in given) && definitions.has(from) && definitions.get(from) !== actionDefinitions.get(workspace as object))]))
           if (typeof later === "string") return `what ${later} did after the step started isn't known`
-          if (replay.uncached || Object.values(given).includes(undefined)) return
+          if (replay.uncached || Object.values(given).includes(undefined)) {
+            recordNotKept(id, "")
+            return
+          }
           const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at))
           if (typeof combined === "string") return `'${combined}' changed while it ran`
           const stored = combined && encodeStepValue(root, value)
-          if (!combined || !stored) return
+          if (!combined || !stored) {
+            recordNotKept(id, "")
+            return
+          }
           const read = [...workflowCode.commands, ...replay.commands].filter(({ record }) => record?.command === "").flatMap(({ record }) => Object.keys(record!.files))
           for (const file of read) {
             const why = Trace.mayHoldSecret(secretWrites, root, file)

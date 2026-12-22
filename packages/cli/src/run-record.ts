@@ -123,7 +123,7 @@ export const followRun = (command: string, forced: boolean) => {
     calls.push({ ...(step === undefined ? {} : { step }), name, startMs: since(start), endMs: since(end) })
   })
   // What decided first: a later part of the same step may differ in something else. Its count comes when it has passed.
-  CIInternal.recordWhys((step, why) => { const known = whys.get(step); if (!known || known.reason === "inputs-changed" && why.reason === known.reason && why.files[0] === known.files[0]) whys.set(step, why) })
+  CIInternal.recordWhys((step, why) => { const known = whys.get(step); if (!known || known.reason === "no-earlier-pass" || known.reason === "inputs-changed" && why.reason === known.reason && why.files[0] === known.files[0]) whys.set(step, why) })
   CIInternal.recordNotKepts((step, reason) => { if (!notKept.has(step)) notKept.set(step, reason) })
   // Only here: the host's own list has it from effect-ci.ts.
   calls.push({ name: "node: load ci", startMs: 0, endMs: since(Date.now()) })
@@ -170,7 +170,7 @@ export const followRun = (command: string, forced: boolean) => {
         if (why?.reason !== "no-earlier-pass") return why ? { why } : {}
         const last = earlier.flatMap(run => run.steps.filter(({ id }) => id === step))[0]
         if (last?.status === "failed") return { why: { reason: "failed-before" } }
-        if (last?.status === "ran" && last.notKept) return { why: { reason: "not-reusable", name: last.notKept } }
+        if (last?.status === "ran" && last.notKept !== undefined) return last.notKept ? { why: { reason: "not-reusable", name: last.notKept } } : {}
         // Its pass was kept beside this run, so it was kept for other code or settings.
         if (last?.status === "ran" || last?.status === "reused") return { why: { reason: "setting-changed", name: "its code or settings" } }
         // A run that is no longer kept may have had it.

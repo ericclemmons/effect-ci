@@ -348,6 +348,7 @@ export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.w
 export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
 /** A step passed and its pass can't be reused: why, for the next run that asks. */
 export const recordNotKepts = (notKept: (stepId: string, reason: string) => void) => { calls.notKept = notKept }
+/** Why a step's pass isn't kept for the next run; "" when that isn't certain. */
 export const recordNotKept = (stepId: string, reason: string) => { calls.notKept?.(stepId, reason) }
 /** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
 export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
