@@ -824,6 +824,25 @@ test("a zero-config project's scripts run as checks of their own on the host", a
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+// Planned in a Container: this host has no plan sandbox, which refuses the last three.
+test("a workflow in ci.ts, ci.mts, ci.js or ci.mjs is asked for its own steps, not for the project's scripts", async () => {
+  for (const extension of ["ts", "mts", "js", "mjs"]) {
+    const project = mkdtempSync(join(tmpdir(), "effect-ci-host-other-workflow-"));
+    try {
+      for (const folder of [".git", ".agents"]) mkdirSync(join(project, folder));
+      writeFileSync(join(project, "package.json"), JSON.stringify({ name: "other", type: "module", scripts: { check: "exit 1" } }));
+      writeFileSync(join(project, "package-lock.json"), JSON.stringify({ name: "other", lockfileVersion: 3, packages: {} }));
+      writeFileSync(join(project, `.agents/ci.${extension}`), `import * as CI from "@effect-ci/ci"
+export const unit = CI.step("unit", function* () { yield* (yield* CI.workspace).exec("echo unit") })
+export default CI.on({ Push: unit })
+`);
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20, event: hostEvent("push", "refs/heads/main") }));
+      assert.equal(failure, undefined, `${extension}: ${String(failure)}`);
+      assert.deepEqual(commands.filter(({ command }) => command.includes("$r run")).map(({ stepId }) => stepId), ["unit"], extension);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
 test("a project without dependencies needs no lockfile; one with a dependency and no lockfile is told so", async () => {
   const run = async (manifest: object, authored = true) => {
     const project = twoChecks();

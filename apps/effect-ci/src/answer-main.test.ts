@@ -245,3 +245,28 @@ test("the queue takes what an earlier commit of the same branch passed, when no 
     assert.deepEqual(await queue(next), ["test"]);
   });
 });
+for (const outcome of ["green", "still going"] as const) test(`a scheduled run of main, ${outcome}: the next commit gets main's own run`, async () => {
+  const { commit, push, byHand, hold, live } = host(), two = { "app.txt": "v2" }, first = commit(), second = commit(two);
+  await push(first);
+  assert.deepEqual(await push(commit()), none);
+  const held = outcome === "still going" ? hold(first) : undefined;
+  const late = byHand(first, { force: true, schedule: { cron: "0 3 * * *", scheduledTime: 1 } });
+  await held?.reached;
+  if (!held) await late;
+  const next = push(commit()).then(ran => { assert.notEqual(ran[1], "answered"); });
+  held?.release(); await Promise.all([late, next]);
+  assert.deepEqual(await push(commit()), none, "answered again by that run");
+  assert.notDeepEqual(await push(second), none);
+  assert.equal(live.at(-1), "v2", live.join());
+});
+test("two landed at once: neither is answered by a commit that isn't right before it unless the same run answered that one", async () => {
+  const { commit, push, queue, land, index, execute, live } = host(), first = commit(), a = commit(), b = commit({ "app.txt": "v2" }), c = commit();
+  await push(first);
+  for (const id of [a, b, c]) await queue(id);
+  assert.equal(await land(a), undefined, "answered");
+  await index.setLanded("app", "main", b); // its run isn't started yet
+  const made = await land(c);
+  assert.ok(made, "c isn't answered by the run before b");
+  await execute(made);
+  assert.equal(live.at(-1), "v1");
+});
