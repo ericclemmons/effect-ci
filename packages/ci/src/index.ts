@@ -180,6 +180,10 @@ interface StepDefinition<A = unknown> {
   readonly inline?: true
   /** The body's source text and arguments: part of its replay key. Absent: never replayed. */
   readonly source?: string
+  /** The folder the source works in, when it doesn't say. */
+  readonly cwd?: string
+  /** Its body is an Effect that doesn't say what it does. */
+  readonly opaque?: true
   readonly body: Effect.Effect<A, unknown, Runtime | CurrentStep>
   readonly options: InternalStepOptions
   readonly rollback?: {
@@ -906,6 +910,14 @@ const lookedFor = (found: boolean) => Effect.gen(function* () {
   if (stepId === "$workflow") guess.given.add(stepId)
 })
 
+/** What an Effect of effect-ci's own does, in words that tell it from any other: the source of a step it is
+ * the whole body of. An Effect made of it (`Effect.map(…)`) is another one, which nothing here knows. */
+const effectSources = new WeakMap<object, { readonly source: string; readonly cwd?: string }>()
+const saysSource = <A extends object>(effect: A, source: string, cwd?: string): A => {
+  effectSources.set(effect, { source, ...(cwd === undefined ? {} : { cwd }) })
+  return effect
+}
+
 /** A directory a step runs commands in. `yield* CI.workspace` gives this run's installed checkout. */
 export class Workspace {
   readonly cwd: string
@@ -957,7 +969,7 @@ export class Workspace {
    */
   exec(command: string, options?: ExecOptions): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> {
     const workspace = this
-    return Effect.gen(function* () {
+    return saysSource(Effect.gen(function* () {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
       // In a workflow body the command is its own node, named by the command: what the workflow
@@ -967,7 +979,8 @@ export class Workspace {
         for (let n = 2; runtime.definitions.has(id); n++) id = `${command} ${n}`
         // It runs in a workspace an earlier step may have returned, so it can't run by itself.
         // The node fails only as its command does: a workflow body is never inside a native checkpoint.
-        return yield* (runStep<Workspace>({ id, inline: true, options: {}, body: workspace.exec(command, options) }) as
+        const body = workspace.exec(command, options)
+        return yield* (runStep<Workspace>({ id, inline: true, options: {}, body, ...effectSources.get(body) }) as
           Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
       }
       const scope = yield* StepEnvironment
@@ -1007,7 +1020,7 @@ export class Workspace {
       if (own?.replay) own.replay.uncached = true
       if (bindings && runtime.mode === "execute") Trace.unseenWrites(yield* SecretWrites, Trace.cacheRoot(workspace.cwd))
       return yield* runtime.execute(stepId, workspace, command, direct)
-    })
+    }), `workspace.exec(${JSON.stringify([workspace.kind, command, options])})`, workspace.cwd)
   }
 
   readFile(path: string): Effect.Effect<string | undefined, unknown, Runtime | CurrentStep> {
@@ -1685,9 +1698,9 @@ type WorkflowSource = Omit<SourceQueries, "checkout"> & { readonly checkout: (op
 
 const workflowSource = (queries: SourceQueries): WorkflowSource => ({
   ...queries,
-  checkout: (options?: CheckoutOptions) => options
+  checkout: (options?: CheckoutOptions) => saysSource(options
     ? Effect.map(queries.checkout, workspace => workspace.directory(options.directory))
-    : queries.checkout,
+    : queries.checkout, `source.checkout(${JSON.stringify(options) ?? ""})`),
 })
 
 export class Source extends Context.Service<Source, WorkflowSource>()(
@@ -2341,7 +2354,7 @@ export const step = <A>(
   const { concurrency, ...policy } = options
   validateStepOptions(id, policy)
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
-    ...(typeof body === "function" ? { source: body.toString() } : {}), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
+    ...(typeof body === "function" ? { source: body.toString() } : effectSources.get(body as object) ?? { opaque: true as const }), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
   return effect
@@ -2845,7 +2858,11 @@ const makeRuntime = (
         const attemptReplay = Effect.gen(function* () {
           const directory = (yield* StepCacheRoot)(), secretWrites = yield* SecretWrites
           const workflowFile = (yield* WorkflowModule)()
-          if (mode !== "execute" || definition.source === undefined || definition.always || !directory || !workflowFile) return undefined
+          if (mode !== "execute" || definition.always || !directory || !workflowFile) return undefined
+          if (definition.source === undefined) {
+            if (definition.opaque) yield* Effect.logInfo(`${id}: not cached: its body is an Effect that can't be told from another; write it as function* () { … }`)
+            return undefined
+          }
           const root = Trace.cacheRoot(directory)
           // A host traces the whole process, so there it is an input like any other.
           const variable = Trace.tracedEnvironment() ? undefined : (yield* ChangedVariable)(definition.source)
@@ -2854,7 +2871,8 @@ const makeRuntime = (
             return undefined
           }
           // The whole environment, not the command's: which secrets are marked changes as steps run.
-          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env,
+          const source = definition.cwd === undefined ? definition.source : `${definition.source} in ${relative(root, definition.cwd)}`
+          const key = StepReplay.stepKey(id, source, StepReplay.moduleGraph(workflowFile, root), process.env,
             eventInput(event))
           if (key === undefined) {
             yield* Effect.logInfo("not cached: a Cloudflare credential is set without CLOUDFLARE_ACCOUNT_ID, so its account is unknown")
