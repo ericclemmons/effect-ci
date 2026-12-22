@@ -7,7 +7,7 @@ import { registerHooks } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
-import { BranchState, installTracePath } from "./branch-supersede.ts"
+import { BranchState, installTracePath, type CheckVariables } from "./branch-supersede.ts"
 import type { CheckLaunch, CheckOutcome } from "./check-launch.ts"
 
 registerHooks({ resolve: (name, context, next) => name === "cloudflare:workers"
@@ -33,9 +33,10 @@ const world = (t: TestContext) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const coordinator: any = Object.assign(new BranchState(storage() as never), { watch: async () => {}, unwatch: async () => {} })
   /** Runs `run`'s deploy of `commit`. Its Object dies before its first operation that includes `dies`, or after `diesAfter` ms. */
-  const deploy = async (run: string, commit: string, { command = `printf '${commit} ' >> ${shipped}`, dies, diesAfter, keep = true }: { command?: string; dies?: string; diesAfter?: number; keep?: boolean } = {}): Promise<CheckOutcome> => {
+  const deploy = async (run: string, commit: string, { command = `printf '${commit} ' >> ${shipped}`, dies, diesAfter, keep = true, variables = { TOKEN: { secret: true, seen: "x" } }, refuses, pushed }: { command?: string; dies?: string; variables?: CheckVariables; refuses?: string; pushed?: string; diesAfter?: number; keep?: boolean } = {}): Promise<CheckOutcome> => {
     const values = new Map<string, unknown>(), children = new Set<ChildProcess>(), sent: CheckOutcome[] = []
     let running = true
+    if (pushed) await coordinator.push(pushed)
     const destroy = async () => { running = false; for (const child of children) try { process.kill(-child.pid!, "SIGKILL") } catch { /* it ended */ } }
     const incarnation = (dies?: string) => {
       let dead = false, die = () => {}
@@ -43,6 +44,7 @@ const world = (t: TestContext) => {
       const alive = async (operation: string) => { if (dies && operation.includes(dies)) die(); if (dead) await never() }
       const watched = (name: string, target: object) => new Proxy(target, { get: (object, key) => async (...args: unknown[]) => {
         await alive(`${name}.${String(key)} ${JSON.stringify(args)}`)
+        if (refuses && `${name}.${String(key)} ${JSON.stringify(args)}`.includes(refuses)) throw Error("no answer")
         const result = await (Reflect.get(object, key) as (...args: unknown[]) => unknown).apply(object, args)
         await alive("")
         return result
@@ -59,16 +61,16 @@ const world = (t: TestContext) => {
       } }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       class Host extends (WorkspaceContainer as any) {
-        async materialize() {}
+        async materialize() { if (pushed) await sleep(300) }
         async markMutation() {}
-        async checkSupersede() { return { coordinator: watched("branch", coordinator), branch: "main", protected: true, environment: "image", changes: async () => undefined, landed: async () => ["c2", "c1"] } }
+        async checkSupersede() { return { coordinator: watched("branch", coordinator), branch: "main", protected: !pushed, environment: "image", changes: async () => { if (pushed) throw Error("no answer"); return undefined }, landed: async () => ["c2", "c1"] } }
         async notifyRun(_run: string, _type: string, outcome: CheckOutcome) { await alive("notify"); sent.push(outcome) }
       }
       const object = new (Host as unknown as new (state: object, environment: object) => { resumed: Promise<void>; launchCheck(launch: CheckLaunch): Promise<void> })(
         { storage: watched("storage", storage(values)), container, id: { toString: () => run }, waitUntil: (work: Promise<unknown>) => { work.catch(() => {}) }, blockConcurrencyWhile: (work: () => unknown) => work(), exports: {} }, {})
       return { object, death, die }
     }
-    const launch = { id: run, instance: run, command, cwd: repo, stepId: "deploy", root: repo, supersede: { run, commit, variables: { TOKEN: { secret: true, seen: "x" } }, context: null } }
+    const launch = { id: run, instance: run, command, cwd: repo, stepId: "deploy", root: repo, supersede: { run, commit, variables, context: null } }
     const heard = async (limit: number) => { for (let waited = 0; !sent.length && waited < limit; waited += 5) await sleep(5) }
     const first = incarnation(dies)
     if (diesAfter) setTimeout(first.die, diesAfter)
@@ -115,4 +117,18 @@ test("a picked-up command whose recording shell was killed is given up at once",
   const outcome = await deploy("run2", "c2", { diesAfter: 800, command: `sleep 1.5; kill -9 $(cat ${capture("run2")}/pid); sleep 30` })
   assert.ok("error" in outcome, JSON.stringify(outcome))
   assert.ok(Date.now() - started < 7_000, String(Date.now() - started))
+})
+
+test("a launch reported as never started doesn't start, though its Container was on its way", { timeout: 60_000 }, async t => {
+  const { deploy, shipped } = world(t)
+  const outcome = await deploy("run2", "c2", { pushed: "c3" })
+  assert.equal("neverStarted" in outcome && outcome.neverStarted, true, JSON.stringify(outcome))
+  await sleep(600)
+  assert.equal(shipped(), "")
+})
+
+test("a check that ships nothing tells its run, whether or not its branch can write that down", { timeout: 60_000 }, async t => {
+  const { deploy } = world(t)
+  const outcome = await deploy("run2", "c2", { variables: {}, refuses: "branch.update" })
+  assert.equal("exitCode" in outcome && outcome.exitCode, 0, JSON.stringify(outcome))
 })

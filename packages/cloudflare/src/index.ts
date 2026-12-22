@@ -276,8 +276,9 @@ interface LaunchRecord {
   readonly capture?: string
   /** Whether its command ever started: written just before it does. Undefined: from before this was recorded. */
   readonly begun?: boolean
-  /** Its check on the branch, whose record has no result yet (recordStoredResult), and the host's description of the run. */
-  readonly attempt?: { readonly id: string; readonly context: unknown }
+  /** Its check on the branch, whose record has no result yet (recordStoredResult), and the host's description of the run.
+   * `ships`: an older commit's may run after it, and must see that it passed. */
+  readonly attempt?: { readonly id: string; readonly context: unknown; readonly ships: boolean }
 }
 
 /** How many times a check launches before a lost result fails its run: a fault three times in a row
@@ -463,8 +464,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         const record = await this.ctx.storage.get<LaunchRecord>(key)
         // Before its run hears it and ends: the branch would take a check without a result for a failed one.
         if (record?.attempt && "exitCode" in outcome) {
-          const branch = await this.checkSupersede(record.attempt.context)
-          if (branch) await recordStoredResult(branch.coordinator, record.attempt.id, outcome.exitCode)
+          const { id, context, ships } = record.attempt
+          await this.checkSupersede(context).then(branch => branch && recordStoredResult(branch.coordinator, id, outcome.exitCode)).catch(error => {
+            if (ships) throw error
+            console.warn("[check-launch] its branch doesn't know the result", String(error))
+          })
         }
         await this.notifyRun(instance, checkEventType(id), outcome)
         const { outcome: _sent, result: _stored, attempt: _recorded, ...kept } = record ?? { instance }
@@ -496,12 +500,16 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const { command, cwd, stepId, root } = launch
     // `CI.env` bindings: visible to the command only, redacted from its output (run).
     // Its command writes its result into `capture`, which a next incarnation reads (resumeLaunches).
+    // A launch reported as never started never starts: its command may be on its way when something else fails.
+    let begun = false, over = false
     const execute = async (text: string, attempt?: string) => {
       if (this.stopped) throw new Error(this.stopped)
       this.checkCapture = { directory: capture, begins: async () => {
+        if (over) throw new Error("Its launch is over")
+        begun = true
         const record = await this.ctx.storage.get<LaunchRecord>(key)
         if (!record) return
-        await this.ctx.storage.put(key, { ...record, begun: true, ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context } } : {}) } satisfies LaunchRecord)
+        await this.ctx.storage.put(key, { ...record, begun: true, ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
         await this.ctx.storage.sync()
       } }
       return this.execute(text, cwd, stepId, revision, cachePaths, root, options, environment, bindings)
@@ -541,11 +549,12 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       } catch (error) {
         // Never forward the cause: it may name host details. The run reports the command's identity.
         // The operator's log gets the message (the run never does): a lost result must say why.
+        over = true
         const running = (() => { try { return this.container().running } catch { return false } })()
         console.warn("[check-launch] no result", { stepId, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : typeof error, running })
         // The command ended, and only what the host did with it failed.
         const record = await this.ctx.storage.get<LaunchRecord>(key)
-        return record?.result ?? { ...withoutResult(record, running ? hostFailed : containerStopped), ...await ranOutOfMemory(() => this.container()) }
+        return record?.result ?? { ...withoutResult(record && { ...record, begun }, running ? hostFailed : containerStopped), ...await ranOutOfMemory(() => this.container()) }
       }
     })()
     this.ctx.waitUntil(work.then(async outcome => {
