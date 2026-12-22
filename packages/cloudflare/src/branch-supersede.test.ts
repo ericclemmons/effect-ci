@@ -206,12 +206,15 @@ for (const deploys of [true, false]) test(`its run is stopped while a later one 
   void start("stopped", "c2", () => new Promise(() => {}))
   await new Promise(resolve => setTimeout(resolve, 20))
   await main.push("c3")
-  const waiting = start("waiting", "c3", passes)
+  const waiting = start("waiting:node", "c3", passes)
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.match((await main.timeline()).join("\n"), /waiting for .*run stopped\. If someone stopped that run, start this step again: both go on/)
+  assert.deepEqual(await main.waiting("waiting"), ["deploy: waiting for the result of run stopped. If someone stopped that run, start this step again: both go on"])
+  assert.deepEqual(await main.waiting("wait"), [], "another run")
   alive = false
   assert.equal((await start("again", "c3", passes, true)).exitCode, 0)
   assert.equal((await waiting).exitCode, 0)
+  assert.deepEqual(await main.waiting("waiting"), [])
 })
 
 test("a pass in the fallback image, not the one the host chose, counts for no other run", async () => {

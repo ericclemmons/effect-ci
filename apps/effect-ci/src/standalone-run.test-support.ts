@@ -86,12 +86,12 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
       : results.has(type) ? { payload: results.get(type) } : ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
   const env = { WorkspaceContainer: { getByName: container, idFromName: (id: string) => id, get: container }, EFFECT_CI_CLI_VERSION: "1.2.3", ...environment };
-  let failure: unknown;
+  let failure: unknown, output: unknown;
   try {
-    await new EffectCIWorkflow(ctx, env)
+    output = await new EffectCIWorkflow(ctx, env)
       .run({ instanceId: id, timestamp: new Date(), payload: {
         trigger: "remote", repository: "https://example.invalid/app.git", revision: "a".repeat(40), ...payload } }, step);
   } catch (error) { failure = error; }
   await Promise.all(background);
-  return { started: [...started].sort(), released: [...released].sort(), failure, calls, images };
+  return { output, started: [...started].sort(), released: [...released].sort(), failure, calls, images };
 };
