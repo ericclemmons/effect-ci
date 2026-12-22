@@ -98,14 +98,14 @@ import { planProgram } from "./sdk/runtime.js";
 // A plan is its result: what it prints would go to the host's own logs.
 for (const method of ["debug", "error", "info", "log", "trace", "warn"]) console[method] = () => {};
 export class Planner extends WorkerEntrypoint {
-  async plan(goals, cwd, event, image, files, failed) {
+  async plan(goals, cwd, event, image, files, failed, name) {
     provide(cwd, files);
     // What started the run is hidden from ci.ts, as the CLI hides it: planProgram gets it instead.
     enter(cwd, { EFFECT_CI_IMAGE: image });
     let answer;
     try {
       ${project}
-      answer = { planned: JSON.stringify(await planProgram(project, goals, cwd, event, failed)) };
+      answer = { planned: JSON.stringify(await planProgram(project, goals, cwd, event, failed, name)) };
     } catch (error) { answer = { failed: String(error?.message ?? error) }; }
     return { ...answer, needed: takeNeeded(), refusals: takeRefusals() };
   }
@@ -257,6 +257,13 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
     `[${[...sdkRoots, ...nodeModules].map(name => JSON.stringify(name)).join(", ")}]].map(async names => Object.fromEntries(await Promise.all(names.map(async name => ` +
     `[name, await import(name.startsWith("node:") ? name : "./" + name)])))));
       const project = await evaluate(modules, provided, ${JSON.stringify(`project/${entry}`)});`;
+  // The CLI's projectName: a CI.on workflow has no name, and an approval in its body is named by it.
+  let name = options.cwd.split("/").pop() || "ci";
+  const packaged = await read("package.json");
+  if ("file" in packaged) try {
+    const own = (JSON.parse(new TextDecoder().decode(packaged.file)) as { name?: unknown }).name;
+    if (typeof own === "string" && own) name = own.replace(/^@[^/]+\//, "");
+  } catch { /* As the CLI: the directory names it. */ }
   const readMs = Date.now() - started;
   const sources = { "main.js": { js: mainModule(project) }, ...modules };
   for (let round = 1; round <= limits.rounds; round++) {
@@ -271,8 +278,8 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
       limits: { cpuMs: 2_000, subRequests: 0 },
     });
     const planner = worker.getEntrypoint("Planner") as unknown as {
-      plan(goals: ReadonlyArray<string>, cwd: string, event: EventSpec | undefined, image: string, files: Readonly<Record<string, CommitEntry>>, failed: ReadonlyArray<FailedCheck>): Promise<Answer> };
-    const answer = await planner.plan([...goals], options.cwd, options.event, image, files, options.failed ?? []);
+      plan(goals: ReadonlyArray<string>, cwd: string, event: EventSpec | undefined, image: string, files: Readonly<Record<string, CommitEntry>>, failed: ReadonlyArray<FailedCheck>, name: string): Promise<Answer> };
+    const answer = await planner.plan([...goals], options.cwd, options.event, image, files, options.failed ?? [], name);
     // It read something not sent: only a plan that saw all it asked for counts.
     const needed = answer.needed.filter(path => !files[path]);
     if (needed.length) { await Promise.all(needed.map(read)); continue; }
