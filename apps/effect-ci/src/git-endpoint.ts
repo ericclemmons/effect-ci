@@ -157,6 +157,8 @@ export interface GitHost {
   readonly runUrl: (instanceId: string) => string;
   /** The protected branch's merge queue (merge-queue.ts). */
   readonly queue: (repo: string, branch: string) => MergeQueue;
+  /** Gets ready for a signed-in push while storage takes it: `landing`, the commit it asks the default branch to take. Reads only. */
+  readonly prepare?: (repo: string, repository: string, landing?: { readonly branch: string; readonly commit: string }) => Promise<unknown>;
   /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
   readonly setupImage?: (repo: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
   /** Keeps the request's Worker alive for work its answer doesn't wait for. */
@@ -368,6 +370,8 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   if (atomic && results.size) forwarded.length = 0;
   const now = forwarded.filter(update => !held.includes(update));
   if (now.length) {
+    // Nobody waits for it, and without it the push goes on as well, only later.
+    if (running.length && !budget.refused) void context.prepare?.(repo, context.remote, gated[0] && { branch: defaultBranch, commit: gated[0].after }).catch(error => console.warn("[git] not prepared", String(error)));
     const answer = await forward(context, now, capabilities, pack, shallow);
     unpack = answer.unpack;
     for (const update of now) {
