@@ -32,13 +32,19 @@ const attributes = (accountId: string, workflow: API.GetWorkflowResponse & { con
 
 export const WorkflowProvider = Provider.succeed(Workflow, {
   stables: ["workflowId", "workflowName", "accountId"],
-  diff: Effect.fn(function* ({ olds, news, oldBindings, newBindings }) {
+  diff: Effect.fn(function* ({ olds, news, output, oldBindings, newBindings }) {
     // Avoid implicit deletion of running instances: changing identity needs a new declaration.
     if (olds && isResolved(news) && (olds.workflowName !== news.workflowName || olds.jurisdiction !== news.jurisdiction))
       return yield* new InvalidResource({ message: "Declare a new Workflow for a different name or jurisdiction" })
     // Reapply configuration after a Worker upload declares its Workflow exports.
     if (!isResolved(newBindings) || JSON.stringify(oldBindings) !== JSON.stringify(newBindings))
       return { action: "update" } as const
+    // Changed on Cloudflare since: Alchemy's own record of the last deploy doesn't show it.
+    if (output && isResolved(news) && news.concurrency) {
+      const live = yield* get(output.accountId, output.workflowName)
+      if (live && live.concurrency?.limit !== news.concurrency.limit) return { action: "update" } as const
+    }
+    return undefined
   }),
   read: Effect.fn(function* ({ output, olds }) {
     if (!olds?.workflowName && !output) return undefined

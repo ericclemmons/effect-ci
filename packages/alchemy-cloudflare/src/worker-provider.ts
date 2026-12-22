@@ -1,4 +1,5 @@
 import { Worker } from "@alchemy.run/cloudflare"
+import * as API from "@distilled.cloud/cloudflare/workers"
 import * as Provider from "alchemy/Provider"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
@@ -14,6 +15,15 @@ export const WorkerProvider = Provider.effect(Worker, Effect.gen(function* () {
   return {
     ...native,
     version: (native.version ?? 0) + 1,
+    diff: Effect.fn(function* (input) {
+      const action = yield* native.diff!(input)
+      if (action || !input.output) return action
+      // A setting changed on Cloudflare since: Alchemy's own record of the last deploy doesn't show it.
+      const live = yield* API.getScriptScriptAndVersionSetting({ accountId: input.output.accountId, scriptName: input.output.workerName }).pipe(Effect.orElseSucceed(() => undefined))
+      const texts = new Map((live?.bindings ?? []).flatMap(binding => binding.type === "plain_text" ? [[binding.name, binding.text] as const] : []))
+      if (live && Object.entries((input.news as { env?: Record<string, unknown> }).env ?? {}).some(([name, value]) => typeof value === "string" && value !== (texts.get(name) ?? ""))) return { action: "update" } as const
+      return undefined
+    }),
     reconcile: Effect.fn(function* (input) {
       const client = yield* HttpClient.HttpClient
       return yield* native.reconcile(input).pipe(Effect.provideService(HttpClient.HttpClient,
