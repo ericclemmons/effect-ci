@@ -3,7 +3,7 @@
 // shared chunk so a project's `import * as CI from "effect-ci"` is the instance the CLI runs.
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, type Plugin } from "esbuild"
@@ -45,8 +45,8 @@ rmSync(host, { recursive: true, force: true })
 const declarations = node([join(here, "node_modules", "typescript", "bin", "tsc"), "-p", join(sdk, "..", "tsconfig.json"),
   "--noEmit", "false", "--declaration", "--emitDeclarationOnly", "--rewriteRelativeImportExtensions",
   "--rootDir", sdk, "--outDir", types])
-// The plan sandbox's SDK, when the install left it out (apps/effect-ci/package.json postinstall).
-if (!existsSync(join(app, "src", "plan-sdk.generated.ts"))) await node([join(app, "scripts", "plan-sdk.mjs")])
+// The plan sandbox's SDK, from this checkout: an install leaves it out or as it was (apps/effect-ci/package.json postinstall).
+await node([join(app, "scripts", "plan-sdk.mjs")])
 // The repository browser the Worker serves at /repos.
 const browser = node([join(app, "node_modules", "vite", "bin", "vite.js"), "build", "--config", join(app, "repo-browser", "vite.config.ts"), "--logLevel", "warn"], app)
 // Either failing fails the build where it is awaited, not as an unhandled rejection before that.

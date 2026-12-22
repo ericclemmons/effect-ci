@@ -96,15 +96,16 @@ test("the standalone Alchemy stack owns its workflows without cross-Worker demo 
 const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./self-host-stack.fixture.ts", import.meta.url))], {
   encoding: "utf8", env: { ...process.env, CI: "", EFFECT_CI_DEPLOY_FROM_MAIN: "", EFFECT_CI_GITHUB_REPOSITORY: "", EFFECT_CI_WORKER_NAME: "acme-ci", ...env },
   stdio: ["ignore", "pipe", "pipe"],
-}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string };
+}).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string; dependencyImages?: string };
 
-test("a host deployed with its defaults builds dependency images; one whose owner chose an image doesn't", () => {
+test("a host builds dependency images only when its owner turned them on, and not with an image of its own", () => {
   const why = (env: Record<string, string>) => {
-    const { image, tokenEnv } = compileStack(env);
-    return noDependencyImages({ EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
+    const { image, dependencyImages, tokenEnv } = compileStack(env);
+    return noDependencyImages({ EFFECT_CI_DEPENDENCY_IMAGES: dependencyImages, EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
   };
-  assert.equal(why({}), undefined);
-  assert.equal(why({ EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
+  assert.equal(why({}), "dependency images are off on this host");
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1" }), undefined);
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
 });
 
 test("a plain setup creates no user API tokens: one account token reaches only the Containers API", () => {

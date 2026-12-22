@@ -21,14 +21,17 @@ import { acquire, machineSlots } from "./machine-slots.ts"
 import { spawn } from "node:child_process"
 // Tests never see the event this run is for (a merge queue's merge_group, GitHub's pull_request):
 // a spawned `ci plan`/`ci run` would plan that event's handler instead of a plain push (#842).
+import { fileURLToPath } from "node:url"
+import { checkPlanner } from "../apps/effect-ci/plan-sdk-source.ts"
 import { localRunEnv } from "../packages/ci/src/local-run-env.test-support.ts"
-import { existsSync, globSync, readFileSync } from "node:fs"
+import { globSync, readFileSync } from "node:fs"
 
 export const patterns = [
   "packages/*/src/*.test.ts", "apps/*/src/*.test.ts", "test/apps/*/src/*.test.ts", "scripts/*.test.ts",
   "examples/traced-cache/verification/*.test.ts",
 ]
-const generated = "apps/effect-ci/src/plan-sdk.generated.ts"
+/** The plan sandbox's SDK is there, built from this checkout: an old one would test the last planner. */
+const plannerBuilt = () => { try { checkPlanner(fileURLToPath(new URL("../apps/effect-ci", import.meta.url))); return true } catch { return false } }
 const weightsFile = "scripts/test-weights.json"
 const unknownSeconds = 2
 // 4 at once, one per vCPU of a check's Container: at 8 a shard peaked at 1.9–3.4 GiB in the
@@ -132,7 +135,7 @@ if (import.meta.main) {
   const chosen = name === "rest" ? files().filter(file => !grouped.has(file)) : name ? [...groups[name]!] : files()
   // The host's own install leaves the plan sandbox's SDK out: it is made from most of packages/, which every
   // check would then depend on. Of the groups, only `apps` has tests that import it.
-  if ((name === undefined || name === "rest" || name === "apps") && !existsSync(generated)) await import(new URL("../apps/effect-ci/scripts/plan-sdk.mjs", import.meta.url).href)
+  if ((name === undefined || name === "rest" || name === "apps") && !plannerBuilt()) await import(new URL("../apps/effect-ci/scripts/plan-sdk.mjs", import.meta.url).href)
   const [index, count] = match ? [Number(match[1]), Number(match[2])] : [1, 1]
   if (index < 1 || index > count) throw new Error(`no shard ${index} of ${count}`)
   const selected = shard(units(chosen, readWeights()), count)[index - 1]!

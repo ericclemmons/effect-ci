@@ -37,6 +37,7 @@ import { keepSettings, liveHost, refuseOlder, runsInProgress } from "./live-sett
 import { confirmOperators, keepOperators, prepareLogins, wantedPeople, type Ask, type SignIn } from "./sign-in.ts"
 import { publishedCliVersion } from "./src/published-cli.ts"
 import type { HostSource } from "./host-source.ts"
+import { checkPlanner } from "./plan-sdk-source.ts"
 import { buildContext, setupProject, deployedContent, imageList, placeImages, workflowImages, type LiveImage } from "./workflow-images.ts"
 import { accessIssuerFromLogin } from "./src/git-auth.ts"
 import { deleteRepositoryImages, hostImageRepositories, registryCatalog, registryCredential, tagsOf } from "./src/host-images.ts"
@@ -128,11 +129,14 @@ export const prepareDeployment = async (options: { readonly host?: boolean; read
   return { ...login, access, deployed, unfinished }
 }
 
-/** Build the repository browser (repo-browser/) the Worker serves at /repos.
- * Packaged hosts ship it built inside host/index.js. */
-export const buildRepoBrowser = (app: string) =>
+/** What a deploy from source bundles beside the Worker's own code, built from this checkout: the plan sandbox's
+ * SDK, which an install that changes no dependency leaves as it was, and the repository browser (repo-browser/)
+ * the Worker serves at /repos. Packaged hosts ship both inside host/index.js. */
+export const buildSources = (app: string) => {
+  execFileSync(process.execPath, [join(app, "scripts/plan-sdk.mjs")], { cwd: app, stdio: ["ignore", "inherit", "inherit"] })
   execFileSync(process.execPath, [join(app, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "repo-browser/vite.config.ts"), "--logLevel", "warn"],
     { cwd: app, stdio: ["ignore", "inherit", "inherit"] })
+}
 
 // Access applications need the account's Zero Trust organization. A fresh account has
 // none, so create it (Cloudflare picks its team domain); an existing one is left as it is.
@@ -371,6 +375,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
+      ...(process.env.EFFECT_CI_DEPENDENCY_IMAGES === "1" ? { EFFECT_CI_DEPENDENCY_IMAGES: "1" } : {}),
       // The next setup reads these two back (live-settings.ts).
       ...(profile.image ? { EFFECT_CI_CUSTOM_IMAGE: profile.image } : {}),
       ...(process.env.EFFECT_CI_STATE_STORE ? { EFFECT_CI_STATE_STORE: process.env.EFFECT_CI_STATE_STORE } : {}),
@@ -455,12 +460,13 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
 
 export const deployHost = async (source: HostSource, options: { plan: boolean; budget?: number | "off" | undefined; ask?: Ask | undefined }) => {
   const { access, deployed, unfinished, ...login } = await prepareDeployment({ host: true, source, takeNothingOver: true, budget: options.budget })
-  if (source.kind === "source") buildRepoBrowser(source.app)
+  if (source.kind === "source") buildSources(source.app)
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci"
   const later = await prepareLogins(login, host, process.env, access, options)
   // A first setup that failed halfway left its application: this one still says who gets in.
   const before = deployed || !access || "unkept" in access ? access : undefined
   const program = Effect.gen(function* () {
+    if (source.kind === "source") checkPlanner(source.app)
     const plan = yield* Alchemist.plan({ stack: hostStack(source), stage: host,
       // Nothing here is anyone else's (takeNothingOver). What a setup was making when it stopped has no id in the state,
       // and Alchemy asks whose it is.
