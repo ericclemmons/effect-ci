@@ -80,7 +80,8 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     return undefined;
   } });
   const object = new Proxy(store, { get: (target: any, method: string) => method === "then" ? undefined : target[method] ?? (async () => method === "acquire" ? true : undefined) });
-  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => name === "WorkspaceContainer" ? container(id) : named?.(name, id) ?? object, idFromName: (id: string) => id, create: (store as any).create }) });
+  const exports = new Proxy({}, { get: (_, name: string) => ({ getByName: (id: string) => name === "WorkspaceContainer" ? container(id) : named?.(name, id) ?? object, idFromName: (id: string) => id, create: (store as any).create,
+    get: (store as any).get }) });
   const ctx = { exports, waitUntil: (p: Promise<unknown>) => { background.push(p); } };
   const step = { do: async (_: string, a: any, b?: any) => (b ?? a)({ attempt: 1 }),
     waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }

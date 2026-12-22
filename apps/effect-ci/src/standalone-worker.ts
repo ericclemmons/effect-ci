@@ -29,7 +29,7 @@ import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSec
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
-import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, landedDependencies, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
+import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, landedDependencies, noDependencyImages, rememberedSource, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencyObjects, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
@@ -699,27 +699,31 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   if (base) return none("a project's own CI.image doesn't get its dependencies yet");
   try {
     using artifacts = await environment.ARTIFACTS.get(repo);
-    let reads = 0;
-    const counted = <A>(read: Promise<A>) => (reads++, read);
-    const from = artifacts as unknown as DependencySource;
-    const source: DependencySource = { readCommit: hash => counted(from.readCommit(hash)), readTree: hash => counted(from.readTree(hash)), readBlob: hash => counted(from.readBlob(hash)) };
     const store = imageStore(exports);
+    // Only a help: without them every object is read.
+    const known = await store.dependencyObjects(repo).then(text => text ? JSON.parse(text) as DependencyObjects : undefined).catch(() => undefined);
+    const remembered = rememberedSource(artifacts as unknown as DependencySource, known);
     const landed = hostLandedRun(environment, exports, parameters), slot = dependencySlot(repo, base);
     const chosen = await chooseDependencies({ repo,
       landed: () => landed,
-      limit: 45_000,
-      key: () => dependencyKey(source, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
+      limit: 20_000,
+      key: () => dependencyKey(remembered.source, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
       current: () => store.dependencyImage(slot) });
     const { build, ...choice } = await landed ? landedDependencies(chosen, await store.queuedDependencies(slot, parameters.revision)) : chosen;
+    const objects = remembered.objects();
+    if (objects) await store.setDependencyObjects(repo, objects).catch(error => console.warn("[dependencies] objects not kept", String(error)));
     if (parameters.trigger === "remote" && parameters.queue) await store.setQueuedDependencies(slot, parameters.revision, choice);
-    if (build) {
+    // One started before midnight UTC may still be building it.
+    const building = build && await effectCIWorkflow({ exports }).get(dependencyRunId(build.name, Date.now() - day)).then(run => run.status())
+      .then(({ status }) => status === "queued" || status === "running" || status === "waiting", () => false);
+    if (build && !building) {
       const id = dependencyRunId(build.name, Date.now());
       // Already created today (a concurrent landing, or a failed attempt): that one stands.
       await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: parameters.repository, ref: parameters.ref,
         revision: parameters.revision, build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters })
         .then(() => console.info("[dependencies] build started", { id, repo }), error => console.info("[dependencies] build not started", { id, error: String(error) }));
     }
-    console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, reads, image: choice.imageRef, reason: choice.reason });
+    console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, reads: remembered.reads(), image: choice.imageRef, reason: choice.reason });
     return choice;
   } catch (error) {
     console.warn("[dependencies] not resolved", { repo, error: String(error) });
