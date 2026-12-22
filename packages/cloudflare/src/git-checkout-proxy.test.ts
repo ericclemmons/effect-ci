@@ -248,9 +248,16 @@ test("a push's prefetch from main's pinned base is what a real checkout's Git fe
       const cgi = spawn("git", ["http-backend"], { env: { ...process.env, GIT_PROJECT_ROOT: dir, GIT_HTTP_EXPORT_ALL: "1", GIT_TEST_SIDEBAND_ALL: "1",
         PATH_INFO: url.pathname.replace("/git/acme-ci", ""), QUERY_STRING: url.search.slice(1), REQUEST_METHOD: request.method,
         CONTENT_TYPE: request.headers.get("content-type") ?? "", GIT_PROTOCOL: request.headers.get("git-protocol") ?? "", CONTENT_LENGTH: String(body.byteLength) } })
+      const out: Buffer[] = [], said: Buffer[] = []
+      cgi.stderr.on("data", (chunk: Buffer) => { said.push(chunk) })
+      const ended = new Promise<number | null>((resolve, reject) => {
+        cgi.on("error", reject).on("close", resolve)
+        // Git may end before it read everything: its exit code and output say whether that was a failure.
+        cgi.stdin.on("error", (error: NodeJS.ErrnoException) => { if (error.code !== "EPIPE") reject(error) })
+      })
       cgi.stdin.end(body)
-      const out: Buffer[] = []
-      for await (const chunk of cgi.stdout) out.push(chunk as Buffer)
+      cgi.stdout.on("data", (chunk: Buffer) => { out.push(chunk) })
+      assert.equal(await ended, 0, `git http-backend: ${Buffer.concat(said)}`)
       const all = Buffer.concat(out)
       const split = all.indexOf("\r\n\r\n")
       const headers = Object.fromEntries(all.subarray(0, split).toString().split("\r\n").map((line: string) => line.split(": ") as [string, string]))

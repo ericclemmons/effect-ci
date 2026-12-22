@@ -30,16 +30,17 @@ export interface StepCommand {
 
 /** A stored step. Paths are relative to the cache root; output and values are inline. */
 export interface StepRecord {
-  /** 11: its commands saw CI=true, and Git data, files outside the checkout, installed files, every listed folder,
+  /** 12: an install's packages count only while they are as it left them. As in 11, its commands saw CI=true, and Git data, files outside the checkout, installed files, every listed folder,
    * what it used of the event and what other steps gave it are recorded, and nothing else changed a file while it
    * ran. Older records may hide an input, so they never replay. */
-  readonly version: 11
+  readonly version: 12
   readonly files: Readonly<Record<string, string | null>>
   readonly dirs: Readonly<Record<string, ReadonlyArray<string> | null>>
   readonly outputs: Readonly<Record<string, string>>
   /** The outputs that were there before the step ran (see `Trace.beforeRun`). */
   readonly replaced: ReadonlyArray<string>
   readonly folders: ReadonlyArray<string>
+  readonly installed?: Trace.Installed
   /** Each command, as written, and what it printed, in order. */
   readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
   /** What the step used of the run's event, by field (event-inputs.ts). */
@@ -117,10 +118,12 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   const outputs: Record<string, string> = {}
   const folders = new Set<string>()
   const replaced = new Set<string>()
+  let installed: Trace.Installed | undefined
   // Every file inside a folder a command made is one of its outputs (see Trace.recordRun).
   const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
     if (!record || commandRoot !== root) return undefined
+    if (record.installed) installed = { ...record.installed, folders: { ...installed?.folders, ...record.installed.folders } }
     for (const [path, digest] of Object.entries(record.files)) {
       const last = path in outputs ? outputs[path]! : path in files ? files[path]! : undefined
       // Gone after a command wrote it: a later command removed it (the tracer doesn't see that).
@@ -141,7 +144,9 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     delete outputs[path]
     files[path] ??= null
   }
-  return { files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
+  const changed = installed && Trace.changedInstall(root, installed)
+  if (changed !== undefined) return changed
+  return { ...(installed ? { installed } : {}), files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 
 /** The first value that isn't what the recorded step was given, or that only one of them has. */
@@ -153,7 +158,7 @@ const stepsDirectory = (root: string) => join(Trace.recordsDirectory(root), "ste
 export const readStep = (root: string, key: string): StepRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(stepsDirectory(root), `${key}.json`), "utf8")) as StepRecord
-    return record.version === 11 ? record : undefined
+    return record.version === 12 ? record : undefined
   } catch {
     return undefined
   }
