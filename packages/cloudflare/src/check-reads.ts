@@ -155,7 +155,7 @@ export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined
 export const readsFile = (trace: string) => `${trace}.reads`
 /** Writes it, with the CLI's own file; without that file (an older CLI), nothing. */
 export const summarizeReads = (trace: string, root: string): string =>
-  `[ ! -f ${quote(trace)} ] || { p="$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"; [ ! -f "$p" ] || node "$p" ${quote(trace)} ${quote(root)} >&2; }\n`
+  `rm -f ${quote(readsFile(trace))}; [ ! -f ${quote(trace)} ] || { p="$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"; [ ! -f "$p" ] || node "$p" ${quote(trace)} ${quote(root)} >&2; }\n`
 export const summaryText = ({ reads, ...summary }: ReadsSummary): string =>
   JSON.stringify({ version: 1, ...summary, ...(reads ? { reads: Buffer.from(reads).toString("base64") } : {}) })
 /** Undefined for anything else than a whole summary. */
