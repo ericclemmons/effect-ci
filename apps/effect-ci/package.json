@@ -60,6 +60,7 @@
     "./host-profile": "./host-profile.ts",
     "./budget": "./budget.ts",
     "./budget-change": "./src/budget-change.ts",
+    "./host-project": "./host-project.ts",
     "./host-source": "./host-source.ts"
   },
   "files": [
@@ -67,6 +68,7 @@
     "cloudflare-login.ts",
     "host-profile.ts",
     "budget.ts",
+    "host-project.ts",
     "host-source.ts",
     "src/**/*.ts",
     "!src/**/*.test.ts",

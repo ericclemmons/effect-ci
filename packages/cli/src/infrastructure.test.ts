@@ -26,6 +26,7 @@ const jwt = (exp: number) => `e30.${Buffer.from(JSON.stringify({ exp })).toStrin
 const now = () => Math.floor(Date.now() / 1000)
 const source = { kind: "prebuilt", template: "/pkg/host", cliVersion: "0.0.0" } as const
 
+const mine = { asked: false, origin: url } as const
 const spending = { budget: 10, used: 1.349, since: Date.UTC(2026, 11, 4), resets: Date.UTC(2027, 0, 4) } as const
 const change = "ci setup --name effect-ci --budget 25"
 const budgetLines = ["Budget: $10 a month. At $8 pushes warn; at $10 new ones are refused.",
@@ -38,7 +39,7 @@ const setup = async (args: string[], deps: Partial<SetupDependencies> & { format
   await runInfrastructure(args, { source, format: deps.format ?? "text" }, {
     deploy: async (_source, { ask, ...flags }) => { asks.push(ask !== undefined); deploys.push(flags); return flags.plan ? { plan: [{ action: "update", resource: "Host" }] } : deployed },
     interactive: true, accessToken: () => undefined, configured: () => undefined, ready: async () => {},
-    host: asked => ({ name: asked ?? "effect-ci", unclaimed: false }), link: () => undefined, login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, repository: () => undefined, pushUrl: () => `${url}/git/my-app.git`,
+    host: asked => ({ name: asked ?? "effect-ci", ...mine }), link: () => undefined, login: async (url, existingSession) => { logins.push({ url, existingSession }) }, projectImage: async () => {}, repository: () => undefined, pushUrl: () => `${url}/git/my-app.git`,
     budget: async (host, ...asked) => { budgets.push([host, ...asked]); return { host, ...spending, change: budgetCommand(host, asked[0] ?? spending.budget), ...(asked[0] === undefined ? { changed: false } : { budget: asked[0], was: 10, changed: true }) } },
     ...deps, log: line => lines.push(...line.split("\n")),
   })
@@ -103,7 +104,7 @@ test("setup without a terminal, with --format=json or --plan never signs in", as
 
   const plan = await setup(["--plan"])
   assert.deepEqual(plan.logins, [])
-  assert.deepEqual(plan.deploys, [{ plan: true, unclaimed: false, budget: undefined }])
+  assert.deepEqual(plan.deploys, [{ plan: true, project: { name: "effect-ci", ...mine }, budget: undefined }])
   assert.deepEqual(plan.lines, ["Planned changes:", "  update Host"])
 })
 
@@ -126,7 +127,7 @@ test("setup sets a budget only with --budget, shows it every time, and says how 
   assert.deepEqual((await setup([])).budgets, [["effect-ci", undefined]])
   assert.deepEqual((await setup(["--plan"])).budgets, [])
   const both = await setup(["--max-runs", "5", "--budget", "75"])
-  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, unclaimed: false, budget: 75 }]])
+  assert.deepEqual([both.budgets, both.deploys], [[["effect-ci", 75]], [{ plan: false, project: { name: "effect-ci", ...mine }, budget: 75 }]])
   const lines = async (budget: Omit<HostBudget, "host" | "changed" | "change">) => (await setup([], { budget: async host => ({ host, ...budget, changed: false, change }) })).lines.slice(2, 6)
   assert.deepEqual((await lines(spending)).slice(0, 3), budgetLines)
   assert.deepEqual(await lines({ used: 3, since: spending.since, resets: Date.UTC(2027, 0, 1), calendar: true }), ["Budget: none.", budgetLines[1]!.replace("$1.35", "$3.00").replace("Jan 4", "Jan 1"),
@@ -142,7 +143,7 @@ test("setup says what remote it added, and that the Container limit is per host"
   assert.ok(lines.includes(`Added Git remote cloudflare → ${url}/git/my-app.git`))
   assert.ok(lines.includes("Limit:  20 Containers at once. Each host has its own limit and budget."))
   // A name only made from the project's never changes the budget of a host that is there.
-  await assert.rejects(setup(["--budget", "25"], { host: () => ({ name: "effect-ci-app", unclaimed: true }) }), /This project has no host yet[^]*--name <host> --budget 25/)
+  await assert.rejects(setup(["--budget", "25"], { host: () => ({ name: "effect-ci-app", asked: false }) }), /This project has no host yet[^]*--name <host> --budget 25/)
 })
 
 test("a failed sign-in after deploying says the host is up and how to finish", async () => {

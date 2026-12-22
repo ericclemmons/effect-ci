@@ -35,10 +35,9 @@ test("a clone whose origin is a host's Git URL talks to that host, not the logge
   assert.equal(cloneHost("git@github.com:acme/rp.git"), undefined)
   assert.equal(cloneHost(undefined), undefined)
   const clone = cloneHost("https://scratch.example.workers.dev/git/rp.git")
-  const user = { remoteUrl: "https://logged-in.example.workers.dev" }
-  assert.equal(resolveRemote({}, undefined, {}, user, clone).url, "https://scratch.example.workers.dev")
+  assert.equal(resolveRemote({}, undefined, {}, clone).url, "https://scratch.example.workers.dev")
   // An explicit EFFECT_CI_REMOTE_URL still wins; a profile's token never follows another host.
-  assert.equal(resolveRemote({ EFFECT_CI_REMOTE_URL: "https://explicit.example" }, undefined, {}, user, clone).url, "https://explicit.example")
-  assert.equal(resolveRemote({}, { url: "https://logged-in.example.workers.dev", token: "t" }, {}, user, clone).token, undefined)
-  assert.equal(resolveRemote({}, undefined, {}, user).url, "https://logged-in.example.workers.dev")
+  assert.equal(resolveRemote({ EFFECT_CI_REMOTE_URL: "https://explicit.example" }, undefined, {}, clone).url, "https://explicit.example")
+  assert.equal(resolveRemote({}, { url: "https://logged-in.example.workers.dev", token: "t" }, {}, clone).token, undefined)
+  assert.equal(resolveRemote({}, undefined, {}).url, undefined)
 })

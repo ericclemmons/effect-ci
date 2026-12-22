@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { basename, dirname } from "node:path"
+import type { HostProject } from "@effect-ci/app/host-project"
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string | undefined => {
   try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined }
@@ -20,6 +21,16 @@ export const cloneHost = (remote: string | undefined): string | undefined => {
 /** The host the project at `cwd` is on: its `origin`, or the `cloudflare` remote `ci setup` and `ci push` add. */
 export const projectHost = (cwd: string): string | undefined =>
   cloneHost(git(cwd, "config", "--get", "remote.origin.url")) ?? cloneHost(git(cwd, "config", "--get", "remote.cloudflare.url"))
+
+/** The host repository a project pushes to on first use: the project's name. */
+export const hostRepoName = (root: string) =>
+  (projectName(root) ?? basename(root)).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 100) || "project"
+
+/** What the project is called on its host: as its remote says, else its own name. */
+export const repositoryName = (cwd: string): string => {
+  const remote = ["origin", "cloudflare"].map(name => git(cwd, "config", "--get", `remote.${name}.url`)).find(cloneHost)
+  return remote ? basename(new URL(remote).pathname, ".git") : hostRepoName(cwd)
+}
 
 /** The project's name: what `origin` calls it, else its folder (the repository's own, not a worktree's). */
 export const projectName = (cwd: string): string | undefined => {
@@ -43,24 +54,28 @@ export const hostNameFor = (project: string): string | undefined => {
   return `${name.slice(0, longest - 9).replace(/-+$/, "")}-${createHash("sha256").update(project).digest("hex").slice(0, 8)}`
 }
 
-export interface HostChoice {
+/** What tells a project from another of its name: its `origin` however it is written and without its credentials, then its repository's folder. */
+const projectIds = (cwd: string): ReadonlyArray<string> => {
+  const origin = git(cwd, "config", "--get", "remote.origin.url")
+    ?.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[^@/]*@/, "").replace(/^([^/:]+):(?:\d+\/)?/, "$1/").replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase()
+  return [origin, git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")].filter(id => id !== undefined && id !== "") as string[]
+}
+
+export interface HostChoice extends HostProject {
   readonly name: string
-  /** Named after a project whose Git remotes don't point at it: one the state holds already is another project's. */
-  readonly unclaimed: boolean
 }
 
 /** The host `ci setup` and `ci teardown` mean: `--name`, then the one the project's Git remotes point at, then one named after it. */
 export const chooseHost = (cwd: string, asked: string | undefined): HostChoice => {
-  if (asked) return { name: asked, unclaimed: false }
-  const host = projectHost(cwd)
-  if (host) {
-    const name = /^([a-z0-9-]+)\.[a-z0-9-]+\.workers\.dev$/.exec(new URL(host).hostname)?.[1]
-    if (name) return { name, unclaimed: false }
-    throw Error(`This project is on ${host}, which doesn't say the host's name. Pass --name <host>`)
+  const project = projectName(cwd), origin = projectHost(cwd), own = project ? hostNameFor(project) : undefined
+  const about = { asked: asked !== undefined, origin, own, ids: projectIds(cwd), repository: project && repositoryName(cwd) }
+  if (asked) return { ...about, name: asked }
+  if (origin) {
+    const name = /^([a-z0-9-]+)\.[a-z0-9-]+\.workers\.dev$/.exec(new URL(origin).hostname)?.[1]
+    if (name) return { ...about, name }
+    throw Error(`This project is on ${origin}, which doesn't say the host's name. Pass --name <host>`)
   }
-  const project = projectName(cwd)
   if (!project) throw Error("Run this in your project's Git repository: the host is named after it. Or pass --name <host>")
-  const name = hostNameFor(project)
-  if (!name) throw Error(`No host name can be made of ${JSON.stringify(project)}. Pass --name <host>`)
-  return { name, unclaimed: true }
+  if (!own) throw Error(`No host name can be made of ${JSON.stringify(project)}. Pass --name <host>`)
+  return { ...about, name: own }
 }

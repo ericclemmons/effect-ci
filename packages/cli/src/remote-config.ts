@@ -25,12 +25,11 @@ export const resolveRemote = (
   environment: { EFFECT_CI_REMOTE_URL?: string; EFFECT_CI_REMOTE_TOKEN?: string },
   profile?: { url: string; token: string },
   project?: { url?: string },
-  user?: { remoteUrl?: string },
   /** The host the project's own Git remotes point at (projectHost): a project of one host never talks to another. */
   clone?: string,
 ) => {
-  // Explicit env first, then the project's own host; the host remembered by `ci login` last.
-  const configured = environment.EFFECT_CI_REMOTE_URL || clone || profile?.url || project?.url || user?.remoteUrl
+  // Explicit env first, then the project's own host. Never the one `ci login` remembers: that is another project's.
+  const configured = environment.EFFECT_CI_REMOTE_URL || clone || profile?.url || project?.url
   const url = configured ? remoteOrigin(configured) : undefined
   // A different URL must never inherit a machine/project credential.
   const token = environment.EFFECT_CI_REMOTE_TOKEN ||

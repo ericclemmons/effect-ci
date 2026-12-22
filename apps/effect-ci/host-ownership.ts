@@ -73,17 +73,9 @@ export const hostThings = async (login: Login, host: string, record: HostRecord,
     ...workflows.flatMap((workflow, index) => workflow ? [{ what: `Workflow ${host}${index ? "-push" : ""}`, still: "costs nothing without its Worker", ours: workerIsOurs && workflow.script_name === host || known(workflow.id) }] : []),
     ...pushed.length ? [{ what: `Container images ${host}-ci-images`, still: "storing them costs money above the plan's limit", ours: runImagesAreOurs }] : [],
   ]
-  return { things, runImagesAreOurs, workerIsOurs, bucketMade: bucket?.creation_date }
-}
-
-/** Throws when the state already holds a host that was only named after the project: two projects can give one name
- * (`foo` and `effect-ci-foo`, or two folders called `app`), and the project of this one points its Git remote at it. */
-export const refuseAnothers = (host: string, record: HostRecord, op: "setup" | "teardown"): void => {
-  // A first setup that stopped halfway didn't get to the remote: it goes on.
-  if (!record.names.includes("Host") || (op === "setup" && record.unfinished.length)) return
-  throw Error(`Host ${host} is already set up, and this project's Git remotes don't point at it: it may be another project's. Nothing was ${op === "setup" ? "changed" : "deleted"}.\n` +
-    (op === "setup" ? `To use that host for this project too:\n  ci setup --name ${host}\nFor a host of its own, pick another name:\n  ci setup --name <host>`
-      : `If it is the one you mean:\n  ci teardown --name ${host}`))
+  // A host someone else set up, or this one without its state.
+  const anothersHost = !workerIsOurs && !!worker?.bindings?.some(binding => binding.name === "EFFECT_CI_HOST_NAME" && binding.text === host)
+  return { things, runImagesAreOurs, workerIsOurs, anothersHost, bucketMade: bucket?.creation_date }
 }
 
 /** The Container applications of a Worker shown to be the host's. The state misses one that a setup stopped on. */
@@ -139,14 +131,15 @@ export const otherThings = async (login: Login, host: string, record: HostRecord
   ]
 }
 
-/** Throws unless everything `found` by the host's names is the host's own. */
-export const refuseTaken = (login: Login, host: string, record: HostRecord, found: ReadonlyArray<Found>, op: Op): void => {
-  const others = found.filter(({ ours }) => !ours)
+/** Throws unless everything found by the host's names is the host's own. `origin`: where the account serves it. */
+export const refuseTaken = (login: Login, host: string, record: HostRecord, found: { readonly things: ReadonlyArray<Found>; readonly anothersHost: boolean }, op: Op, origin?: string): void => {
+  const others = found.things.filter(({ ours }) => !ours)
   if (!others.length) return
   const list = others.map(({ what }) => `  ${what}`).join("\n"), here = `Cloudflare account ${login.accountId}`
   const lost = `If its state is lost, or a setup stopped while it was making one of them, delete by hand what you know is the host's.`
   if (op === "setup") throw Error(`${here} already has these, and the state of host ${host} (${stateIn()}) doesn't show that they are the host's: setup would take them over. ${nothingChanged(op)}\n` +
-    `${list}\nGive the host another name:\n  ci setup --name <host>\nOr, if this host was set up on another computer, run setup there. ${lost}`)
+    `${list}\n${found.anothersHost && origin ? `${host} is an Effect CI host already. If it is this project's, sign in to it, then push:\n  ci login ${origin}\n  ci push\nTo update it, run setup on the computer that set it up. For another host, give it a name:\n  ci setup --name <host>\n`
+      : `Give the host another name:\n  ci setup --name <host>\nOr, if this host was set up on another computer, run setup there. `}${lost}`)
   throw Error((record.names.length || record.tearingDown
     ? `The state of host ${host} (${stateIn()}) doesn't show that these are the host's, in ${here}: someone may have made them since. ${nothingChanged(op)}\n`
     : `There is no state for host ${host} (${stateIn()}), so nothing shows whose these are in ${here}. ${nothingChanged(op)}\n`) +

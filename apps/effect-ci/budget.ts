@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseEnv } from "node:util"
+import { hostOrigin, refuseElsewhere, type HostProject } from "./host-project.ts"
 import { cloudflareLogin } from "./cloudflare-login.ts"
 import { billingMonth } from "./src/billing-month.ts"
 import { budgetCommand } from "./src/budget-change.ts"
@@ -68,7 +69,11 @@ export const firstBudget = async (login: { readonly token: string; readonly acco
 const restarts = (host: string) => `Setting the budget restarts ${host}: checks running now carry on, or start over.`
 
 /** Reads the host's budget and what is used of it and, given `budget`, sets that first. */
-export const hostBudget = async (host: string, budget?: number | "off", options: { readonly plan?: boolean } = {}): Promise<HostBudget> => {
+export const hostBudget = async (host: string, budget?: number | "off", options: { readonly plan?: boolean; readonly project?: HostProject | undefined } = {}): Promise<HostBudget> => {
+  if (options.project?.origin && !options.project.asked) {
+    const login = await cloudflareLogin()
+    refuseElsewhere(login, options.project, await hostOrigin(login, host), "setup")
+  }
   const now = await ask(host)
   if (now === "older") {
     if (budget === undefined) return { host, changed: false, change: budgetCommand(host, undefined) }

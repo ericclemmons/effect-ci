@@ -99,6 +99,8 @@ export interface LoginDependencies {
   readonly log?: (line: string) => void
   readonly configPath?: string
   readonly installHelper?: (origin: string) => boolean
+  /** Adds the project's Git remote for a host it was given, when the project has none; returns it. */
+  readonly link?: (origin: string) => string | undefined
   /** The host the project's Git remotes point at. */
   readonly projectHost?: () => string | undefined
 }
@@ -110,7 +112,8 @@ export const runLogin = async (args: ReadonlyArray<string>, deps: LoginDependenc
     log(`ci login [url]   Sign in to an Effect CI host protected by Cloudflare Access
 
 The URL defaults to EFFECT_CI_REMOTE_URL (shell, .env, .env.local), then the host this
-project's Git remotes point at, then the last login.
+project's Git remotes point at, then the last login. Given one, a project without a
+host gets it as its Git remote, cloudflare.
 Uses \`cf access login\` (falls back to cloudflared). Agents can skip the browser by
 setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token).`)
     return
@@ -146,6 +149,8 @@ setting CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (an Access service token
   if (response.ok) {
     if ((deps.installHelper ?? installGitCredentialHelper)(origin))
       log(`git now signs in to ${origin} with effect-ci (credential.${origin}.helper)`)
+    const added = positional[0] && deps.link?.(origin)
+    if (added) log(`Added Git remote cloudflare → ${added}`)
     log(`Signed in to ${origin}. Next: git push (or ci push)`)
     return
   }

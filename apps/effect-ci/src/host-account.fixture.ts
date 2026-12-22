@@ -7,9 +7,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
-const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string; unclaimed?: boolean; computer?: string; fail?: string;
+const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown" | "list" | "ci"; name?: string; env?: Record<string, string>; theirs?: ReadonlyArray<"worker" | "bucket" | "another bucket" | "token" | "app" | "bypass" | "workflow" | "push" | "images" | "runs" | "other">; stopAfter?: string; project?: import("../host-project.ts").HostProject; computer?: string; fail?: string;
   /** The project's files from now on, as its commit; how many runs are in progress, and the step that one waiting for approval did. */
-  files?: Record<string, string>; running?: number | "unreadable"; waiting?: string };
+  files?: Record<string, string>; running?: number | "unreadable"; waiting?: string;
+  /** The projects that have pushed to the host. */
+  on?: string[];
+  /** With `op: "ci"`: the command as a person types it, in the project's repository `in`, made with this `origin` the first time. */
+  args?: string[]; in?: string; origin?: string };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, `config${input.computer ?? ""}`), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
@@ -73,6 +77,7 @@ const theirs = {
   other: () => { kept.registry[`${account}/effectci-workspace-${name}-abcdefgh2345`] = ["old"]; add(`${A}/containers/snapshots`, { id: newId(), application_id: "someone" }); add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
 };
 for (const thing of input.theirs ?? []) theirs[thing]();
+if (input.on) kept[`${A}/artifacts/namespaces/${name}/repos`] = input.on.map(name => ({ name }));
 
 const changes: string[] = [];
 const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result, result_info: { page: 1, per_page: 1000, count: 1, total_count: 1, total_pages: 1 } });
@@ -123,6 +128,7 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   const request = new Request(asked, init), url = new URL(request.url), path = url.pathname.replaceAll("%2F", "/"), { method } = request;
   if (url.hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: "99.0.0" });
   if (path.endsWith("/credentials")) return ok({ username: "u", password: "p" });
+  if (url.pathname === "/capabilities" && request.headers.has("cf-access-client-id")) return Response.json({});
   if (url.hostname.endsWith(".workers.dev")) return new Response(null, { status: 302, headers: { location: "https://t.cloudflareaccess.com/cdn-cgi/access/login/x" } });
   if (url.hostname === "registry.cloudflare.com") {
     for (const ref of readFileSync(pushed, "utf8").split("\n").filter(Boolean)) { const [at, to] = ref.replace("registry.cloudflare.com/", "").split(/:(?=[^:]*$)/) as [string, string]; kept.registry[at] = [...new Set([...kept.registry[at] ?? [], to])]; }
@@ -141,7 +147,7 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
     ? Response.json({ success: false, errors: [{ code: 10008, message: "The bucket you tried to delete is not empty" }] }, { status: 409 }) : Response.json({ success: false, errors: [{ code: 1000, message: "You need the Workers Paid plan" }] }, { status: 403 });
   const answer = await write(method, path, request);
   // Ctrl-C: Cloudflare did it, and the state never heard. What was made beside it is finished first.
-  if (input.stopAfter === `${method} ${path.replace(A, "")}`) { await new Promise(resolve => setTimeout(resolve, 2_000)); writeFileSync(saved, JSON.stringify(kept)); console.log(`\n${JSON.stringify({ stopped: true, changes })}`); process.exit(0); }
+  if (input.stopAfter === `${method} ${path.replace(A, "")}`) { await new Promise(resolve => setTimeout(resolve, 2_000)); writeFileSync(saved, JSON.stringify(kept)); writeFileSync(1, `\n${JSON.stringify({ stopped: true, changes })}\n`); process.exit(0); }
   return answer;
 }) as typeof fetch;
 const write = async (method: string, path: string, request: Request): Promise<Response> => {
@@ -173,7 +179,20 @@ const write = async (method: string, path: string, request: Request): Promise<Re
 const { deployHost, destroyHost } = await import("../infrastructure.ts");
 const source = { kind: "prebuilt", template, cliVersion: "99.0.0" } as const, said: string[] = [], log = console.error;
 console.error = (line: string) => { said.push(String(line)); };
-const result = await (input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", unclaimed: input.unclaimed }) : deployHost(source, { plan: input.op === "plan", unclaimed: input.unclaimed }))
+/** The CLI itself, with this host bundle: what it printed is `said`. */
+const ci = async (args: string[]) => {
+  const cwd = join(directory, input.in!), print = console.log, cli = "../../../packages/cli/src/";
+  if (!existsSync(cwd)) { execFileSync("git", ["init", "-q", cwd]); if (input.origin) execFileSync("git", ["-C", cwd, "remote", "add", "origin", input.origin]); }
+  process.chdir(cwd);
+  delete process.env.EFFECT_CI_WORKER_NAME;
+  console.log = console.error;
+  try {
+    const { runInfrastructure, runTeardown } = await import(`${cli}infrastructure.ts`), { runCli } = await import(`${cli}index.ts`);
+    await (args[0] === "setup" ? runInfrastructure(args.slice(1), { source, format: "text" }) : args[0] === "teardown" ? runTeardown(args.slice(1), { source, format: "text" }) : runCli(args, cwd));
+    return { code: process.exitCode ?? 0, remotes: execFileSync("git", ["remote", "-v"], { encoding: "utf8" }).split("\n").filter(line => line.endsWith("(push)")).map(line => line.replace(/ .*/, "").replace("\t", " ")) };
+  } finally { console.log = print; }
+};
+const result = await (input.op === "ci" ? ci(input.args!) : input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", project: input.project }) : deployHost(source, { plan: input.op === "plan", project: input.project }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.error = log;
 const has = [...listAt(`${A}/containers/applications`)!.map(each => `container app ${each.name}`), ...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),

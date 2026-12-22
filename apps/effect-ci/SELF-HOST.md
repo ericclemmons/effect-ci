@@ -96,6 +96,16 @@ ci setup --name effect-ci-team
 
 If another project already uses the name, setup stops and says so.
 
+On a clone of a project that has a host, sign in to that host instead of setting one
+up. `ci setup` there stops and says the same:
+
+```sh
+ci login https://effect-ci-my-app.<subdomain>.workers.dev   # adds the cloudflare remote
+ci push
+```
+
+`ci push` in a project without a host stops: it never uses another project's.
+
 Setup uses your `cf` login: no API token to create, nothing else to configure.
 If you are not logged in, it stops and asks you to run `cf auth login`. With
 `CLOUDFLARE_API_TOKEN` set, it uses that token instead. The login needs the
@@ -856,8 +866,12 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 ```sh
 ci teardown                 # lists what setup created; deletes nothing
 ci teardown --yes           # deletes it
-ci teardown --name effect-ci-team --yes   # another host
+ci teardown --name effect-ci-team --yes   # another host, or a shared one
 ```
+
+Without `--name` it removes only this project's own host, in the account you are
+signed in to. When other projects have pushed to the host, it lists them and asks for
+`--name`: they all lose it. The project's `cloudflare` remote goes too.
 
 Teardown reads the record setup keeps in `~/.config/effect-ci/` and deletes the
 Worker, its Durable Objects and container application, both Workflows, the push

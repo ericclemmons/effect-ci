@@ -75,14 +75,10 @@ test("effect-ci login with an Access service token skips the browser and reports
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
-test("login requires a host and the remembered host has the lowest precedence", async () => {
+test("login requires a host", async () => {
   await withEnv(noAccessEnv, async () => {
     await assert.rejects(runLogin([], { configPath: join(tmpdir(), "missing-effect-ci-config.json") }), /ci login https:\/\//)
   })
-  const user = { remoteUrl: "https://remembered.example" }
-  assert.equal(resolveRemote({}, undefined, undefined, user).url, "https://remembered.example")
-  assert.equal(resolveRemote({}, undefined, { url: "https://project.example" }, user).url, "https://project.example")
-  assert.equal(resolveRemote({ EFFECT_CI_REMOTE_URL: "https://env.example" }, undefined, undefined, user).url, "https://env.example")
   assert.throws(() => writeUserConfig({ remoteUrl: "http://insecure.example" }, join(tmpdir(), "never.json")), /HTTPS/)
 })
 
