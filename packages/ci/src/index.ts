@@ -3022,7 +3022,9 @@ const makeRuntime = (
             const error = Cause.squash(cause)
             const origin = failureOrigins.get(error)
             const ran = node.status === "running"
-            node.status = interrupted || error instanceof StepCanceled || (origin && origin !== id) ? "skipped" : "failed"
+            // Several steps it needs failed together (`CI.all`): theirs, not its own.
+            const theirs = origin ? origin !== id : error instanceof AggregateError && error.errors.some((each) => (failureOrigins.get(each) ?? id) !== id)
+            node.status = interrupted || error instanceof StepCanceled || theirs ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
             const started = node.status === "failed" && !ran ? startedOnce(id) : Effect.void
