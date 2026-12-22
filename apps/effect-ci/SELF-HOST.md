@@ -519,6 +519,8 @@ each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then. A check that reads which commit it is, such as a
 build that reports it, runs on every commit.
 
+Tools' telemetry is off in checks: the host sets `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, and a value your step or image sets wins. A task that Vite+ caches gets neither: set them in the script, or list them in the task's `cache.untrackedEnv`.
+
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
 own passes never count for main or another branch.
