@@ -358,6 +358,7 @@ const projects = examples.filter(example => example !== "vite-react-cloudflare")
 <Section id="merge-queue" wide title="A merge queue, built in."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <p slot="pitch"><b>Didn't you just move the problem to <code>main</code>?</b> A million agents will want to merge, and that's what the queue is for. Each push is checked on top of the ones ahead, all at once. The bad one drops out, and reuse keeps the queue short.</p>
+  <p slot="pitch">Branches start to feel like trunk-based development: work just lands, in order, and you never leave Git.</p>
   <Terminal title="three pushes at the same moment, dependencies unchanged" source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.303, commits 715bb19 and 920fa84, 2026-12-22; one run, lines left out, replayed 3× faster" }} panes={[
     { label: "The 2nd push has a type error", tone: "effect", lines: queue.bad, stamps: true, speed: queue.speed },
     { label: "The 3rd came right behind it", tone: "effect", lines: queue.behind, stamps: true, speed: queue.speed },
