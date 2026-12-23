@@ -649,9 +649,9 @@ password_expiry_utc=1796893591
 
 The host checks the JWT's signature, issuer and audience
 ([git-auth.ts](../../apps/effect-ci/src/git-auth.ts)).
-Only the host, or a GitHub Actions job with `id-token: write` and
-`EFFECT_CI_CHECK_PRIVATE_KEY`, signs the receipts that let a later run skip a
-check. A laptop or agent run never does.
+The host skips a check only on a pass it recorded itself. Without a host, a GitHub
+Actions job with `id-token: write` and `EFFECT_CI_CHECK_PRIVATE_KEY` can sign a pass
+for later runs. A laptop's or agent's pass counts for neither.
 
 </details>
 
