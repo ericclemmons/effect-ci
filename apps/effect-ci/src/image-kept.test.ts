@@ -45,6 +45,8 @@ for (const program of [false, true]) for (const [manager, version] of [["pnpm", 
   const cli = join(base, "cli"); mkdirSync(cli)
   writeFileSync(join(cli, "effect-ci"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
   for (const file of ["check-reads-main", "image-install-main"]) writeFileSync(join(cli, `${file}.js`), `import(${JSON.stringify(new URL(`../../../packages/cloudflare/src/${file}.ts`, import.meta.url).href)})`)
+  const nodes = join(base, "nodes")
+  writeFileSync(join(cli, "project-node-main.js"), `require("fs").writeFileSync(${JSON.stringify(nodes)}, "")`)
   // Says when the package manager is started. A shell script here couldn't be traced on a Mac.
   const starts = join(base, "starts"), real = execFileSync("/bin/sh", ["-c", `command -v ${manager}`], { encoding: "utf8" }).trim()
   writeFileSync(join(cli, manager), `#!${process.execPath}
@@ -92,11 +94,12 @@ process.exit(require("child_process").spawnSync(${JSON.stringify(real)}, process
     assert.equal(used.exitCode, 0, used.stderr)
     // An install that starts over writes a new file.
     const file = () => statSync(join(directory, "node_modules/ms/package.json"), { throwIfNoEntry: false })?.ino, before = file()
-    rmSync(starts, { force: true })
+    rmSync(starts, { force: true }); rmSync(nodes, { force: true })
     const host = { ...packageCacheEnvironment, CI: "true", EFFECT_CI_DEPENDENCY_KEY: image.key }
     const install = shell(projectInstall(lockedInstall[manager]), host)
     assert.equal(install.exitCode, 0, install.stdout + install.stderr)
     assert.match(install.stderr, fits ? /dependencies: from the project's image/ : /dependencies: installing here/)
+    assert.equal(existsSync(nodes), !fits, "which Node.js the project names is among what the image's install read")
     const { exitCode, stdout, stderr } = await runSuperseded(options, { ...check, interrupt: async () => {}, execute: async command => shell(command, host),
       readFile: async path => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined })
     assert.equal(exitCode, 0, stdout + stderr)

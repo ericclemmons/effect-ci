@@ -12,6 +12,8 @@ export interface TimedSpan {
   readonly end: number
   /** Once for each machine, on the span that measured it. */
   readonly machine?: MachineFacts
+  /** The host's install, in its check's launch: only after it the check's own command began. */
+  readonly install?: true
 }
 
 /** Between the items of a setup script: says which one starts now. An image without GNU `date` says nothing. */

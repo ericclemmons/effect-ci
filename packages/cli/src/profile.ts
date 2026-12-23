@@ -2,6 +2,7 @@
  * (`/runs/<id>/events`). One row per phase: the checkout, the plan, and each
  * check, split into its preparation (every command before its last: the
  * Container's start, clone and install) and its own command (the last). */
+import { installEnd } from "@effect-ci/app/run-steps"
 
 export interface RunEvent {
   readonly type: string
@@ -28,6 +29,12 @@ export interface Profile {
 }
 
 const seconds = (ms: number) => Math.round(ms / 100) / 10
+
+/** By check: when its command began, where its install ran in the same launch before it. */
+export const installEnds = (events: ReadonlyArray<RunEvent>): ReadonlyMap<string, number> => new Map(events.flatMap(({ stepName, output }) => {
+  const check = /^(?:[^:["]+:)?check:"((?:[^"\\]|\\.)*)"/.exec(stepName ?? "")?.[1], end = check === undefined ? undefined : installEnd(output)
+  return end === undefined ? [] : [[JSON.parse(`"${check}"`) as string, end] as const]
+}))
 
 /** `checkout-1`, `command:["test",3]:result-1`. */
 const commandOf = (stepName: string) => {
@@ -62,11 +69,11 @@ export const profileOf = (runId: string, events: ReadonlyArray<RunEvent>): Profi
     commands.set(command.index, [...(commands.get(command.index) ?? []), name])
     jobs.set(command.job, commands)
   }
-  const planned: Phase[] = []
+  const planned: Phase[] = [], installed = installEnds(events)
   for (const [job, commands] of jobs) {
     const indexes = [...commands.keys()].sort((a, b) => a - b)
     const whole = span(indexes.flatMap(index => commands.get(index)!))!
-    const own = span(commands.get(indexes.at(-1)!)!)!
+    const last = span(commands.get(indexes.at(-1)!)!)!, own = { start: Math.min(last.end, Math.max(last.start, installed.get(job) ?? 0)), end: last.end }
     // The plan is the project's workflow: its commands are all its own.
     const plan = job === "project workflow"
     planned.push({ name: plan ? "plan" : job, startS: seconds(whole.start - t0),
@@ -165,13 +172,13 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
   let ended = t0
   for (const { id: runId, events, from, to } of runs) {
     const started = new Map<string, number>(), lines = new Map<string, string>()
-    const steps: TimelineRow[] = [], parts: TimelineRow[] = [], insides: TimelineRow[] = []
+    const steps: TimelineRow[] = [], parts: TimelineRow[] = [], insides: TimelineRow[] = [], installs: TimelineRow[] = []
     // The check's end says whether its install started, or the image had everything.
     const ready = new Set(events.flatMap(({ stepName, output }) =>
       stepName?.includes("check:") && field(output, "dependencies") === "ready" ? [stepOf(stepName, lines).lane] : []))
     for (const { stepName, output } of events) {
       const line = field(output, "exec"), at = /^(.+):launch-\d+$/.exec(stepName ?? "")?.[1]
-      if (at && typeof line === "string") lines.set(at, field(output, "install") === true && ready.has(stepOf(stepName!, lines).lane) ? "dependencies ready" : line)
+      if (at && typeof line === "string") lines.set(at, line)
     }
     const at = (type: string) => events.find(event => event.type === type)?.timestamp
     const queued = at("workflow_queued"), begun = at("workflow_running") ?? at("workflow_started")
@@ -184,12 +191,20 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
         steps.push({ runId, ...step, startMs: (started.get(stepName) ?? timestamp) - t0, endMs: timestamp - t0 })
         for (const span of Array.isArray(spans) ? spans as ReadonlyArray<unknown> : []) {
           const [name, where, start, end, machine] = ["name", "where", "start", "end", "machine"].map(name => field(span, name))
-          if (typeof name === "string" && wheres.has(where) && typeof start === "number" && typeof end === "number")
+          if (field(span, "install") === true && typeof name === "string" && typeof start === "number" && typeof end === "number")
+            installs.push({ runId, lane: step.lane, where: "exec", name: ready.has(step.lane) ? "dependencies ready" : name, startMs: Math.max(from, start) - t0, endMs: Math.min(to, end) - t0 })
+          else if (typeof name === "string" && wheres.has(where) && typeof start === "number" && typeof end === "number")
             (/^check:/.test(stepName) ? insides : parts).push({ runId, lane: step.lane, where: where as Where, name, startMs: Math.max(from, start) - t0, endMs: Math.min(to, end) - t0,
               ...(typeof machine === "object" && machine !== null ? { machine: machine as Readonly<Record<string, string | number>> } : {}) })
         }
       }
     }
+    // One launch ran both: the check's own command began after its install.
+    for (const [index, step] of steps.entries()) {
+      const install = installs.find(row => row.lane === step.lane && step.where === "exec" && step.startMs < row.endMs && row.endMs < step.endMs)
+      if (install) steps[index] = { ...step, startMs: install.endMs }
+    }
+    steps.push(...installs)
     // A command's own run is never the Container's preparation, however far apart the two clocks are.
     const known = steps.filter(step => step.where === "exec" || !parts.some(part => part.lane === step.lane && part.startMs < step.endMs && part.endMs > step.startMs)).concat(parts)
     for (const [index, row] of known.entries()) {

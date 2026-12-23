@@ -121,6 +121,8 @@ const pushes = (t: TestContext, example: string, lock: string) => {
     files: (name, path) => machine(revision, name).readFile(path),
     onLaunch: async (launch, options, name) => {
       const at = machine(revision, name);
+      const installed = launch.before && await at.execute(launch.before.command);
+      if (installed?.exitCode) return installed;
       return launch.supersede ? superseded(options, launch, at) : await at.execute(launch.command);
     } }));
   const change = (path: string, text: string) => commit({ [path]: readFileSync(join(origin, path), "utf8") + text });
