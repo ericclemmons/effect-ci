@@ -305,7 +305,9 @@ const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "
   // An answer's push only follows a run that others started: their waterfall isn't its own.
   if (format === "text" && run.id && !answer) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
   const last = result.checks?.last
-  const facts = { command, branch, revision, ...answer, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
+  /** How the run ended, in the host's words: none while it waits for another answer. */
+  const verdict = answer && result.lines.filter(line => /^[✓✗] .*: checks (passed|failed)/.test(line)).at(-1)
+  const facts = { command, branch, revision, ...answer, ...(verdict ? { verdict } : {}), ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   // This commit has no verdict of its own: not a pass, though nothing failed.
   if (superseded && result.status === 0)

@@ -212,10 +212,20 @@ export const setup = async (options: StorageOptions = {}) => {
       ...(answers.has(`${id} ${step}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}`), stepName: `approval:${step}-1` }] : []),
     ]);
   };
+  /** Whoever reads a waiting run's events hears of its answer as it comes. */
+  const listeners = new Map<string, Set<() => void>>();
   const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
     if (options.eventsAfter) await new Promise(resolve => setTimeout(resolve, options.eventsAfter));
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
-    if (states.get(id) === "waiting" && cursor === undefined) for (const event of asked(id)) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+    if (states.get(id) === "waiting" && cursor === undefined) {
+      const send = (event: object) => { try { controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`)); } catch { /* Its reader left. */ } };
+      asked(id).forEach(send);
+      listeners.set(id, (listeners.get(id) ?? new Set()).add(() => {
+        const passed = states.get(id) === "complete";
+        if (passed) for (const [step] of questions) send({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } });
+        if (states.get(id) !== "waiting") send({ type: passed ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
+      }));
+    }
   } }));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
@@ -230,6 +240,7 @@ export const setup = async (options: StorageOptions = {}) => {
       const [, id, step] = approval as unknown as [string, string, string];
       answers.set(`${id} ${step}`, Date.now());
       if (decision.decision === "rejected" || questions.every(([step]) => answers.has(`${id} ${step}`))) states.set(id, decision.decision === "approved" ? "complete" : "errored");
+      listeners.get(id)?.forEach(tell => tell());
       return void response.writeHead(200).end("{}");
     }
     const body = request.method === "POST" ? new ReadableStream<Uint8Array>({

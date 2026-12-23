@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
 import test from "node:test"
+import * as CIInternal from "@effect-ci/ci/internal"
 import { approvalAnswer, approvalEventType } from "./worker.ts"
 
 const require = createRequire(import.meta.url)
@@ -59,7 +60,7 @@ const host = async () => {
   } }] })
 }
 
-interface Seen { status: { status: string; output?: unknown; error?: { message: string } }; events: Array<{ type: string; stepName?: string; eventType?: string; output?: unknown }> }
+interface Seen { status: { status: string; output?: unknown; error?: { message: string } }; events: Array<{ type: string; stepName?: string; eventType?: string; timestamp?: number; output?: unknown }> }
 
 test("an approval is answered by its own event: nothing in it is a yes, \"no\" is a no, anything else still waits", { timeout: 60_000 }, async t => {
   const runtime = await host()
@@ -84,12 +85,15 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const [first] = waits(asked)
   assert.match(first!, /^approve-deploy-web-[0-9a-f]{8}$/, "a person can read what it approves")
   assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/dash\.cloudflare\.com\/\?to=\/:account\/workers\/workflows\/my-host\/instance\/yes"/)
-  assert.ok(JSON.stringify(asked.events).includes(JSON.stringify({ type: first, workflow: "approval-answers-run", instance: "yes" })), "who follows the run learns the event that answers it")
+  // What `ci approve` reads: the question, open until it is answered.
+  const open = (seen: Seen) => CIInternal.runQuestions(seen.events).map(({ requestId, answeredAt }) => [typeof requestId, answeredAt === undefined])
+  assert.deepEqual(open(asked), [["string", true]])
 
   // Unclear: still the same question, and the run says so.
   await call({ op: "send", id: "yes", type: first, payload: { decision: "maybe" } })
   const still = await until("yes", waiting(2))
   assert.deepEqual(waits(still), [first, first])
+  assert.deepEqual(open(still), [["string", true]])
   assert.match(JSON.stringify(still.events), /That was no answer to .*Ship it\?.* so it still waits/)
 
   // Sent twice, with nothing in it: the second never answers the next question.
@@ -98,6 +102,7 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const next = await until("yes", waiting(3))
   const second = waits(next)[2]!
   assert.notEqual(second, first)
+  assert.deepEqual(open(next).map(([, waits]) => waits), [false, true])
   await call({ op: "send", id: "yes", type: second, payload: { decision: "approved", actor: "ada" } })
   const done = await until("yes", seen => seen.status.status === "complete")
   assert.match(JSON.stringify(done.status.output), /"title":"Ship it\?","summary":"","after":0,"status":"approved".*"title":"Announce it\?","summary":"","after":0,"status":"approved"/)

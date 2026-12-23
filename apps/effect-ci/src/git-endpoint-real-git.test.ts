@@ -359,7 +359,7 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
   assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
-  assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /Approved\.\nremote: effect-ci: ✓ deploy: ran\s*\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
   assert.doesNotMatch(shown, /ci approve/, "a person at a terminal is asked there");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
@@ -416,7 +416,7 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   } });
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ deploy: ran\s*\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 
@@ -469,7 +469,7 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
 });
 
 test("ci approve with two questions waiting answers neither and names both; then the one that's named", async t => {
-  const context = await setup({ questions: { deploy: "Ship it?", announce: "Tell them?" } });
+  const context = await setup({ calls: true, questions: { deploy: "Ship it?", announce: "Tell them?" } });
   const { work, port, commit, run, decisions, close } = context;
   t.after(close);
   git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
@@ -495,8 +495,9 @@ test("ci approve with two questions waiting answers neither and names both; then
   assert.equal(decisions.length, 1);
   const end = await ci("approve", short, "Tell them?", "--branch", "release", "--format=json");
   assert.equal(end.status, 0, end.output);
-  const json = JSON.parse(end.output.slice(end.output.indexOf("{"))) as { ok: boolean; answered: object };
-  assert.deepEqual([json.ok, json.answered], [true, { decision: "approved", title: "Tell them?", stepId: "announce" }]);
+  const json = JSON.parse(end.output.slice(end.output.indexOf("{"))) as { ok: boolean; answered: object; verdict: string; steps: Array<{ id: string; status: string }> };
+  assert.deepEqual([json.ok, json.answered, json.verdict], [true, { decision: "approved", title: "Tell them?", stepId: "announce" }, `✓ ${short} on release: checks passed`]);
+  assert.deepEqual(json.steps.map(({ id, status }) => [id, status]), [["deploy", "ran"], ["announce", "ran"]]);
   assert.match(JSON.stringify(decisions[1]), /announce-request"/);
   const none = await ci("approve", "main", "--format=text");
   assert.equal(none.status, 0, none.output);
