@@ -3,6 +3,7 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex, type Answered } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
+import { firstError } from "./check-failure.ts";
 import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, offerQuiet, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
 import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
@@ -924,9 +925,38 @@ test("a push says how each check ended, once, and a failed run names every check
   const at = said.indexOf("× test 1 of 2: failed (exit 1)");
   assert.deepEqual(said.slice(at + 1, at + 5), ["   FAIL  src/a.test.ts > adds", "  ✗ 1 of 9 failed", "  Everything it prints: ci run testOne",
     "  dependencies installed: no image has these dependencies yet"]);
-  assert.match(said.at(-3)!, /^CI [\d.]+ s · ci profile/);
-  assert.deepEqual(said.slice(-2), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "feature is stored all the same: failed checks only stop main"]);
+  assert.match(said.at(-4)!, /^CI [\d.]+ s · ci profile/);
+  assert.deepEqual(said.slice(-3), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "  test 1 of 2: FAIL  src/a.test.ts > adds", "feature is stored all the same: failed checks only stop main"]);
   assert.equal(said.filter(line => line.startsWith("✗")).length, 1);
+});
+
+test("a failed check's output is shown once, and the end names its first error", async t => {
+  const { push, setEvents, restore } = host();
+  t.after(restore);
+  const error = "src/index.ts(13,54): error TS2322: Type 'Date' is not assignable to type 'string'.", ended = "Error [CI_COMMAND_FAILED]: Command failed (2): npm run typecheck";
+  // As a run ends: its own error is its first failed check's, as the Container printed it.
+  const output = { stderr: `  typecheck │ npm warn Unknown env config "store-dir".\n${ended}\n`, stdout: `▸ typecheck  $ npm run typecheck\n  typecheck │ > tsc --noEmit\n  typecheck │ ${error}\n` };
+  const run = { type: "workflow_errored", error: { message: `Command failed (105): ci run\n[effect-ci-command-error-v1]${JSON.stringify({ stepId: "typecheck", exitCode: 105, output })}` } };
+  const end = { type: "step_completed", stepName: `${checkEndStep("typecheck")}-1`, output: { check: "typecheck", result: "failed", failure: { exitCode: 2, lines: [ended, "> tsc --noEmit", error], target: "typecheck" } } };
+  const said = async (branch: string, ...events: object[]) => {
+    setEvents(async (_id, cursor) => new Response(cursor === undefined ? events.map((event, n) => `${JSON.stringify({ eventId: n + 1, ...event })}\n`).join("") : ""));
+    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).filter(line => !/^CI /.test(line)).slice(1);
+  };
+  assert.deepEqual(await said("feature", end, run), ["× typecheck: failed (exit 2)", `  ${ended}`, "  > tsc --noEmit", `  ${error}`, "  Everything it prints: ci run typecheck",
+    `✗ feature ${broken.slice(0, 7)}: checks failed: typecheck`, `  typecheck: ${error}`, "feature is stored all the same: failed checks only stop main"]);
+  // No check said how it ended, such as a run that couldn't start any: the run's own error is all there is.
+  const alone = await said("other", run);
+  assert.equal(alone.filter(line => line.includes(error)).length, 1, alone.join("\n"));
+  assert.ok(!alone.some(line => line.includes("npm warn")), alone.join("\n"));
+});
+
+test("the first error of a failed check is its tool's own, not that a command failed", () => {
+  const ended = "Error [CI_COMMAND_FAILED]: Command failed (1): npm test";
+  for (const [said, ...lines] of [
+    ["src/a.ts(1,7): error TS2322: no", "npm error Lifecycle script `typecheck` failed with error:", "npm error code 2", "src/a.ts(1,7): error TS2322: no"],
+    ["Error: DATABASE_URL is not set", "file:///app/run.mjs:1", "Error: DATABASE_URL is not set"],
+    [ended, "Found 2 warnings"],
+  ]) assert.equal(firstError([ended, ...lines]), said);
 });
 
 test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {

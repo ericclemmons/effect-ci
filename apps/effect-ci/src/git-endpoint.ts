@@ -17,7 +17,7 @@ import { answeredLines, reusedLine, branchHead, queueRef, descends, dropCandidat
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
-import { failureLines, installChatter } from "./check-failure.ts";
+import { failureLines, firstError, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
@@ -465,9 +465,10 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         if ("answered" in run) { earlier = run.answered; ran.reused(earlier.reused ?? []); }
         if ("answered" in run) return answeredLines(label, run.answered, `: ${context.runUrl(run.instanceId)}`).forEach(progress);
         const signal = gated.length ? decided.signal : undefined;
-        const verdict = `✗ ${label}: checks failed`;
-        if (await follow(context, run.instanceId, line => line.startsWith(verdict)
-          ? void failed.push(line, `${update.ref.slice(11)} is stored all the same: failed checks only stop ${defaultBranch}`) : progress(line), label, of(update.ref.slice(11), update.after), context.unwatched ? {} : undefined, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
+        const verdict = `✗ ${label}: checks failed`, last: string[] = [];
+        const outcome = await follow(context, run.instanceId, line => line.startsWith(verdict) || last.length && line.startsWith("  ") ? void last.push(line) : progress(line), label, of(update.ref.slice(11), update.after), context.unwatched ? {} : undefined, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []);
+        if (last.length) failed.push(...last, `${update.ref.slice(11)} is stored all the same: failed checks only stop ${defaultBranch}`);
+        if (outcome === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
@@ -659,6 +660,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   const failures = new Set<string>();
   /** The ones that said why, so the run's own error (the first of them) adds nothing. */
   const explained = new Set<string>();
+  /** What broke first in each: said again at the end, as an agent often reads only a push's last lines. */
+  const first = new Map<string, string>();
+  const failedLines = () => [...first].slice(0, 10).map(([check, line]) => `  ${check}: ${line}`);
   const errorLines = (event: RunEvent) => eventLines(event).filter(line => !shown.has(line) && (shown.add(line), true));
   const quietMs = context.pollMs ?? 2000;
   // Asked once each time the run goes quiet after an event, not on a timer.
@@ -709,9 +713,13 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         if (end) {
           if (end.result === "failed" && !end.optional) failures.add(end.check);
           if (end.failure || end.rejected) explained.add(end.check);
+          const broke = end.optional ? undefined : firstError(end.failure?.lines ?? []);
+          if (broke) first.set(end.check, broke);
           for (const text of checkEndLines(end)) progress(text);
           continue;
         }
+        // How a run failed comes at its end, unless its checks said it.
+        if (event === ended) continue;
         for (const text of event.error ? errorLines(event) : eventLines(event)) {
           // Each check runs in a Container of its own and says it there: once is enough for a push.
           if (text.includes(CIInternal.tracerCannotStart)) { if (shown.has(CIInternal.tracerCannotStart)) continue; shown.add(CIInternal.tracerCannotStart); }
@@ -750,13 +758,14 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       }
       const newer = outcome === "passed" ? replacedBy(ended?.output ?? await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
       progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : superseded ? `↷ ${label}: superseded by ${superseded}` : outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
+      if (outcome === "failed" && !superseded) for (const line of failedLines()) progress(line);
       return outcome;
     }
     const asks = left();
     if (leave && asks.length) {
       waits.stop();
       // Whatever the answer, that run fails.
-      if (failures.size) progress(`✗ ${label}: checks failed: ${[...failures].join(", ")}`);
+      if (failures.size) for (const line of [`✗ ${label}: checks failed: ${[...failures].join(", ")}`, ...failedLines()]) progress(line);
       // `ci push` lists what its runs asked.
       if (context.tellCalls) for (const approval of asks) progress(`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, asked: askedOf(approval), left: true })}`);
       context.last?.push(...leavingLines(asks.map(approval => ({ approval, asked: askedOf(approval) })), of));
@@ -905,7 +914,7 @@ export const eventLines = (event: RunEvent): string[] => {
           ...(text.split("\n").length <= 30 ? [text] : failureLines({ stdout: error.output?.stdout ?? "", stderr: error.output?.stderr ?? "" }))].join("\n");
       } catch { return line; }
     }).join("\n");
-    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(line) && !installChatter(line)).slice(-70);
+    return message.split("\n").filter(line => line.trim() && !/^npm (warn|notice)/.test(CIInternal.unprefixed(line)) && !installChatter(line)).slice(-70);
   }
   if (event.type !== "step_completed") return [];
   let value = event.output;

@@ -47,6 +47,14 @@ export const failureLines = (output: { readonly stdout: string; readonly stderr:
     .map(line => line.slice(0, maxLineLength)).filter(line => (left -= line.length + 1) >= 0);
 };
 
+/** The one line that says most about a failure: the first that names one, or how its command ended. */
+export const firstError = (lines: ReadonlyArray<string>): string | undefined => {
+  const ended = (line: string) => /^Error \[CI_\w+\]: Command failed/.test(line);
+  // npm says that a workspace's script failed before that script's own output. A plain `Error:` is what `throw new Error()` prints.
+  const names = (line: string) => CIInternal.namesFailure(line) && !/^npm error Lifecycle script/.test(line) || /^\s*Error: \S/.test(line);
+  return (lines.find(line => names(line) && !ended(line)) ?? lines.find(ended))?.trim().slice(0, 200);
+};
+
 /** Why an image's build failed, in one line: the last one its own commands printed that names a failure, or npm's first
  * (it ends with where its log is). What Docker says after it names only the command. Every check that installs shows
  * it, from its environment: no login or token of an address, and no character an environment can't hold. */
