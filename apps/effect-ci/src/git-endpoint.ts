@@ -553,17 +553,19 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     // The run it follows failed: let the follower print what failed (the run's error) before the
     // queue says so. A busy run's events never go quiet, so the queue often hears it first.
     if (following && status.done && "error" in status.done && status.done.runId === following.runId) await following.done;
-    status.lines.forEach(line => progress(line));
-    seen = status.seen;
-    // Stream the run that decides this push now; a rebuild behind a failed entry starts another.
-    if (status.runId && status.runId !== following?.runId || status.done) {
+    // The run that decides this push: a rebuild behind a failed entry starts another. The old one's last lines come
+    // before the queue's about the new one, or they read as the new one's.
+    const other = status.runId && status.runId !== following?.runId || status.done;
+    if (other) {
       following?.stop.abort();
       await following?.done;
       following = undefined;
-      if (status.runId && !status.done) {
-        const stop = new AbortController();
-        following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
-      }
+    }
+    status.lines.forEach(line => progress(line));
+    seen = status.seen;
+    if (other && status.runId && !status.done) {
+      const stop = new AbortController();
+      following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
     }
     if (status.done) {
       if ("landed" in status.done) {
