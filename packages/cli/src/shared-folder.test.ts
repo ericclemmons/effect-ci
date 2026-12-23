@@ -1,8 +1,8 @@
 // Steps that share a folder ship their own files, or the run fails: never what a build beside them wrote.
 // The real CLI runs each shape twice: as a host's Container starts it, and as on your own machine.
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test from "node:test"
@@ -38,7 +38,8 @@ const run = (t: test.TestContext, shape: string, host: boolean, extra: Record<st
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
   mkdirSync(join(root, ".agents"))
   mkdirSync(join(root, "dep"))
-  for (const [name, text] of Object.entries({ ...files, ...own, ".agents/ci.ts": common + shape })) writeFileSync(join(root, name), text)
+  // An empty shape: the project has no ci.ts.
+  for (const [name, text] of Object.entries({ ...files, ...own, ...(shape ? { ".agents/ci.ts": common + shape } : {}) })) writeFileSync(join(root, name), text)
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd: root, stdio: "ignore" })
   git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "one")
   const trace = join(root, ".git/install.json")
@@ -46,7 +47,7 @@ const run = (t: test.TestContext, shape: string, host: boolean, extra: Record<st
     for (const [name, text] of Object.entries(installed)) { mkdirSync(dirname(join(root, name)), { recursive: true }); writeFileSync(join(root, name), text) }
     writeFileSync(trace, JSON.stringify({ scripts: [{ cwd: root, reads: [], readDirs: [], writes: Object.keys(installed).map(name => join(root, name)) }], links: {} }))
   }
-  const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--format=text"], { cwd: root, encoding: "utf8", timeout: 30_000,
+  const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", ...(shape ? [] : ["lint"]), "--format=text"], { cwd: root, encoding: "utf8", timeout: 30_000,
     env: { PATH: process.env.PATH!, HOME: join(root, "home"), CI: "1", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1" } : {}), ...(installed ? { EFFECT_CI_INSTALL_TRACE: trace } : {}), ...extra } as unknown as NodeJS.ProcessEnv })
   let shipped: ReadonlyArray<string> = []
   try { shipped = readFileSync(join(root, "shipped"), "utf8").trim().split("\n").sort() } catch { /* Nothing did. */ }
@@ -155,6 +156,17 @@ for (const [name, lint, build, ships, installed] of [
   const { ok, output, shipped } = run(t, inRelease(`const Lint = ${step("lint", lint)}, Build = ${step("build", build)}, Deploy = ${ship("deploy", "Build", ships)}`, `yield* CI.all([${order}])`), true, {}, {}, installed)
   assert.equal(ok, true, output)
   assert.deepEqual(shipped, ["deploy: built"], output)
+})
+
+for (const [name, shape] of [["with a ci.ts", workflow(`yield* ${step("lint", "true")}`)], ["without one", ""]] as const) test(`a host: nothing looks at the checkout for one step after the host's install, ${name}`, { timeout: 60_000 }, t => {
+  // In the helper's place: it keeps what it's asked, and never answers.
+  const look = mkdtempSync(join(tmpdir(), "effect-ci-no-look-")), heard = join(look, "heard")
+  execFileSync("mkfifo", [join(look, "ask"), join(look, "answer")])
+  const helper = spawn("/bin/sh", ["-c", `exec cat "${join(look, "ask")}" > "${heard}"`], { stdio: "ignore" })
+  t.after(() => { helper.kill("SIGKILL"); rmSync(look, { recursive: true, force: true }) })
+  const { ok, output } = run(t, shape, true, { EFFECT_CI_LOOK: look }, { "package.json": '{"name":"shared-folder","private":true,"type":"module","scripts":{"lint":"true"}}' }, {})
+  assert.equal(existsSync(heard) ? readFileSync(heard, "utf8") : "", "", "it asked for a look")
+  assert.equal(ok, true, output)
 })
 
 test("on your own machine, independent steps still run at the same time", { timeout: 60_000 }, t => {

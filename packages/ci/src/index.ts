@@ -1067,6 +1067,8 @@ const variableName = (id: string): string => {
   const name = id.replace(/[^A-Za-z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? "")
   return /^[A-Za-z]/.test(name) ? name : `step${name}`
 }
+/** The installs of a project without a ci.ts: Effect CI's own code, which writes nothing itself. */
+const ownInstalls = new WeakSet<object>()
 /** A step that only checked out: `CI.workspace` does what it did. */
 const onlyChecksOut = (runtime: RuntimeShape, definition: StepDefinition): boolean => {
   const node = runtime.nodes.get(definition.id)
@@ -2399,7 +2401,7 @@ const runStep = <A>(
     const needed = yield* Needed
     const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
-    const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
+    const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition) && !ownInstalls.has(definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
     const value = instead?.id === id ? instead.value as A : own
@@ -4829,8 +4831,11 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const workspace = yield* checkout
     if (yield* installsNothing(workspace)) return workspace
     const manager = yield* packageManagerOf(workspace)
-    return installedByHost(workspace, manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
+    if (!installedByHost(workspace, manager)) return yield* runInstall(workspace, lockedInstall[manager])
+    yield* noteHostInstall
+    return workspace
   })
+  ownInstalls.add(stepDefinitions.get(install)!.definition)
   const wanted = (options.turbo?.asked ?? []).filter(name => Object.hasOwn(goals, name)), runs = turboRunsFor(goals, wanted)
   const graph = turboGraph(install, runs, Effect.suspend(() => Effect.forEach(wanted, name => asScripts.get(name) ??
     Effect.fail(new WorkflowOperationError(`The install made no node_modules/.bin/turbo, which \`${turboCommand(goals[name]!)}\` needs`)), { concurrency: "unbounded", discard: true })))
