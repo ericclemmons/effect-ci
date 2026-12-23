@@ -54,6 +54,71 @@ test("recorded execution can be pending during workspace startup without treatin
   } finally { finish({ exitCode: 0, stdout: '', stderr: '' }); await Promise.all(background); }
 });
 
+/** A check's own Object, its storage and Container simulated. `broken`: how many starts fail. */
+const forked = (broken = 0) => {
+  const events: string[] = [], stored = new Map<string, any>(), background: Promise<unknown>[] = [];
+  const container = { running: false, images: {}, start({ image }: { image: string }) { if (broken-- > 0) throw Error("no machine"); this.running = true; events.push(`start ${image}`); },
+    async destroy(reason: string) { if (this.running) events.push(`stop: ${reason}`); this.running = false; },
+    exec: async () => ({ output: async () => ({ exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() }) }) };
+  const keys = (key: string | string[]) => [key].flat();
+  class Forked extends WorkspaceContainer {
+    constructor() { super({ container, exports: {}, waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
+      storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); },
+        delete: async (key: string | string[]) => { for (const each of keys(key)) stored.delete(each); return true; }, setAlarm: async () => {}, deleteAlarm: async () => {}, sync: async () => {} } }, {}); }
+  }
+  const at = ["live:1", "https://example.invalid/r.git", "a".repeat(40)] as const;
+  return { object: new Forked(), restarted: () => new Forked(), events, stored, at, settled: () => Promise.all(background) };
+};
+
+test("a Container a push started is the one its run gets; without a run it stops after a minute, and starts again if the run still comes", async () => {
+  const taken = forked();
+  await taken.object.startAhead(...taken.at, { image: "one" }, 60_000);
+  await taken.object.startAhead(...taken.at, { image: "one" }, 60_000);
+  assert.deepEqual(taken.events, ["start one"]);
+  assert.ok(taken.stored.get("stopBy").at > Date.now() + 50_000);
+  await taken.object.startFork(...taken.at, { image: "one" });
+  assert.equal(taken.stored.has("stopBy"), false, "its run has it");
+  await taken.object.alarm();
+  assert.deepEqual(taken.events, ["start one"]);
+
+  const late = forked();
+  await late.object.startAhead(...late.at, { image: "one" }, 0);
+  await late.object.alarm();
+  assert.deepEqual(late.events, ["start one", "stop: Its run never used it"]);
+  await late.object.startFork(...late.at, { image: "one" });
+  assert.equal(late.events.at(-1), "start one");
+  assert.equal(late.stored.has("stopBy"), false);
+});
+
+test("a Container a push started from something else than its run would is replaced, after the Object's restart too", async () => {
+  for (const restart of [false, true]) {
+    const { object, restarted, events, at } = forked();
+    await object.startAhead(...at, { image: "one" }, 60_000);
+    await (restart ? restarted() : object).startFork(...at, { image: "two" });
+    assert.deepEqual(events, ["start one", "stop: Its run starts from something else", "start two"]);
+  }
+});
+
+test("a push starts nothing for a check that started or ended, and its failed start is the run's to try again", async () => {
+  const over = forked();
+  await over.object.release("Check finished");
+  await over.settled();
+  await over.object.startAhead(...over.at, { image: "one" }, 60_000);
+  assert.deepEqual(over.events, []);
+
+  const running = forked();
+  await running.object.startFork(...running.at, { image: "one" });
+  await running.object.startAhead(...running.at, { image: "two" }, 60_000);
+  assert.deepEqual(running.events, ["start one"]);
+  assert.equal(running.stored.has("stopBy"), false);
+
+  const failed = forked(1);
+  await assert.rejects(failed.object.startAhead(...failed.at, { image: "one" }, 60_000), /no machine/);
+  await failed.settled();
+  await failed.object.startFork(...failed.at, { image: "one" });
+  assert.deepEqual(failed.events, ["start one"]);
+});
+
 test("a fork's start returns when its Container answers; its checkout waits for the setup, starting nothing twice", async () => {
   const events: string[] = [], stored = new Map<string, unknown>(), background: Promise<unknown>[] = [];
   let finishSetup!: () => void;

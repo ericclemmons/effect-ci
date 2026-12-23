@@ -39,10 +39,18 @@ export const samePlan = async (kept: KeptPlan, ask: Ask, changes: (from: string)
   return Supersede.changedInput({ files: named(plan.reads), dirs: named(plan.dirs) }, await changes(kept.commit)) === undefined;
 };
 
-/** Whether the kept run answers for this commit; otherwise a run decides.
+/** Whether this commit is planned the same (`same`), and which of `checks` no earlier pass answers. The kept run
+ * answers for the commit when it is and there are none; otherwise, or when undefined, a run decides.
  * A landing joins the list of what the branch ran before anything is asked, as a run's commit does: a pass taken for
  * it then has a place there, and only what lands later counts as since. A list that can't take it means a run. */
-export const answers = async (kept: KeptPlan, asking: Promise<Question | undefined>, landing?: Landing): Promise<boolean> => {
+export const askKept = async (kept: KeptPlan, asking: Promise<Question | undefined>, landing?: Landing, checks = kept.checks) => {
   const [question] = await Promise.all([asking, landing?.coordinator.push(landing.commit)]);
-  return !!question && (await Promise.all([samePlan(kept, question.ask, question.changes), ...kept.checks.map(async check => !!await question.ask(check))])).every(Boolean);
+  if (!question) return undefined;
+  const [same, ...passed] = await Promise.all([samePlan(kept, question.ask, question.changes), ...checks.map(async check => !!await question.ask(check))]);
+  return { same, mustRun: checks.filter((_, index) => !passed[index]) };
+};
+/** Whether the kept run answers for this commit. */
+export const answers = async (kept: KeptPlan, asking: Promise<Question | undefined>, landing?: Landing): Promise<boolean> => {
+  const told = await askKept(kept, asking, landing);
+  return !!told?.same && !told.mustRun.length;
 };
