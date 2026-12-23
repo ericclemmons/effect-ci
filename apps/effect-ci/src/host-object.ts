@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
+import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotAhead, slotEnds, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
 import { addUsage, budgetNotice, budgetStatus, currentSpend, parseBudget, type Spend } from "./spend.ts";
 import type { BudgetStatus } from "../budget.ts";
@@ -138,13 +138,6 @@ export class Host extends DurableObject<HostEnvironment> {
     return [...entries].map(([key, value]) => ({ name: key.slice("#image/".length), ...value }))
       .filter(image => typeof image.ref === "string").sort((a, b) => b.usedAt - a.usedAt);
   }
-  /** The Git objects a repository's last dependency key was made from (dependency-image.ts rememberedSource), as JSON. */
-  async dependencyObjects(repo: string): Promise<string | undefined> {
-    return this.ctx.storage.get<string>(`#dependencies-objects/${repo}`);
-  }
-  async setDependencyObjects(repo: string, objects: string): Promise<void> {
-    await this.ctx.storage.put(`#dependencies-objects/${repo}`, objects);
-  }
   // Each repository's dependency image (dependency-image.ts): the current one, and replaced ones to delete.
   async dependencyImage(repo: string): Promise<DependencyImage | undefined> {
     return this.ctx.storage.get<DependencyImage>(`#dependencies/${repo}`);
@@ -219,8 +212,8 @@ export class Host extends DurableObject<HostEnvironment> {
   /** Saves the budget, arms the reclaim alarm while any slot is held, and tells granted runs. */
   private async save(state: BudgetState, granted: ReadonlyArray<SlotWaiter>): Promise<void> {
     await this.ctx.storage.put("#budget", state);
-    const oldest = Math.min(...Object.values(state.leases).map(lease => lease.at));
-    if (Number.isFinite(oldest)) await this.ctx.storage.setAlarm(oldest + slotLease + 1000);
+    const next = Math.min(...Object.values(state.leases).map(lease => slotEnds(lease)));
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next + 1000);
     else await this.ctx.storage.deleteAlarm();
     for (const waiter of granted) await this.notify(waiter);
   }
@@ -245,6 +238,14 @@ export class Host extends DurableObject<HostEnvironment> {
     await this.save(state, []);
     if (!granted) console.info("[container-budget] waiting", { instance, stepId, main, held: Object.keys(state.leases).length, cap: this.cap() });
     return granted;
+  }
+
+  /** A slot for a check the push starts before its run asks (container-budget.ts `slotAhead`). */
+  async acquireAhead(instance: string, stepId: string, keepMs: number): Promise<boolean> {
+    const state = await this.state();
+    const taken = slotAhead(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), keepMs);
+    if (taken) await this.save(state, []);
+    return taken;
   }
 
   /** The check ended or waits for an approval, or its run ended while it waited. */

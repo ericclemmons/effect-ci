@@ -233,7 +233,8 @@ const HMAC = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, 
 const LIMIT = 24_576
 
 const noteText = async (h: TrustHistory): Promise<string> => {
-  if (h.form === "not JSON") return "advisory: passed"
+  const padded = (text: string) => h.padding === "none" ? text : text.padEnd(h.padding === "at limit" ? LIMIT : LIMIT + 1, " ")
+  if (h.form === "not JSON") return padded("advisory: passed")
   const identity = identityOf(h.signed)
   const signedOver = h.form === "signature over other inputs" ? { ...identity, sourceDigest: "3".repeat(64) } : identity
   let signature = Buffer.from(await crypto.subtle.sign("Ed25519", KEYS[h.signer]!.privateKey, layout(signedOver))).toString("base64url")
@@ -245,8 +246,7 @@ const noteText = async (h: TrustHistory): Promise<string> => {
   const shown = h.form === "tampered command" ? { ...identity, command: COMMANDS[h.signed.command === 0 ? 1 : 0] }
     : h.form === "tampered digest" ? { ...identity, sourceDigest: DIGESTS[h.signed.source === 0 ? 1 : 0] }
     : h.form === "extra field" ? { ...identity, note: "unsigned" } : identity
-  const text = JSON.stringify({ version: h.form === "version 2" ? 2 : 1, keyId: keyId(h.signer, h.keyIdForm), identity: shown, signature })
-  return h.padding === "none" ? text : text.padEnd(h.padding === "at limit" ? LIMIT : LIMIT + 1, " ")
+  return padded(JSON.stringify({ version: h.form === "version 2" ? 2 : 1, keyId: keyId(h.signer, h.keyIdForm), identity: shown, signature }))
 }
 
 const fakeGitHub = (note: string | undefined, path: string | undefined, calls: string[]) => {
@@ -371,6 +371,7 @@ oracleProperty({
       { name: "33 checks", enters: ["miss after reading"], build: () => H({ enrollments: [enroll({}, { checksPad: "to 33" })] }) },
       { name: "a note at the size limit", enters: ["hit"], build: () => H({ padding: "at limit" }) },
       { name: "a note one byte over", enters: ["miss after reading"], build: () => H({ padding: "over limit" }) },
+      { name: "a note one byte over, not JSON", enters: ["miss after reading"], build: () => H({ form: "not JSON", padding: "over limit" }) },
       { name: "identify throws", enters: ["miss before reading"], build: () => H({ identify: "throws" }) },
       { name: "identify throws a TypeError", enters: ["miss before reading"], build: () => H({ identify: "throws TypeError" }) },
       { name: "identify fails to fetch", enters: ["miss before reading"], build: () => H({ identify: "throws fetch" }) },

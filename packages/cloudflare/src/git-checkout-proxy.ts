@@ -255,10 +255,11 @@ export const checkoutPackKey = (repository: string, revision: string) => gitPack
 /** The nearest of `ancestors` (nearest first) whose depth-1 pack is stored, when `revision`'s own
  * isn't: a checkout fetches it from the store and only the commits after it (1.0-1.4 s for
  * 32-636 KiB from Artifacts, against 3.3-4.5 s for the 16 MB pack; a prefetched delta, the store). */
-export async function checkoutBaseline(repository: string, revision: string, ancestors: ReadonlyArray<string>, cache: GitPackCache): Promise<string | undefined> {
+export async function checkoutBaseline(repository: string, revision: string, ancestors: Iterable<string> | AsyncIterable<string>, cache: GitPackCache): Promise<string | undefined> {
   if (!cache.has || await cache.has(await checkoutPackKey(repository, revision))) return undefined
-  const stored = await Promise.all(ancestors.map(async ancestor => cache.has!(await checkoutPackKey(repository, ancestor))))
-  return ancestors[stored.indexOf(true)]
+  // Asked as they are read: each one further back is another read (~86 ms), and the nearest stored one is enough.
+  for await (const ancestor of ancestors) if (await cache.has(await checkoutPackKey(repository, ancestor))) return ancestor
+  return undefined
 }
 
 /** Keeping main's base pack (GitPackStore): pin a pack's key past the hour, unpin one, and swap a
@@ -280,12 +281,17 @@ export const baseRefreshAfter = 10
  * later push descends from it, so its checks fetch only a delta), and the base it replaces goes.
  * The base is keyed by its commit and read only as Git objects by Git: never a receipt input. */
 export async function pinMainBase(repository: string, revision: string, token: string, cache: GitPackCache, pins: BasePins,
-  upstream: (request: Request) => Promise<Response> = fetch, ancestors: ReadonlyArray<string> = []): Promise<"kept" | "pinned" | undefined> {
+  upstream: (request: Request) => Promise<Response> = fetch, ancestors: Iterable<string> | AsyncIterable<string> = []): Promise<"kept" | "pinned" | undefined> {
   if (!/^[0-9a-f]{40}$/.test(revision) || !cache.has) return
   // Debounced: a recent base keeps serving (no 16 MB read per landing); a stale one is replaced,
   // the new pack stored and pinned before the pointer moves, the old one kept a while after.
   const current = await pins.current?.(repository)
-  if (current && ancestors.slice(0, baseRefreshAfter).includes(current) && await cache.has(await checkoutPackKey(repository, current))) return "kept"
+  const near = async () => {
+    let back = 0
+    for await (const ancestor of ancestors) { if (ancestor === current) return true; if (++back === baseRefreshAfter) return false }
+    return false
+  }
+  if (current && await near() && await cache.has(await checkoutPackKey(repository, current))) return "kept"
   const key = await checkoutPackKey(repository, revision)
   await prefetchCheckout(repository, revision, token, cache, upstream)
   if (!await cache.has(key)) return undefined

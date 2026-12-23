@@ -65,7 +65,7 @@ jobs:
           fi
           npm pkg set version="$next"
           echo "next=$next" >> "$GITHUB_OUTPUT"
-      # pack.ts runs pnpm pack and ships Alchemy without workerd; npm publish does the OIDC exchange.
+      # npm publish does the OIDC exchange.
       - run: node packages/effect-ci/pack.ts "$RUNNER_TEMP"
       # pnpm refuses a package whose dependencies have install scripts; in a terminal, pnpx would stop and ask.
       - name: The package installs without a question, and setup starts
@@ -74,7 +74,7 @@ jobs:
           pnpm add --config.strict-dep-builds=true --config.minimum-release-age=0 "$RUNNER_TEMP"/effect-ci-*.tgz
           # Not even as an optional peer: a project that once had workerd would keep it, and its installs would fail.
           if grep workerd pnpm-lock.yaml; then exit 1; fi
-          for chunk in node_modules/effect-ci/dist/chunks/infrastructure*.js; do node "$chunk"; done
+          node node_modules/effect-ci/dist/host-setup.js
       # A package that can't start in a check's Container stops every push to every host that has it.
       - name: The package starts the way a check's Container installs it
         run: sh packages/effect-ci/starts-from-npm.sh "$(echo "$RUNNER_TEMP"/effect-ci-*.tgz)"
@@ -116,12 +116,13 @@ jobs:
           done
           exit 1
       # A release made with GITHUB_TOKEN starts no `release` workflows; a dispatch does. These run
-      # at release, not on every main push, so the runner queue stays free for this one.
+      # at release, not on every main push, so the runner queue stays free for this one. The two
+      # examples only: every example (e2e.yml) runs when someone starts it.
       - name: Run the release-time workflows
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for workflow in transition-baseline.yml e2e.yml; do
+          for workflow in transition-baseline.yml examples.yml; do
             gh workflow run "$workflow" --ref main
           done
           # A release never runs the recipes on the live host; only a dispatch by hand does.

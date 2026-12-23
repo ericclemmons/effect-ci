@@ -5,7 +5,8 @@
  * multi-minute RPC or polls a result while the check runs.
  */
 
-import type { CheckVariables } from "./branch-supersede.ts"
+import type { Because, CheckVariables } from "./branch-supersede.ts"
+import type { TimedSpan } from "./setup-times.ts"
 
 /** What a Container's Durable Object needs to run one command and report it to its run. */
 export interface CheckLaunch {
@@ -22,9 +23,15 @@ export interface CheckLaunch {
   readonly supersede?: { readonly run: string; readonly commit: string; readonly variables?: CheckVariables | undefined; readonly context: unknown }
 }
 
+/** What a command did inside and why it ran, for people only. */
+export interface CommandRan { readonly calls?: ReadonlyArray<TimedSpan>; readonly because?: Because }
+
 /** The completion event's payload: the command's result, or why there is none. */
 export type CheckOutcome =
-  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true }
+  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true
+    /** What ran inside the command. For people only. */
+    readonly calls?: ReadonlyArray<TimedSpan>
+    readonly because?: Because }
   /** `reason`: what is known of why, for the person who pushed. `neverStarted`: surely nothing of the command ran. */
   | { readonly error: string; readonly reason?: string; readonly outOfMemory?: true; readonly neverStarted?: true }
 

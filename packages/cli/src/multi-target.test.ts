@@ -34,13 +34,16 @@ test("multiple selected goals fan out, share prerequisites once, and do not invo
     workflow: CI.workflow("project", () => Effect.die("default must not run")),
     steps: { test: goal("test"), build: goal("build") },
   }
-  const result = await capture(() => main(program, ["run", "test", "build", "test", "--format=json"]))
-  assert.equal(result.code, 0)
-  assert.deepEqual(result.output.targets, ["test", "build"])
-  assert.equal(result.output.workflow, "project/test+build")
-  assert.deepEqual([...calls].sort(), ["build", "setup", "test"])
-  for (const id of ["test", "build"]) {
-    assert.deepEqual(result.output.plan.nodes.find((n: CI.PlanNode) => n.id === id).dependencies, ["setup"])
+  // Again in the same checkout: without a command their code runs each time, and the result says so.
+  for (const _ of ["first", "again"]) {
+    calls.length = 0
+    const result = await capture(() => main(program, ["run", "test", "build", "test", "--format=json"]))
+    assert.equal(result.code, 0)
+    assert.deepEqual(result.output.targets, ["test", "build"])
+    assert.equal(result.output.workflow, "project/test+build")
+    assert.deepEqual([...calls].sort(), ["build", "setup", "test"])
+    const steps: ReadonlyArray<{ id: string; status: string; durationMs?: number }> = result.output.steps
+    assert.deepEqual(steps.map(({ id, status, durationMs }) => [id, status, typeof durationMs]).sort(), ["build", "setup", "test"].map(id => [id, "ran", "number"]))
   }
 })
 

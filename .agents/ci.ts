@@ -37,28 +37,38 @@ export const testHost = group("host");
 export const testApps = group("apps");
 export const testSetup = group("setup");
 
-const shards = [1, 2] as const
+/** Setup and teardown as a release ships them: the bundle with Alchemy inside, on a fake Cloudflare account. */
+export const testPackage = CI.step("test package", function* () {
+  const workspace = (yield* install).directory("packages/effect-ci");
+  yield* workspace.exec("node build.ts");
+  yield* workspace.exec("pnpm test:setup");
+}, { timeout: "30 minutes", checkpoint: "command" });
+
+// Three shards: on a runner of its own each of two took about 8 minutes, the other checks at most 2.5.
+const shards = [1, 2, 3] as const
 const tests = shards.map(shard => CI.step(`test ${shard} of ${shards.length}`, function* () {
   const workspace = yield* install;
   yield* workspace.exec(`node scripts/test.ts rest ${shard}/${shards.length}`, { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" }));
-export const [test1, test2] = tests;
+export const [test1, test2, test3] = tests;
 
 // Oracle tests (@tanstack/oracles): every package's laws, some run against real Git. See AGENTS.md.
-// 5 minutes of work: on a GitHub runner, which runs every check at once, they wait 10 more for a CPU (scripts/machine-slots.ts).
+// A smoke test after each release (afterRelease, below), not a check on every change: they hold up no
+// pull request, merge or release.
 export const oraclesTraced = CI.step("oracles traced", function* () {
   const workspace = yield* install;
   yield* workspace.exec("node scripts/oracles.ts traced");
 }, { timeout: "30 minutes", checkpoint: "command" });
-const oracles = shards.map(shard => CI.step(`oracles ${shard} of ${shards.length}`, function* () {
+const oracleShards = [1, 2] as const
+const oracles = oracleShards.map(shard => CI.step(`oracles ${shard} of ${oracleShards.length}`, function* () {
   const workspace = yield* install;
-  yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${shards.length}`, { trace: false });
+  yield* workspace.exec(`node scripts/oracles.ts rest ${shard}/${oracleShards.length}`, { trace: false });
 }, { timeout: "30 minutes", checkpoint: "command" }));
 export const [oracles1, oracles2] = oracles;
 
 /** Every check's step name, in order (what validate runs, below). */
-export const checkNames = ["check", "test small", "test sdk", "test host", "test apps", "test setup", ...shards.map(shard => `test ${shard} of ${shards.length}`),
-  "oracles traced", ...shards.map(shard => `oracles ${shard} of ${shards.length}`), "build", "test and build tutorial"];
+export const checkNames = ["check", "test small", "test sdk", "test host", "test apps", "test setup", "test package", ...shards.map(shard => `test ${shard} of ${shards.length}`),
+  "build", "test and build tutorial"];
 
 export const build = CI.step("build", function* () {
   const workspace = yield* install;
@@ -73,7 +83,10 @@ export const tutorial = CI.step("test and build tutorial", function* () {
 
 // Independent checks run together and each reports its failure; what yields
 // validate waits for all of them.
-export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, ...tests, oraclesTraced, ...oracles, build, tutorial]);
+export const validate = CI.all([check, testSmall, testSdk, testHost, testApps, testSetup, testPackage, ...tests, build, tutorial]);
+
+// After each release, once, on main as it is then (a dispatch: publish.yml starts it on GitHub; the run names the commit).
+export const afterRelease = CI.all([oraclesTraced, ...oracles]);
 
 const deployments = platformApps.map(app => CI.step(`deploy ${app}`, function* () {
   yield* validate;
@@ -136,5 +149,6 @@ export default CI.on({
   },
   PullRequest: validate,
   MergeQueue: validate,
+  Dispatch: afterRelease,
   FlagChanged: ({ flag, enabled }) => enabled ? announce(flag) : Effect.void,
 });

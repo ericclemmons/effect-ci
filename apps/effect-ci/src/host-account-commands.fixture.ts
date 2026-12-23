@@ -12,8 +12,8 @@ export const account = (t: TestContext) => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-account-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const run = (op: string, options: object = {}): Said => {
-    const { PATH } = process.env;
-    const done = spawnSync(process.execPath, [fileURLToPath(new URL("./host-account.fixture.ts", import.meta.url)), directory, JSON.stringify({ op, ...options })], { env: { PATH }, encoding: "utf8", timeout: 180_000 });
+    const { PATH, SETUP_CODE } = process.env;
+    const done = spawnSync(process.execPath, [fileURLToPath(new URL("./host-account.fixture.ts", import.meta.url)), directory, JSON.stringify({ op, ...options })], { env: { PATH, ...(SETUP_CODE ? { SETUP_CODE } : {}) }, encoding: "utf8", timeout: 180_000 });
     assert.equal(done.status, 0, done.stderr);
     return JSON.parse(done.stdout.trim().split("\n").at(-1)!) as Said;
   };

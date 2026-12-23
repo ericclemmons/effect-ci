@@ -70,6 +70,15 @@ if (process.env.EFFECT_CI_HOST_VARIABLES) {
   })
 }
 
+// Where the host reads what ran in here and when, for `ci profile`.
+const callsFile = process.env.EFFECT_CI_CALLS
+delete process.env.EFFECT_CI_CALLS
+if (callsFile) {
+  const [{ recordCalls }, { appendFileSync }] = await Promise.all([import("@effect-ci/ci/internal"), import("node:fs")])
+  recordCalls(line => { try { appendFileSync(callsFile, line) } catch { /* Only for people. */ } })
+}
+
 const { runCli } = await import("./index.ts")
+if (callsFile) (await import("@effect-ci/ci/internal")).recordCall("node: load ci", performance.timeOrigin)
 
 await runCli(local.args)

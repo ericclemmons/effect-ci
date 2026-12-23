@@ -12,6 +12,13 @@ on:
         required: false
         type: string
         default: "[]"
+      matrix:
+        description: >-
+          JSON job matrix. Each job has a mode (plan or execute); an execute job may add a group name and its own
+          actions (a JSON array), so several runners split one workflow under the same check names.
+        required: false
+        type: string
+        default: '{"mode":["plan","execute"]}'
       runs-on:
         description: JSON array of labels selecting the GitHub runner
         required: false
@@ -77,7 +84,7 @@ env:
 
 jobs:
   run:
-    name: ${{ matrix.mode }}
+    name: ${{ matrix.mode }}${{ matrix.group && format(' ({0})', matrix.group) || '' }}
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     # Planning never deploys, so only execution waits for environment reviewers.
     environment: ${{ matrix.mode == 'execute' && inputs.environment || '' }}
@@ -85,8 +92,7 @@ jobs:
       EFFECT_CI_CHECK_PUBLIC_KEY: ${{ secrets.EFFECT_CI_CHECK_PUBLIC_KEY }}
     strategy:
       fail-fast: false
-      matrix:
-        mode: [plan, execute]
+      matrix: ${{ fromJSON(inputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
@@ -104,7 +110,8 @@ jobs:
         if: matrix.mode == 'execute' && inputs.cache
         env:
           CACHE_WORKFLOW: ${{ inputs.workflow }}
-          CACHE_NAMESPACE: ${{ inputs.cache-key }}
+          # Each group of a split run keeps its own cache; one key would keep only the first group's.
+          CACHE_NAMESPACE: ${{ inputs.cache-key }}${{ matrix.group && format(':{0}', matrix.group) || '' }}
           CACHE_EXTRA_INPUTS: ${{ hashFiles(inputs.cache-key-files) }}
           CACHE_PATHS: ${{ inputs.cache-path }}
         run: node scripts/github-cache.ts
@@ -130,11 +137,12 @@ jobs:
           EFFECT_CI_EVENT: ${{ inputs.event || github.event_name }}
           EFFECT_CI_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           EFFECT_CI_WORKFLOW: ${{ inputs.workflow }}
-          EFFECT_CI_ACTIONS: ${{ inputs.actions }}
+          EFFECT_CI_ACTIONS: ${{ matrix.actions || inputs.actions }}
+          EFFECT_CI_GROUP: ${{ matrix.group || '' }}
           DRY_RUN: ${{ matrix.mode == 'plan' && '1' || '' }}
           EFFECT_CI_REQUIRE_STEPS: ${{ inputs.require-steps && '1' || '' }}
           # This step starts only after GitHub's environment protection rules approve the job.
           EFFECT_CI_APPROVAL: ${{ matrix.mode == 'execute' && inputs.environment != '' && 'approved' || '' }}
           EFFECT_CI_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          EFFECT_CI_EXTERNAL_ID: github-actions:${{ github.run_id }}:${{ github.run_attempt }}:${{ inputs.workflow }}:${{ matrix.mode }}
+          EFFECT_CI_EXTERNAL_ID: github-actions:${{ github.run_id }}:${{ github.run_attempt }}:${{ inputs.workflow }}:${{ matrix.mode }}${{ matrix.group && format(':{0}', matrix.group) || '' }}
         run: node packages/github/run.run.ts

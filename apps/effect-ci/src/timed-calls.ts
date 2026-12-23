@@ -1,4 +1,5 @@
 import type { SpanLog } from "@effect-ci/cloudflare";
+import type { RunSteps } from "./run-steps.ts";
 
 /** One request's calls (packages/cloudflare/src/spans.ts), as an interface: that package loads only in a Worker. */
 export type Calls = Pick<SpanLog, "time">;
@@ -18,6 +19,16 @@ export const timedCalls = <T extends object>(calls: Calls, name: string, target:
     };
   },
 });
+
+/** What a push's request did here, for the pusher's `ci profile`, on this host's clock: names and times only. */
+export interface RequestCalls { readonly received: number; readonly answered: number; readonly calls: ReturnType<SpanLog["take"]>;
+  /** With a push's last line: when its CI ended, the runs it followed with their checks, and what the host said about the push itself. */
+  readonly ended?: number; readonly ran?: ReturnType<RunSteps["take"]>; readonly notes?: ReadonlyArray<string>;
+  /** An earlier run answered the push, so nothing ran. */
+  readonly earlier?: string }
+/** `ci push` asks for them with this header, and reads them in it. Those of the push itself come as its last line, after this word. */
+export const callsHeader = "effect-ci-calls";
+export const callsLine = "calls ";
 
 /** For the log: when each call started after `from`, and how long it took (ms). A push that follows a long run has only its first. */
 export const callLines = (spans: ReturnType<SpanLog["take"]>, from: number): ReadonlyArray<string> =>

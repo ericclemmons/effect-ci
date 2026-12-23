@@ -86,7 +86,7 @@ const authoredWorkflow = (file) =>
   cpSync(fileURLToPath(new URL(file, import.meta.url)), join(project, ".agents/ci.ts"));
 const authored = (label) => {
   const output = run("run", "build", "--format=text", "-v");
-  if (!/✓ build depends on install/.test(output))
+  if (!/^✓ (passed in|nothing they read changed)/m.test(output))
     throw new Error(`${label}: the build did not pass`);
   if (existsSync(join(project, "vite.config.js")))
     throw new Error(`${label}: a synthesized vite.config.js was left behind`);

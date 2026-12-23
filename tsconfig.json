@@ -8,6 +8,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "exactOptionalPropertyTypes": true,
+    // Types come from source, not from the package's dist: on a fresh checkout `pnpm check` builds that while it lints.
+    "paths": { "effect-ci": ["./packages/ci/src/index.ts"], "effect-ci/*": ["./packages/ci/src/*.ts"] },
     "plugins": [
       {
         "name": "@effect/language-service",
