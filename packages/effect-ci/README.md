@@ -43,4 +43,4 @@ Agents skip the browser with an Access service token:
 CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… ci push --format=json
 ```
 
-Requires Node.js 24 or newer.
+Requires Node.js 22.19 or newer.

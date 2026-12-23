@@ -71,7 +71,7 @@ const isProtected = async ({ commit, push, storageHead }: Awaited<ReturnType<typ
 
 /** `ci push` of the branch checked out in `work`. */
 const ciPush = ({ dir, work, port, run }: Awaited<ReturnType<typeof setup>>) =>
-  run(work, [join(import.meta.dirname, "../../../packages/cli/src/effect-ci.ts"), "push", "--format=text"], { command: process.execPath, env: {
+  run(work, [join(import.meta.dirname, "../../../packages/cli/src/effect-ci.ts"), "push", "--format=text"], { command: process.env.EFFECT_CI_CLI_NODE ?? process.execPath, env: {
     PATH: process.env.PATH!, HOME: dir, GIT_CONFIG_GLOBAL: join(dir, "gitconfig"), EFFECT_CI_NO_LOCAL: "1",
     EFFECT_CI_REMOTE_URL: `http://127.0.0.1:${port}`, EFFECT_CI_REMOTE_TOKEN: "push-token" } });
 

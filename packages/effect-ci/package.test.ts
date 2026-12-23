@@ -64,7 +64,7 @@ test("npm gets the dependencies package.json lists", () => {
   }
 })
 
-test("the built CLI checks the Node.js version before it links anything that needs Node.js 24", () => {
+test("the built CLI checks the Node.js version before it links anything that needs Node.js 22.15", () => {
   // Node.js links every static import before running any code: an export missing from an older
   // Node.js (node:module registerHooks) fails there, and the version check would never print.
   const bin = join(root, manifest.bin["effect-ci"]), seen = new Set<string>(), queue = [bin]
