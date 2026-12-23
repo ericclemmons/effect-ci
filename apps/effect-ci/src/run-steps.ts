@@ -4,7 +4,8 @@
 /** One check, in ms on the host's clock. */
 export interface HostStep {
   readonly id: string;
-  readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled";
+  /** `running`: its run was still going when this was read. */
+  readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled" | "running";
   /** Absent for one that never started. */
   readonly start?: number;
   readonly end?: number;
@@ -24,6 +25,9 @@ export interface HostStep {
   readonly why?: string;
 }
 
+/** The host's own steps: they run in the run's own Container, never a check's. */
+export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
+
 /** Why a check ran, in a few words. */
 export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
   switch (reason) {
@@ -40,7 +44,7 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
 
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 
-type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number };
+type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number; run?: string };
 
 /** A Workflow step's check: `start:"test"-1`, `command:["test",3]:result-1`, after `<image>:` in a project's own image. */
 const named = /^(?:[^:["]+:)?(check|slot|start|pause|command|file):\[?"((?:[^"\\]|\\.)*)"(?:,(\d+))?/;
@@ -50,16 +54,18 @@ export class RunSteps {
   readonly #steps = new Map<string, Seen>();
   readonly #containers = new Set<string>();
   readonly #runs: string[] = [];
+  readonly #ended = new Set<string>();
 
   follow(run: string): void { if (!this.#runs.includes(run)) this.#runs.push(run); }
 
   saw(run: string, { type, timestamp, stepName, output }: StepsEvent): void {
     this.follow(run);
+    if (/^workflow_(completed|errored|terminated)$/.test(type ?? "")) this.#ended.add(run);
     const [, kind, quoted] = typeof stepName === "string" && named.exec(stepName) || [];
     if (!kind || typeof timestamp !== "number") return;
     const id = JSON.parse(`"${quoted}"`) as string, key = `${run} ${id}`;
     if (id === "project workflow") return;
-    const step = this.#steps.get(key) ?? { id };
+    const step = this.#steps.get(key) ?? { id, run };
     this.#steps.set(key, step);
     if (kind === "check") {
       let value = output;
@@ -90,7 +96,8 @@ export class RunSteps {
   /** In the order they started. A check that ran in one of the runs isn't one that another run reused. */
   take(): { readonly runs: ReadonlyArray<string>; readonly containers: number; readonly steps: ReadonlyArray<HostStep> } {
     const steps = new Map<string, HostStep>();
-    for (const { asked: _, ...step } of this.#steps.values()) {
+    for (const { asked: _, run, ...step } of this.#steps.values()) {
+      if (!step.status && step.start !== undefined && !this.#ended.has(run!) && !hostSteps.has(step.id!)) step.status = "running";
       if (!step.id || !step.status) continue;
       const { start, end, own, waitMs, ...what } = step as HostStep, known = steps.get(step.id);
       if (known && known.status !== "reused" && what.status !== "ran" && what.status !== "failed") continue;

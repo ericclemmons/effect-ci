@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { RunSteps } from "@effect-ci/app/run-steps"
 import { hostSteps, runJson, type StepTime } from "./run-record.ts"
 import { renderWaterfall } from "./waterfall.ts"
 
@@ -121,4 +122,20 @@ test("a push's waterfall: two totals, each check lighter until its own command b
   assert.equal(end(true, { earlier: true, why: "already passed on feature" }), "✓ already passed on feature · push 0.5 s, then CI 0.9 s")
   assert.equal(end(false, { superseded: true }), "↷ superseded · push 0.5 s, then CI 0.9 s")
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
+})
+
+test("a check whose run was still going when the push stopped following it says so; the host's own steps and a run that ended don't", () => {
+  const seen = new RunSteps(), step = (run: string, type: string, stepName: string, timestamp: number, output?: object) => seen.saw(run, { type, stepName, timestamp, output })
+  step("branch", "step_started", `start:"checkout"-1`, 0)
+  step("branch", "step_started", `start:"lint"-1`, 1000); step("branch", "step_completed", `check:"lint"-1`, 3000, { result: "passed" })
+  step("branch", "step_started", `start:"test"-1`, 1000)
+  step("other", "step_started", `start:"docs"-1`, 1000); seen.saw("other", { type: "workflow_errored", timestamp: 2000 })
+  const steps = hostSteps(seen.take().steps, 0, 9000)
+  assert.deepEqual(steps.map(({ id, status, durationMs }) => [id, status, durationMs]), [["lint", "ran", 2000], ["test", "running", 8000]])
+  const run = { ok: true, totalMs: 9000, steps, calls: [], host: { url: "https://host.example/runs/1" } }, lines = renderWaterfall(run).split("\n")
+  assert.match(lines[0]!, /ran 1 · still running 1$/)
+  assert.match(lines.find(line => line.startsWith("  test"))!, /8\.0 s .*█ {2}still running$/); assert.match(lines.find(line => line.startsWith("  lint"))!, /← longest$/)
+  assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
+  const json = runJson(run)
+  assert.deepEqual([json.longest, json.steps[1]], ["lint", { id: "test", status: "running", durationMs: 8000 }])
 })

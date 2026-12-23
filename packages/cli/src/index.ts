@@ -260,7 +260,7 @@ const pushedRun = async ({ lines, checks }: PushResult, ok: boolean, tookMs: num
   const followed = checks?.ran.runs ?? await runsIn(lines), id = followed[0] ?? checks?.earlier ?? (await runsIn(lines))[0], url = urls.find(url => id && url.endsWith(`/${id}`))
   // Why the host took an earlier pass, where it isn't that nothing they read changed.
   const already = lines.map(line => /^✓ .*?: (already passed .+?)(?: \(|: https?:|$)/.exec(line)?.[1]).find(Boolean)
-  return { ...(id ? { id } : {}), ok, totalMs, steps: checks ? hostSteps(checks.ran.steps, checks.stored) : [], calls: [],
+  return { ...(id ? { id } : {}), ok, totalMs, steps: checks ? hostSteps(checks.ran.steps, checks.stored, checks.ended) : [], calls: [],
     host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(superseded ? { superseded } : {}), ...(checks ? {} : { unsaid: true }), ...(ok && checks && !followed.length ? { earlier: true, ...(checks.commit ? { commit: checks.commit, why: "only the commit id changed" } : already ? { why: already } : {}) } : {}) } }
 }
 
@@ -446,7 +446,7 @@ const hostRun = async (found: ReadonlyArray<{ readonly id: string; readonly even
   for (const { id, events } of found) for (const event of events) seen.saw(id, event)
   const { steps, containers } = seen.take(), at = found.flatMap(({ events }) => events.map(({ timestamp }) => timestamp)), id = found[0]?.id
   return { ...(id ? { id } : {}), ok: !found.some(({ events }) => events.some(({ type }) => /^workflow_(errored|terminated)$/.test(type))), totalMs: timeline.totalMs,
-    steps: hostSteps(steps, times?.stored ?? (at.length ? Math.min(...at) : 0)),
+    steps: hostSteps(steps, times?.stored ?? (at.length ? Math.min(...at) : 0), at.length ? Math.max(...at) : undefined),
     calls: [...timeline.push?.rows ?? [], ...timeline.rows].filter(row => !row.uncovered).map(({ lane, runId, name, where, startMs, endMs }) => ({ ...(runId === "push" || lane === "run" ? {} : { step: lane }), name, where, startMs, endMs })),
     host: { ...(id ? { url: `${origin}/runs/${id}` } : { earlier: true }), ...(timeline.push && !timeline.push.hostOnly ? { pushMs: timeline.push.totalMs } : {}), ...(containers ? { containers } : {}) } }
 }

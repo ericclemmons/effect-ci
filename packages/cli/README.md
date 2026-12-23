@@ -91,7 +91,7 @@ failed one `× <step>  <time>  failed`.
 }
 ```
 
-- `status`: `ran`, `failed`, `cancelled`, `skipped`, or `waiting` for an approval. Reused steps are only named, but for one that is reused although the commit id changed:
+- `status`: `ran`, `failed`, `cancelled`, `skipped`, `waiting` for an approval, or on a host `running`: not over yet when the command ended, `durationMs` until then. Reused steps are only named, but for one that is reused although the commit id changed:
   `{ "id": "build", "status": "reused", "commit": "7ffcb8d…", "why": { "reason": "commit-id-only" } }`. `commit` is the one it ran on.
   No `steps` at all: the host didn't say what its checks did.
 - `why.reason` is what the reuse decision found first:
@@ -117,9 +117,9 @@ $ ci run lint build
   lint    │ $ vp lint src ⚡ cached
   build   │ $ vp build ⚡ cached
 …
-✓ passed in 1.3 s                                               ran 1 · reused 3
+✓ passed in 1.3 s                                               ran 1 · reused 2
 
-  ⚡ 3 reused  checkout, build, lint
+  ⚡ 2 reused  build, lint
   install  0.1 s             ███  always runs: checks installed packages
 ```
 
@@ -166,9 +166,9 @@ A script that starts several Vite+ tasks says how many of them were reused:
 $ ci run lint
 $ vp lint ⚡ cached
 …
-✓ passed in 1.1 s                                               ran 1 · reused 2
+✓ passed in 1.1 s                                               ran 1 · reused 1
 
-  ⚡ 2 reused  checkout, lint
+  ⚡ 1 reused  lint
   install  0.1 s             ███  always runs: checks installed packages
 ```
 

@@ -39,8 +39,8 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const paint = (code: string, text: string) => colour && text ? `\x1b[${code}m${text}\x1b[39m` : text
   const orange = (text: string) => paint("38;5;208", text), grey = (text: string) => paint("90", text)
   const of = (status: StepTime["status"]) => run.steps.filter(step => step.status === status)
-  const ran = of("ran"), reused = of("reused"), failed = of("failed"), waiting = of("waiting"), idle = of("skipped")
-  const all = [...ran, ...failed, ...of("cancelled"), ...waiting].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
+  const ran = of("ran"), reused = of("reused"), failed = of("failed"), waiting = of("waiting"), running = of("running"), idle = of("skipped")
+  const all = [...ran, ...failed, ...of("cancelled"), ...waiting, ...running].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
   const timed = loud.length || reused.length ? loud : all
   // Two totals, never one sum: CI's begins when the host has the code.
   const { host } = run, took = host ? `${host.pushMs === undefined ? "" : `push ${seconds(host.pushMs)}, then `}CI ${seconds(run.totalMs)}` : seconds(run.totalMs)
@@ -52,8 +52,8 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const sameFiles = sources.length === 1 && !other.length ? from(sources[0]!) : undefined
   if (run.ok && !timed.length) return `✓ ${sameFiles ? sameFiles : host?.why ? host.why : reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
-  const longest = timed.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, timed[0]!)
-  const counts = [["ran", timed.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
+  const over = timed.filter(step => step.status !== "running"), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0]!)
+  const counts = [["ran", over.length], ["still running", timed.length - over.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
   const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : host?.superseded && !failed.length ? `↷ superseded · ${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
@@ -66,7 +66,7 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const left = 2 + names + 2 + times + 2, mark = "← longest"
   const allFirst = rows.every(step => step.why?.reason === "first-run" || step.why?.reason === "always")
   const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst && step.why?.reason === "first-run" ? "" : whyText(step.why) ?? ""
-  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
+  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   if (!rows.length) return `${lines[0]}${about}`
