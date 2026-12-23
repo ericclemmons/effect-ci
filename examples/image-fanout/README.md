@@ -1,5 +1,8 @@
 # Run parallel checks with dependencies preinstalled
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare`, `@effect-ci/local-container`, `@effect-ci/alchemy-cloudflare`, `@effect-ci/app` are not on npm.
+
 Bake the lockfile's packages into the CI image, then give every check its own
 Container: it starts from that image, checks the commit out and installs
 offline. No workspace is snapshotted or restored.

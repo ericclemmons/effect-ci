@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 // Each branch deploys one at a time; a new push cancels that branch's earlier deploy.
 const group = (event: CI.Event) => `deploy-${event.ref}`

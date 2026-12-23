@@ -1,5 +1,8 @@
 # Skip steps that already passed with the same inputs
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/github` is not on npm.
+
 Avoid repeating a step that already passed for the same traced inputs, on any
 commit: after a rebase or a squash merge too.
 

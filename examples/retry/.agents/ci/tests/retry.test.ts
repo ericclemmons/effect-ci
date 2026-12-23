@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import workflow from "../../ci.ts"
 
 test("first attempt fails, second succeeds, and each new run retries independently", async () => {

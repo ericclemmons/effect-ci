@@ -57,7 +57,7 @@ protected `main`, never replaced.
    ```
 
 "Up to date" means the checked files are the ones that merge. If main moved, GitHub
-asks for an update first (or its merge queue makes one), and the job checks that.
+asks for an update first, and the job checks that.
 
 ## A pull request
 
@@ -120,6 +120,9 @@ The job holds one GitHub runner while the host runs, so GitHub bills those minut
 too (public repositories: free). A pass the host reuses ends in seconds.
 
 ## Why `effect-ci push` and not `git push`
+
+A push to a branch goes through, and its checks run as a side effect; `effect-ci push`
+is the command that fails when they fail, which is why the job uses it.
 
 A plain `git push` to the host runs the same checks but **exits 0 when a check
 on a branch fails**: Git reports the branch update as accepted. `effect-ci push`

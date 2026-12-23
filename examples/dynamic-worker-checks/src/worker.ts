@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci";
+import * as CI from "effect-ci";
 import * as Dynamic from "@effect-ci/cloudflare-dynamic-worker";
 import * as Tools from "@effect-ci/source-tools";
 import * as Effect from "effect/Effect";

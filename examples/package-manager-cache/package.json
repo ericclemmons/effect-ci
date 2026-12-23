@@ -8,7 +8,7 @@
     "dev": "cf dev"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*"
   },
   "devDependencies": {

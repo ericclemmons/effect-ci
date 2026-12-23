@@ -1,5 +1,8 @@
 # Run each Turborepo task as a separate CI job
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare`, `@effect-ci/local-container` are not on npm.
+
 Build a shared TypeScript library, a storefront, and an inventory dashboard.
 These are the same app sources, package scripts, lockfile, and Turbo configuration
 as [the single-machine Turbo recipe](../turbo-ci). There are no sleeps, synthetic

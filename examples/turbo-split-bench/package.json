@@ -7,7 +7,7 @@
     "deploy": "alchemy deploy --stage turbo-split-bench"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*",
     "@effect-ci/local-container": "workspace:*",
     "effect": "4.2.1",

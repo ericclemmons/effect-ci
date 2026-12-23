@@ -1,5 +1,8 @@
 # Add system tools to your CI image
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/local-container` is not on npm.
+
 Add an operating-system package, here ImageMagick, to the image your workflow
 runs in. Write it once in a Dockerfile; the Effect CI host and `effect-ci run`
 both build that Dockerfile, so no action installs anything at run time.
