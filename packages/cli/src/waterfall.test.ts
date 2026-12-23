@@ -127,6 +127,17 @@ test("a push's waterfall: two totals, each check lighter until its own command b
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
 })
 
+test("a check that waited for a free Container counts as one Container, with the time it waited", () => {
+  const seen = new RunSteps(), step = (type: string, stepName: string, timestamp: number, output?: unknown) => seen.saw("run", { type, stepName, timestamp, output })
+  step("step_started", `start:"test"-1`, 1000); step("step_completed", `start:"test"-1`, 1050, false)
+  assert.equal(seen.take().containers, 0)
+  step("wait_started", `slot:"test":granted-1`, 1100); step("wait_completed", `slot:"test":granted-1`, 3100)
+  step("step_started", `start:"test"-2`, 3100); step("step_completed", `start:"test"-2`, 3200)
+  step("step_started", `start:"lint"-1`, 1000); step("step_completed", `start:"lint"-1`, 1050, true)
+  assert.equal(seen.take().containers, 2)
+  assert.equal(seen.take().steps.find(({ id }) => id === "test")?.waitMs, 2000)
+})
+
 test("a check whose run was still going when the push stopped following it says so; the host's own steps and a run that ended don't", () => {
   const seen = new RunSteps(), step = (run: string, type: string, stepName: string, timestamp: number, output?: object) => seen.saw(run, { type, stepName, timestamp, output })
   step("branch", "step_started", `start:"checkout"-1`, 0)
