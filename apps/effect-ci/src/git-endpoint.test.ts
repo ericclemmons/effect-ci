@@ -338,6 +338,37 @@ test("a push on top of a commit that fails ahead of it is not told it is checked
   assert.ok(progress.includes(`effect-ci: ${a} ahead did not land; ${b} contains it: checking ${b} again`), progress.join("\n"));
 });
 
+test("a run that failed with a commit ahead of it is never reported after the push heard of its next one", async t => {
+  const { states, created, workflow, commit, push, holdRuns, release, setEvents, restore } = host();
+  t.after(restore);
+  holdRuns();
+  // The run's last event comes, and the push looks up why it failed: the queue has the next run by then.
+  const asks = new Set<string>(), { get } = workflow;
+  setEvents(async id => {
+    while (states.get(id)?.includes(":")) await new Promise(resolve => setTimeout(resolve, 1));
+    if (id !== created[1]) return new Response("");
+    asks.add(id);
+    return new Response(`${JSON.stringify({ eventId: 1, type: "workflow_errored" })}\n`);
+  });
+  workflow.get = async id => {
+    if (asks.delete(id)) {
+      while (created.length < 3) await new Promise(resolve => setTimeout(resolve, 1));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return get(id);
+  };
+  const first = push("refs/heads/main", base, commit(base, { "broken.txt": 1 }, "broken"));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const top = commit(base, { "top.txt": 2 }, "top"), second = push("refs/heads/main", base, top);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [, { progress, report }] = await Promise.all([first, second]);
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
+  const next = progress.findIndex(line => line.includes("ahead did not land"));
+  assert.ok(next > 0, progress.join("\n"));
+  assert.deepEqual(progress.slice(next).filter(line => line.includes("checks failed")), [], progress.join("\n"));
+});
+
 test("a run waiting for approval at the front: pushes behind it hear why they wait, and a re-push joins its entry", async t => {
   const { refs, created, commit, push, history, holdForApproval, release, restore } = host();
   t.after(restore);
