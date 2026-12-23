@@ -40,8 +40,9 @@ Add a Notifications **generic webhook** destination:
 - Secret: the host's `EFFECT_CI_EVENTS_SECRET`
 
 Then send a Workers alert policy to that destination. Each alert becomes a
-`WorkersAlert` with `worker`, `alert` (the alert type), `url` and `text`. One
-alert is one run, so a resent alert doesn't run twice.
+`WorkersAlert` with `worker` (the policy's name when the alert doesn't name one
+Worker), `alert` (the alert type), `url` and `text`. One alert is one run, so a
+resent alert doesn't run twice.
 
 ## Your own events
 
