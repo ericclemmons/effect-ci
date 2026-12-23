@@ -452,6 +452,9 @@ const timedSupersede = (plain: Awaited<ReturnType<typeof runSupersede>>, calls: 
   ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
   ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}),
   changes: (from: string, to: string) => calls.time("worker", "changes between commits", () => plain.changes(from, to)),
+  ...(plain.pushed ? { pushed: (commit?: string) => calls.time("worker", "the branch's own runs", () => plain.pushed!(commit)) } : {}),
+  ...(plain.landings ? { landings: () => calls.time("worker", "what landed", () => plain.landings!()) } : {}),
+  ...(plain.mainLandings ? { mainLandings: () => calls.time("worker", "what landed", () => plain.mainLandings!()) } : {}),
   ...(plain.variables ? { variables: { ...plain.variables, ...(plain.variables.plain ? { plain: () => calls.time("worker", "givenPlain", async () => plain.variables!.plain!()) } : {}) } } : {}) } : plain;
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
@@ -553,6 +556,8 @@ const releaseContainer = (exports: unknown, name: string, reason: string) => ret
 /** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
 const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
+/** The Containers this try of a run is done with. They stop beside its last steps: it ends once they have. */
+const releasing = new WeakMap<object, Array<Promise<unknown>>>();
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
 /** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
@@ -765,7 +770,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
         releasePlan: () => releaseContainer(exports, workspace, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
-        releaseCheck: stepId => releaseCheck(exports, parameters, instanceId, stepId),
+        releaseCheck: async stepId => {
+          const started = Date.now(), released = releaseCheck(exports, parameters, instanceId, stepId)
+            .then(() => console.info("[phase] check Container stopped", { revision: parameters.revision, check: stepId, ms: Date.now() - started }));
+          const going = releasing.get(parameters);
+          if (going) going.push(released); else await released;
+        },
         holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
@@ -1063,10 +1073,12 @@ export class EffectCIWorkflow extends RunWorkflow {
       checkEnds.set(payload, end => { ended.push(end); ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
       const planned: { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
       plans.set(payload, planned);
+      const stopping: Array<Promise<unknown>> = [];
+      releasing.set(payload, stopping);
       const result = markReused(await super.run({ ...event, payload }, step).catch((error: unknown) => {
         const ask = imageAsks.get(payload);
         throw ask ? new ImageAsked(ask) : error;
-      }).finally(() => Promise.all(ends)), ended);
+      }).finally(() => Promise.all([...ends, ...stopping])), ended);
       done = GitHubCloudflare.runBuild(event.payload) === undefined;
       const { plan, asked } = planned, checks = plan?.checks.flatMap(id => asked.get(id) ?? []);
       // Green, and it asked about every check it planned: a forced run, or one that left a check to another commit, didn't.
