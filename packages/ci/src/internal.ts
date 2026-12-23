@@ -618,6 +618,10 @@ export const memoryMib = (memory: `${number} GiB` | undefined): number | undefin
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))
 }
 
+/** How often a plan here gave the project's code an answer only a run knows: a question asked after one may not be what a run
+ * would ask. Only counts up, so plans at the same time can only make each other more careful. */
+export const planGuesses = { count: 0 }
+
 /** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
 export const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })
 

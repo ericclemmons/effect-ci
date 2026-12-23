@@ -33,7 +33,7 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
@@ -224,6 +224,8 @@ export interface PlanApproval {
   readonly after: number
   /** `reused` when a matching earlier approval answered it. */
   readonly status: "planned" | "waiting" | "approved" | "rejected" | "reused"
+  /** In a plan: code before it learned something only a run knows, so a run may ask something else, or nothing. */
+  readonly guessed?: true
 }
 
 export interface PlanNode {
@@ -538,8 +540,14 @@ export class Attempt extends Context.Service<Attempt, number>()("@effect-ci/Atte
 
 /** Capability-backed actions must be able to declare dependencies without executing during planning. */
 export const executionMode = Effect.gen(function* () {
-  return (yield* Runtime).mode
+  return guessing(yield* Runtime).mode
 })
+const currentMode = Effect.map(Runtime, ({ mode }) => mode)
+/** The project's code learns something here that a run may answer otherwise. */
+const guessing = (runtime: RuntimeShape): RuntimeShape => {
+  if (runtime.mode === "plan") planGuesses.count++
+  return runtime
+}
 
 /**
  * In a plan, succeeds with `value` instead of running the effect:
@@ -550,14 +558,14 @@ export const whenPlanning: {
   <A2>(value: () => A2): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A | A2, E, R | Runtime>
   <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime>
 } = dual(2, <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime> =>
-  Effect.flatMap(Runtime, (runtime): Effect.Effect<A | A2, E, R> => runtime.mode !== "plan" ? self : Effect.map(Effect.serviceOption(CurrentStep), step => {
+  Effect.flatMap(Runtime, (runtime): Effect.Effect<A | A2, E, R> => guessing(runtime).mode !== "plan" ? self : Effect.map(Effect.serviceOption(CurrentStep), step => {
     if (step._tag === "Some" && step.value === "$workflow") runtime.guess.given.add("CI.whenPlanning")
     return value()
   })))
 
 /** Whether this run skips cache reuse, so toolchains can bypass their own caches too. */
 export const forced = Effect.gen(function* () {
-  return (yield* Runtime).force
+  return guessing(yield* Runtime).force
 })
 class PolicyBody extends Context.Service<PolicyBody, boolean>()("@effect-ci/PolicyBody") {}
 
@@ -866,7 +874,7 @@ export const secret = (
     markedSecrets.names.add(name)
     yield* gateReplay
 
-    if (runtime.mode === "plan") {
+    if (guessing(runtime).mode === "plan") {
       return Redacted.make("", { label: name })
     }
 
@@ -961,6 +969,7 @@ export type WorkspaceKind = "local" | "remote"
 const lookedFor = (found: boolean) => Effect.gen(function* () {
   const { guess, mode } = yield* Runtime, stepId = yield* CurrentStep
   if (mode !== "plan" || (yield* OwnLookup)) return
+  planGuesses.count++
   if (!found) guess.absent.add(stepId)
   if (stepId === "$workflow") guess.given.add(stepId)
 })
@@ -1177,7 +1186,7 @@ export class Workspace {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
 
-      return yield* runtime.checkpoint(stepId, workspace, name)
+      return yield* guessing(runtime).checkpoint(stepId, workspace, name)
     })
   }
 
@@ -1187,7 +1196,7 @@ export class Workspace {
   changed(patterns: string | ReadonlyArray<string>): Effect.Effect<boolean, unknown, Runtime | CurrentStep> {
     const workspace = this
     return Effect.gen(function* () {
-      return yield* (yield* Runtime).changed(yield* CurrentStep, workspace, patterns)
+      return yield* guessing(yield* Runtime).changed(yield* CurrentStep, workspace, patterns)
     })
   }
 
@@ -1356,7 +1365,7 @@ const vitePlusRun = (
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
-  const executing = (yield* executionMode) === "execute"
+  const executing = (yield* currentMode) === "execute"
   const root = Trace.cacheRoot(workspace.cwd)
   // The run plan, as Vite+ sees it now: before the run, what it read last time; after, what it read.
   const readPlan = Effect.tryPromise(async () => (await promisify(execFile)("sh",
@@ -1472,7 +1481,7 @@ const vitePlusRun = (
 const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
-    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, shown)
+    if ((yield* currentMode) !== "execute") return yield* workspace.exec(command, shown)
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const replay = yield* ownReplay
@@ -1671,7 +1680,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
  */
 const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
+    const script = (yield* currentMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
     const tasks = script ? aliasTasks(workspace.cwd, script) : undefined
     if (tasks) {
@@ -2420,7 +2429,7 @@ export const optional = <A, E, R>(
 
   const optionalEffect = Effect.gen(function* () {
     const runtime = yield* Runtime
-    yield* runtime.markOptional(stepId)
+    yield* guessing(runtime).markOptional(stepId)
     if (yield* PlanGate) return yield* effect.pipe(Effect.provideService(Asking, { ...(yield* Asking), optional: true }),
       Effect.catchIf((error) => { const failed = unlooked(error); return failed instanceof CheckFailed && failed.check.own && failed.check.id === stepId }, () => Effect.undefined))
     return yield* effect.pipe(
@@ -2570,7 +2579,7 @@ export interface GroupRun {
  */
 export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupRun>, unknown, Runtime | WorkflowEvent> =>
   Effect.gen(function* () {
-    const runtime = yield* Runtime
+    const runtime = guessing(yield* Runtime)
     if (runtime.mode === "plan") return []
     const { coordinator } = runtime
     if (!coordinator) return yield* Effect.fail(new WorkflowPlanError("CI.runs needs a shared concurrency coordinator"))
@@ -2938,6 +2947,7 @@ const makeRuntime = (
     }
     /** What each step, and the workflow, got from other steps so far. */
     const received = new Map<string, Map<string, unknown>>()
+    const guessesBefore = planGuesses.count
     const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>() }
     const demanders = new Map<string, Set<string>>()
     /** What a step may hold of that: its own, and for one made while others ran, theirs. */
@@ -3851,6 +3861,7 @@ const makeRuntime = (
           summary: request.summary ?? "",
           after: node.commands.length,
           status: mode === "plan" ? "planned" : "waiting",
+          ...(mode === "plan" && planGuesses.count !== guessesBefore ? { guessed: true as const } : {}),
         }
         node.approvals.push(approval)
 
@@ -4409,7 +4420,7 @@ const hostInstalled = () => { const trace = givenVariable("EFFECT_CI_INSTALL_TRA
 /** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
 const runInstall = (workspace: Workspace, install: string) => Effect.gen(function* () {
   if (install === lockedInstall.npm) return yield* workspace.exec(install)
-  if ((yield* executionMode) === "execute") recordWhy(yield* CurrentStep, { reason: "always", name: "checks installed packages" })
+  if ((yield* currentMode) === "execute") recordWhy(yield* CurrentStep, { reason: "always", name: "checks installed packages" })
   return yield* workspace.exec(install, { [uncached]: true })
 })
 
@@ -4506,7 +4517,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
   // from the Vite+ cache when it wrote files.
   const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
     step(name, function* () {
-      if ((yield* executionMode) === "plan") {
+      if ((yield* currentMode) === "plan") {
         yield* Effect.forEach(options.taskDependencies?.[name] ?? [], (dependency) => steps[dependency]!,
           { concurrency: "unbounded", discard: true })
       }
@@ -4531,7 +4542,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     /** Shared preparation for trusted runner-added checks; not a CLI target. */
     checkout,
     workflow: workflow(manifest.name ?? "ci", function* () {
-      if ((yield* executionMode) === "execute") return yield* Effect.fail(
+      if ((yield* currentMode) === "execute") return yield* Effect.fail(
         new WorkflowOperationError("Auto-discovered projects require an explicit step; choose from the discovered steps"),
       )
       // Package scripts are independent goals.

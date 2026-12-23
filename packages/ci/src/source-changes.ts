@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import type { CommandExecutor, Event, SourceService } from "./index.ts"
+import { planGuesses } from "./internal.ts"
 import { pathPatterns, pathsMatch } from "./paths.ts"
 
 /** Explicit committed comparison. Use mergeBase for a PR's branch-point diff. */
@@ -86,7 +87,7 @@ export function makeSourceQueries(source: SourceService, options: {
     const query = Effect.gen(function* () {
       // Arbitrary if/else cannot describe both branches. Planning does not fetch
       // source or inspect the developer's filesystem to choose one silently.
-      if (options.mode === "plan") return { status: "unknown", reason: "plan" } as const
+      if (options.mode === "plan") { planGuesses.count++; return { status: "unknown", reason: "plan" } as const }
       const selected = comparison ?? options.event.comparison ??
         (source.reference?.kind === "local" && options.event.raw.provider === "local"
           ? { base: "refs/remotes/origin/HEAD", mergeBase: true } : undefined)

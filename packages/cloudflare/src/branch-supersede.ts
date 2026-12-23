@@ -998,8 +998,10 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck,
  * don't tell whether that changed. Then only a commit with the same files isn't asked again, and only if none with others ran since.
  * `later`: those checks. Each one given secrets must have been given the same ones the last time it started: a
  * deploy with another token or account is something new. Undefined when they aren't all known: ask.
+ * `ahead`: the step didn't start, as this commit's plan already says what it would ask. The run gets the same two records as one
+ * that asked, the question and then its yes, so the next run finds them together.
  */
-export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly sameFiles?: boolean; readonly later?: ReadonlyArray<AskedCheck> | undefined }): Promise<CheckResult | undefined> => {
+export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly ahead?: boolean; readonly sameFiles?: boolean; readonly later?: ReadonlyArray<AskedCheck> | undefined }): Promise<CheckResult | undefined> => {
   if (!options.landed || options.forced || runsAlways(check)) return undefined
   const [last, proven] = await Promise.all([options.coordinator.latest(checkKey(options, { ...check, command: check.asked }), check.run),
     options.coordinator.latest(checkKey(options, check), check.run)])
@@ -1018,6 +1020,11 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
     }
   }
   if ("input" in await changedSince(options, proven, check, check.run)) return undefined
+  if (check.ahead) {
+    const { because: _because, state, result, reads, ...question } = last, id = `${check.run}\n${last.key}`
+    await options.coordinator.start({ ...question, id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
+    await options.coordinator.update(id, { state, ...(result ? { result } : {}), ...(reads ? { reads } : {}) })
+  }
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)
 }
 
