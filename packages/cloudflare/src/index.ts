@@ -621,6 +621,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       },
       release: async key => { await pack(key).release() },
       has: async key => pack(key).has(),
+      base: async repository => pack(`${repository}:main-base`).base(),
     }
   }
 

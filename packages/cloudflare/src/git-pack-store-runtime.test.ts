@@ -55,7 +55,13 @@ test("GitPackStore pins main's base pack, drops it once unpinned, and swaps the 
       const unpinned=await base.has();
       const pointer=packs('repo:main-base');
       const swaps=[await pointer.swapBase('a'), await pointer.swapBase('b')];
-      return Response.json({pinned,unpinned,swaps});}}
+      await pointer.after('landed','b','m1',1); await pointer.after('pushed','a','old',3);
+      for(let n=0;n<205;n++) await pointer.after('pushed','b','p'+n,n);
+      await pointer.after('landed','b','m2',2);
+      const { commit, after }=await pointer.base();
+      const list=[commit, Object.keys(after).length, after.m1, after.m2, after.old, after.p4, after.p5, after.p204];
+      await pointer.swapBase('c');
+      return Response.json({pinned,unpinned,swaps,list,moved:await pointer.base(),none:await packs('other:main-base').base()});}}
   ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
   const runtime = new Miniflare({ workers: [{ config: {
     name: "git-pack-store-pins", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
@@ -63,6 +69,8 @@ test("GitPackStore pins main's base pack, drops it once unpinned, and swaps the 
     exports: { GitPackStore: { type: "durable-object", storage: "sqlite" } },
   } }] })
   try {
-    assert.deepEqual(await (await runtime.dispatchFetch("https://fixture.invalid")).json(), { pinned: [true, true], unpinned: false, swaps: [null, "a"] })
+    assert.deepEqual(await (await runtime.dispatchFetch("https://fixture.invalid")).json(), { pinned: [true, true], unpinned: false, swaps: [null, "a"],
+      // Another base's commit isn't added; the oldest pushed ones make way, main's never do.
+      list: ["b", 202, 1, 2, null, null, 5, 204], moved: { commit: "c", after: {} } })
   } finally { await runtime.dispose() }
 })
