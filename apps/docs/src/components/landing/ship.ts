@@ -27,9 +27,10 @@ const deploy = CI.step("deploy", function* () {
   yield* workspace.exec("pnpm exec cf deploy --prebuilt")
 })
 
-const onMain = CI.Condition.ref("refs/heads/main")
-
 export default CI.on({
   MergeQueue: checks,
-  Push: CI.all([checks, deploy.pipe(CI.when(onMain))]),
+  Push: CI.all([
+    checks,
+    deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main"))),
+  ]),
 })${layer}`

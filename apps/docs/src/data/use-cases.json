@@ -1,0 +1,2416 @@
+{
+ "format": 3,
+ "made": "2026-12-23T07:19:31.823Z",
+ "final": false,
+ "rule": "From the push to the last result, on both sides, waiting for a machine included. Both sides warm. One run per side; none was repeated.",
+ "costRule": "GitHub: private repository, past the included usage, every job up to a full minute, $0.006 a minute. Effect CI: Containers, Git storage and Workers, at the lowest and the highest Cloudflare can bill; its $5 plan not included.",
+ "summary": {
+  "apps": 0,
+  "whole": {},
+  "source": {},
+  "slowerThanGitHub": []
+ },
+ "groups": [
+  {
+   "id": "everyday",
+   "title": "From push to merge",
+   "line": "The same React app in every row.",
+   "rows": [
+    {
+     "id": "open",
+     "title": "Open a pull request",
+     "why": "Packages are installed before you push.",
+     "docs": "packages",
+     "change": "One line in `src/main.tsx`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 27,
+      "timeline": [
+       {
+        "group": "lint",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 3,
+        "to": 10
+       },
+       {
+        "group": "lint",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 11,
+        "to": 12
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 12,
+        "to": 12
+       },
+       {
+        "group": "lint",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 12,
+        "to": 22
+       },
+       {
+        "group": "lint",
+        "phase": "Run vp run lint",
+        "kind": "work",
+        "from": 22,
+        "to": 22
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 22,
+        "to": 22
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 22,
+        "to": 23
+       },
+       {
+        "group": "lint",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 23,
+        "to": 23
+       },
+       {
+        "group": "build",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 3,
+        "to": 11
+       },
+       {
+        "group": "build",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 12,
+        "to": 13
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 13,
+        "to": 13
+       },
+       {
+        "group": "build",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 13,
+        "to": 24
+       },
+       {
+        "group": "build",
+        "phase": "Run vp run build",
+        "kind": "work",
+        "from": 24,
+        "to": 27
+       },
+       {
+        "group": "build",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 27,
+        "to": 27
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 27,
+        "to": 27
+       },
+       {
+        "group": "build",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 27,
+        "to": 27
+       }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244528591"
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 9,
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, sends the answer (not measured apart)",
+        "kind": "other",
+        "from": 0,
+        "to": 1.2
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 1.2,
+        "to": 3.7
+       },
+       {
+        "group": "lint",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.7,
+        "to": 4
+       },
+       {
+        "group": "lint",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 4,
+        "to": 4.1
+       },
+       {
+        "group": "lint",
+        "phase": "Runs lint, records what it read",
+        "kind": "work",
+        "from": 4.1,
+        "to": 6.5
+       },
+       {
+        "group": "build",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.7,
+        "to": 4
+       },
+       {
+        "group": "build",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 4,
+        "to": 4.1
+       },
+       {
+        "group": "build",
+        "phase": "Runs build, records what it read",
+        "kind": "work",
+        "from": 4.1,
+        "to": 8.9
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 8.9,
+        "to": 9
+       }
+      ],
+      "version": "0.1.309"
+     },
+     "timesFaster": 3
+    },
+    {
+     "id": "fix",
+     "title": "Push a fix",
+     "why": "Checks start right away: no install, no setup.",
+     "docs": "packages",
+     "change": "One more line in `src/main.tsx`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 33.2,
+      "timeline": [
+       {
+        "group": "build",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.2,
+        "to": 11.2
+       },
+       {
+        "group": "build",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 11.2,
+        "to": 12.2
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 12.2,
+        "to": 13.2
+       },
+       {
+        "group": "build",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 13.2,
+        "to": 23.2
+       },
+       {
+        "group": "build",
+        "phase": "Run vp run build",
+        "kind": "work",
+        "from": 23.2,
+        "to": 25.2
+       },
+       {
+        "group": "build",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 25.2,
+        "to": 25.2
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 25.2,
+        "to": 26.2
+       },
+       {
+        "group": "build",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 26.2,
+        "to": 26.2
+       },
+       {
+        "group": "lint",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.2,
+        "to": 18.2
+       },
+       {
+        "group": "lint",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 18.2,
+        "to": 20.2
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 20.2,
+        "to": 21.2
+       },
+       {
+        "group": "lint",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 21.2,
+        "to": 32.2
+       },
+       {
+        "group": "lint",
+        "phase": "Run vp run lint",
+        "kind": "work",
+        "from": 32.2,
+        "to": 32.2
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 32.2,
+        "to": 33.2
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 33.2,
+        "to": 33.2
+       },
+       {
+        "group": "lint",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 33.2,
+        "to": 33.2
+       }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244617177"
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 8.3,
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, sends the answer (not measured apart)",
+        "kind": "other",
+        "from": 0,
+        "to": 1.3
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 1.3,
+        "to": 3.3
+       },
+       {
+        "group": "build",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 3.5
+       },
+       {
+        "group": "build",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 3.5,
+        "to": 3.7
+       },
+       {
+        "group": "build",
+        "phase": "Runs build, records what it read",
+        "kind": "work",
+        "from": 3.7,
+        "to": 8.2
+       },
+       {
+        "group": "lint",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 3.6
+       },
+       {
+        "group": "lint",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 3.6,
+        "to": 3.7
+       },
+       {
+        "group": "lint",
+        "phase": "Runs lint, records what it read",
+        "kind": "work",
+        "from": 3.7,
+        "to": 6
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 8.2,
+        "to": 8.3
+       }
+      ],
+      "version": "0.1.309"
+     },
+     "timesFaster": 4
+    },
+    {
+     "id": "readme",
+     "title": "Edit the README",
+     "why": "No check reads it, so nothing runs.",
+     "docs": "reuse",
+     "change": "One line in `README.md`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 24,
+      "timeline": [
+       {
+        "group": "build",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 1,
+        "to": 7
+       },
+       {
+        "group": "build",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 8,
+        "to": 9
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 9,
+        "to": 10
+       },
+       {
+        "group": "build",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 10,
+        "to": 21
+       },
+       {
+        "group": "build",
+        "phase": "Run vp run build",
+        "kind": "work",
+        "from": 21,
+        "to": 23
+       },
+       {
+        "group": "build",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 23,
+        "to": 24
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 24,
+        "to": 24
+       },
+       {
+        "group": "build",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 24,
+        "to": 24
+       },
+       {
+        "group": "lint",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 1,
+        "to": 8
+       },
+       {
+        "group": "lint",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 9,
+        "to": 10
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 10,
+        "to": 10
+       },
+       {
+        "group": "lint",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 10,
+        "to": 22
+       },
+       {
+        "group": "lint",
+        "phase": "Run vp run lint",
+        "kind": "work",
+        "from": 22,
+        "to": 23
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 23,
+        "to": 23
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 23,
+        "to": 23
+       },
+       {
+        "group": "lint",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 23,
+        "to": 23
+       }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244737370"
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 0.5,
+      "timeline": [
+       {
+        "group": "lint",
+        "phase": "lint",
+        "kind": "work",
+        "from": 0,
+        "to": 0.5
+       },
+       {
+        "group": "build",
+        "phase": "build",
+        "kind": "work",
+        "from": 0,
+        "to": 0.5
+       }
+      ],
+      "version": "0.1.309"
+     }
+    },
+    {
+     "id": "squash",
+     "title": "Squash and merge",
+     "why": "The same code already passed, so nothing runs again.",
+     "docs": "reuse",
+     "change": "The pull request's commits as one",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 30,
+      "timeline": [
+       {
+        "group": "lint",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 3,
+        "to": 9
+       },
+       {
+        "group": "lint",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 10,
+        "to": 11
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 11,
+        "to": 12
+       },
+       {
+        "group": "lint",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 12,
+        "to": 23
+       },
+       {
+        "group": "lint",
+        "phase": "Run vp run lint",
+        "kind": "work",
+        "from": 23,
+        "to": 24
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 24,
+        "to": 24
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 24,
+        "to": 24
+       },
+       {
+        "group": "lint",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 24,
+        "to": 24
+       },
+       {
+        "group": "build",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 3,
+        "to": 11
+       },
+       {
+        "group": "build",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 12,
+        "to": 13
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 13,
+        "to": 14
+       },
+       {
+        "group": "build",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 14,
+        "to": 27
+       },
+       {
+        "group": "build",
+        "phase": "Run vp run build",
+        "kind": "work",
+        "from": 27,
+        "to": 30
+       },
+       {
+        "group": "build",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 30,
+        "to": 30
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 30,
+        "to": 30
+       },
+       {
+        "group": "build",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 30,
+        "to": 30
+       }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51245108622"
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 1.9,
+      "timeline": [
+       {
+        "group": "lint",
+        "phase": "lint",
+        "kind": "work",
+        "from": 0,
+        "to": 1.9
+       },
+       {
+        "group": "build",
+        "phase": "build",
+        "kind": "work",
+        "from": 0,
+        "to": 1.9
+       }
+      ],
+      "version": "0.1.309"
+     },
+     "timesFaster": 15.8
+    },
+    {
+     "id": "merge-commit",
+     "title": "Merge with a merge commit",
+     "why": "A new commit, but no new code.",
+     "docs": "reuse",
+     "change": "The pull request's commits and a merge commit",
+     "status": "not measured yet"
+    },
+    {
+     "id": "rebase",
+     "title": "Rebase and merge",
+     "why": "New commit ids, but no new code.",
+     "docs": "reuse",
+     "change": "The pull request's 2 commits, written again",
+     "status": "not measured yet"
+    },
+    {
+     "id": "push-again",
+     "title": "Push again while checks run",
+     "why": "Only the check your change touches starts over.",
+     "docs": "newer-push",
+     "change": "A line in `src/App.tsx`, 4 seconds later the page's title in `index.html`",
+     "status": "not measured yet"
+    },
+    {
+     "id": "dependency",
+     "title": "Update a dependency",
+     "why": "Both sides install the new package.",
+     "docs": "packages",
+     "change": "One package's next version, with the lockfile",
+     "status": "not measured yet"
+    }
+   ]
+  },
+  {
+   "id": "apps",
+   "title": "Real-world examples",
+   "line": "One source change in each. Open a row for the whole pull request.",
+   "rows": [
+    {
+     "id": "app-react",
+     "title": "React app with Vite+",
+     "why": "Two checks start at once, packages installed.",
+     "docs": "packages",
+     "change": "One line in `src/main.tsx`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 33.2,
+      "timeline": [
+       {
+        "group": "build",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.2,
+        "to": 11.2
+       },
+       {
+        "group": "build",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 11.2,
+        "to": 12.2
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 12.2,
+        "to": 13.2
+       },
+       {
+        "group": "build",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 13.2,
+        "to": 23.2
+       },
+       {
+        "group": "build",
+        "phase": "Run vp run build",
+        "kind": "work",
+        "from": 23.2,
+        "to": 25.2
+       },
+       {
+        "group": "build",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 25.2,
+        "to": 25.2
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 25.2,
+        "to": 26.2
+       },
+       {
+        "group": "build",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 26.2,
+        "to": 26.2
+       },
+       {
+        "group": "lint",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.2,
+        "to": 18.2
+       },
+       {
+        "group": "lint",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 18.2,
+        "to": 20.2
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 20.2,
+        "to": 21.2
+       },
+       {
+        "group": "lint",
+        "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 21.2,
+        "to": 32.2
+       },
+       {
+        "group": "lint",
+        "phase": "Run vp run lint",
+        "kind": "work",
+        "from": 32.2,
+        "to": 32.2
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+        "kind": "install",
+        "from": 32.2,
+        "to": 33.2
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 33.2,
+        "to": 33.2
+       },
+       {
+        "group": "lint",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 33.2,
+        "to": 33.2
+       }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244617177"
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 8.3,
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, sends the answer (not measured apart)",
+        "kind": "other",
+        "from": 0,
+        "to": 1.3
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 1.3,
+        "to": 3.3
+       },
+       {
+        "group": "build",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 3.5
+       },
+       {
+        "group": "build",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 3.5,
+        "to": 3.7
+       },
+       {
+        "group": "build",
+        "phase": "Runs build, records what it read",
+        "kind": "work",
+        "from": 3.7,
+        "to": 8.2
+       },
+       {
+        "group": "lint",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 3.6
+       },
+       {
+        "group": "lint",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 3.6,
+        "to": 3.7
+       },
+       {
+        "group": "lint",
+        "phase": "Runs lint, records what it read",
+        "kind": "work",
+        "from": 3.7,
+        "to": 6
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 8.2,
+        "to": 8.3
+       }
+      ],
+      "version": "0.1.309"
+     },
+     "timesFaster": 4,
+     "whole": {
+      "github": {
+       "status": "passed",
+       "seconds": 114.2
+      },
+      "effectCi": {
+       "status": "passed",
+       "seconds": 19.7
+      },
+      "timesFaster": 5.8
+     },
+     "steps": {
+      "open": {
+       "github": {
+        "status": "passed",
+        "seconds": 27,
+        "timeline": [
+         {
+          "group": "lint",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 3,
+          "to": 10
+         },
+         {
+          "group": "lint",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 11,
+          "to": 12
+         },
+         {
+          "group": "lint",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 12,
+          "to": 12
+         },
+         {
+          "group": "lint",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 12,
+          "to": 22
+         },
+         {
+          "group": "lint",
+          "phase": "Run vp run lint",
+          "kind": "work",
+          "from": 22,
+          "to": 22
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 22,
+          "to": 22
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 22,
+          "to": 23
+         },
+         {
+          "group": "lint",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 23,
+          "to": 23
+         },
+         {
+          "group": "build",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 3,
+          "to": 11
+         },
+         {
+          "group": "build",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 12,
+          "to": 13
+         },
+         {
+          "group": "build",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 13,
+          "to": 13
+         },
+         {
+          "group": "build",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 13,
+          "to": 24
+         },
+         {
+          "group": "build",
+          "phase": "Run vp run build",
+          "kind": "work",
+          "from": 24,
+          "to": 27
+         },
+         {
+          "group": "build",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 27,
+          "to": 27
+         },
+         {
+          "group": "build",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 27,
+          "to": 27
+         },
+         {
+          "group": "build",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 27,
+          "to": 27
+         }
+        ],
+        "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244528591"
+       },
+       "effectCi": {
+        "status": "passed",
+        "seconds": 9,
+        "timeline": [
+         {
+          "group": "",
+          "phase": "Takes in the push, sends the answer (not measured apart)",
+          "kind": "other",
+          "from": 0,
+          "to": 1.2
+         },
+         {
+          "group": "",
+          "phase": "Hands out the checks",
+          "kind": "other",
+          "from": 1.2,
+          "to": 3.7
+         },
+         {
+          "group": "lint",
+          "phase": "Starts the check, compares what it read last time",
+          "kind": "other",
+          "from": 3.7,
+          "to": 4
+         },
+         {
+          "group": "lint",
+          "phase": "Gets ready: Container, code, the image's packages",
+          "kind": "machine",
+          "from": 4,
+          "to": 4.1
+         },
+         {
+          "group": "lint",
+          "phase": "Runs lint, records what it read",
+          "kind": "work",
+          "from": 4.1,
+          "to": 6.5
+         },
+         {
+          "group": "build",
+          "phase": "Starts the check, compares what it read last time",
+          "kind": "other",
+          "from": 3.7,
+          "to": 4
+         },
+         {
+          "group": "build",
+          "phase": "Gets ready: Container, code, the image's packages",
+          "kind": "machine",
+          "from": 4,
+          "to": 4.1
+         },
+         {
+          "group": "build",
+          "phase": "Runs build, records what it read",
+          "kind": "work",
+          "from": 4.1,
+          "to": 8.9
+         },
+         {
+          "group": "Then",
+          "phase": "Saves the results",
+          "kind": "other",
+          "from": 8.9,
+          "to": 9
+         }
+        ],
+        "version": "0.1.309"
+       },
+       "timesFaster": 3
+      },
+      "source": {
+       "github": {
+        "status": "passed",
+        "seconds": 33.2,
+        "timeline": [
+         {
+          "group": "build",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 4.2,
+          "to": 11.2
+         },
+         {
+          "group": "build",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 11.2,
+          "to": 12.2
+         },
+         {
+          "group": "build",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 12.2,
+          "to": 13.2
+         },
+         {
+          "group": "build",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 13.2,
+          "to": 23.2
+         },
+         {
+          "group": "build",
+          "phase": "Run vp run build",
+          "kind": "work",
+          "from": 23.2,
+          "to": 25.2
+         },
+         {
+          "group": "build",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 25.2,
+          "to": 25.2
+         },
+         {
+          "group": "build",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 25.2,
+          "to": 26.2
+         },
+         {
+          "group": "build",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 26.2,
+          "to": 26.2
+         },
+         {
+          "group": "lint",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 4.2,
+          "to": 18.2
+         },
+         {
+          "group": "lint",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 18.2,
+          "to": 20.2
+         },
+         {
+          "group": "lint",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 20.2,
+          "to": 21.2
+         },
+         {
+          "group": "lint",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 21.2,
+          "to": 32.2
+         },
+         {
+          "group": "lint",
+          "phase": "Run vp run lint",
+          "kind": "work",
+          "from": 32.2,
+          "to": 32.2
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 32.2,
+          "to": 33.2
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 33.2,
+          "to": 33.2
+         },
+         {
+          "group": "lint",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 33.2,
+          "to": 33.2
+         }
+        ],
+        "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244617177"
+       },
+       "effectCi": {
+        "status": "passed",
+        "seconds": 8.3,
+        "timeline": [
+         {
+          "group": "",
+          "phase": "Takes in the push, sends the answer (not measured apart)",
+          "kind": "other",
+          "from": 0,
+          "to": 1.3
+         },
+         {
+          "group": "",
+          "phase": "Hands out the checks",
+          "kind": "other",
+          "from": 1.3,
+          "to": 3.3
+         },
+         {
+          "group": "build",
+          "phase": "Starts the check, compares what it read last time",
+          "kind": "other",
+          "from": 3.3,
+          "to": 3.5
+         },
+         {
+          "group": "build",
+          "phase": "Gets ready: Container, code, the image's packages",
+          "kind": "machine",
+          "from": 3.5,
+          "to": 3.7
+         },
+         {
+          "group": "build",
+          "phase": "Runs build, records what it read",
+          "kind": "work",
+          "from": 3.7,
+          "to": 8.2
+         },
+         {
+          "group": "lint",
+          "phase": "Starts the check, compares what it read last time",
+          "kind": "other",
+          "from": 3.3,
+          "to": 3.6
+         },
+         {
+          "group": "lint",
+          "phase": "Gets ready: Container, code, the image's packages",
+          "kind": "machine",
+          "from": 3.6,
+          "to": 3.7
+         },
+         {
+          "group": "lint",
+          "phase": "Runs lint, records what it read",
+          "kind": "work",
+          "from": 3.7,
+          "to": 6
+         },
+         {
+          "group": "Then",
+          "phase": "Saves the results",
+          "kind": "other",
+          "from": 8.2,
+          "to": 8.3
+         }
+        ],
+        "version": "0.1.309"
+       },
+       "timesFaster": 4
+      },
+      "readme": {
+       "github": {
+        "status": "passed",
+        "seconds": 24,
+        "timeline": [
+         {
+          "group": "build",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 1,
+          "to": 7
+         },
+         {
+          "group": "build",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 8,
+          "to": 9
+         },
+         {
+          "group": "build",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 9,
+          "to": 10
+         },
+         {
+          "group": "build",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 10,
+          "to": 21
+         },
+         {
+          "group": "build",
+          "phase": "Run vp run build",
+          "kind": "work",
+          "from": 21,
+          "to": 23
+         },
+         {
+          "group": "build",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 23,
+          "to": 24
+         },
+         {
+          "group": "build",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 24,
+          "to": 24
+         },
+         {
+          "group": "build",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 24,
+          "to": 24
+         },
+         {
+          "group": "lint",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 1,
+          "to": 8
+         },
+         {
+          "group": "lint",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 9,
+          "to": 10
+         },
+         {
+          "group": "lint",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 10,
+          "to": 10
+         },
+         {
+          "group": "lint",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 10,
+          "to": 22
+         },
+         {
+          "group": "lint",
+          "phase": "Run vp run lint",
+          "kind": "work",
+          "from": 22,
+          "to": 23
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 23,
+          "to": 23
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 23,
+          "to": 23
+         },
+         {
+          "group": "lint",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 23,
+          "to": 23
+         }
+        ],
+        "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244737370"
+       },
+       "effectCi": {
+        "status": "passed",
+        "seconds": 0.5,
+        "timeline": [
+         {
+          "group": "lint",
+          "phase": "lint",
+          "kind": "work",
+          "from": 0,
+          "to": 0.5
+         },
+         {
+          "group": "build",
+          "phase": "build",
+          "kind": "work",
+          "from": 0,
+          "to": 0.5
+         }
+        ],
+        "version": "0.1.309"
+       }
+      },
+      "merged": {
+       "github": {
+        "status": "passed",
+        "seconds": 30,
+        "timeline": [
+         {
+          "group": "lint",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 3,
+          "to": 9
+         },
+         {
+          "group": "lint",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 10,
+          "to": 11
+         },
+         {
+          "group": "lint",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 11,
+          "to": 12
+         },
+         {
+          "group": "lint",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 12,
+          "to": 23
+         },
+         {
+          "group": "lint",
+          "phase": "Run vp run lint",
+          "kind": "work",
+          "from": 23,
+          "to": 24
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 24,
+          "to": 24
+         },
+         {
+          "group": "lint",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 24,
+          "to": 24
+         },
+         {
+          "group": "lint",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 24,
+          "to": 24
+         },
+         {
+          "group": "build",
+          "phase": "Waits for a runner",
+          "kind": "machine",
+          "from": 3,
+          "to": 11
+         },
+         {
+          "group": "build",
+          "phase": "Set up job",
+          "kind": "machine",
+          "from": 12,
+          "to": 13
+         },
+         {
+          "group": "build",
+          "phase": "Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 13,
+          "to": 14
+         },
+         {
+          "group": "build",
+          "phase": "Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 14,
+          "to": 27
+         },
+         {
+          "group": "build",
+          "phase": "Run vp run build",
+          "kind": "work",
+          "from": 27,
+          "to": 30
+         },
+         {
+          "group": "build",
+          "phase": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "kind": "install",
+          "from": 30,
+          "to": 30
+         },
+         {
+          "group": "build",
+          "phase": "Post Run actions/checkout@v7",
+          "kind": "machine",
+          "from": 30,
+          "to": 30
+         },
+         {
+          "group": "build",
+          "phase": "Complete job",
+          "kind": "other",
+          "from": 30,
+          "to": 30
+         }
+        ],
+        "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51245108622"
+       },
+       "effectCi": {
+        "status": "passed",
+        "seconds": 1.9,
+        "timeline": [
+         {
+          "group": "lint",
+          "phase": "lint",
+          "kind": "work",
+          "from": 0,
+          "to": 1.9
+         },
+         {
+          "group": "build",
+          "phase": "build",
+          "kind": "work",
+          "from": 0,
+          "to": 1.9
+         }
+        ],
+        "version": "0.1.309"
+       },
+       "timesFaster": 15.8
+      }
+     }
+    },
+    {
+     "id": "app-vite-monorepo",
+     "title": "Monorepo with Vite+",
+     "why": "A package's change reruns only what reads it.",
+     "docs": "monorepo",
+     "change": "One line in the shared package",
+     "status": "not measured yet",
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    },
+    {
+     "id": "app-turborepo",
+     "title": "Monorepo with Turborepo",
+     "why": "Turborepo's cache is already there.",
+     "docs": "turborepo",
+     "change": "One line in `packages/web`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 13,
+      "machineSeconds": 13,
+      "billedMinutes": 1,
+      "dollars": 0.006,
+      "date": "2026-12-23T06:28:39Z",
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266140122",
+      "timeline": [
+       {
+        "group": "ci",
+        "phase": "Sets up the machine",
+        "kind": "machine",
+        "from": 1,
+        "to": 2
+       },
+       {
+        "group": "ci",
+        "phase": "Sets up Node.js, restores the package cache",
+        "kind": "install",
+        "from": 2,
+        "to": 7
+       },
+       {
+        "group": "ci",
+        "phase": "Installs packages (npm ci)",
+        "kind": "install",
+        "from": 7,
+        "to": 9
+       },
+       {
+        "group": "ci",
+        "phase": "Restores Turborepo's cache",
+        "kind": "install",
+        "from": 9,
+        "to": 10
+       },
+       {
+        "group": "ci",
+        "phase": "Saves the cache, closes the job",
+        "kind": "install",
+        "from": 10,
+        "to": 11
+       }
+      ]
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 8.8,
+      "containerSeconds": 6.7,
+      "dollarsLow": 0.001,
+      "dollarsHigh": 0.0028,
+      "version": "0.1.312",
+      "date": "2026-12-23T06:35:44.579Z",
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, starts the run",
+        "kind": "other",
+        "from": 0,
+        "to": 1.9
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 1.9,
+        "to": 3.8
+       },
+       {
+        "group": "Turbo CI",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.8,
+        "to": 4.7
+       },
+       {
+        "group": "Turbo CI",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 4.7,
+        "to": 4.8
+       },
+       {
+        "group": "Turbo CI",
+        "phase": "Runs Turbo CI, records what it read",
+        "kind": "work",
+        "from": 4.8,
+        "to": 8.7
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 8.7,
+        "to": 8.8
+       }
+      ]
+     },
+     "timesFaster": 1.5,
+     "cheaper": {
+      "percentLow": 53,
+      "percentHigh": 83
+     },
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    },
+    {
+     "id": "app-worker",
+     "title": "API on Workers",
+     "why": "Lint, test and build each start at once.",
+     "docs": "parallel",
+     "change": "One line in `src/index.ts`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 18,
+      "machineSeconds": 46,
+      "billedMinutes": 3,
+      "dollars": 0.018,
+      "date": "2026-12-22T17:02:36Z",
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51117434303",
+      "timeline": [
+       {
+        "group": "test",
+        "phase": "Sets up the machine",
+        "kind": "machine",
+        "from": 1,
+        "to": 2
+       },
+       {
+        "group": "test",
+        "phase": "Checks out the code",
+        "kind": "machine",
+        "from": 2,
+        "to": 3
+       },
+       {
+        "group": "test",
+        "phase": "Sets up Node.js, restores the package cache",
+        "kind": "install",
+        "from": 3,
+        "to": 7
+       },
+       {
+        "group": "test",
+        "phase": "Installs packages (npm ci)",
+        "kind": "install",
+        "from": 7,
+        "to": 12
+       },
+       {
+        "group": "test",
+        "phase": "Runs npm test",
+        "kind": "work",
+        "from": 12,
+        "to": 13
+       },
+       {
+        "group": "lint",
+        "phase": "Sets up the machine",
+        "kind": "machine",
+        "from": 0,
+        "to": 1
+       },
+       {
+        "group": "lint",
+        "phase": "Sets up Node.js, restores the package cache",
+        "kind": "install",
+        "from": 1,
+        "to": 4
+       },
+       {
+        "group": "lint",
+        "phase": "Installs packages (npm ci)",
+        "kind": "install",
+        "from": 4,
+        "to": 11
+       },
+       {
+        "group": "build",
+        "phase": "Sets up the machine",
+        "kind": "machine",
+        "from": 0,
+        "to": 2
+       },
+       {
+        "group": "build",
+        "phase": "Sets up Node.js, restores the package cache",
+        "kind": "install",
+        "from": 2,
+        "to": 7
+       },
+       {
+        "group": "build",
+        "phase": "Installs packages (npm ci)",
+        "kind": "install",
+        "from": 7,
+        "to": 14
+       },
+       {
+        "group": "build",
+        "phase": "Runs npm run build",
+        "kind": "work",
+        "from": 14,
+        "to": 16
+       }
+      ]
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 8.6,
+      "containerSeconds": 15.6,
+      "dollarsLow": 0.0013,
+      "dollarsHigh": 0.0036,
+      "version": "0.1.312",
+      "date": "2026-12-23T06:47:01.559Z",
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, starts the run",
+        "kind": "other",
+        "from": 0,
+        "to": 1.5
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 1.5,
+        "to": 3.9
+       },
+       {
+        "group": "lint",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.9,
+        "to": 4.3
+       },
+       {
+        "group": "lint",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 4.3,
+        "to": 4.4
+       },
+       {
+        "group": "lint",
+        "phase": "Runs lint, records what it read",
+        "kind": "work",
+        "from": 4.4,
+        "to": 5.7
+       },
+       {
+        "group": "test",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.9,
+        "to": 4.3
+       },
+       {
+        "group": "test",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 4.3,
+        "to": 4.3
+       },
+       {
+        "group": "test",
+        "phase": "Runs test, records what it read",
+        "kind": "work",
+        "from": 4.3,
+        "to": 5.8
+       },
+       {
+        "group": "build",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.9,
+        "to": 4.3
+       },
+       {
+        "group": "build",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 4.3,
+        "to": 4.4
+       },
+       {
+        "group": "build",
+        "phase": "Runs build, records what it read",
+        "kind": "work",
+        "from": 4.4,
+        "to": 8.5
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 8.5,
+        "to": 8.6
+       }
+      ]
+     },
+     "timesFaster": 2.1,
+     "cheaper": {
+      "percentLow": 80,
+      "percentHigh": 93
+     },
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    },
+    {
+     "id": "app-docker",
+     "title": "App with its own Docker image",
+     "why": "Docker is there; the image builds as on your machine.",
+     "docs": "docker",
+     "change": "One line in a file the image copies",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 11,
+      "machineSeconds": 11,
+      "billedMinutes": 1,
+      "dollars": 0.006,
+      "date": "2026-12-23T06:28:44Z",
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266151947",
+      "timeline": [
+       {
+        "group": "image",
+        "phase": "Checks out the code",
+        "kind": "machine",
+        "from": 1,
+        "to": 2
+       },
+       {
+        "group": "image",
+        "phase": "Runs docker build --network=host --tag effect-ci-user-image app",
+        "kind": "work",
+        "from": 2,
+        "to": 8
+       },
+       {
+        "group": "image",
+        "phase": "Saves the cache, closes the job",
+        "kind": "other",
+        "from": 8,
+        "to": 9
+       }
+      ]
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 12.6,
+      "containerSeconds": 6.4,
+      "dollarsLow": 0.001,
+      "dollarsHigh": 0.0028,
+      "version": "0.1.312",
+      "date": "2026-12-23T06:43:40.190Z",
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, starts the run",
+        "kind": "other",
+        "from": 0,
+        "to": 1
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 1,
+        "to": 5.4
+       },
+       {
+        "group": "run user image",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 5.4,
+        "to": 9
+       },
+       {
+        "group": "run user image",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 9,
+        "to": 9.2
+       },
+       {
+        "group": "run user image",
+        "phase": "Runs run user image, records what it read",
+        "kind": "work",
+        "from": 9.2,
+        "to": 12.5
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 12.5,
+        "to": 12.6
+       }
+      ]
+     },
+     "timesFaster": 0.9,
+     "cheaper": {
+      "percentLow": 53,
+      "percentHigh": 83
+     },
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    },
+    {
+     "id": "app-no-ci-file",
+     "title": "Node project without a CI file",
+     "why": "Your package.json scripts are the checks.",
+     "docs": "no-ci-file",
+     "change": "One line in `app/index.js`",
+     "status": "earlier run",
+     "github": {
+      "status": "passed",
+      "seconds": 18.8,
+      "timeline": [
+       {
+        "group": "test",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.8,
+        "to": 10.8
+       },
+       {
+        "group": "test",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 10.8,
+        "to": 11.8
+       },
+       {
+        "group": "test",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 11.8,
+        "to": 12.8
+       },
+       {
+        "group": "test",
+        "phase": "Run actions/setup-node@v7",
+        "kind": "install",
+        "from": 12.8,
+        "to": 12.8
+       },
+       {
+        "group": "test",
+        "phase": "Run npm ci",
+        "kind": "install",
+        "from": 12.8,
+        "to": 13.8
+       },
+       {
+        "group": "test",
+        "phase": "Run npm test",
+        "kind": "work",
+        "from": 13.8,
+        "to": 13.8
+       },
+       {
+        "group": "test",
+        "phase": "Post Run actions/setup-node@v7",
+        "kind": "install",
+        "from": 13.8,
+        "to": 13.8
+       },
+       {
+        "group": "test",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 13.8,
+        "to": 13.8
+       },
+       {
+        "group": "test",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 13.8,
+        "to": 13.8
+       },
+       {
+        "group": "build",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.8,
+        "to": 12.8
+       },
+       {
+        "group": "build",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 13.8,
+        "to": 14.8
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 14.8,
+        "to": 15.8
+       },
+       {
+        "group": "build",
+        "phase": "Run actions/setup-node@v7",
+        "kind": "install",
+        "from": 15.8,
+        "to": 17.8
+       },
+       {
+        "group": "build",
+        "phase": "Run npm ci",
+        "kind": "install",
+        "from": 17.8,
+        "to": 17.8
+       },
+       {
+        "group": "build",
+        "phase": "Run npm run build",
+        "kind": "work",
+        "from": 17.8,
+        "to": 18.8
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/setup-node@v7",
+        "kind": "install",
+        "from": 18.8,
+        "to": 18.8
+       },
+       {
+        "group": "build",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 18.8,
+        "to": 18.8
+       },
+       {
+        "group": "build",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 18.8,
+        "to": 18.8
+       },
+       {
+        "group": "lint",
+        "phase": "Waits for a runner",
+        "kind": "machine",
+        "from": 4.8,
+        "to": 10.8
+       },
+       {
+        "group": "lint",
+        "phase": "Set up job",
+        "kind": "machine",
+        "from": 11.8,
+        "to": 12.8
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 12.8,
+        "to": 12.8
+       },
+       {
+        "group": "lint",
+        "phase": "Run actions/setup-node@v7",
+        "kind": "install",
+        "from": 12.8,
+        "to": 13.8
+       },
+       {
+        "group": "lint",
+        "phase": "Run npm ci",
+        "kind": "install",
+        "from": 13.8,
+        "to": 14.8
+       },
+       {
+        "group": "lint",
+        "phase": "Run npm run lint",
+        "kind": "work",
+        "from": 14.8,
+        "to": 14.8
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/setup-node@v7",
+        "kind": "install",
+        "from": 14.8,
+        "to": 14.8
+       },
+       {
+        "group": "lint",
+        "phase": "Post Run actions/checkout@v7",
+        "kind": "machine",
+        "from": 14.8,
+        "to": 14.8
+       },
+       {
+        "group": "lint",
+        "phase": "Complete job",
+        "kind": "other",
+        "from": 14.8,
+        "to": 14.8
+       }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244630569"
+     },
+     "effectCi": {
+      "status": "passed",
+      "seconds": 9.7,
+      "timeline": [
+       {
+        "group": "",
+        "phase": "Takes in the push, sends the answer (not measured apart)",
+        "kind": "other",
+        "from": 0,
+        "to": 0.9
+       },
+       {
+        "group": "",
+        "phase": "Hands out the checks",
+        "kind": "other",
+        "from": 0.9,
+        "to": 3.3
+       },
+       {
+        "group": "test",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 3.8
+       },
+       {
+        "group": "test",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 3.8,
+        "to": 3.9
+       },
+       {
+        "group": "test",
+        "phase": "Runs test, records what it read",
+        "kind": "work",
+        "from": 3.9,
+        "to": 5.9
+       },
+       {
+        "group": "lint",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 3.7
+       },
+       {
+        "group": "lint",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 3.7,
+        "to": 3.8
+       },
+       {
+        "group": "lint",
+        "phase": "Runs lint, records what it read",
+        "kind": "work",
+        "from": 3.8,
+        "to": 5.4
+       },
+       {
+        "group": "build",
+        "phase": "Starts the check, compares what it read last time",
+        "kind": "other",
+        "from": 3.3,
+        "to": 8.2
+       },
+       {
+        "group": "build",
+        "phase": "Gets ready: Container, code, the image's packages",
+        "kind": "machine",
+        "from": 8.2,
+        "to": 8.3
+       },
+       {
+        "group": "build",
+        "phase": "Runs build, records what it read",
+        "kind": "work",
+        "from": 8.3,
+        "to": 9.6
+       },
+       {
+        "group": "Then",
+        "phase": "Saves the results",
+        "kind": "other",
+        "from": 9.6,
+        "to": 9.7
+       }
+      ],
+      "version": "0.1.309"
+     },
+     "timesFaster": 1.9,
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    },
+    {
+     "id": "app-big-suite",
+     "title": "Big test suite, split over 4 machines",
+     "why": "4 machines start at once, packages installed.",
+     "docs": "split",
+     "change": "One line in a source file every test reads",
+     "status": "not measured yet",
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    },
+    {
+     "id": "app-one-build",
+     "title": "Two checks that need the build",
+     "why": "No build job to wait for, no upload, no download.",
+     "docs": "share-files",
+     "change": "One line in `src/main.tsx`",
+     "status": "not measured yet",
+     "whole": {},
+     "steps": {
+      "open": {},
+      "source": {},
+      "readme": {},
+      "merged": {}
+     }
+    }
+   ]
+  }
+ ]
+}

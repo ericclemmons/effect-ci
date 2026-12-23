@@ -10,9 +10,9 @@ import { Tabs, TabItem } from "@/components/ui/tabs"
       <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
     </div>
     <Tabs>
-      {["npm i -g cf effect-ci", "pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
-        <TabItem label={install.split(" ")[0]}>
-          <pre aria-label="Try it"><span class="dim">$</span> {install}{"\n"}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
+      {[["npm i -g cf", "npm i -g effect-ci"], ["pnpm add -g cf --allow-build=workerd", "pnpm add -g effect-ci --config.minimum-release-age=0"]].map(install => (
+        <TabItem label={install[0]!.split(" ")[0]!}>
+          <pre aria-label="Try it">{install.map(line => <><span class="dim">$</span> {line}{"\n"}</>)}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
         </TabItem>
       ))}
     </Tabs>

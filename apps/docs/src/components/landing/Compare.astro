@@ -1,0 +1,48 @@
+---
+// Two windows beside each other, like the race: a white card each, its terminal or code, and its own
+// timeline at the bottom edge, on one scale and one clock. On a phone, where they are stacked, one
+// timeline for both stands under them (Eric, 2026-12-23).
+import Legend from "./Legend.astro"
+import Term from "./Term.astro"
+import Timeline, { type Lane } from "./Timeline.astro"
+import { Code } from "../ui/code"
+import type { Line } from "./lines"
+import type { Phase } from "./race"
+type Side = { name: string; total?: string; lines?: ReadonlyArray<Line>; code?: string; lanes: Lane[]; speed?: number }
+interface Props { label: string; sides: readonly [Side, Side]; max: number; ms?: number; marks?: { at: number; label: string }[]; stamps?: boolean; empty?: boolean; source?: string; only?: Phase["key"][] }
+const { label, sides, max, ms = 1000, marks, stamps = true, empty = false, source } = Astro.props
+const used = new Set(sides.flatMap(side => side.lanes.flatMap(lane => lane.steps.map(step => step.phase))))
+const only = Astro.props.only ?? (["push", "wait", "setup", "install", "checks", "wrapup"] as const).filter(key => used.has(key))
+const both = sides.flatMap(side => side.lanes.map((lane, i) => ({ ...lane, of: i ? undefined : side.name })))
+---
+<div class="compare" data-play={empty ? undefined : ""} role="group" aria-label={label} data-source={source}>
+  <div class="two">
+    {sides.map(side => <div class="card">
+      <div class="top"><b>{side.name}</b>{side.total && <span>{side.total}</span>}</div>
+      {side.code && <Code code={side.code} lang="ts" />}
+      {side.lines && <div class="black"><Term lines={side.lines} stamps={stamps} speed={1000 / ms} height="17rem" /></div>}
+      <Timeline class="own" lanes={side.lanes} max={max} ms={ms} marks={marks} empty={empty} />
+    </div>)}
+  </div>
+  <Timeline class="shared" lanes={both} max={max} ms={ms} marks={marks} empty={empty} />
+  <div class="foot"><Legend only={only} />{!empty && <button type="button" data-replay-btn aria-label={`Replay ${label}`}>Replay</button>}</div>
+</div>
+
+<style>
+  .compare { min-width: 0; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
+  .card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; background: var(--nb-card); }
+  .top { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem .9rem; border-bottom: 1px solid var(--nb-border); font-size: .9rem; color: var(--nb-foreground); }
+  .top b { font-weight: 650; } .top span { font-family: var(--nb-font-mono, ui-monospace, monospace); font-weight: 700; }
+  .black { flex: 1; display: grid; background: #0d1015; }
+  .card :global(.nb-code-figure) { flex: 1; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .card :global(pre.astro-code) { margin: 0; padding: .9rem 1rem; border: 0; background: none; font-size: .78rem; line-height: 1.6; }
+  .compare :global(.shared) { display: none; margin-top: .75rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .8rem; }
+  button { flex: none; margin-left: auto; font: inherit; font-size: .8rem; font-weight: 600; padding: .4rem .8rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); color: var(--nb-foreground); cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  @media (max-width: 760px) {
+    .two { grid-template-columns: minmax(0, 1fr); }
+    .compare :global(.own) { display: none; } .compare :global(.shared) { display: grid; }
+  }
+</style>

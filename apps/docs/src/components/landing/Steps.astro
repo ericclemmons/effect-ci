@@ -1,0 +1,40 @@
+---
+// A process, one step at a time: a picture on white (the slot, usually a Git graph) and under it a
+// bar with one sentence per step. The step running now is lit; `at` is when it starts, in ms.
+interface Props { label: string; steps: { at: number; title: string; text: string }[]; end: number }
+const { label, steps, end } = Astro.props
+---
+<div class="steps" data-play role="group" aria-label={label}>
+  <div class="card">
+    <div class="picture"><slot /></div>
+    <ol style={`--n:${steps.length}`}>
+      {steps.map((step, i) => <li>
+        <span class="bar"><i data-start={step.at} data-end={steps[i + 1]?.at ?? end}></i></span>
+        <span class="said" data-at={step.at}><b>{i + 1}. {step.title}</b> {step.text}</span>
+      </li>)}
+    </ol>
+    <slot name="below" />
+  </div>
+  <button type="button" data-replay-btn aria-label={`Replay ${label}`}>Replay</button>
+</div>
+
+<style>
+  .steps { display: grid; gap: .8rem; }
+  .card { border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); }
+  .picture { padding: 1.4rem 1.2rem .6rem; }
+  .picture :global(svg) { display: block; width: 100%; max-width: 48rem; height: auto; margin: 0 auto; }
+  ol { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: .8rem; margin: 0; padding: .8rem 1.2rem 1.3rem; list-style: none; }
+  .bar { display: block; height: 3px; margin-bottom: .6rem; border-radius: 2px; background: var(--nb-border); }
+  .bar i { display: block; height: 100%; border-radius: 2px; background: #f38020; transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .said { display: block; font-size: .88rem; line-height: 1.45; color: var(--nb-muted-foreground); transition: opacity .3s; }
+  .said b { display: block; color: var(--nb-foreground); font-weight: 650; }
+  .said[data-pending] { opacity: .35; }
+  button { justify-self: end; font: inherit; font-size: .8rem; font-weight: 600; padding: .4rem .8rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); color: var(--nb-foreground); cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  @media (max-width: 760px) {
+    .picture { padding-inline: .6rem; }
+    ol { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+    li { display: grid; grid-template-columns: 3px minmax(0, 1fr); gap: .8rem; }
+    .bar { width: 3px; height: auto; margin: 0; } .bar i { transform-origin: top; transform: scaleY(var(--p, 1)); }
+  }
+</style>

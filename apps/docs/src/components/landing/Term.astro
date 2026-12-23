@@ -46,5 +46,7 @@ const style = [height && `height:${height}`, minHeight && `min-height:${minHeigh
   .effect .l[data-current] { background: rgb(243 128 32 / .1); }
   .l[data-final], .l[data-mark] { background: rgb(255 255 255 / .1); }
   .effect .l[data-final], .effect .l[data-mark] { background: rgb(243 128 32 / .2); }
+  /* A window that marks its own lines needs no mark on the last one. */
+  pre.body:has([data-mark]) .l[data-final]:not([data-mark]) { background: none; }
   .l[data-pending] { opacity: 0; transform: translateY(3px); background: transparent; }
 </style>

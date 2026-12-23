@@ -17,7 +17,7 @@ interface Props {
   title: string; source?: Source; gate?: number
   /** The views' tabs go along the top, as they switch the whole window; this names the right pane. */
   across?: string
-  files?: ReadonlyArray<{ name: string; code: string; lang: string; view?: string }>
+  files?: ReadonlyArray<{ name: string; code: string; lang: string; view?: string; added?: string[]; marked?: string }>
   views?: ReadonlyArray<{ id: string; label: string }>; viewsLabel?: string
   terminals: ReadonlyArray<{ lines: ReadonlyArray<Line>; view?: string; label?: string }>
 }
@@ -31,6 +31,12 @@ const rows = Math.max(...terminals.map(({ lines }) => {
   return all + Math.max(...["yes", "no"].map(on => lines.filter(line => typeof line !== "string" && line.on === on).length))
 }))
 const minHeight = `calc(${rows} * 1.6 * .76rem + 1.5rem)`
+// `added`: lines a tab adds to the file, green as in a diff (Eric). `marked`: the line it is about.
+const lit = (file: { code: string; added?: string[]; marked?: string }) => ({ line(this: { addClassToHast: (node: never, name: string) => void }, node: never, n: number) {
+  const text = file.code.split("\n")[n - 1] ?? ""
+  if (file.added?.some(part => text.includes(part))) this.addClassToHast(node, "added")
+  if (file.marked && text.includes(file.marked)) this.addClassToHast(node, "marked")
+} })
 const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "data-off": view !== views[0]?.id ? "" : undefined } : {}
 ---
 <Window title={title} class="ide" light source={source} gate={gate}>
@@ -40,7 +46,7 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
       {columns.map(({ view, files }) => <div class="files" {...panel(view)}>
         <TabBar label="Files" group={`file-${view ?? ""}`} tabs={files.map(file => ({ id: file.name, label: file.name }))} />
         <div class="stack editor" data-stack>
-          {files.map((file, i) => <div data-tab-panel={`file-${view ?? ""}:${file.name}`} data-off={i > 0 ? "" : undefined}><Code code={file.code} lang={file.lang as "ts"} /></div>)}
+          {files.map((file, i) => <div data-tab-panel={`file-${view ?? ""}:${file.name}`} data-off={i > 0 ? "" : undefined}><Code code={file.code} lang={file.lang as "ts"} transformers={[lit(file)]} /></div>)}
         </div>
       </div>)}
     </div>}
@@ -76,6 +82,9 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
   .terminal > *, .terminal :global(.pane) { display: grid; }
   .editor :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .grid .editor :global(pre.astro-code) { margin: 0; padding: .9rem 1rem 1.1rem; border: 0; border-radius: 0; background: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .78rem; line-height: 1.6; }
+  .editor :global(.line:is(.added, .marked)) { display: inline-block; width: 100%; border-radius: 3px; }
+  .editor :global(.line.added) { background: color-mix(in oklab, #2da44e 22%, transparent); }
+  .editor :global(.line.marked) { background: color-mix(in oklab, #f38020 20%, transparent); }
   .editor :global(.nb-code-figure)::before { display: none; }
   @media (max-width: 760px) {
     .grid, .side { grid-template-columns: minmax(0, 1fr); }

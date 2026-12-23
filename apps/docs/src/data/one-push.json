@@ -1,0 +1,31 @@
+{
+  "about": "One push of a project with three checks, for the price's picture: GitHub's jobs and our Container seconds. effect-ci 0.1.309, 2026-12-23.",
+  "github": {
+    "jobs": [
+      {
+        "name": "test",
+        "seconds": 5,
+        "waited": 6,
+        "result": "success"
+      },
+      {
+        "name": "build",
+        "seconds": 9,
+        "waited": 8,
+        "result": "success"
+      },
+      {
+        "name": "lint",
+        "seconds": 6,
+        "waited": 6,
+        "result": "success"
+      }
+    ],
+    "billedMinutes": 3,
+    "machineSeconds": 20,
+    "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244630569"
+  },
+  "effectCi": {
+    "containerSeconds": 18
+  }
+}

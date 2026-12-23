@@ -2,19 +2,13 @@
 // with a type error (effect-ci 0.1.303, 2026-12-22). Real seconds: the checks from the runs' own
 // events, landings from the push that reported them, the lines as each pusher read them.
 import type { Line } from "./lines"
-import type { Lane } from "./Timeline.astro"
-/** How much faster than real the replay is. */
-export const speed = 3
-export const lanes: Lane[] = [
-  { name: "1st push", tone: "effect", total: { at: 9.3, text: "✓" }, steps: [{ label: "on main", start: 0, end: 7.25 }] },
-  { name: "2nd push", tone: "effect", total: { at: 10.54, text: "✗" }, steps: [{ label: "on main + 1st: type error", start: 1.45, end: 6.83, state: "cancelled" }] },
-  { name: "3rd push", tone: "effect", total: { at: 16.85, text: "✓" }, steps: [
-    { label: "on main + 1st + 2nd", start: 2.77, end: 9.1, state: "cancelled" },
-    { label: "again, on main + 1st", start: 9.11, end: 16.69 },
-  ] },
-]
-export const landed = [{ at: 9.3, label: "1st in" }, { at: 16.85, label: "3rd in" }]
-export const max = 20
+/** The replay runs at the run's own speed: slow enough to read. */
+export const speed = 1
+/** Real seconds after the first push. */
+export const times = {
+  first: { checked: 7.25, landed: 9.3 }, second: { queued: 1.45, failed: 6.83 },
+  dropped: 9.1, third: { queued: 2.77, checked: 16.69, landed: 16.85 },
+}
 const says = (text: string, seconds: number, mark = false) => ({ text: text.startsWith("$") || text.startsWith(" !") ? text : `remote: effect-ci: ${text}`, at: seconds * 1000 / speed, mark })
 export const bad: Line[] = [
   says("$ git push origin main", 0),

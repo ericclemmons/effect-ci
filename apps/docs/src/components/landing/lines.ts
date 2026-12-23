@@ -1,5 +1,5 @@
 // Terminal lines, timed and classified the same way everywhere (Term.astro). Icons: ▸ ran ·
-// ⚡ cached by Vite+ · ↺ reused from a host-signed receipt · ✗ failed · ⏸ waits for a human.
+// ⚡ reused · ✗ failed · ⏸ waits for a human.
 // `at` is ms after the replay starts; `mark` highlights a line for good (the point of it).
 export type Kind = "cmd" | "err" | "skip" | "ok" | "ask" | "dim" | "meta" | ""
 // `on`: only shown while the window's question is open ("open"), or after that answer.

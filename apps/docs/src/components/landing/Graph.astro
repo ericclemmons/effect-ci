@@ -4,8 +4,10 @@
 // `ci plan`. Rendered finished; play.client.ts lights nodes in order on scroll.
 type Node = { id: string; label: string; col: number; row: number; at: number; state?: "ran" | "cached" | "wait" | "reused" | "no" | "skipped"; note?: string; mark?: string; on?: "open" | "yes" | "no" }
 // `bare`: only the drawing, for a pane of a window that has its own frame and replay.
-interface Props { bare?: boolean; title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
-const { title, nodes, edges, bare = false } = Astro.props
+interface Props { bare?: boolean; title: string; nodes: Node[]; edges: [string, string][]; rows?: number
+  /** Which nodes are lit when, for a plan whose event decides the path. */
+  lights?: { id: string; at: number; until: number }[] }
+const { title, nodes, edges, bare = false, lights = [] } = Astro.props
 const W = 124, H = 40, GX = 32, GY = 22, PAD = 14
 const cols = Math.max(...nodes.map(n => n.col)) + 1
 const rows = Astro.props.rows ?? Math.max(...nodes.map(n => n.row)) + 1
@@ -13,9 +15,9 @@ const width = PAD * 2 + cols * W + (cols - 1) * GX
 const height = PAD * 2 + rows * H + (rows - 1) * GY
 const pos = (n: Node) => ({ x: PAD + n.col * (W + GX), y: PAD + n.row * (H + GY) })
 const byId = new Map(nodes.map(n => [n.id, n]))
-const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗", skipped: "–" } as const
+const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "⚡", no: "✗", skipped: "–" } as const
 ---
-<figure class:list={["graph", { bare }]} data-play={bare ? undefined : ""}>
+<figure class:list={["graph", { bare, long: cols > 4 }]} data-play={bare ? undefined : ""}>
   {!bare && <figcaption>
     <span class="title">{title}</span>
     <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>
@@ -26,6 +28,8 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗",
       const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2
       return <path class="edge" d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} data-at={byId.get(to)!.at - 120} />
     })}
+    {lights.map(light => { const { x, y } = pos(byId.get(light.id)!)
+      return <rect class="light" x={x - 3} y={y - 3} width={W + 6} height={H + 6} rx="10" data-at={light.at} data-until={light.until} /> })}
     {nodes.map(n => {
       const { x, y } = pos(n)
       return <g class={`node ${n.state ?? "ran"}`} data-at={n.at} data-on={n.on} hidden={n.on !== undefined && n.on !== "yes" ? "" : undefined}>
@@ -45,6 +49,9 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗",
   .replay:hover, .replay:focus-visible { color: var(--nb-foreground); background: var(--nb-border); }
   svg { display: block; width: 100%; height: auto; margin-inline: auto; padding: .5rem; font-family: var(--nb-font-mono, ui-monospace, monospace); }
   .edge { fill: none; stroke: var(--nb-muted-foreground); stroke-width: 1.5; opacity: .55; transition: opacity .25s; }
+  .light { fill: color-mix(in oklab, #f38020 22%, transparent); stroke: #f38020; stroke-width: 1.5; opacity: 0; transition: opacity .25s; }
+  /* Only while it plays: a finished picture has no event under way. */
+  :global(.playing) .light:not([data-pending]) { opacity: 1; }
   .node rect { fill: var(--nb-background); stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.5; transition: fill .25s, stroke .25s, opacity .25s; }
   .node .label { font-size: 13px; font-weight: 600; fill: var(--nb-foreground); }
   .node .note { font-size: 10px; fill: var(--nb-muted-foreground); }
@@ -55,6 +62,8 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗",
   .node.skipped { opacity: .55; }
   .node.skipped rect { stroke-dasharray: 3 3; }
   .node[hidden] { display: none; }
+  /* A long plan scrolls on a phone instead of shrinking out of sight. */
+  @media (max-width: 760px) { .graph { overflow-x: auto; } .long svg { width: 46rem; } }
   .bare { border: 0; border-radius: 0; background: none; }
   .bare svg { padding: 0; }
   /* In a window that waits, what comes after the question stays faint. */

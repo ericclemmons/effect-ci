@@ -33,7 +33,7 @@ const cell = (side: "left" | "right", value?: Cell) => ({ side, ...(value ?? { n
       <div class:list={["cell", side, kind]} role="cell"><i aria-hidden="true">{n || ""}</i><i class="sign">{kind === "gone" ? "−" : kind === "new" ? "+" : ""}</i><code>{text}</code></div>)}</div>)}
   </div>
 </Window>
-<p class="print">Before: a typical workflow. After: the real one from our <a href="/examples/github/">GitHub guide</a>.</p>
+<p class="print">Before: a typical workflow. After: the whole one from our <a href="/examples/github/">GitHub guide</a>. No <code>ci.ts</code> needed: your <code>package.json</code> scripts are the checks.</p>
 
 <style>
   .print { margin: .8rem 0; font-size: .82rem; line-height: 1.45; color: var(--nb-muted-foreground); }

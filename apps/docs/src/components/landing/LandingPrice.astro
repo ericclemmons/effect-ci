@@ -1,10 +1,9 @@
 ---
 // The bill as a picture: one real push, billed by the minute and by the second, on one scale.
-// Jobs and seconds are the examples table's zero-config row; the share comes from src/data/price.json.
+// Jobs and seconds are one push's (src/data/one-push.json); the share comes from src/data/price.json.
 import price from "../../data/price.json"
-import { rows } from "./examples-table"
+import { effectCi, github } from "../../data/one-push.json"
 import { cheaper } from "./price"
-const { github, effectCi } = rows.find(row => row.name === "zero-config")!.shown
 const billed = github.billedMinutes * 60, pct = (n: number) => `${n / billed * 100}%`
 const checks = github.jobs.map(({ seconds }) => seconds)
 const list = `${checks.slice(0, -1).join(", ")} and ${checks.at(-1)}`

@@ -29,6 +29,7 @@ const play = (root: HTMLElement, from = 0) => {
   const end = Math.min(endOf(root), gateOf(root))
   const began = performance.now() - from
   root.classList.add("playing")
+  paint(root, from)
   if (!from) for (const body of root.querySelectorAll<HTMLElement>(".body")) body.scrollTop = 0
   const tick = (now: number) => {
     const t = now - began
@@ -92,7 +93,7 @@ const bind = () => {
     }
   }
   // Hover a timeline to scrub its window: the pointer's x is the time shown everywhere in it.
-  for (const timeline of document.querySelectorAll<HTMLElement>(".timeline[data-span]:not(.axis-only)")) {
+  for (const timeline of document.querySelectorAll<HTMLElement>(".timeline[data-span]:not(.empty)")) {
     const root = timeline.closest<HTMLElement>("[data-play]")
     const tracks = [...timeline.querySelectorAll<HTMLElement>(".track")]
     if (!root || !tracks.length) continue
@@ -103,12 +104,11 @@ const bind = () => {
       cancelAnimationFrame(frames.get(root) ?? 0)
       frames.delete(root)
       root.classList.remove("playing")
-      timeline.classList.add("scrubbing")
-      timeline.style.setProperty("--scrub-x", `${event.clientX - timeline.getBoundingClientRect().left}px`)
+      root.classList.add("scrubbing")
       paint(root, ((event.clientX - box.left) / box.width) * span)
     })
     timeline.addEventListener("pointerleave", () => {
-      timeline.classList.remove("scrubbing")
+      root.classList.remove("scrubbing")
       paint(root, Infinity)
     })
   }

@@ -25,8 +25,8 @@ const views = [
 const files = [
   { name: "ci.ts", lang: "ts", view: "terminal", code: ci() },
   { name: "ci.ts", lang: "ts", view: "dashboard", code: ci() },
-  { name: "ci.ts", lang: "ts", view: "slack", code: ci(`import * as Slack from "effect-ci/slack"\n`, `.pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`) },
-  { name: "ci.ts", lang: "ts", view: "phone", code: ci(`import * as Ntfy from "effect-ci/ntfy"\n`, `.pipe(CI.provide(Ntfy.layer({ topic: "my-app-deploys" })))`) },
+  { name: "ci.ts", lang: "ts", view: "slack", code: ci(`import * as Slack from "effect-ci/slack"\n`, `.pipe(CI.provide(Slack.layer({ channel: "#deploys" })))`), added: ["effect-ci/slack", "Slack.layer"] },
+  { name: "ci.ts", lang: "ts", view: "phone", code: ci(`import * as Ntfy from "effect-ci/ntfy"\n`, `.pipe(CI.provide(Ntfy.layer({ topic: "my-app-deploys" })))`), added: ["effect-ci/ntfy", "Ntfy.layer"] },
   { name: "ci.steps.ts", lang: "ts", code: steps },
 ]
 const says = (text: string, at: number, more = {}): Line => ({ text: `remote: effect-ci: ${text}`, at, ...more })

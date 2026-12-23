@@ -34,15 +34,19 @@ export const usual: Line[] = starts.flatMap((from, i) => {
 })
 export const commits = [{ at: 3.06, label: "commit 2" }, { at: 5.57, label: "commit 3" }]
 export const max = 11.6
-export const lanes: Lane[] = [
-  { name: "Effect CI", tone: "effect", total: { at: 10.51, text: "lint ×1" }, steps: [
-    { label: "▸ install", start: .64, end: .72, track: 0 }, { label: "▸ lint", start: 1.03, end: 1.46, track: 0 },
-    { label: "▸ test", start: 1.12, end: 3.42, state: "cancelled", track: 1 }, { label: "▸ test, commit 2", start: 3.44, end: 6.2, state: "cancelled", track: 1 }, { label: "▸ test, commit 3", start: 6.22, end: 9.85, track: 1 },
-    { label: "▸ build", start: 10.05, end: 10.51, track: 0 },
-  ] },
-  { name: "Start over", tone: "github", total: { at: 10.97, text: "lint ×3" }, steps: [
-    ...starts.flatMap((from, i) => [{ label: "▸ install", start: from + .64, end: from + .72, track: 0 }, { label: "▸ lint", start: from + 1.03, end: from + 1.46, track: 0 },
-      { label: `▸ test, commit ${i + 1}`, start: from + 1.12, end: starts[i + 1] ?? 10.32, state: i < 2 ? "cancelled" as const : undefined, track: 1 }]),
-    { label: "▸ build", start: 10.51, end: 10.97, track: 0 },
-  ] },
-]
+const step = (label: string, start: number, end: number, track: number, cancelled = false) =>
+  ({ label, start, end, track, cancelled, phase: label.startsWith("install") ? "install" as const : "checks" as const })
+export const lanes: { ours: Lane[]; usual: Lane[] } = {
+  ours: [
+    { name: "install", steps: [step("install", .64, .72, 0)] },
+    { name: "lint", steps: [step("lint", 1.03, 1.46, 0)] },
+    { name: "test", steps: [step("test", 1.12, 3.42, 0, true), step("test, commit 2", 3.44, 6.2, 0, true), step("test, commit 3", 6.22, 9.85, 0)] },
+    { name: "build", steps: [step("build", 10.05, 10.51, 0)] },
+  ],
+  usual: [
+    { name: "install", steps: starts.map((from, i) => step(`install, commit ${i + 1}`, from + .64, from + .72, 0)) },
+    { name: "lint", steps: starts.map((from, i) => step(`lint, commit ${i + 1}`, from + 1.03, from + 1.46, 0)) },
+    { name: "test", steps: starts.map((from, i) => step(`test, commit ${i + 1}`, from + 1.12, starts[i + 1] ?? 10.32, 0, i < 2)) },
+    { name: "build", steps: [step("build", 10.51, 10.97, 0)] },
+  ],
+}

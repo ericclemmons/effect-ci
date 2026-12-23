@@ -5,21 +5,22 @@
 // left, typical CI (GitHub Actions) on the right.
 import Bars, { type Bar } from "./Bars.astro"
 type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
-interface Props { id: string; kicker?: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
-const { id, kicker, title, stat, docs } = Astro.props
+interface Props { id: string; kicker?: string; title?: string; label?: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
+// Without a title the chapter's h2 above says it; `label` names the section then.
+const { id, kicker, title = "", label, stat, docs } = Astro.props
 // `main` in a title is a branch name: backticks render as code.
 const parts = title.split("`")
 const compare = Astro.slots.has("typical")
 const wide = Astro.props.wide || compare
 ---
-<section class:list={["feature", { wide, compare }]} id={id} aria-labelledby={`${id}-title`}>
+<section class:list={["feature", { wide, compare, bare: !title && !Astro.slots.has("pitch") }]} id={id} aria-labelledby={title ? `${id}-title` : undefined} aria-label={title ? undefined : label}>
   <div class="copy">
     {kicker && <p class="kicker">{kicker}</p>}
     <div class="head">
-      <h3 id={`${id}-title`}>{parts.map((part, i) => i % 2 ? <code>{part}</code> : part)}</h3>
+      {title ? <h3 id={`${id}-title`}>{parts.map((part, i) => i % 2 ? <code>{part}</code> : part)}</h3> : <div class="pitch"><slot name="pitch" /></div>}
       {docs && <a class="docs" href={docs.href} title={docs.label} aria-label={`Docs: ${docs.label}`}>Docs →</a>}
     </div>
-    <div class="pitch"><slot name="pitch" /></div>
+    {title && <div class="pitch"><slot name="pitch" /></div>}
     {stat && <a class="stat" href={stat.href}>
       <strong>{stat.value}</strong>
       <span>{stat.label}</span>
@@ -61,6 +62,8 @@ const wide = Astro.props.wide || compare
   .docs { flex: none; font-size: .85rem; font-weight: 500; color: var(--nb-muted-foreground); text-decoration: none; white-space: nowrap; }
   .docs:hover, .docs:focus-visible { color: var(--nb-foreground); }
   .proof { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+  /* Under a chapter's own headline there is no second one: the docs link moves up beside it. */
+  .bare .head { margin-top: -3.2rem; }
   @media (max-width: 760px) { .vs { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 1.6rem; } }
 </style>

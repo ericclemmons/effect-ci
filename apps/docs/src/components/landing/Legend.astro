@@ -1,0 +1,16 @@
+---
+// The phases' names, so a pill's colour is never the only thing that tells it.
+import { phases, type Phase } from "./race"
+interface Props { only?: Phase["key"][] }
+const keys = Astro.props.only ?? Object.keys(phases) as Phase["key"][]
+---
+<ul aria-label="Phases">{keys.map(key => <li><i data-phase={key}></i>{phases[key]}</li>)}</ul>
+<style>
+  ul { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: 0; padding: 0; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground);
+    --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); }
+  :global([data-mode="dark"]) ul { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  li { display: flex; align-items: center; gap: .4rem; }
+  i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
+  [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); }
+  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+</style>

@@ -22,7 +22,7 @@ const lines = (side: "github" | "effectCi"): Line[] => (side === "github" ? gith
   const said = [...typed[part.id] ?? [], `$ git commit -am "${messages[part.id]}"`, "$ git push"].map((text): Line => ({ text, at: part.from, kind: "cmd" }))
   const did = part.checks.flatMap((check): Line[] => {
     const rows = part.rows.filter(row => row.group === check), last = rows.at(-1)!
-    if (last.how === "reused") return [{ text: `⚡ ${check}  ${last.detail?.startsWith("same code") ? "same code as on the branch" : "nothing it read changed"}`, at: last.end, kind: "meta" }]
+    if (last.how === "reused") return [{ text: `⚡ ${check}: ${last.detail?.startsWith("same code") ? "same code as on feature" : "inputs unchanged"}`, at: last.end, kind: "meta" }]
     const doing = rows.filter(row => side === "github" ? !/^(Post |Complete job|Set up job)/.test(row.name) : row.kind === "work")
       .map((row): Line => ({ text: `▸ ${check}${side === "effectCi" ? "" : `  ${row.how === "waited" ? "waits for a runner" : row.name.replace(/^Run (vp run|npm run|vp|npm) /, "$ $1 ").replace(/^Run /, "")}`}`, at: row.start, kind: "group" }))
     return [...doing, { text: `✓ ${check}`, at: last.end, kind: "" }]

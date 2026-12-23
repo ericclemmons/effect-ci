@@ -1,0 +1,30 @@
+---
+// The work is done once: an agent iterates on the laptop, the push runs on the host, which signs the
+// pass, and main takes that pass over. The seal is the signature.
+---
+<svg viewBox="0 0 640 170" role="img" aria-label="On your laptop an agent changes and checks the code until it passes. The push is checked on your host, which signs the pass. main reuses that pass">
+  <path class="rail" d="M20 130 H620" />
+  <circle class="dot on" cx="20" cy="130" r="4" /><text class="ref" x="14" y="153">main</text>
+  <rect class="place" x="96" y="14" width="196" height="78" rx="8" /><text class="ref" x="108" y="32">your laptop</text>
+  <rect class="place host" x="330" y="14" width="130" height="78" rx="8" /><text class="ref" x="342" y="32">your host</text>
+  <path class="line" pathLength="1" d="M20 130 C70 130 80 62 130 62 H250" data-start="0" data-end="3200" />
+  {[[130, 400], [190, 1700], [250, 3000]].map(([x, at]) => <circle class="dot try" cx={x} cy="62" r="4" data-at={at} />)}
+  <path class="line" pathLength="1" d="M250 62 H394" data-start="4000" data-end="6200" />
+  <g data-at="6400"><circle class="seal" cx="395" cy="62" r="9" /><text class="tick" x="395" y="66" text-anchor="middle">✓</text><text x="395" y="84" text-anchor="middle">signed</text></g>
+  <path class="line" pathLength="1" d="M404 62 C480 62 470 130 560 130" data-start="8000" data-end="9200" />
+  <g data-at="9200"><circle class="dot on" cx="560" cy="130" r="4" /><text x="560" y="115" text-anchor="middle">⚡ same pass</text></g>
+</svg>
+
+<style>
+  path { fill: none; stroke-width: 1.4; }
+  .rail { stroke: var(--nb-border-strong, var(--nb-border)); }
+  .line { stroke: #f38020; stroke-dasharray: var(--p, 1) 2; }
+  .place { fill: color-mix(in srgb, var(--nb-foreground) 3%, transparent); stroke: var(--nb-border); }
+  .host { stroke: #f38020; }
+  .dot { fill: var(--nb-card); stroke: #f38020; stroke-width: 1.4; } .dot.on, .seal { fill: #f38020; }
+  text { font: 500 12px var(--nb-font-sans, system-ui, sans-serif); fill: var(--nb-foreground); }
+  .tick { font-weight: 800; fill: #1a0e02; }
+  .ref { font: 500 11px var(--nb-font-mono, ui-monospace, monospace); fill: var(--nb-muted-foreground); }
+  [data-at] { transition: opacity .3s; } [data-pending] { opacity: 0; }
+  @media (max-width: 760px) { text { font-size: 17px; } .ref { font-size: 15px; } .tick { font-size: 13px; } path, .dot { stroke-width: 2; } }
+</style>

@@ -65,7 +65,7 @@ export const phasesOf = (side: "github" | "effectCi", parts: Part[]): Phase[] =>
   const checks = part.rows.filter(row => !row.around), last = checks.reduce((a, b) => b.end > a.end ? b : a).group
   const names = part.checks.join(", ")
   if (checks.every(row => row.how === "reused")) return [{ key: "checks", start: part.from, end: part.to,
-    note: `⚡ ${names}: ${checks[0]!.detail?.startsWith("same code") ? "same code as on the branch" : "nothing they read changed"}` }] satisfies Phase[]
+    note: `⚡ ${names}: ${checks[0]!.detail?.startsWith("same code") ? "same code as on feature" : "inputs unchanged"}` }] satisfies Phase[]
   const keyOf = (row: Part["rows"][number]): [Phase["key"], string] =>
     side === "github"
       ? row.how === "waited" ? ["wait", "waits for a runner"]

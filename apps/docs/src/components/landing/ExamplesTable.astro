@@ -1,64 +1,67 @@
 ---
-// Real projects, real runs: one row per measured example, also where GitHub Actions is faster. A row
+// Common use cases, why each is faster, and by how much: also where GitHub Actions is faster. A row
 // opens to both timelines, on one scale, in the look of Eric's timeline (Replay.astro).
-import data from "../../data/examples-table.json"
 import Axis from "./Axis.astro"
 import Draft from "./Draft.astro"
-import Race from "./Race.astro"
-import { change, compared, lanes, left, rows, whole } from "./examples-table"
-import { examples, phases } from "./race"
+import { compared, costRule, docs, lanes, rule, useCases, whole } from "./examples-table"
+import { phases, preview } from "./race"
 const s = (n: number) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}s`
-const day = (date: string) => date.slice(0, 10)
-// The one at the top of the page isn't repeated.
-const raced = examples.filter(name => name !== "vite-react-cloudflare")
-const reasons = Map.groupBy(left, ({ reason }) => reason)
+const open = "▒▒▒"
+const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", readme: "Edit the README", merged: "Merge" }
+// Our side doesn't keep Turborepo's cache yet, so the file's reason isn't true for it.
+const whys: Record<string, string> = { "app-turborepo": "Turborepo starts seconds after the push." }
 ---
 <section class="projects" id="projects" aria-labelledby="projects-title">
   <h2 id="projects-title">Real projects, real runs</h2>
-  {!whole && <Draft waits="new runs: every row again, as a whole pull request" />}
-  <p class="sum"><span><b>{rows.length}</b> projects</span>
-    {whole && <span>a pull request: median <b>{whole.median}</b>, worst <b>{whole.worst}</b></span>}
-    <span>{whole && "one source change: "}median <b>{change.median}</b>, worst <b>{change.worst}</b></span></p>
-  <p class="rule">{whole ? "From the push to the last result, on both sides. One run each, dependencies unchanged." : "One source change. GitHub's wait for a machine isn't counted; ours is."}</p>
+  <p class="sum">{(whole || preview) && <>A whole pull request is typically <b>{whole ? whole.median : `${open}× faster`}</b>. </>}The right defaults make CI faster, and that makes it cheaper.</p>
+  {preview && !whole && <Draft waits="new runs of every row. ▒▒▒ has none yet; Turborepo, API and Docker leave out GitHub's wait for a machine" />}
 
-  <div class="board">
-    <div class="row head" aria-hidden="true"><span>{whole ? "One pull request each" : "Example"}</span><span>GitHub Actions</span><span>Effect CI</span><span></span><span>{whole ? "Source change" : "Cheaper by"}</span><span></span></div>
-    {rows.map(({ name, proves, notes = [], shown, whole: pull }) => {
-      const { github, effectCi } = shown, main = whole ? pull! : shown, result = compared(main), max = Math.max(github.seconds, effectCi.seconds)
-      return <details class="project">
-        <summary class="row">
-          <span class="name"><b>{name}</b><small>{proves}</small></span>
-          <span class:list={["num", { best: !result.ours }]}><small>GitHub Actions</small>{s(main.github.seconds)}</span>
-          <span class:list={["num", { best: result.ours }]}><small>Effect CI</small>{s(main.effectCi.seconds)}</span>
-          <span class:list={["times", { best: result.ours }]}>{result.text}</span>
-          {whole ? <span class="num"><small>Source change</small>{compared(shown).text}</span>
-            : <span class="num cheap"><small>Cheaper by</small>{shown.cheaperPercent ? `${shown.cheaperPercent[0]}%+` : "–"}</span>}
-          <span class="open" aria-hidden="true"></span>
-        </summary>
-        <div class="more">
-          <p>{shown.change}.</p>
-          <div class="sides">{([["Effect CI", "effectCi", effectCi], ["GitHub Actions", "github", github]] as const).map(([label, side, run]) => <div class="side">
-            <h3>{label} <b>{s(run.seconds)}</b>
-              {side === "github" ? <a href={github.link}>See the run on GitHub</a> : <span>effect-ci {effectCi.version}, {day(effectCi.date)}</span>}</h3>
-            <div class="lanes"><div class="grid"><Axis max={max} /></div>{lanes(side, run).map(lane => <div class="lane">
-              <span>{lane.name}</span>
-              <div class="track" role="img" aria-label={`${lane.name}: ${lane.spans.map(span => `${span.phase} ${s(span.to - span.from)}`).join(", ")}`}>
-                {lane.spans.map(span => <i data-phase={span.key} title={`${span.phase}: ${s(span.to - span.from)}`} style={`left:${span.from / max * 100}%;width:${(span.to - span.from) / max * 100}%`}><i></i></i>)}
-              </div>
+  {useCases.map(({ title, line, rows }) => <div class="group">
+    <h3 class="group-title">{title}</h3><p class="rule">{line}</p>
+    <div class="board">
+      <div class="row head" aria-hidden="true"><span></span><span>GitHub Actions</span><span>Effect CI</span><span>Faster</span><span>Cheaper</span><span></span></div>
+      {rows.map(row => {
+        const name = <span class="name"><b>{row.title}</b><small>{whys[row.id] ?? row.why}</small></span>
+        if (!row.ran) return <div class="project row waits">{name}<span class="num"><small>GitHub Actions</small>{open}</span><span class="num"><small>Effect CI</small>{open}</span><span class="times">{open}</span><span class="num"><small>Cheaper</small>{open}</span><span class="open none"></span></div>
+        const github = row.github!, effectCi = row.effectCi!, result = compared(github.seconds, effectCi.seconds), max = Math.max(github.seconds, effectCi.seconds)
+        const steps = Object.entries(row.steps ?? {}).filter(([, step]) => step.github && step.effectCi)
+        return <details class="project">
+          <summary class="row">
+            {name}
+            <span class:list={["num", { best: !result.ours }]}><small>GitHub Actions</small>{s(github.seconds)}</span>
+            <span class:list={["num", { best: result.ours }]}><small>Effect CI</small>{s(effectCi.seconds)}</span>
+            <span class:list={["times", { best: result.ours }]}>{result.text}</span>
+            <span class="num cheap"><small>Cheaper</small>{row.cheaper ? `${row.cheaper.percentLow}%+` : preview ? open : "–"}</span>
+            <span class="open" aria-hidden="true"></span>
+          </summary>
+          <div class="more">
+            <p>{row.change.split("`").map((part, i) => i % 2 ? <code>{part}</code> : part)}.</p>
+            <div class="sides">{([["Effect CI", "effectCi", effectCi], ["GitHub Actions", "github", github]] as const).map(([label, side, run]) => <div class="side">
+              <h4>{label} <b>{s(run.seconds)}</b>
+                {side === "github" ? github.link && <a href={github.link}>See the run on GitHub</a> : <span>effect-ci {effectCi.version}{effectCi.date && `, ${effectCi.date.slice(0, 10)}`}</span>}</h4>
+              <div class="lanes"><div class="grid"><Axis max={max} /></div>{lanes(side, run).map(lane => <div class="lane">
+                <span>{lane.name}</span>
+                <div class="track" role="img" aria-label={`${lane.name}: ${lane.spans.map(span => `${span.phase} ${s(span.to - span.from)}`).join(", ")}`}>
+                  {lane.spans.map(span => <i data-phase={span.key} title={`${span.phase}: ${s(span.to - span.from)}`} style={`left:${span.from / max * 100}%;width:${(span.to - span.from) / max * 100}%`}><i></i></i>)}
+                </div>
+              </div>)}</div>
             </div>)}</div>
-          </div>)}</div>
-          <ul class="legend" aria-label="Phases">{Object.entries(phases).map(([key, name]) => <li><i data-phase={key}></i>{name}</li>)}</ul>
-          {(shown.note || notes.length > 0) && <p class="small">{[shown.note, ...notes].filter(Boolean).join(" ")}</p>}
-          {raced.includes(name) && <div class="whole"><p>The whole pull request, GitHub's wait for a machine included:</p><Race example={name} /></div>}
-        </div>
-      </details>
-    })}
-  </div>
+            <ul class="legend" aria-label="Phases">{Object.entries(phases).map(([key, name]) => <li><i data-phase={key}></i>{name}</li>)}<li class="to-docs"><a href={docs[row.docs]}>Docs →</a></li></ul>
+            {row.whole?.github && row.whole.effectCi && steps.length === 4 && <dl class="steps-of">
+              {steps.map(([id, step]) => <div><dt>{stepNames[id]}</dt><dd>{s(step.effectCi!.seconds)} <span>{s(step.github!.seconds)}</span></dd></div>)}
+              <div class="sum-of"><dt>The whole pull request</dt><dd>{s(row.whole.effectCi.seconds)} <span>{s(row.whole.github.seconds)}</span> <b>{compared(row.whole.github.seconds, row.whole.effectCi.seconds).text}</b></dd></div>
+            </dl>}
+          </div>
+        </details>
+      })}
+    </div>
+  </div>)}
 
   <details class="fine">
-    <summary>How the two sides compare, and the examples left out</summary>
-    <p>{data.rule}</p><p>{data.machines}</p><p>{data.costRule}</p>
-    {[...reasons].map(([reason, list]) => <p><b>{reason}:</b> {list.map(({ name }) => name).join(", ")}.</p>)}
+    <summary>How the two sides compare</summary>
+    <p>{rule}</p>
+    <p>GitHub's caches are filled and our image is built, unless a row says otherwise. The first start of a new image takes about ten seconds longer, once after a dependency change. GitHub runs one job per check.</p>
+    <p>GitHub's machine has 4 vCPU and 16 GB, ours 4 vCPU and 4 GB. The price is a private repository's, which gets 2 vCPU and 8 GB there. {costRule}</p>
   </details>
 </section>
 
@@ -66,9 +69,11 @@ const reasons = Map.groupBy(left, ({ reason }) => reason)
   .projects { margin: 5rem 0 0; --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); --win: #c2590a; }
   :global([data-mode="dark"]) .projects { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; --win: #f38020; }
   h2 { margin: 0 0 .9rem; font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
-  .sum { display: flex; flex-wrap: wrap; gap: .3rem 1.6rem; margin: 0 0 .5rem; font-size: 1.1rem; color: var(--nb-muted-foreground); }
+  .sum { margin: 0 0 1rem; font-size: 1.15rem; line-height: 1.5; text-wrap: pretty; color: var(--nb-muted-foreground); }
   .sum b { color: var(--nb-foreground); font-weight: 650; }
-  .rule { margin: 0 0 1.4rem; font-size: .92rem; color: var(--nb-muted-foreground); }
+  .group { margin-top: 2.2rem; }
+  .group-title { margin: 0 0 .2rem; font-size: 1.4rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; color: var(--nb-foreground); }
+  .rule { margin: 0 0 1rem; font-size: .92rem; color: var(--nb-muted-foreground); }
   .side a { color: inherit; text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 3px; }
   .board { border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card); overflow: hidden; }
   .row { display: grid; grid-template-columns: minmax(0, 1fr) 7.5rem 6rem 7.5rem 6.5rem 1rem; gap: 1rem; align-items: center; padding: .85rem 1.1rem; }
@@ -91,9 +96,9 @@ const reasons = Map.groupBy(left, ({ reason }) => reason)
   .more p { margin: 0 0 .9rem; font-size: .92rem; color: var(--nb-muted-foreground); }
   .sides { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
   .side { min-width: 0; padding: .9rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); }
-  h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; margin: 0 0 .5rem; font-size: .9rem; font-weight: 650; color: var(--nb-foreground); }
-  h3 b { font-variant-numeric: tabular-nums; }
-  h3 :is(a, span) { margin-left: auto; font-size: .82rem; font-weight: 400; color: var(--nb-muted-foreground); }
+  h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; margin: 0 0 .5rem; font-size: .9rem; font-weight: 650; color: var(--nb-foreground); }
+  h4 b { font-variant-numeric: tabular-nums; }
+  h4 :is(a, span) { margin-left: auto; font-size: .82rem; font-weight: 400; color: var(--nb-muted-foreground); }
   .lane { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem; align-items: center; margin-top: .3rem; position: relative; font-size: .8rem; color: var(--nb-muted-foreground); }
   .lane > span { overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
   .lanes { position: relative; padding: .1rem 0 1.35rem; }
@@ -106,8 +111,14 @@ const reasons = Map.groupBy(left, ({ reason }) => reason)
   .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: 0 0 .9rem; padding: 0; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground); }
   .legend li { display: flex; align-items: center; gap: .4rem; }
   .legend i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
-  .more .small, .fine { font-size: .84rem; color: var(--nb-muted-foreground); }
-  .whole { margin-top: 1.4rem; }
+  .fine { font-size: .84rem; color: var(--nb-muted-foreground); }
+  .none { visibility: hidden; }
+  .waits :is(.num, .times) { opacity: .55; }
+  .to-docs { margin-left: auto; } .to-docs a { color: inherit; text-decoration: none; font-weight: 500; } .to-docs a:hover { color: var(--nb-foreground); }
+  .more code { font-size: .9em; }
+  .steps-of { display: flex; flex-wrap: wrap; gap: .6rem 1.8rem; margin: 0; padding-top: .9rem; border-top: 1px solid var(--nb-border); font-size: .84rem; }
+  dt { color: var(--nb-muted-foreground); } dd { margin: 0; font-weight: 650; color: var(--nb-foreground); font-variant-numeric: tabular-nums; } dd span { margin-left: .3rem; font-weight: 400; color: var(--nb-muted-foreground); } dd b { margin-left: .3rem; color: var(--win); }
+  .sum-of { margin-left: auto; }
   .fine { margin-top: 1rem; line-height: 1.55; }
   .fine summary { text-decoration: underline; text-underline-offset: 3px; }
   .fine p { max-width: 52rem; margin: .7rem 0 0; }

@@ -3,6 +3,7 @@
 //   [data-at]                → hidden (data-pending) until t ≥ at, and again from data-until
 //   [data-clock]             → a side's clock in real seconds: data-clock is its total, data-speed the replay's
 //   [data-start][data-end]   → --p, 0..1, how far a timeline segment has run
+//   [data-head]              → a timeline's scrubber: data-head is its span, data-unit ms per second
 //   [data-pane]              → a terminal pane: its newest printed line is the running one
 //                              (data-current) until the pane's data-done, then its last
 //                              line is the result (data-final). The pane follows its newest line.
@@ -15,6 +16,12 @@ export const paint = (root: ParentNode, t: number) => {
   for (const seg of root.querySelectorAll<HTMLElement>("[data-start][data-end]")) {
     const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
     seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (t - start) / (end - start || 1)))))
+  }
+  // Every timeline's scrubber in the window stands at the same moment.
+  for (const head of root.querySelectorAll<HTMLElement>("[data-head]")) {
+    const now = Math.min(t, Number(head.dataset.head))
+    head.style.left = `${now / Number(head.dataset.head) * 100}%`
+    head.querySelector("output")!.textContent = `${(now / Number(head.dataset.unit)).toFixed(1)}s`
   }
   for (const clock of root.querySelectorAll<HTMLElement>("[data-clock]")) {
     const total = Number(clock.dataset.clock), now = Math.min(total, (t / 1000) * Number(clock.dataset.speed ?? 1))
