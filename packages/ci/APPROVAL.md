@@ -113,7 +113,7 @@ id is its title in capitals, `Ship it?` is `SHIP_IT`, so
 `EFFECT_CI_APPROVAL_DEPLOY=approved` still answers every approval in `deploy`; a
 title without letters or digits uses the step's name.
 Without one, a local `effect-ci run` in a terminal asks there
-([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
+([CLI approvals](../cli/README.md#approvals)). A `ci run` with notifiers also gets
 signed one-tap links, so a phone, Slack or Google Chat can answer
 ([CI.Notifier](./NOTIFIER.md)).
 

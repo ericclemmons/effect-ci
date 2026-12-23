@@ -6,7 +6,7 @@ import { Notifier, NotifierSecrets, NotifierUnavailable, runSummary, type Notifi
 /**
  * Posts each run to a Discord channel as one message that updates as steps
  * finish. `webhook` is the channel's webhook without its last part, such as
- * `https://discord.com/api/webhooks/123`. That last part is the host secret
+ * `https://discord.com/api/webhooks/123`. That last part is the secret
  * `DISCORD_TOKEN`.
  */
 export const layer = (options: { readonly webhook: string }): NotifierLayer => Layer.effect(Notifier, Effect.gen(function* () {

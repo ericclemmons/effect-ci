@@ -13,18 +13,14 @@ export SLACK_BOT_TOKEN=xoxb-…
 export DISCORD_TOKEN=…
 ```
 
-On your host, set them once instead:
-
-```sh
-ci secrets set SLACK_BOT_TOKEN --host slack.com
-ci secrets set DISCORD_TOKEN --host discord.com
-```
-
 Then run it on `main`:
 
 ```sh
 ci run
 ```
+
+It posts from `ci run`, in your shell or in GitHub Actions. A push to your own host doesn't
+post yet.
 
 Discord gets one message, then edits it after each event:
 

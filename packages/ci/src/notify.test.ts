@@ -85,9 +85,9 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
 test("Discord and Google Chat take the address without its secret part, and say so, without showing it, when it has one", async () => {
   const sent: Array<string> = [], original = globalThis.fetch
   globalThis.fetch = async (input) => { sent.push(String(input)); return Response.json({ id: "42" }) }
-  const post = (layer: NotifierLayer, asked: Array<string> = []) => Effect.runPromise(Effect.gen(function* () {
+  const post = (layer: NotifierLayer, value?: string) => Effect.runPromise(Effect.gen(function* () {
     yield* (yield* Notifier).notify(RunEvent.Finished({ workflow: "ci", conclusion: "success" }))
-  }).pipe(Effect.provide(layer), Effect.provideService(NotifierSecrets, { resolve: (name) => { asked.push(name); return Effect.succeed(Redacted.make(`placeholder-${name}`)) } }),
+  }).pipe(Effect.provide(layer), Effect.provideService(NotifierSecrets, { resolve: (name) => Effect.succeed(Redacted.make(value ?? `placeholder-${name}`)) }),
     Effect.match({ onSuccess: () => "posted", onFailure: String })))
   try {
     assert.equal(await post(Discord.layer({ webhook: "https://discord.com/api/webhooks/123/" })), "posted")
@@ -101,6 +101,10 @@ test("Discord and Google Chat take the address without its secret part, and say 
       assert.doesNotMatch(said, /canary/)
     }
     assert.equal(sent.length, 2)
+    for (const copied of ["a%3D", "a="]) {
+      await post(GoogleChat.layer({ webhook: "https://chat.googleapis.com/v1/spaces/A/messages?key=k" }), copied)
+      assert.match(sent.at(-1)!, /&token=a%3D&/, `a token copied as ${copied}`)
+    }
   } finally {
     globalThis.fetch = original
   }

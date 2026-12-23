@@ -5,6 +5,9 @@ with `CI.provide`:
 
 [`.agents/ci.ts`](../../examples/notifications/.agents/ci.ts#symbol=default "source")
 
+Notifiers post from `ci run`: in your shell or in GitHub Actions. A push to your own
+host doesn't post yet.
+
 Each notifier keeps its messages for the run and updates them as steps finish.
 Discord gets one message:
 
@@ -39,7 +42,7 @@ acme/shop@0123456 • Dashboard
 `CI.provide(...layers)` adds notifiers to a workflow. Each one gets every event
 of the run.
 
-| Layer | Posts to | Host secret |
+| Layer | Posts to | Secret |
 | --- | --- | --- |
 | `Slack.layer({ channel })` from `effect-ci/slack` | The run card: a summary with progress, repository@commit and Dashboard; a thread reply with the steps and approval buttons. Both update in place | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer({ webhook })` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_TOKEN`, the last part of the channel's webhook; `webhook` is the address before it, `https://discord.com/api/webhooks/123` |
@@ -47,9 +50,8 @@ of the run.
 | `GoogleChat.layer({ webhook })` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_TOKEN`, the `token` in the space's incoming webhook; `webhook` is that address without `&token=…` |
 | `CI.notifier(id, fn)` | Whatever `fn` does | Any |
 
-The repository names only the channel or the address. Tokens stay with whoever runs CI: your
-shell locally, your host's [secrets](../../apps/effect-ci/SELF-HOST.md#secrets) remotely
-(`ci secrets set DISCORD_TOKEN --host discord.com`). Without one, the run still passes
+The repository names only the channel or the address. Tokens stay with whoever runs CI, as
+variables of `ci run`. Without one, the run still passes
 and says why it didn't post:
 
 ```console

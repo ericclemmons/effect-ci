@@ -6,7 +6,7 @@ import { Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, type Notifier
 /**
  * Posts to a Google Chat space through its incoming webhook, one thread per run:
  * a card when the run waits for approval, then each answer and the result.
- * `webhook` is the space's webhook without `&token=…`. That token is the host
+ * `webhook` is the space's webhook without `&token=…`. That token is the
  * secret `GOOGLE_CHAT_TOKEN`.
  *
  * Webhook cards can only open links (button callbacks need a Chat app), so
@@ -42,7 +42,9 @@ export const layer = (options: { readonly webhook: string }): NotifierLayer => L
         return
       }
       const url = new URL(options.webhook)
-      url.searchParams.set("token", Redacted.value(token))
+      // Copied from the address, it may be encoded already.
+      const copied = Redacted.value(token)
+      url.searchParams.set("token", /%[0-9a-f]{2}/i.test(copied) ? decodeURIComponent(copied) : copied)
       url.searchParams.set("messageReplyOption", "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD")
       const response = await fetch(url, {
         method: "POST",
