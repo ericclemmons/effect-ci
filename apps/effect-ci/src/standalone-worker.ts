@@ -739,8 +739,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
       ...(ahead.length ? { startAhead: (run: string, of: AheadOf) => later!(startAhead(environment, exports, parameters, run, ahead, of)) } : {}) };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
-}, { started: ({ repository, ref, revision }: Parameters<NonNullable<Answered["started"]>>[0]) => calls.time("worker", "coordinator.push", () =>
-  Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, ref.slice("refs/heads/".length)).push(revision)) });
+}, { started: ({ repository, ref, revision, before }: Parameters<NonNullable<Answered["started"]>>[0]) => calls.time("worker", "coordinator.push", () =>
+  Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, ref.slice("refs/heads/".length)).push(revision, before)) });
 const workspaces = (exports: unknown) => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
 /** Wakes the Objects of the checks a run would start with: no slot, no Container, and nothing written. */
 const wakeChecks = async (exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string, checks: ReadonlyArray<string>) => {

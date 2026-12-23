@@ -47,7 +47,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   const branches = new Map<string, object>(), asked: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, (() => {
     const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state), push = state.push.bind(state);
-    return Object.assign(state, { push: async (commit: string) => { const before = await push(commit); if (before !== commit && await state.head() === commit) for (const tell of listeners) tell({ head: commit }); return before; }, latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
+    return Object.assign(state, { push: async (commit: string, replaced?: string) => { const before = await push(commit, replaced); if (before !== commit && await state.head() === commit) for (const tell of listeners) tell({ head: commit }); return before; }, latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
   })()).get(id)!;
   const status = new Map<string, string>(), created: Started[] = [], plans: string[] = [], keys: string[] = [];
   const workflow = {
@@ -423,6 +423,25 @@ for (const [name, earlier] of [["it never ran", "none"], ["it passed on main", "
     // Never released: it ends only because it is stopped.
     await older;
     assert.equal(status.get(at), "errored");
+  });
+
+for (const [name, app] of [["another app.txt", "v3"], ["the same app.txt", "v2"]] as const)
+  test(`two close pushes, the older one's call last: the newer one's check runs to its end: ${name}`, async () => {
+    const { commit, hold, environment, workflow, index, answered, created, execute, status } = host({ shared: true });
+    const older = commit({ "app.txt": "v2" }), newer = commit({ "app.txt": app, "README.md": "2" }), held = hold(newer, "test");
+    await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", newer, answered, older);
+    const made = created.at(-1)!, running = execute(made);
+    await held.reached;
+    await answered.started!({ repository: url, ref: "refs/heads/feature", revision: older });
+    // Its own run, started late, doesn't stop it either.
+    await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", older, undefined);
+    const late = execute(created.at(-1)!);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(status.get(made.id), "running");
+    held.release();
+    assert.deepEqual(await running, ["test"]);
+    assert.equal(status.get(made.id), "complete");
+    await late;
   });
 
 test("a commit that lands on main stops no check of main", async () => {
