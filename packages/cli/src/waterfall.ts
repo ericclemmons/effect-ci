@@ -25,7 +25,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
 
 /** The steps it waited for that did something: every step waits for the install. */
 const waitedFor = (step: StepTime, steps: ReadonlyArray<StepTime>) => {
-  const others = (step.needs ?? []).filter(id => id !== "install" && steps.some(other => other.id === id && !other.quiet && other.id !== "checkout"))
+  const others = (step.needs ?? []).filter(id => id !== "install" && steps.some(other => other.id === id && !other.quiet && other.status !== "reused" && other.id !== "checkout"))
   return others.length ? `, after ${others.join(", ")}` : ""
 }
 
