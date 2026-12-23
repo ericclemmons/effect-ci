@@ -27,6 +27,7 @@ import { answers, type KeptPlan } from "../apps/effect-ci/src/kept-plan.ts"
 import { checkRunMarker, standaloneProgram, type AskedCommand, type RunPlan } from "../apps/effect-ci/src/standalone-program.ts"
 import { approvedResult, BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "../packages/cloudflare/src/branch-supersede.ts"
 import { pack } from "../packages/effect-ci/pack.ts"
+import { nameDownloadableRelease } from "./downloadable-release.ts"
 
 /** One more run, on main, for what else the example promises. */
 interface Then {
@@ -165,6 +166,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   if (existsSync(manifest) && /"(\w+D|d)ependencies"|"workspaces"/.test(readFileSync(manifest, "utf8")) && !["package-lock.json", "pnpm-lock.yaml"].some((file) => existsSync(join(origin, file)))) {
     const text = readFileSync(manifest, "utf8")
     if (text.includes("workspace:")) writeFileSync(manifest, JSON.stringify({ ...JSON.parse(text), dependencies: {}, devDependencies: {} }, undefined, 2))
+    await nameDownloadableRelease(origin)
     execFileSync(existsSync(join(origin, "pnpm-workspace.yaml")) ? "pnpm install --lockfile-only" : "npm install --package-lock-only", { cwd: origin, env: clean, shell: true, stdio: "pipe" })
   }
   if (example.scripts) {
