@@ -87,6 +87,7 @@ const read = async archive => {
   return { small, layers }
 }
 
+let failed = false
 try {
   const docker = spawn("docker", ["save", image], { stdio: ["ignore", "pipe", "inherit"] })
   const ended = new Promise((resolve, reject) => { docker.on("error", reject); docker.on("close", resolve) })
@@ -109,11 +110,10 @@ try {
     ": read and packed in " + seconds(saved - started) + ", " + seconds(Date.now() - started) + " in all\n" + digestOf(manifest))
 } catch (error) {
   console.error("Could not push the image: " + error.message + (error.cause?.code ? " (" + error.cause.code + ")" : ""))
-  rmSync(folder, { recursive: true, force: true })
-  // Without waiting for uploads under way.
-  process.exit(1)
-}
-rmSync(folder, { recursive: true, force: true })
+  failed = true
+} finally { rmSync(folder, { recursive: true, force: true }) }
+// Without waiting for uploads under way.
+if (failed) process.exit(1)
 `
 
 /** The push step's command. Not from the checkout: nothing there may change how it runs. */
