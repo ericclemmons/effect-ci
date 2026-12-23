@@ -50,7 +50,9 @@ export const failureLines = (output: { readonly stdout: string; readonly stderr:
 /** The one line that says most about a failure: the first that names one, or how its command ended. */
 export const firstError = (lines: ReadonlyArray<string>): string | undefined => {
   const ended = (line: string) => /^Error \[CI_\w+\]: Command failed/.test(line);
-  return (lines.find(line => CIInternal.namesFailure(line) && !ended(line)) ?? lines.find(ended))?.trim().slice(0, 200);
+  // npm says that a workspace's script failed before that script's own output. A plain `Error:` is what `throw new Error()` prints.
+  const names = (line: string) => CIInternal.namesFailure(line) && !/^npm error Lifecycle script/.test(line) || /^\s*Error: \S/.test(line);
+  return (lines.find(line => names(line) && !ended(line)) ?? lines.find(ended))?.trim().slice(0, 200);
 };
 
 /** Why an image's build failed, in one line: the last one its own commands printed that names a failure, or npm's first

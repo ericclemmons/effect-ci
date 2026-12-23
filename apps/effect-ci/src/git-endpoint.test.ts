@@ -3,6 +3,7 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex, type Answered } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
+import { firstError } from "./check-failure.ts";
 import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, offerQuiet, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
 import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
@@ -947,6 +948,15 @@ test("a failed check's output is shown once, and the end names its first error",
   const alone = await said("other", run);
   assert.equal(alone.filter(line => line.includes(error)).length, 1, alone.join("\n"));
   assert.ok(!alone.some(line => line.includes("npm warn")), alone.join("\n"));
+});
+
+test("the first error of a failed check is its tool's own, not that a command failed", () => {
+  const ended = "Error [CI_COMMAND_FAILED]: Command failed (1): npm test";
+  for (const [said, ...lines] of [
+    ["src/a.ts(1,7): error TS2322: no", "npm error Lifecycle script `typecheck` failed with error:", "npm error code 2", "src/a.ts(1,7): error TS2322: no"],
+    ["Error: DATABASE_URL is not set", "file:///app/run.mjs:1", "Error: DATABASE_URL is not set"],
+    [ended, "Found 2 warnings"],
+  ]) assert.equal(firstError([ended, ...lines]), said);
 });
 
 test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {
