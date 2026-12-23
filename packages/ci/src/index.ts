@@ -453,7 +453,9 @@ export interface RuntimeShape {
   readonly receive: (stepId: string, from: string, value: unknown) => void
   /** What a plan can't know: the steps that looked for a file that isn't there yet, those that gave the workflow's own
    * code a value a run may change, and those it asked for after that, or an approval with such a text. */
-  readonly guess: { readonly absent: Set<string>; readonly given: Set<string>; readonly unsure: Set<string> }
+  readonly guess: { readonly absent: Set<string>; readonly given: Set<string>; readonly unsure: Set<string>
+    /** The steps that made a network call, which a plan answers itself (`emptyAnswer`). */
+    readonly called: Set<string> }
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
     primaryId: string,
@@ -804,6 +806,31 @@ const ownReplay = Effect.gen(function* () {
   return scope?.stepId === (yield* CurrentStep) ? scope.replay : undefined
 })
 
+/** The step bodies being planned now. */
+const planning = new Set<{ readonly id: string; readonly runtime: RuntimeShape }>()
+const planBody = <A, E, R>(runtime: RuntimeShape, id: string, body: Effect.Effect<A, E, R>) => Effect.suspend(() => {
+  const at = { id, runtime }
+  planning.add(at)
+  return Effect.ensuring(body, Effect.sync(() => { planning.delete(at) }))
+})
+/** What a plan gives a step for its own network call: an empty answer, so it still sees what the step does after it. */
+const emptyAnswer = (steps: ReadonlyArray<{ readonly id: string; readonly runtime: RuntimeShape }>): Response => {
+  planGuesses.count++
+  for (const { id, runtime } of steps) runtime.guess.called.add(id)
+  return Response.json({})
+}
+// The workflow's own code may ask what to run. In a Worker, a call that no fiber makes may be another request's.
+const inWorker = globalThis.navigator?.userAgent === "Cloudflare-Workers"
+if (typeof globalThis.fetch === "function") {
+  const call = globalThis.fetch
+  globalThis.fetch = Object.assign((async (...request: Parameters<typeof fetch>) => {
+    const context = Fiber.getCurrent()?.context, id = context && Context.getOrUndefined(context, CurrentStep), runtime = context && Context.getOrUndefined(context, Runtime)
+    // After an `await` there is no fiber to ask: any step being planned may be the one.
+    const steps = !context ? inWorker ? [] : [...planning] : runtime?.mode === "plan" && id && id !== "$workflow" ? [{ id, runtime }] : []
+    return steps.length ? emptyAnswer(steps) : call(...request)
+  }) as typeof fetch, call)
+}
+
 /** What the workflow's own code used outside any step, or where no step can be named (after an `await`): an input of every step. */
 const workflowCode = { commands: [] as Array<StepReplay.StepCommand & { readonly at: number }>, why: undefined as string | undefined, seen: new Set<string>(), temporary: [] as Array<string> }
 onCodeUse(use => {
@@ -905,6 +932,8 @@ const bindInput = (scope: { readonly stepId: string; readonly declared: Map<stri
   else if (!mayBeUnset && EventInputs.hostNames.has(name)) return yield* Effect.fail(new SecretError(name, `${name} isn't set. A host sets it for the steps it runs.`))
 })
 
+const notPlanned = "A host gives a step the secrets its plan asks for. A plan makes no network call: ask for this one before the step's own call, or outside what its answer decides."
+
 /** What `CI.env` made, by name: `CI.optional` asks for it again. */
 const envNames = new WeakMap<object, string>()
 
@@ -935,7 +964,7 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
     if (mayBeUnset) runtime.readEvent(scope.stepId, `${EventInputs.whetherSet}${name}`)
     if (absent === "unset") return mayBeUnset ? undefined
       : yield* Effect.fail(new SecretError(name, `${name} isn't set. Set it, or write CI.optional(CI.env("${name}")) if the step works without it.`))
-    if (!scope.supported || !store.allowEnv?.includes(name)) return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
+    if (!scope.supported || !store.allowEnv?.includes(name)) return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})${onHost() ? `. ${notPlanned}` : ""}`))
   }
   scope.bindings.set(name, yield* resolveSecret(name))
   // A host gives its deploy token together with the account it is for: `cf deploy` needs both. The account is compared.
@@ -2335,6 +2364,8 @@ const runStep = <A>(
     else if (typeof value === "object" && value !== null || typeof value === "function") giveObject(runtime, parent)
     if (runtime.mode === "plan" && parent === "$workflow" && !(value instanceof Workspace) &&
       (value === undefined ? mayReturn(definition) && [...usedBy(runtime, id)].some((each) => runtime.guess.absent.has(each)) : runtime.nodes.get(id)?.kind !== "approval")) runtime.guess.given.add(id)
+    if (runtime.mode === "plan" && parent === "$workflow" && !(value instanceof Workspace) && (value !== undefined || mayReturn(definition)) &&
+      [...usedBy(runtime, id)].some((each) => runtime.guess.called.has(each))) runtime.guess.unsure.add(id)
     return value
     // One it goes on without gave it the failure.
   }).pipe(Effect.tapCause(cause => Effect.gen(function* () {
@@ -2968,7 +2999,7 @@ const makeRuntime = (
     /** What each step, and the workflow, got from other steps so far. */
     const received = new Map<string, Map<string, unknown>>()
     const guessesBefore = planGuesses.count
-    const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>() }
+    const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>(), called: new Set<string>() }
     const demanders = new Map<string, Set<string>>()
     /** What a step may hold of that: its own, and for one made while others ran, theirs. */
     const givenValues = (stepId: string): Record<string, unknown> => {
@@ -3287,7 +3318,7 @@ const makeRuntime = (
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
               ...(attempt ? { replay: attempt.replay } : {}),
             }).pipe(Effect.catchCauseIf(cause => Cause.squash(cause) instanceof StepReplayed,
-              cause => Effect.succeed((Cause.squash(cause) as StepReplayed).value)))
+              cause => Effect.succeed((Cause.squash(cause) as StepReplayed).value)), body => mode === "plan" ? planBody(runtime, id, body) : body)
             // A step that asked for approval never counts as another's work: a replay would skip the question.
             if (attempt && !replayed && !attempt.replay.uncached && node.approvals.length === 0 && attempt.replay.commands.every(({ record }) => record))
               work.set(id, attempt.replay.commands)
@@ -4131,18 +4162,19 @@ const interpret = <A>(
   return Effect.gen(function* () {
     const environment = options.env ?? "development"
     const event: Event = options.event ?? Event.Push({ raw: { provider: "local" } })
+    // A host says it for the names the plan showed it. For any other it is unknown, so the step fails.
+    const absent: SecretResolver["absent"] = (name) => options.executor || typeof process === "undefined" ? undefined
+      : !onHost() ? givenVariable(name) === undefined ? "unset" : undefined
+      : givenVariable("EFFECT_CI_ENV_WITHHELD")?.split(",").includes(name) ? "withheld"
+      : givenVariable("EFFECT_CI_ENV_UNSET")?.split(",").includes(name) ? "unset" : undefined
     const secrets: SecretResolver = options.secrets ?? {
       allowEnv: options.executor || typeof process === "undefined" ? [] :
         givenVariable("EFFECT_CI_ENV")?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
-      // A host says it for the names the plan showed it. For any other it is unknown, so the step fails.
-      absent: (name) => options.executor || typeof process === "undefined" ? undefined
-        : !onHost() ? givenVariable(name) === undefined ? "unset" : undefined
-        : givenVariable("EFFECT_CI_ENV_WITHHELD")?.split(",").includes(name) ? "withheld"
-        : givenVariable("EFFECT_CI_ENV_UNSET")?.split(",").includes(name) ? "unset" : undefined,
+      absent,
       resolve: (name) => {
         const value = typeof process === "undefined" ? undefined : givenVariable(name)
         return value === undefined
-          ? Effect.fail(new SecretError(name))
+          ? Effect.fail(onHost() && !absent(name) ? new SecretError(name, `${name} isn't given to this step. ${notPlanned}`) : new SecretError(name))
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }
@@ -4295,7 +4327,7 @@ const interpret = <A>(
         Effect.ensuring(Effect.suspend(() => needed?.over ? Effect.sync(() => { fiber.interruptUnsafe() }) : Fiber.interrupt(fiber))))),
       // Code that gave up on the answer (`Effect.timeout`) ended without it.
       Effect.exit, Effect.flatMap((exit) => waits?.error() ? Effect.fail(waits.error()) : exit))
-    const result = yield* evaluate(ended.pipe(
+    const evaluated = yield* evaluate(ended.pipe(
       // `Effect.validate` lets concurrent actions finish and fails with every error.
       // A failure shared by several branches is one failure.
       Effect.mapError((error) => Array.isArray(error) && error.length > 0 ? failedTogether(error) : error),
@@ -4311,6 +4343,10 @@ const interpret = <A>(
       Effect.exit,
       Effect.ensuring(Effect.sync(() => { runningWorkflows-- })),
     )
+    /** The plan's code failed after a step got no answer from the network. With one it may go on, so a run decides. */
+    const blind = mode === "plan" && Exit.isFailure(evaluated) && runtime.guess.called.size > 0 && (Cause.hasFails(evaluated.cause) || Cause.hasDies(evaluated.cause)) &&
+      !(Cause.squash(evaluated.cause) instanceof WorkflowPlanError || Cause.squash(evaluated.cause) instanceof ImageRequiredError)
+    const result = blind ? Exit.succeed(undefined as A) : evaluated
     /** The steps `from` asks for in this event, and those they ask for. */
     const below = (from: string, all = new Set<string>()): ReadonlySet<string> => {
       for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live && !all.has(demand.id)) { all.add(demand.id); below(demand.id, all) }
@@ -4329,6 +4365,9 @@ const interpret = <A>(
         opens: (from, id, earlier) => installs.includes(id) || opens(from, id, earlier), runs: (id) => below(id) },
       (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(workflowDefinition.effect.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
         Effect.ensuring(Effect.sync(() => { runningWorkflows-- })))))
+
+    // A step gave the workflow what it got from the network: only a run knows that, and what the workflow does with it.
+    if (blind) for (const id of runtime.guess.called) runtime.guess.unsure.add(id)
 
     // `if (changed) yield* deploy` may end the workflow: with another value, does it ask for something else?
     if (mode === "plan" && !runtime.guess.unsure.size && !(yield* Instead)) for (const id of runtime.guess.given) for (const value of [undefined, true, ...bodyTexts]) {
