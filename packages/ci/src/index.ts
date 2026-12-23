@@ -32,7 +32,7 @@ import { isOwnQuestion, makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, bodies, Routed, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
@@ -2387,9 +2387,14 @@ const runStep = <A>(
 
 /** Plans again as if step `id` gave the workflow `value`. */
 const Instead = Context.Reference<{ readonly id: string; readonly value: unknown } | undefined>("@effect-ci/Instead", { defaultValue: () => undefined })
+/** `CI.all`s of nothing but steps. */
+const stepsTogether = new WeakSet<object>()
+/** Runs steps and no other code: any other Effect may do anything. A workflow's own body is looked at where it's made. */
+const onlySteps = (action: unknown): boolean => actionIds.has(action as object) || stepsTogether.has(action as object) || workflowDefinitions.has(action as object)
 /** The texts and numbers workflow bodies hold: what a value may be compared with (`=== "release"`). */
 const bodyTexts = new Set<unknown>()
 const readTexts = (body: unknown): void => {
+  if (typeof body === "function" ? setsOutside(body.toString()) !== undefined : body !== undefined && !onlySteps(body)) bodies.set = true
   if (typeof body === "function") for (const [, , text, number] of body.toString().matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1|\b(\d+(?:\.\d+)?)\b/g)) bodyTexts.add(number === undefined ? text : Number(number))
 }
 /** A generator without `return` gives nothing, whatever its steps read. */
@@ -2574,7 +2579,7 @@ export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | R
   const run = Effect.flatMap(limited, (actions) => options.failFast
     ? Effect.all(actions, { concurrency: "unbounded" })
     : settle(actions))
-  return Effect.flatMap(Effect.serviceOption(Runtime), (found) => {
+  const together = Effect.flatMap(Effect.serviceOption(Runtime), (found) => {
     const runtime = found._tag === "Some" ? found.value : undefined, ids = runtime?.mode !== "plan" ? []
       : Object.values(Symbol.iterator in Object(actions) ? [...actions as Iterable<object>] : actions).map((action) => actionIds.get(action as object))
     if (!runtime || !ids.length || ids.includes(undefined)) return run
@@ -2582,7 +2587,10 @@ export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | R
       const parent = yield* CurrentStep
       return yield* (yield* runtime.opening(parent)) ? run.pipe(Effect.provideService(Together, { parent, ids: ids as ReadonlyArray<string> })) : run
     })
-  }) as never
+  })
+  // Any other iterable may give its actions only once.
+  if ((Array.isArray(actions) || !(Symbol.iterator in Object(actions))) && Object.values(actions).every(onlySteps)) stepsTogether.add(together)
+  return together as never
 }
 
 const mapActions = <Arg>(actions: Arg, f: (effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>): Arg =>
@@ -2657,6 +2665,7 @@ export const step = <A>(
   const effect = runStep<A>({ id, body: bodyToEffect(body), options: policy, ...(concurrency ? { concurrency } : {}),
     ...(typeof body === "function" ? { source: body.toString() } : { opaque: true as const }), ...(runningWorkflows > 0 ? { inline: true as const } : {}) })
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
+  if (!runningWorkflows) loadedSteps.set(id, loadedSteps.has(id) ? undefined : effect)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
   return effect
 }
@@ -2674,6 +2683,7 @@ export const rollback: {
   const undoId = actionIds.get(undo as object)
   if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
   const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
+  loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
   return effect
 })
@@ -2687,6 +2697,7 @@ export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>
   const definition = actionDefinitions.get(self as object)
   if (!definition || !stepDefinitions.has(self)) throw new Error("CI.always expects a CI step")
   const effect = runStep<A>({ ...definition, always: true })
+  loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
   return effect
 }
@@ -2732,11 +2743,11 @@ export const on: {
   (handlers: EventHandlers): Workflow<void>
 } = (first: ReadonlyArray<EventTag> | EventHandlers, shared?: EventHandler<any>): Workflow<void> => {
   const handlers: EventHandlers = Array.isArray(first) ? Object.fromEntries(first.map(tag => [tag, shared])) : first as EventHandlers
-  const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, event => {
+  const effect: Workflow<void>["effect"] = Effect.flatMap(Effect.all([WorkflowEvent, Routed]), ([event, routed]) => {
     const { _tag: tag } = EventInputs.unwatched(event)
     const handler = handlers[tag] as EventHandler<any> | undefined
     // Which handler runs, not what its steps do: what a host runs of this workflow depends on it, unless all events share one.
-    if (Object.values(handlers).some(each => each !== handler)) EventInputs.reportField("_tag")
+    if (Object.values(handlers).some(each => each !== handler)) routed()
     if (!handler) return Effect.void
     // A handler may be or return another workflow (`Push: checks`): run it, as `yield*` would.
     return Effect.asVoid(bodyToEffect(() => {

@@ -832,7 +832,7 @@ const changedSince = async (options: SupersedeOptions, attempt: CheckAttempt, ch
 
 /** What stands in the way of a pass when no file or variable does: `changedSince`'s own words, by the name people see. */
 const notReusable: Readonly<Record<string, string>> = { "its result": "no result", "what ran since": "other runs since", "a variable it didn't report": "unreported variables",
-  "no trace yet": "no trace", "a record that can't be read": "no trace", "an unreadable diff": "no diff" }
+  "no trace yet": "untraced: counts for its own commit only", "a record that can't be read": "no trace", "an unreadable diff": "no diff" }
 /** What `changedSince` or `changedRead` found, as a reason. */
 const becauseOf = ({ input, variable }: { readonly input: string; readonly variable?: true }): Because =>
   input in notReusable ? { reason: "not-reusable", name: notReusable[input]! }
