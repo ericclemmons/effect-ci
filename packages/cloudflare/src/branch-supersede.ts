@@ -619,6 +619,8 @@ export interface SupersededCommand {
   readonly execute: (command: string, attempt: string) => Promise<CheckResult>
   /** Reads a file relative to `cwd`, or undefined when it is missing. */
   readonly readFile: (path: string) => Promise<string | undefined>
+  /** Reads several at once. Without it, `readFile` reads each. */
+  readonly readFiles?: (paths: ReadonlyArray<string>) => Promise<ReadonlyArray<string | undefined>>
   /** The Object whose Container runs it. */
   readonly container?: string
   /** Stops everything running in the check's Container. */
@@ -1115,7 +1117,10 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // Built in the Container: a big check's trace, and its install's, never come here. Without it (another image, an
   // older CLI there), what they say is worked out here.
   // Not read is not missing: the rest was only small enough to read if there is no summary.
-  const summarized = await check.readFile(readsFile(tracePath)).catch(() => "not read")
+  const passed = result.exitCode === 0
+  const paths = [readsFile(tracePath), ...(passed && plain ? [variablesPath] : [])]
+  const [summarized, variables] = check.readFiles ? await check.readFiles(paths).catch(() => ["not read"])
+    : [await check.readFile(paths[0]!).catch(() => "not read"), paths[1] && await check.readFile(paths[1]).catch(() => undefined)]
   let summary = summarized ? summaryOf(summarized) ?? { unknown: "what it read couldn't be read back" } : undefined
   if (!summary) try {
     const text = await check.readFile(tracePath)
@@ -1124,8 +1129,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }
   const { reads, incomplete, unknown, tools } = summary
-  const passed = result.exitCode === 0
-  const names = passed && plain ? reportedNames(await check.readFile(variablesPath).catch(() => undefined)) : undefined
+  const names = passed && plain ? reportedNames(variables) : undefined
   const read = names && { variables: { ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
   await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
   if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
