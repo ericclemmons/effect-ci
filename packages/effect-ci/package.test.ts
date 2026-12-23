@@ -64,8 +64,9 @@ test("npm gets the dependencies package.json lists", () => {
   }
 })
 
-// The tarball, installed as in a host's Container, under the real tracer and the host's own command.
-test("the installed package finds its helper, and a check whose steps share a folder is reused after an unrelated change", { timeout: 600_000 }, () => {
+// The tarball, installed as in a host's Container, under the real tracer and the host's own command. No tracer starts inside
+// another one: where CI traces this file, examples.yml runs this test on its own.
+test("the installed package finds its helper, and a check whose steps share a folder is reused after a README change", { timeout: 600_000, skip: !!process.env.EFFECT_CI_TRACED && "traced already" }, () => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-installed-"))
   // dist is built already.
   process.env.pnpm_config_ignore_scripts = "true"

@@ -196,7 +196,7 @@ test("a check whose steps share a folder is reused after a change to a file none
   if (!installedCli) for (const [name, file] of [["check-reads-main", "./check-reads-main.ts"], ["folder-look-main", "../../ci/src/folder-look-main.ts"]] as const)
     writeFileSync(join(cli, `${name}.js`), `import(${JSON.stringify(new URL(file, import.meta.url).href)})`)
   for (const [path, text] of Object.entries({
-    "package.json": JSON.stringify({ name: "shared-reuse", private: true, type: "module" }), ".gitignore": ".effect-ci\ndist*\n", "input.txt": "one", "other.txt": "one",
+    "package.json": JSON.stringify({ name: "shared-reuse", private: true, type: "module" }), ".gitignore": ".effect-ci\ndist*\n", "input.txt": "one", "README.md": "one",
     ".agents/ci.ts": `import * as CI from ${JSON.stringify(installedCli ? "effect-ci" : ci)}
 const step = (id: string, command: string) => CI.step(id, function* () { const w = yield* CI.workspace; return yield* w.exec(command) })
 const build = step("build", "cat input.txt > dist-build"), lint = step("lint", "echo linted > dist-lint")
@@ -228,7 +228,7 @@ export default CI.workflow("w", function* () { yield* check })\n` })) writeFileS
   assert.match(output, /lint/)
   assert.ok(!output.includes(CIInternal.noHelper), output)
   const said = async () => (await state.timeline()).join("\n")
-  assert.equal(await push(commit("other.txt")), false, `an unrelated file\n${await said()}`)
+  assert.equal(await push(commit("README.md")), false, `an unrelated file\n${await said()}`)
   assert.equal(await push(commit("new.txt")), false, `a new file\n${await said()}`)
   assert.equal(await push(commit("input.txt")), true, "what the build read")
   assert.deepEqual(readdirSync(base).filter(name => name.startsWith("tmp.")), [], "the helper's folder is gone")
