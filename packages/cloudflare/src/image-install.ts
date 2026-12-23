@@ -146,10 +146,18 @@ export const checkDownloads = (cache: string, home = homedir()): void => {
 export const limitHardLinks = (root: string, maximum: number): void => {
   const linked = () => {
     const inodes = new Set<number>(), paths: Array<string> = []
-    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) if (entry.isFile()) {
-      const path = join(entry.parentPath, entry.name), { nlink, ino } = lstatSync(path)
-      if (nlink > 1) { paths.push(path); inodes.add(ino) }
+    // Not `recursive`, which goes into linked folders too: workspace packages that link to each other never end.
+    const walk = (folder: string) => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        const path = join(folder, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (entry.isFile()) {
+          const { nlink, ino } = lstatSync(path)
+          if (nlink > 1) { paths.push(path); inodes.add(ino) }
+        }
+      }
     }
+    walk(root)
     return paths.length - inodes.size > maximum ? paths : undefined
   }
   if (!linked()) return

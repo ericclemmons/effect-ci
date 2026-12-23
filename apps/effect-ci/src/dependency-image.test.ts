@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import test from "node:test";
 import { chooseDependencies, commitDependencyKey, contentsOf, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, imageFoundation, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
+import { buildFailure } from "./check-failure.ts";
 import { lockedInstall } from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { constantEnvironment, packageCacheEnvironment } from "@effect-ci/ci/internal";
@@ -368,6 +369,46 @@ test("too many hard links for one layer: the downloads go, then each installed f
     assert.equal(lstatSync(join(root, "node_modules/a1")).nlink, 2);
     limitHardLinks(root, 0);
     assert.deepEqual(["a1", "a2", "b1"].map(name => [lstatSync(join(root, "node_modules", name)).nlink, readFileSync(join(root, "node_modules", name), "utf8")]), [[1, "a"], [1, "a"], [1, "b"]]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("workspace packages that link to each other are looked at once, and count no file twice", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-cycle-"));
+  try {
+    const names = ["a", "b", "c", "d"];
+    write(root, { ".effect-ci/cache/pnpm/x": "x", ...Object.fromEntries(names.map(name => [`packages/${name}/index.js`, name])) });
+    for (const name of names) {
+      mkdirSync(join(root, "packages", name, "node_modules"));
+      linkSync(join(root, ".effect-ci/cache/pnpm/x"), join(root, "packages", name, "node_modules/x"));
+      for (const other of names) if (other !== name) symlinkSync(`../../${other}`, join(root, "packages", name, "node_modules", other));
+    }
+    // In a process of its own, with little memory: following the links takes all there is.
+    const limit = `import(${JSON.stringify(new URL("../../../packages/cloudflare/src/image-install.ts", import.meta.url).href)}).then(({ limitHardLinks }) => limitHardLinks(${JSON.stringify(root)}, 4))`;
+    const { status, signal, stderr } = spawnSync(process.execPath, ["--max-old-space-size=100", "--eval", limit], { encoding: "utf8", timeout: 60_000 });
+    assert.deepEqual([status, signal], [0, null], stderr.slice(0, 500));
+    assert.ok(existsSync(join(root, ".effect-ci/cache/pnpm/x")), "four hard links, not more");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a failed build ends with what its command printed last, and that is the reason a check gives", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-build-"));
+  try {
+    const image = `image-${randomUUID().slice(0, 12)}`, script = "node install.js\\n".repeat(2000);
+    const run = (code: number, ...printed: ReadonlyArray<string>) => {
+      writeFileSync(join(root, "docker"), `#!/bin/sh\ncat <<'PRINTED' >&2\n#6 [2/2] RUN <<EOF\n${printed.map(line => `#6 346.0 ${line}`).join("\n")}\n#6 ERROR: exit code: 134\n${script}\nERROR: failed to solve: process "${script}" did not complete successfully: exit code: 134\nPRINTED\nexit ${code}\n`, { mode: 0o755 });
+      const command = writtenBuildCommand(image, "FROM x\n").replaceAll("/tmp/", `${root}/`).replace("/proc/[0-9]*/status", "/dev/null");
+      return spawnSync("/bin/sh", ["-c", command], { cwd: root, encoding: "utf8", env: { PATH: `${root}:/usr/bin:/bin` } });
+    };
+    const failed = run(1, "Done in 1m 21.9s using pnpm v12.8.1", "", "FATAL ERROR: Allocation failed - JavaScript heap out of memory", " 1: 0x757658 node::OOMErrorHandler", "from https://bob:t0k3n@h.example/a.tgz", "Aborted");
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stdout, "");
+    // What a run keeps of it.
+    const { stderr } = CIInternal.boundedCommandOutput(failed.stdout, failed.stderr);
+    assert.ok(stderr.endsWith("the build's last lines:\n#6 346.0 Done in 1m 21.9s using pnpm v12.8.1\n#6 346.0 FATAL ERROR: Allocation failed - JavaScript heap out of memory\n#6 346.0 from https://…@h.example/a.tgz\n#6 346.0 Aborted\n"), stderr.slice(-600));
+    assert.equal(buildFailure(Error(`Command failed (1): docker build\n${stderr}`)), "FATAL ERROR: Allocation failed - JavaScript heap out of memory");
+    const passed = run(0, "Done");
+    assert.equal(passed.status, 0);
+    assert.doesNotMatch(passed.stderr, /last lines/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
