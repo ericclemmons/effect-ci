@@ -127,7 +127,7 @@ const internalEnvironment = {
   EFFECT_CI_LOCAL: "guard the CLI sets when it hands off to a project-installed effect-ci",
   EFFECT_CI_OIDC_TOKEN: "minted by `effect-ci oidc` for its child command",
   EFFECT_CI_REQUIRE_STEPS: "set by .github/workflows/effect-ci.yml from its require-steps input, for packages/github/run.run.ts: a run with no steps fails",
-  EFFECT_CI_SECRET: "the start of EFFECT_CI_SECRET_<NAME>, the Worker secret ci secrets writes (apps/effect-ci/src/secret-proxy.ts)",
+  EFFECT_CI_SECRET: "the start of EFFECT_CI_SECRET_<NAME>, the Worker secret ci secrets writes (apps/effect-ci/src/stored-secrets.ts)",
   EFFECT_CI_SECRETS: "set on the host Worker by its deploy: it reads secrets as ci secrets stores them (apps/effect-ci/secrets.ts)",
   EFFECT_CI_SHA: "set by the repository's GitHub workflows for packages/github/run.run.ts",
   EFFECT_CI_INSTALL: "marks what a traced install script started, to find processes it left running",

@@ -1,11 +1,11 @@
-// `ci secrets`. Each secret is one Worker secret on the host (src/secret-proxy.ts) that only this file writes: the value and
+// `ci secrets`. Each secret is one Worker secret on the host (src/stored-secrets.ts) that only this file writes: the value and
 // the hosts it may go to, together, so one is never there without the other. Cloudflare keeps a secret a deploy leaves out,
 // and new runs use one as soon as it is written: nothing is deployed.
 import { askHost } from "./budget.ts"
 import { cloudflareLogin } from "./cloudflare-login.ts"
 import { hostOrigin, refuseElsewhere, type HostProject } from "./host-project.ts"
 import { landedOnly } from "./src/secret-grants.ts"
-import { isHostName, reservedHosts, secretForm, secretPrefix, type StoredSecret } from "./src/secret-proxy.ts"
+import { isHostName, reservedHosts, secretForm, secretPrefix, type StoredSecret } from "./src/stored-secrets.ts"
 
 /** Never a value: nothing outside the host can read one back. */
 export interface HostSecret {

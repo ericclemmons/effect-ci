@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SecretProxy, secretPlaceholder, storedSecret, storedSecrets } from "./secret-proxy.ts";
+import { SecretProxy, secretPlaceholder } from "./secret-proxy.ts";
+import { storedSecret, storedSecrets } from "./stored-secrets.ts";
 
 const placeholder = secretPlaceholder("GITHUB_TOKEN");
 const proxy = (calls: Request[]) => new SecretProxy([{ name: "GITHUB_TOKEN", value: "ghp_private", hosts: ["api.github.com", "github.com"] }],

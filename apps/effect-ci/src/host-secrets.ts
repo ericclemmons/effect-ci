@@ -3,7 +3,7 @@
 //   ci secrets set GITHUB_TOKEN --host api.github.com   → CI.env("GITHUB_TOKEN"), CI.secret("GITHUB_TOKEN")
 //   EFFECT_CI_OUTBOUND_CREDENTIAL                       → injected for credential.ci
 //
-// `ci secrets` stores each one as a Worker secret (secret-proxy.ts). It never enters the container: a command that is
+// `ci secrets` stores each one as a Worker secret (stored-secrets.ts). It never enters the container: a command that is
 // granted it sees a placeholder, which the host replaces on HTTPS to the secret's hosts only. The host also scrubs every
 // value from command output (secretValues), for a service that answers with it.
 // `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container either: the host
@@ -18,7 +18,8 @@ import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { landedOnly } from "./secret-grants.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
-import { SecretProxy, secretPlaceholder, secretPrefix, storedSecrets, writtenForms } from "./secret-proxy.ts";
+import { SecretProxy, secretPlaceholder, writtenForms } from "./secret-proxy.ts";
+import { secretPrefix, storedSecrets } from "./stored-secrets.ts";
 
 /** Which secrets the running command was granted: names, never a value. */
 const grantKey = "secret-grant";
