@@ -11,7 +11,7 @@ const { picture } = Astro.props
   <div>
     <h2 id="github-title">Stay on GitHub.</h2>
     <p>Your code, pull requests, Actions and the merge button stay there. Effect CI decides whether its check passes.</p>
-    {preview && <p class="soon">Goes live with the release: “Effect CI decides whether its check passes, on the pull request. After the merge, the same code doesn't run again.”</p>}
+    {preview && <p class="soon">Goes live with the release: “A check that passed on your branch counts on <code>main</code>, as long as nothing it read has changed there.”</p>}
     <a href="/examples/github/">Add it →</a>
   </div>
   {picture
