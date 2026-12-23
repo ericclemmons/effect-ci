@@ -1134,7 +1134,7 @@ test("a plan says which CI.image it needs, so the run starts again in that image
 });
 
 test("a check that runs a CI.always step, its own or on its way, is marked: the host never reuses its pass", async () => {
-  const smoke = CI.step("smoke", function* () {}).pipe(CI.always);
+  const smoke = CI.step("smoke", running("smoke")).pipe(CI.always);
   const ship = CI.step("ship", function* () { yield* smoke; });
   const lint = CI.step("lint", function* () {});
   assert.deepEqual((await checksOf(function* () { yield* CI.all([ship, lint]); }, { ship, lint }))?.map(check => [check.target, check.always ?? false]).sort(),
