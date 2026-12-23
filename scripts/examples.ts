@@ -397,7 +397,8 @@ const runCopy = (name: string, example: Example, effectCi: string): string | und
   const agents = join(project, ".agents")
   for (const file of existsSync(agents) ? readdirSync(agents, { recursive: true, encoding: "utf8" }).filter((each) => each.endsWith(".ts")) : [])
     for (const [, specifier] of readFileSync(join(agents, file), "utf8").matchAll(/^(?:import\s+|(?:import|export)\s[^"';=]*\sfrom\s+)["']([^."'][^"']*)["']/gm))
-      if (!specifier!.startsWith("node:")) try { createRequire(join(agents, file)).resolve(specifier!) } catch { missing.add(specifier!) }
+      // The SDK is `effect-ci` on npm and `@effect-ci/ci` here: the CLI resolves either to its own copy.
+      if (!specifier!.startsWith("node:") && !/^(?:@effect-ci\/ci|effect-ci)(?:\/|$)/.test(specifier!)) try { createRequire(join(agents, file)).resolve(specifier!) } catch { missing.add(specifier!) }
   if (missing.size) return `import: ${[...missing].sort().join(", ")} not installed`
   // One that deploys on main is a change on a branch here.
   execFileSync("/bin/sh", ["-c", `git init -q -b ${example.scripts ? "my-change" : "main"} && git add -A && git -c user.name=examples -c user.email=examples@example.invalid commit -qm first`], { cwd: project, env: clean })

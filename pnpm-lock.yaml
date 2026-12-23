@@ -475,17 +475,14 @@ importers:
 
   examples/approval-split:
     devDependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      effect-ci:
+        specifier: workspace:*
+        version: link:../../packages/effect-ci
       typescript:
-        specifier: 'catalog:'
+        specifier: ~7.1.1-rc
         version: 7.1.1-rc
 
   examples/artifacts-source:
@@ -1425,13 +1422,6 @@ importers:
         version: 7.1.1-rc
 
   examples/turborepo-cache:
-    dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cloudflare':
-        specifier: workspace:*
-        version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1445,8 +1435,11 @@ importers:
       cf:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.3)
+      effect-ci:
+        specifier: workspace:*
+        version: link:../../packages/effect-ci
       typescript:
-        specifier: 'catalog:'
+        specifier: ~7.1.1-rc
         version: 7.1.1-rc
       vite:
         specifier: ^7.1.12

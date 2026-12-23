@@ -4,9 +4,8 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@effect-ci/ci": "workspace:*",
-    "@effect-ci/cli": "workspace:*",
     "@types/node": "^26.6.3",
-    "typescript": "catalog:"
+    "effect-ci": "workspace:*",
+    "typescript": "~7.1.1-rc"
   }
 }
