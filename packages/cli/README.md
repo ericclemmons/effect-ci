@@ -123,7 +123,7 @@ A script that starts several Vite+ tasks says how many of them were reused:
 `1 of 2 tasks reused`.
 
 This is only on your machine: a host and other CIs never use these records. A
-changed shell variable isn't noticed; `--force` runs everything again.
+variable set for the first time isn't noticed; `--force` runs everything again.
 
 <details>
 <summary>Caching edge cases</summary>
