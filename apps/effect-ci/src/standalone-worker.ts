@@ -18,7 +18,6 @@ import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
-import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -180,15 +179,6 @@ const landedEventRun = async (environment: Environment, exports: unknown, parame
 /** reuseNamespacesOf for this run: the default branch from its Artifacts repository. */
 export const reuseNamespaces = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) =>
   reuseNamespacesOf(parameters, await defaultRef(environment, parameters), await hostLandedRun(environment, exports, parameters));
-
-/** Vite+'s remote cache at cache.ci, for this run alone: its checks share what they build, and a
- * task's result counts only in the image it ran in (taskCacheNamespace, TaskCacheOutbound). */
-const taskCacheEnvironment = (environment: Environment, instanceId: string, parameters: GitHubCloudflare.WorkflowParameters): Record<string, string> => {
-  const repo = artifactsRepoName(environment, parameters.repository);
-  if (!environment.TASK_CACHE || !repo) return {};
-  const own = `${taskCacheNamespace(repo, instanceId)}@${imageContents(parameters)}`;
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: own, EFFECT_CI_CACHE_READS: own };
-};
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
 const imageStore = (exports: unknown) =>
@@ -810,7 +800,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
-        ...taskCacheEnvironment(environment as unknown as Environment, run.instanceId, parameters),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},
   },
