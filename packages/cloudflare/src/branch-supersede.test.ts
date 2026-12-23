@@ -843,3 +843,23 @@ test("a running check that was given an answer never counts for a newer commit, 
   await running
   assert.deepEqual((await state.timeline()).filter((line) => line.includes("keeps running for")), [])
 })
+for (const name of ["main", "feature"]) test(`two runs at once with different answers, on ${name}: each runs the check itself, and the one that started last decides`, async () => {
+  const state = newState(), options: SupersedeRun = { ...branch(state, name), variables: answered, ...(name === "main" ? { landed: async () => ["c1"] } : {}) }
+  let open = 0, together = 0
+  const run = async (id: string, answer: string) => {
+    const check = { stepId: "deploy", command: "deploy", cwd: root, run: id, commit: "c1", variables: await sealedVariables(options, [], { content: answer }) }
+    await state.push("c1")
+    if (await reusedResult(options, check)) return "reused"
+    let ran = false
+    await runSuperseded(options, { ...check, root, interrupt: async () => {},
+      execute: async () => { ran = true; together = Math.max(together, ++open); await new Promise((resolve) => setTimeout(resolve, 150)); open--; return { exitCode: 0, stdout: "", stderr: "" } },
+      readFile: async (path) => path.includes("variables-") ? "[]" : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/b/input.txt`], readDirs: [], writes: [] }) })
+    return ran ? "ran" : "reused"
+  }
+  const nightly = run("nightly", '"A"')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(await Promise.all([nightly, run("push", '"B"')]), ["ran", "ran"])
+  if (name === "main") assert.equal(together, 1, "main's take turns: B ships after A")
+  assert.equal(await run("next", '"B"'), "reused")
+  assert.equal(await run("last", '"A"'), "ran")
+})

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { planFailure, planScript, splitPlan, type NextChecks } from "./standalone-program.ts";
+import { checkCommands, planFailure, planScript, splitPlan, type NextChecks } from "./standalone-program.ts";
 
 const calls: Array<string> = [];
 const server = createServer((request, response) => { calls.push(`${request.method} ${request.url}`); response.setHeader("content-type", "application/json"); response.end('{"deploy":true,"list":[1]}'); });
@@ -115,6 +115,10 @@ test("a CI.always step the build asks first is a check of its own, and the build
   const { checks: [question, check, ...more] } = await project(t, build("yield* content"));
   assert.deepEqual([question!.stepId, question!.answers, question!.always, question!.noReceipts, more.length], ["content", true, true, undefined, 0]);
   assert.deepEqual([check!.stepId, check!.asks, check!.after, check!.always, check!.noReceipts], ["build", ["content"], ["content"], undefined, true]);
+  // A receipt of the queue's run says nothing of this run's answer, and this check's own would say nothing of it either.
+  const { askedCheck } = checkCommands({ root: ".", reports: true, trusted: true }), evidence = /EFFECT_CI_(?:HOST|TRUSTED)_EVIDENCE=/g;
+  assert.equal(askedCheck({ ...check!, given: { content: '"A"' } }).command.match(evidence), null);
+  assert.equal(askedCheck(question!).command.match(evidence)?.length, 2);
 });
 test("asked beside another step, it is a check of its own too: neither waits for the other", async t => {
   const { checks } = await project(t, build("yield* CI.all([CI.step(\"other\", ship), content])"));
