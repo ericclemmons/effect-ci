@@ -296,8 +296,9 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   assert.equal(first.steps["check-a"], "cloudflare/debian-trixie", "installs, as nothing is built yet");
   assert.ok(is(first.steps.ship as string, main[path] as string), String(first.steps.ship));
   // Each check's end is a step of the run: what a push and /runs/<id>/events show.
-  assert.deepEqual(first.ends, { 'check:"check-a"': { check: "check-a", result: "passed" },
-    [`${label}:check:"ship"`]: { check: "ship", result: "passed" } });
+  const because = { reason: "no-earlier-pass" };
+  assert.deepEqual(first.ends, { 'check:"check-a"': { check: "check-a", result: "passed", because },
+    [`${label}:check:"ship"`]: { check: "ship", result: "passed", because } });
   const next = await run(commit({ ...project, "app.txt": "2" }));
   assert.equal(next.steps["check-a"], bakedRef, "and then starts from the project's dependency image");
   assert.equal(next.steps.ship, ownRef, "and the deploy from its dependencies on its own image");
@@ -311,7 +312,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
     assert.match(String(lies.failure), /Command failed \(1\)/, name);
     assert.deepEqual(Object.keys(lies.steps), ["check-a"], name);
     assert.deepEqual(lies.ends, { 'check:"check-a"': { check: "check-a", result: "failed",
-      failure: { exitCode: 1, lines: `${output.stderr}${output.stdout}`.trimEnd().split("\n"), target: "checkA" } } }, name);
+      failure: { exitCode: 1, lines: `${output.stderr}${output.stdout}`.trimEnd().split("\n"), target: "checkA" }, because } }, name);
   }
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
