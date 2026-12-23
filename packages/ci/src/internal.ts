@@ -436,6 +436,20 @@ export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why
 export const recordNotKepts = (notKept: (stepId: string, reason: string) => void) => { calls.notKept = notKept }
 /** Why a step's pass isn't kept for the next run; "" when that isn't certain. */
 export const recordNotKept = (stepId: string, reason: string) => { calls.notKept?.(stepId, reason) }
+/** On a host a step gets this instead of the secret's value (apps/effect-ci/src/secret-proxy.ts `secretPlaceholder`). */
+const placeholderOf = (value: string): string | undefined => /^effect-ci-secret-(\w+)-end$/.exec(value)?.[1]
+/** `files` hold the placeholder of a secret, where a reader may expect its value. A fact, not a failure: an `.npmrc` works like that. */
+export const placeholderNote = (value: string, files: ReadonlyArray<string>): string | undefined => {
+  const name = placeholderOf(value), more = files.length - 2
+  if (name === undefined || !files.length) return undefined
+  const shown = files.slice(0, 2).map(file => file.replace(/\s+/g, " ")).join(more > 0 ? ", " : " and ")
+  return `⚠ ${shown}${more > 0 ? ` and ${more} more` : ""} ${files.length > 1 ? "contain" : "contains"} the placeholder of ${name}, not its value. ` +
+    "If this ends up in the browser, it isn't a secret: put the value in a file of the project, such as .env.production, or write it in the command."
+}
+/** Those notes, in what a check printed: for people only, as any command can print one. */
+export const placeholderNotes = (printed: string): ReadonlyArray<string> =>
+  [...new Set([...printed.matchAll(/⚠ (.*?contains? the placeholder of \w+, not its value\..*)/g)].map(([, note]) => note!.slice(0, 500)))].slice(0, 10)
+
 /** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
 export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
 

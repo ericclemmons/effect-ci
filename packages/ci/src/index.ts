@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, callsRead, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, type Why,
+  memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -4407,7 +4407,8 @@ const interpret = <A>(
     )).pipe(
       // A plan runs no command, and its sandbox refuses the read of `.git` this starts with.
       Effect.ensuring(Effect.suspend(() => mode === "execute" ? runtime.settleApprovals : Effect.void)),
-      Effect.ensuring(Effect.sync(() => { if (mode === "execute") Trace.endWrites(secretWrites) })),
+      Effect.ensuring(Effect.suspend(() => mode !== "execute" ? Effect.void : Effect.forEach([...Trace.endWrites(secretWrites)].flatMap(([value, files]) =>
+        placeholderNote(value, files.filter(file => !file.startsWith(".effect-ci/"))) ?? []), note => Effect.logWarning(note), { discard: true }))),
       Effect.exit,
       Effect.ensuring(Effect.sync(() => { runningWorkflows-- })),
     )
