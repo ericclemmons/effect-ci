@@ -5,7 +5,7 @@ export const credentialRequest = async (
   upstream: (request: Request) => Promise<Response>,
 ): Promise<Response> => {
   const url = new URL(request.url)
-  if (url.origin !== "http://credential.ci" || url.pathname !== "/verify" || url.search ||
+  if (url.origin !== "http://credential.test" || url.pathname !== "/verify" || url.search ||
       request.method !== "GET" || request.headers.get("authorization") !== "Bearer effect-ci-placeholder") {
     return new Response("Credential capability denied", { status: 403 })
   }

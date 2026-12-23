@@ -3,7 +3,7 @@
 Let a container request an authenticated operation while the credential stays
 with the host.
 
-The command sends a placeholder to `http://credential.ci/verify`. The
+The command sends a placeholder to `http://credential.test/verify`. The
 [host proxy](../../test/apps/example-runner/src/secret-outbound.ts) accepts that
 fixed operation, substitutes its credential, and returns only a success bit.
 
@@ -13,9 +13,9 @@ runs end to end.
 ## Call the virtual hostname from a check
 
 In `.agents/ci/actions.ts`, the command sends a placeholder bearer token to
-`credential.ci`. It also fails if the credential appears in its environment:
+`credential.test`. It also fails if the credential appears in its environment:
 
-[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source 'http://credential.ci/verify'")
+[`.agents/ci/actions.ts`](./.agents/ci/actions.ts "source 'http://credential.test/verify'")
 
 The workflow runs that check:
 
@@ -23,7 +23,7 @@ The workflow runs that check:
 
 ## Intercept the hostname on the host
 
-The host's container class routes outbound HTTP for `credential.ci` to a host
+The host's container class routes outbound HTTP for `credential.test` to a host
 entrypoint, keyed to this container:
 
 [Host container](../../test/apps/example-runner/src/secret-outbound.ts#symbol=SecretWorkspaceContainer "source 'interceptOutboundHttp'")
@@ -56,7 +56,7 @@ pnpm --filter effect-ci-secret-outbound-fixture dev
 node scripts/local-workflow.ts effect-ci-secret-outbound local-1 '{"repository":"https://github.com/ericclemmons/effect-ci.git","revision":"main"}'
 ```
 
-The local Container runtime intercepts `credential.ci` too, so the request is
+The local Container runtime intercepts `credential.test` too, so the request is
 authenticated without the credential entering the container.
 
 ## Run on Cloudflare
@@ -70,4 +70,5 @@ cf workflows instances create effect-ci-example-secret-outbound --body '{"instan
 ## Limits
 
 The virtual hostname requires the host interceptor; `effect-ci run` without a
-Container does not provide it. Other internet access is not blocked by this example.
+Container fails with `getaddrinfo ENOTFOUND credential.test`. `.test` is a reserved
+name, so the request never reaches a real server. Other internet access is not blocked by this example.

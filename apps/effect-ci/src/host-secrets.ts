@@ -3,7 +3,7 @@
 // (`cf workers secrets bulk-edit`, see SELF-HOST.md), then redeploys:
 //
 //   EFFECT_CI_SECRET_GITHUB_TOKEN   → CI.secret("GITHUB_TOKEN")
-//   EFFECT_CI_OUTBOUND_CREDENTIAL   → injected for credential.ci
+//   EFFECT_CI_OUTBOUND_CREDENTIAL   → injected for credential.test
 //
 // `EFFECT_CI_SECRET_<NAME>` reaches only the project workflow's command as
 // `<NAME>` (as a GitHub step's `env:`), where `CI.secret("<NAME>")` resolves it.
@@ -13,7 +13,7 @@
 // (`EFFECT_CI_SECRET_HOSTS_<NAME>`, secret-proxy.ts) never enters the container at all: its
 // commands see a placeholder, which the host replaces on HTTPS to those hosts only.
 // `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container either: the host
-// substitutes it on outbound requests to the fixed `credential.ci` capability.
+// substitutes it on outbound requests to the fixed `credential.test` capability.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import type { SpanLog, SupersedeOptions } from "@effect-ci/cloudflare";
@@ -38,7 +38,7 @@ export const hostSecrets = (environment: object): Record<string, string> =>
       ? [[name, value]] : [];
   }));
 
-/** The host's credential.ci capability. Its upstream is host-internal: it accepts
+/** The host's credential.test capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */
 export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment> {
   override fetch(request: Request): Promise<Response> {
@@ -156,7 +156,7 @@ export class WorkspaceContainer extends Base {
   protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
     await super.configureOutbound(environment);
     const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound" | "DeployOutbound" | "SecretOutbound", (options?: object) => Fetcher>;
-    await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
+    await this.ctx.container!.interceptOutboundHttp("credential.test", exports.CredentialOutbound({}));
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
       exports.TaskCacheOutbound({ props: {
