@@ -36,6 +36,7 @@ test("a pass is reused only for a run given the same variables, and no value lea
 export const check = CI.step("check", function* () {
   const w = yield* CI.workspace
   yield* CI.env("GITHUB_REF")
+  if (process.env.ASKS_COMMIT) yield* CI.env("EFFECT_CI_REVISION")
   if (process.env.EFFECT_CI_ENV) yield* CI.env("TOKEN")
   yield* w.exec('echo "ref=$GITHUB_REF"')
 })
@@ -50,7 +51,7 @@ export default CI.workflow("w", function* () { yield* check })\n`)
   const state = new BranchState(branch.api), seal = new BranchState(sealed.api)
   let executed = 0
   const reports: string[] = []
-  const run = async (name: string, plain: Record<string, string>, secrets: Record<string, string>, { report = true, wait = true } = {}) => {
+  const run = async (name: string, plain: Record<string, string>, secrets: Record<string, string>, { report = true, wait = true, names = ["TOKEN"] } = {}) => {
     const options: SupersedeRun = {
       coordinator: Object.assign(state, { watch: async () => {}, unwatch: async () => {} }), branch: "main", protected: true, environment: "image", tracer,
       changes: async (from, to) => Supersede.changesOf(from, to, []),
@@ -59,7 +60,7 @@ export default CI.workflow("w", function* () { yield* check })\n`)
         plain: async () => plain, seal },
       subscribe: async () => async () => {},
     }
-    const check = { stepId: "check", command: `${process.execPath} ${bin} run --format=text`, root, cwd: root, run: name, commit: name, variables: await sealedVariables(options, ["TOKEN"]) }
+    const check = { stepId: "check", command: `${process.execPath} ${bin} run --format=text`, root, cwd: root, run: name, commit: name, variables: await sealedVariables(options, names) }
     return !wait ? reusedResult(options, check) : runSuperseded(options, { ...check,
       execute: async command => {
         executed++
@@ -95,6 +96,14 @@ export default CI.workflow("w", function* () { yield* check })\n`)
   assert.equal(await ran("r6", {}, secret), false, "still unset")
   assert.equal(await ran("r7", plain, secret, { report: false }), true)
   assert.equal(await ran("r8", plain, secret), true, "a pass that didn't say what it read counts for no other run")
+
+  // The commit's name is the same answer for any commit, unless what it does may ship under it.
+  const asks = (revision: string) => ({ ...plain, ASKS_COMMIT: "1", EFFECT_CI_REVISION: revision }), alone = { names: [] }
+  assert.equal(await ran("r9", asks("c1"), {}, alone), true)
+  assert.equal(await ran("r10", asks("c2"), {}, alone), false, "only the commit's name differs")
+  assert.equal(await ran("r11", { ...asks("c2"), GITHUB_REF: "refs/heads/other" }, {}, alone), true, "the branch too")
+  assert.equal(await ran("r12", asks("c1"), secret), true)
+  assert.equal(await ran("r13", asks("c2"), secret), true, "with a secret")
 
   // Names and keyed hashes in the branch's records; the key only in its own Object.
   const records = JSON.stringify([...branch.values].map(([name, value]) =>

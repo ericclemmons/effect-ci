@@ -14,6 +14,8 @@ export interface HostStep {
   readonly waitMs?: number;
   /** Why it ran, where the host knows (packages/cloudflare/src/branch-supersede.ts `Because`). */
   readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly name?: string; readonly from?: string; readonly to?: string };
+  /** Reused: the commit its pass ran on. */
+  readonly commit?: string;
   /** The checks it waited for. */
   readonly needs?: ReadonlyArray<string>;
   /** What it needs that failed. */
@@ -48,12 +50,14 @@ export class RunSteps {
     if (kind === "check") {
       let value = output;
       if (typeof value === "string") { try { value = JSON.parse(value); } catch { return; } }
-      const { result, why, because, after } = (value ?? {}) as { readonly result?: string; readonly why?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
+      const { result, why, because, after, commit } = (value ?? {}) as { readonly result?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
       const [, needed] = result === "cancelled" && /^(.+) (?:failed|was cancelled)$/.exec(why ?? "") || [];
       step.status = result === "passed" ? "ran" : result === "reused" || result === "failed" ? result : needed ? "skipped" : "cancelled";
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
+      if (step.status === "reused" && commit) step.commit = commit;
+      if (step.status === "reused" && why === "only the commit id changed") step.because = { reason: "commit-id-only" };
       if (after?.length) step.needs = after;
       if (needed) step.waitsFor = needed; else if (result === "cancelled" && why) step.why = why.slice(0, 200);
       return;

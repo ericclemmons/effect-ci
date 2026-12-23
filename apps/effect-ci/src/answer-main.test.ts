@@ -136,6 +136,7 @@ test("an empty commit and a README change land with no run, in the queue or on m
   assert.deepEqual(live, ["v1"]);
   const list = await commitsChecks(workflow, index, "app", [first, empty, readme]);
   assert.deepEqual([first, empty, readme].map(id => [list[id]?.status, list[id]?.sameAs, list[id]?.checks.length]), [["passed", undefined, 1], ["passed", first, 1], ["passed", first, 1]]);
+  assert.deepEqual([first, empty, readme].map(id => list[id]?.why), [undefined, `reused from ${first.slice(0, 7)}: only the commit id changed`, undefined]);
 });
 
 test("a check of main that must run, or a commit main can't be sure of, starts main's run", async t => {

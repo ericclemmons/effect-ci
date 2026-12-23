@@ -12,6 +12,7 @@ interface RunNode {
   readonly dependencies?: ReadonlyArray<string>;
   readonly optional?: boolean;
   readonly replacedBy?: { readonly commit: string; readonly run: string };
+  readonly reused?: { readonly commit: string; readonly why?: string };
 }
 interface Run {
   readonly status: string;
@@ -94,6 +95,7 @@ export function RunPage({ id }: { id: string }) {
                 <Badge variant={badge(node.status).variant}>{badge(node.replacedBy ? "replaced" : node.status).label}</Badge>
                 <span>{node.id}</span>
                 {node.replacedBy && <a href={`/runs/${encodeURIComponent(node.replacedBy.run)}`} className="text-kumo-link hover:underline">by {node.replacedBy.commit.slice(0, 7)}, which landed later</a>}
+                {node.reused && <span className="text-kumo-subtle">reused from {node.reused.commit.slice(0, 7)}{node.reused.why && `: ${node.reused.why}`}</span>}
                 {node.optional && <span className="text-kumo-subtle">optional</span>}
               </span>
             ))}

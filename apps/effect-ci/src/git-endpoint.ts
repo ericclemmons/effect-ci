@@ -13,7 +13,7 @@ import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { supersededBy } from "./superseded.ts";
 import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
-  type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+  type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
@@ -394,7 +394,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   const finish = async (progress: (line: string) => void) => {
     // What it says about the push, not about a run: an agent that gets only the result reads it too.
     const notes: string[] = [], note = (line: string) => { notes.push(line); progress(line); };
-    let earlier: string | undefined;
+    let earlier: AnsweredBy | undefined;
     budget.lines.forEach(note);
     if (context.made) {
       note(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
@@ -419,7 +419,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
-        if ("answered" in run) earlier = run.instanceId;
+        if ("answered" in run) earlier = run.answered;
         if ("answered" in run) return progress(`✓ ${label}: ${run.answered.why ?? nothingChanged}: ${context.runUrl(run.instanceId)}`);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
@@ -446,7 +446,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress, queued));
+      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; }));
     })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -468,11 +468,11 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     }
     await Promise.all(tasks);
     // From where the code is stored: the push before it is Git's and the network's.
-    const ended = Date.now(), took = ran.take(), run = took.runs[0] ?? earlier;
+    const ended = Date.now(), took = ran.take(), run = took.runs[0] ?? earlier?.run;
     const made = context.calls?.log("POST git-receive-pack", { stored: stored - received });
     // First: a `ci push` that has it shows its own end.
     if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200), ended,
-      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier } : {}) } satisfies RequestCalls)}`);
+      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
     if (checked) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
@@ -531,7 +531,7 @@ export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, att
 }
 
 async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
-  progress: (line: string) => void, queued: () => void): Promise<string | undefined> {
+  progress: (line: string) => void, queued: () => void, answered: (by: AnsweredBy) => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
@@ -573,6 +573,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         // push, and `effect-ci push` asks its approvals. The branch already moved: its outcome is reported,
         // never a rejection.
         const main = landedRunId(repo, branch, landed);
+        if (status.done.by) answered(status.done.by);
         if (!status.done.answered && await runState(context.workflow, main).catch(() => undefined))
           await follow(context, main, progress, `${short(landed)} on ${branch}`, undefined, async () => await context.waiting?.(repo, branch, main) ?? []).catch(() => undefined);
         return undefined;
@@ -742,11 +743,12 @@ export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
 };
 
 /** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
-export const checkEndLines = ({ check, result, optional, dependencies, why, failure }: CheckEnd): ReadonlyArray<string> => {
+export const checkEndLines = ({ check, result, optional, dependencies, why, commit, failure }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
+  if (result === "reused") return [one(`${mark} ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`)];
   if (result !== "failed") return [one(`${mark} ${check}: ${result}${about ? `, ${about}` : ""}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
   return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}`),

@@ -48,9 +48,8 @@ export interface RunIndex {
   budgetNotice?(): Promise<BudgetNotice>;
 }
 /** A green run, and its commit. */
-export interface AnsweredBy { readonly run: string; readonly commit: string }
-/** Why a push answered by an earlier run started none, unless it is `nothingChanged`. */
-export type Answer = AnsweredBy & { readonly why?: string };
+export interface AnsweredBy { readonly run: string; readonly commit: string; /** Why the push started no run, unless it is `nothingChanged`. */ readonly why?: string;
+  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true }
 export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
@@ -426,7 +425,7 @@ export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
 export type Asked = MustRun & { readonly startAhead?: (id: string) => void };
 const mustRun = (earlier: Asked | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
-export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<Answer | Asked | undefined>;
+export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | Asked | undefined>;
 
 /** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
