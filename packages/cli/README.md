@@ -462,7 +462,7 @@ Push: function* () {
 
 Enter leaves the run waiting. The link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
-No payload approves, `"no"` rejects, and anything else leaves it waiting. The push
+No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
 Scripts send the same event, or `POST {"decision":"approved"}` or
