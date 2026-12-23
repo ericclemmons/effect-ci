@@ -371,7 +371,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
       GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
-      // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
+      // Vite+ task results (task-cache.ts). No run is given it now (deleted-files.test.ts). Only the host
       // writes it, for default-branch runs; every object expires a day after upload.
       ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
