@@ -8,14 +8,16 @@
 // or real CLI output, linked to where it was measured; "illustration": hand-written,
 // and not labelled: that an animation is drawn is obvious (Eric, 2026-12-23).
 export type Source = { kind: "recorded" | "illustration"; href?: string; note?: string }
-interface Props { title: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number }
-const { title, split = false, play = true, light = false, source, gate } = Astro.props
+/** `short`: the title on a phone, where there is no room for the whole one. */
+interface Props { title: string; short?: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number }
+const { title, short, split = false, play = true, light = false, source, gate } = Astro.props
 const Src = source?.href ? "a" : "span"
 ---
 <figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined} data-gate={gate}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="title">{title}</span>
+    <span class:list={["title", { long: short }]}>{title}</span>
+    {short && <span class="title short">{short}</span>}
     {source?.kind === "recorded" && <Src class="src" href={source.href} title={source.note ?? "Recorded: a real run or real CLI output"}>● recorded{source.href && " ↗"}</Src>}
     {play && <button type="button" class="replay" data-replay-btn aria-label={title ? `Replay ${title}` : "Replay"}>↻ replay</button>}
   </figcaption>
@@ -27,6 +29,14 @@ const Src = source?.href ? "a" : "span"
   figcaption { display: flex; align-items: center; gap: .6rem; padding: .55rem .8rem; border-bottom: 1px solid #1f2630; font: 500 .75rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; }
   .dots { display: inline-flex; gap: 5px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: #2b3340; }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .short { display: none; }
+  /* On a phone a title that doesn't fit gets its own row above the buttons: never cut. */
+  @media (max-width: 760px) {
+    figcaption { flex-wrap: wrap; row-gap: .45rem; }
+    .dots { display: none; }
+    .title { flex: 1 1 auto; max-width: 100%; white-space: normal; line-height: 1.35; }
+    .long { display: none; } .short { display: block; }
+  }
   .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
   .src { flex: none; font-size: .68rem; padding: .12rem .45rem; border-radius: 999px; border: 1px solid rgb(243 128 32 / .45); color: #ffa552; text-decoration: none; white-space: nowrap; }
   a.src:hover { color: #fff; }

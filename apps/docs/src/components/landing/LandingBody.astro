@@ -210,7 +210,7 @@ const projects = examples.filter(example => example !== "vite-react-cloudflare")
 <Section id="push-errors" wide title="`git push` has CI built in."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
   <p slot="pitch">The push says what failed and why, so your agent fixes it and pushes again. Nothing to poll.</p>
-  <AgentLoop title="your agent, from the first check to main" chat={agentChat} lines={agentTerminal} beside={agentPassesOn}
+  <AgentLoop title="your agent, from the first check to main" short="your agent, to main" chat={agentChat} lines={agentTerminal} beside={agentPassesOn}
     source={{ kind: "illustration", note: "Real output of effect-ci 0.1.303 (2026-12-22), put together into one story and shortened" }} />
 </Section>
 

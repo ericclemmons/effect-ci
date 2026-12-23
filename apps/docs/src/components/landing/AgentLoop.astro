@@ -6,10 +6,10 @@ import Window from "./Window.astro"
 import Term from "./Term.astro"
 import type { Line } from "./lines"
 import type { Turn } from "./agent-demo"
-interface Props { title: string; chat: Turn[]; lines: Line[]; beside?: Line[]; source?: import("./Window.astro").Source }
-const { title, chat, lines, beside = [] } = Astro.props
+interface Props { title: string; short?: string; chat: Turn[]; lines: Line[]; beside?: Line[]; source?: import("./Window.astro").Source }
+const { title, short, chat, lines, beside = [] } = Astro.props
 ---
-<Window title={title} class="agent-loop" light source={Astro.props.source}>
+<Window title={title} short={short} class="agent-loop" light source={Astro.props.source}>
   <div class="pair">
     <div class="app" data-pane data-done={chat.at(-1)!.at}>
       <ol class="chat body">
