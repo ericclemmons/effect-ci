@@ -115,6 +115,8 @@ export interface BranchCoordinatorApi {
   waits(run: string, stepId: string, why: string | null): Promise<void>
   /** The checks of `run` that wait for another run: for which one, and how to go on. */
   waiting(run: string): Promise<ReadonlyArray<string>>
+  /** Sends the run that waits for attempt `id` an event once that ended (`waits` says so until then). False: it already has. */
+  tell(id: string, waiter: Waiter): Promise<boolean>
   /** The attempt of the same step that started before attempt `id` and still runs. */
   ahead(id: string): Promise<CheckAttempt | undefined>
   /** The first of `commits` that passed `step`, or that a pass of it counts for. */
@@ -145,6 +147,9 @@ export interface BranchCoordinatorApi {
 export interface VariableSeal {
   seal(values: Readonly<Record<string, string | null>>): Promise<Record<string, string | null>>
 }
+
+/** A run whose check waits for another run's attempt with no Container, why, and the event it goes on at. */
+export interface Waiter { readonly run: string; readonly stepId: string; readonly why: string; readonly event: string }
 
 /** What a coordinator pushes to its watchers: the branch moved, or an attempt finished. */
 export type BranchEvent = { readonly head: string } | { readonly attempt: CheckAttempt }
@@ -235,6 +240,23 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
 
   async waiting(run: string): Promise<ReadonlyArray<string>> {
     return [...(await this.storage.list<string>({ prefix: `waits:${run}` })).entries()].flatMap(([key, why]) => ownRun(key.slice(6).split("\n")[0]!) === run ? [why] : [])
+  }
+
+  async tell(id: string, waiter: Waiter): Promise<boolean> {
+    if ((await this.attempt(id))?.state !== "running") return false
+    const others = (await this.waiters(id)).filter(({ run, stepId }) => run !== waiter.run || stepId !== waiter.stepId)
+    await this.storage.put(`waiters:${id}`, [...others, waiter])
+    await this.waits(waiter.run, waiter.stepId, waiter.why)
+    return true
+  }
+
+  /** Who waits for attempt `id`. */
+  async waiters(id: string): Promise<ReadonlyArray<Waiter>> { return await this.storage.get(`waiters:${id}`) ?? [] }
+
+  /** They were told that attempt `id` ended. */
+  async told(id: string): Promise<void> {
+    for (const { run, stepId } of await this.waiters(id)) await this.waits(run, stepId, null)
+    await this.storage.delete(`waiters:${id}`)
   }
 
   async ahead(id: string): Promise<CheckAttempt | undefined> {
@@ -663,7 +685,7 @@ const askAgainMs = 5_000
 /** Before something waits for `run`: one stopped from outside sends no event, so it is asked once whether it
  * still goes. If not, the coordinator stops what it left running and tells everyone waiting for it. While
  * nobody can tell, it counts as running and is asked again. Returns what ends the asking. */
-const endIfDead = async (options: SupersedeRun, attempt: CheckAttempt, say: (line: string) => Promise<unknown>): Promise<() => void> => {
+const endIfDead = async (options: SupersedeOptions, attempt: CheckAttempt, say: (line: string) => Promise<unknown>): Promise<() => void> => {
   const { alive, coordinator } = options, { id, run } = attempt
   let timer: ReturnType<typeof setTimeout> | undefined, over = !alive
   const ask = async (again: number): Promise<void> => {
@@ -977,8 +999,9 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
  * first, so a host can ask before it prepares a Container for the check at all.
  * `already`: called when the pass is this commit's own, or its branch's: from its branch, or the queue that landed it.
+ * `runs`: called with another run's attempt that still goes and, by what it read last, reads nothing this commit changed.
  */
-export const reusedResult = async (options: SupersedeOptions, check: AskedCheck, already?: () => void): Promise<ReusedCheck | undefined> => {
+export const reusedResult = async (options: SupersedeOptions, check: AskedCheck, already?: () => void, runs?: (attempt: CheckAttempt) => void): Promise<ReusedCheck | undefined> => {
   if (runsAlways(check) || options.forced) return undefined
   const landed = await landedResult(options, check)
   if (landed) { already?.(); return landed }
@@ -986,12 +1009,26 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck,
   const pushed = earlier ? undefined : await pushedResult(options, check)
   if (pushed) { already?.(); return pushed }
   if (!earlier) return await queuedResult(options, check) ?? await mainResult(options, check)
+  if (runs && earlier.state === "running" && ownRun(earlier.run) !== ownRun(check.run) && changedRead(earlier.prediction, await changesFor(options, check, earlier.commit, check.commit)) === undefined) runs(earlier)
   if (earlier.state !== "passed" || !earlier.result) return undefined
   const since = await changedSince(options, earlier, check)
   if ("input" in since) return undefined
   const from = await reusedFrom(options, earlier, check.commit)
   await Promise.all([options.coordinator.update(earlier.id, { countFor: check.commit, through: since.through }), checkLog(options, check)(`passed on ${short(earlier.commit)}, counts for ${short(check.commit)}: ${from.why}, reused`)])
   return { ...earlier.result, reused: from }
+}
+
+/** Waits until another run's `attempt` ended (`reusedResult`'s `runs`), as `runSuperseded` does, before the check has a Container:
+ * `event` waits for the coordinator to send the run that event. What the check may reuse is asked again after it. */
+export const attemptEnds = async (options: SupersedeOptions, check: AskedCheck, attempt: CheckAttempt, event: { readonly type: string; readonly wait: () => Promise<unknown> }): Promise<void> => {
+  const { coordinator } = options, say = checkLog(options, check)
+  // This run's own check started already, before a restart of the run: it goes on.
+  if (await coordinator.attempt(`${check.run}\n${attempt.key}`)) return
+  const why = `waiting for the result of run ${ownRun(attempt.run)}. ${howToGoOn}`;
+  (await endIfDead(options, attempt, say))()
+  if (!await coordinator.tell(attempt.id, { run: check.run, stepId: check.stepId, why, event: event.type })) return
+  await say(`running on ${short(attempt.commit)}, inputs unchanged: ${why}`)
+  await event.wait().finally(() => coordinator.waits(check.run, check.stepId, null))
 }
 
 /**

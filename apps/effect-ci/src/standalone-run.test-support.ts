@@ -64,6 +64,8 @@ export interface Platform {
   readonly lost?: () => boolean;
   /** Resolves when the run gets the event that a Container slot is its own. Without it, at once. */
   readonly onSlot?: (type: string) => Promise<void>;
+  /** The run waits for the same check in another run: resolves once that ended. */
+  readonly onWait?: (type: string) => Promise<void>;
   /** Before each of the Workflow's steps, which waits for it. */
   readonly onStep?: (name: string) => Promise<void> | void;
   /** What a push goes on with once it was answered. Without it, it starts nothing ahead. */
@@ -75,7 +77,7 @@ export interface Platform {
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, lost, files, tracesPlan, onSlot, onStep, onContainer }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, lost, files, tracesPlan, onSlot, onWait, onStep, onContainer }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
   const results = new Map<string, object>();
   const images = new Map<string, string | undefined>();
@@ -113,6 +115,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       return value;
     },
     waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
+      : name.includes("waits:") ? { payload: await onWait?.(type) }
       : name.startsWith("slot:") ? { payload: await onSlot?.(type) }
       : results.has(type) ? { payload: results.get(type) } : ({ payload: { exitCode: planFails ? 1 : 0, stdout: "", stderr: "" } }) };
   const env = { WorkspaceContainer: { getByName: container, idFromName: (id: string) => id, get: container }, EFFECT_CI_CLI_VERSION: "1.2.3", ...environment };
