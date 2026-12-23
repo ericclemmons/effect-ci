@@ -144,7 +144,7 @@ const stepOf = (stepName: string, lines: ReadonlyMap<string, string>): Pick<Time
   if (own) return { lane: laneOf(own[2]!), where: own[3] ? "workflow" : "step.do", name: own[3] ? "waitForEvent: slot" : own[1]! }
   const machine = /^(.+):(checkpoint-.+|restore)$/.exec(plain)
   if (machine) return { lane: laneOf(machine[1]!), where: "step.do", name: machine[2]! }
-  const approval = /^approval:(request:|unclear:)?([^:]+):.+$/.exec(plain)
+  const approval = /^approval:(request:|held:|unclear:)?([^:]+):.+$/.exec(plain)
   if (approval) return { lane: laneOf(approval[2]!), where: approval[1] ? "step.do" : "workflow", name: approval[1] ? `approval:${approval[1].slice(0, -1)}` : "waitForEvent: approval" }
   return { lane: "run", where: "step.do", name: plain }
 }

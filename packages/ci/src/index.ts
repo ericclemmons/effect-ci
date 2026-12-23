@@ -28,12 +28,12 @@ import { onCodeUse } from "./workflow-code.ts"
 import { setsOutside } from "./sets-outside.ts"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
-import { makeNotifiers, type NotifierLayer } from "./notify.ts"
+import { isOwnQuestion, makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
@@ -329,6 +329,7 @@ export type RuntimeEvent =
       readonly workflowId: string
       readonly stepId: string
       readonly requestId: string
+      readonly title?: string
       readonly decision: ApprovalDecision
       readonly actor?: string
       /** What answered it when no person did, such as an `EFFECT_CI_APPROVAL_*` variable. */
@@ -3905,6 +3906,7 @@ const makeRuntime = (
             workflowId,
             stepId,
             requestId: id,
+            title: request.title,
             decision: "approved",
             replayed: true,
             timestamp: new Date().toISOString(),
@@ -3950,6 +3952,7 @@ const makeRuntime = (
           workflowId,
           stepId,
           requestId: id,
+          title: request.title,
           decision: result.decision,
           ...(result.actor ? { actor: result.actor } : {}),
           ...(result.via ? { via: result.via } : {}),
@@ -4150,7 +4153,7 @@ const interpret = <A>(
         ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
         ...(event.sha ? { revision: event.sha } : {}),
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),
-      })
+      }, Effect.map(ReadStepsAhead, (read) => read(event)))
       : undefined
     const timings = makeStepTimings()
     // Inherited output reads as headers, prefixed lines and footers (step-render.ts).
@@ -4170,7 +4173,7 @@ const interpret = <A>(
         const title = asked.get(`${event.stepId}\0${event.requestId}`)
         if (title) render?.approval(event.stepId, title, event.decision,
           event.actor ? `by ${event.actor}` : event.via ? `via ${event.via}` : undefined,
-          new RegExp(`^${event.workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} approval( \\d+)?$`).test(event.stepId))
+          isOwnQuestion(event.workflowId, event.stepId))
       }
       if (event.type !== "step.status") return
       const at = Date.parse(event.timestamp)

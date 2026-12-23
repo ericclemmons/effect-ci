@@ -777,6 +777,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           const going = releasing.get(parameters);
           if (going) going.push(released); else await released;
         },
+        holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
           // The push that started this run just asked. In a CI.image it is another question, and a check that waited for

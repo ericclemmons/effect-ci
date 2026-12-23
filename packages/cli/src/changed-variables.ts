@@ -14,6 +14,14 @@ const changes = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "r
 const iterates = new Set(["forEach", "map", "flatMap", "filter", "reduce", "some", "every", "find"])
 const extensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", "/index.ts", "/index.js"]
 
+/** The project's own file an import names, if it is one. */
+export const projectFile = (from: string, specifier: string): string | undefined => {
+  if (!/^[./]/.test(specifier)) return undefined
+  const base = resolve(dirname(from), specifier)
+  const found = extensions.map(extension => base + extension).find(path => existsSync(path) && statSync(path).isFile())
+  return found && !found.endsWith(".json") && !isSdk(pathToFileURL(found).href) ? found : undefined
+}
+
 /** Node says once that its own type stripping is experimental: it loaded ci.ts with it already. */
 const withoutTypes = (text: string): string => {
   const { emitWarning } = process
@@ -50,10 +58,8 @@ export const changedVariables = (entry: string): ((source: string) => string | u
     return module
   }
   const local = (from: string, specifier: string): Module | undefined => {
-    if (!/^[./]/.test(specifier)) return undefined
-    const base = resolve(dirname(from), specifier)
-    const found = extensions.map(extension => base + extension).find(path => existsSync(path) && statSync(path).isFile())
-    return found && !found.endsWith(".json") && !isSdk(pathToFileURL(found).href) ? load(found) : undefined
+    const found = projectFile(from, specifier)
+    return found ? load(found) : undefined
   }
   /** Whether a function inside the binding's own scope changes it, so when it does depends on what has run. */
   const changed = (binding: Binding): boolean => {

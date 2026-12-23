@@ -438,3 +438,63 @@ test("event-driven checks: a run stopped from outside takes its running command 
     assert.deepEqual((await until(({ log }) => log.length > 1)).log, ["ships", "Its run was stopped"])
   } finally { await runtime.dispose() }
 })
+
+// The run keeps the Container of a check that asked for an approval for a minute. When that run is gone
+// (a terminated one runs no code), nobody else would stop it.
+test("a Container that asked for an approval stops by itself, unless its run comes back", { timeout: 90_000 }, async () => {
+  const require = createRequire(import.meta.url)
+  const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
+  const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
+  const { Miniflare } = require(require.resolve("miniflare", { paths: [plugin] }))
+  const bundle = await build({ stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+    import {DurableObject} from 'cloudflare:workers';
+    import {WorkspaceContainer as Real} from './index.ts';
+    import {SpanLog} from './spans.ts';
+    export class WorkspaceContainer extends DurableObject {
+      launching=new Set();spans=new SpanLog();launchHeartbeat=60000;stopTimeout=5000;running=true;stops=[];stopRules=[];
+      container(){return{running:this.running,snapshotContainer:async()=>{this.stopRules.push(!!await this.ctx.storage.get('stopBy'));return{id:'saved'};}};}
+      async execute(command){return command==='ask'?{exitCode:4,stdout:'',stderr:'::effect-ci-approval-request::{}'}:{exitCode:0,stdout:'',stderr:''};}
+      async interrupt(reason){this.stops.push(reason);this.running=false;}
+      async workingMutation(){return this.running?{}:undefined;} async tookSnapshot(){} async releaseLineage(){}
+      async notifyRun(){} async sweepDueSnapshots(){} async runOver(){return false;}
+      async run(command){
+        const id=crypto.randomUUID();
+        await this.launchCheck({id,instance:'one',command,cwd:'.',stepId:'ship',options:{}});
+        for(let i=0;i<200;i++){if((await this.ctx.storage.get('check-launch:'+id))?.finished&&!this.launching.size)break;await new Promise(r=>setTimeout(r,10));}
+        await new Promise(r=>setTimeout(r,50));
+        return this.state();
+      }
+      async state(){const stop=await this.ctx.storage.get('stopBy');return{leftMs:stop&&stop.at-Date.now(),holds:await this.holds(),stops:this.stops,stopRules:this.stopRules};}
+      async save(){await this.checkpoint('awaiting approval').catch(e=>{this.failed=String(e)});return this.state();}
+      async due(){const stop=await this.ctx.storage.get('stopBy');await this.ctx.storage.put('stopBy',{...stop,at:Date.now()});await this.stopDue();return this.state();}
+    }
+    for(const name of ['alarm','launchCheck','reportLaunch','stopBy','stopDue','holds','checkpoint'])WorkspaceContainer.prototype[name]=Real.prototype[name];
+    export default{async fetch(request,env,ctx){const{name,op,args=[]}=await request.json();return Response.json(await ctx.exports.WorkspaceContainer.getByName(name)[op](...args));}}
+  ` }, bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"] })
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "approval-hold", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
+    exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" } },
+  } }] })
+  type State = { leftMs?: number; holds: boolean; stops: string[]; stopRules: boolean[] }
+  const call = async (name: string, op: string, ...args: unknown[]): Promise<State> => {
+    const response = await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ name, op, args }) })
+    return JSON.parse(await response.text())
+  }
+  try {
+    const asked = await call("gone", "run", "ask")
+    assert.ok(asked.leftMs! > 60_000 && asked.leftMs! <= 90_000, `stops within 90 s: ${asked.leftMs}`)
+    assert.equal(asked.holds, true)
+    const stopped = await call("gone", "due")
+    assert.deepEqual([stopped.stops, stopped.holds, stopped.leftMs], [["Its run never came back with an answer"], false, undefined])
+
+    await call("answered", "run", "ask")
+    const wentOn = await call("answered", "run", "ship")
+    assert.deepEqual([wentOn.leftMs, wentOn.stops, wentOn.holds], [undefined, [], true], "the approved command keeps its Container")
+
+    await call("saved", "run", "ask")
+    assert.deepEqual((await call("saved", "save")).stopRules, [false], "a long save isn't stopped halfway")
+
+    assert.equal((await call("never asked", "run", "ship")).leftMs, undefined)
+  } finally { await runtime.dispose() }
+})

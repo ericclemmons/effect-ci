@@ -255,16 +255,37 @@ const approvalHandler = (
         await notify(request.requestId, url)
       }
 
+      let held = (request as { readonly [CIInternal.heldApproval]?: CIInternal.HeldApproval })[CIInternal.heldApproval]
+      /** Whether the machine that asked is still there. An answer to one that is gone counts for nothing: its step asks anew. */
+      const here = async (held: CIInternal.HeldApproval) => {
+        if (await step.do(`approval:held:${name}`, { retries: { limit: 2, delay: "1 second" } }, held.here).catch(() => false)) return
+        held.lost()
+        throw new Error("The machine that asked is gone")
+      }
+
       // 7 days in all, however often something unclear arrives.
-      for (let wait = 1, timeout = approvalLimit; ; wait++) {
+      for (let wait = 1, timeout = held?.ms ?? approvalLimit; ; wait++) {
         const again = wait > 1 ? ` (wait ${wait})` : ""
-        const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout })
-        const answer = approvalAnswer(event.payload)
-        if (answer) return answer
+        const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout }).catch((error: unknown) => {
+          if (!held) throw error
+        })
+        const answer = event && approvalAnswer(event.payload)
+        if (answer) {
+          if (held && answer.decision === "approved") await here(held)
+          return answer
+        }
+        if (held) {
+          // Workflows keeps an answer that comes from here on for the next wait: the same question, so it counts there, once.
+          await here(held)
+          await held.save()
+          held = undefined
+          timeout = approvalLimit
+          if (!event) continue
+        }
         await step.do(`approval:unclear:${name}${again}`, async () => ({
           stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with {"decision": "no"} to reject.`,
         }))
-        timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event.timestamp).getTime()))
+        timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event!.timestamp).getTime()))
       }
     },
     catch: GitHubIntegrationError.from,
