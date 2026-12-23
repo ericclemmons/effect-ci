@@ -51,8 +51,6 @@ test("dist inlines workspace packages and keeps npm dependencies external", () =
   }
 })
 
-// The host names a project's image after package.json's list (dependencyImageName): were the published one another,
-// a project would keep an image with the old packages, and each of its checks would install the CLI again.
 test("npm gets the dependencies package.json lists", () => {
   const directory = mkdtempSync(join(tmpdir(), "effect-ci-package-"))
   // dist is built already.
