@@ -137,3 +137,21 @@ test("a Cloudflare Notifications webhook becomes a WorkersAlert; one alert is on
   assert.equal((await ingestEvent(fromCloudflare(body), environment, workflow, landed, routes)).status, "ignored");
   assert.equal(created.length, 1);
 });
+
+test("a Cloudflare alert's worker is the one Worker it names, else the policy's name", async () => {
+  const worker = async (data: object) => {
+    const { created, workflow } = runs();
+    await ingestEvent(fromCloudflare(cloudflareAlert(data)), repository(ciTs), workflow, landed, async () => ({ on: { default: ["WorkersAlert"] } }));
+    return (created[0]!.params as { event: { payload: { worker: string } } }).event.payload.worker;
+  };
+  // "Workers alert" in Cloudflare's schema: data.scripts[].script_name.
+  assert.equal(await worker({ alert_type: "string", scripts: [{ script_name: "checkout-api", request_count_value: 0 }] }), "checkout-api");
+  // An Issue's alert (workers_observability_real_time_issue) isn't in that schema. These are the fields of one
+  // Cloudflare sent on 2026-10-14 (test/apps/repair-events/README.md, "Native authentic Issue capture").
+  const issue = (...names: ReadonlyArray<string>) => ({ state_event: "ALERT_STATE_EVENT_START", issue: { count: "1", type: "ISSUE_TYPE_EXCEPTION",
+    title: "Error: boom · at fetch (index.js)", services: names.map(name => ({ name, type: "SERVICE_TYPE_WORKER" })) } });
+  assert.equal(await worker(issue("checkout-api")), "checkout-api");
+  // "Workers observability alert" in the schema names no Worker; two Workers are not one.
+  assert.equal(await worker({ config: { id: "string", name: "string" }, status: "PENDING" }), "checkout errors");
+  assert.equal(await worker(issue("checkout-api", "cart-api")), "checkout errors");
+});
