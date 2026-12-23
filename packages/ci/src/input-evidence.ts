@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process"
 import { createHash, sign, verify } from "node:crypto"
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { relative, resolve } from "node:path"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { join, relative, resolve } from "node:path"
 import type { CheckCache, CheckCacheRequest } from "./index.ts"
 import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
+import { cacheRoot } from "./trace.ts"
 import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
@@ -126,6 +127,49 @@ const lockfileEvidence = (root: string): LockfileEvidence | undefined => {
       return { path, sha256: digestFile(absolute), packageManager: packageManager(root) ?? manager, filesCompared: true }
   }
   return undefined
+}
+
+/** Each file and folder of the checkout with its type and mode, but for what is installed. */
+const checkoutState = (cwd: string): ReadonlyMap<string, number> => {
+  const root = cacheRoot(cwd), state = new Map<string, number>()
+  const visit = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (/^(\.git|\.effect-ci|node_modules)$/.test(entry.name)) continue
+      const path = join(folder, entry.name)
+      // Another step may be at work beside this one: gone since it was listed.
+      const mode = lstatSync(path, { throwIfNoEntry: false })?.mode
+      if (mode === undefined) continue
+      state.set(path, mode)
+      if (entry.isDirectory()) try { visit(path) } catch { /* gone too */ }
+    }
+  }
+  visit(root)
+  return state
+}
+
+/** The first file of the commit that is gone here, or has another mode. */
+const unlikeCommit = (root: string): string | undefined => {
+  let raw: string
+  try { raw = git(root, ["diff", "--raw", "--no-renames", "--no-ext-diff", "HEAD"]) } catch { return undefined }
+  // `:100644 000000 <hash> <hash> D\t<path>`: gone is mode 0.
+  return raw.split("\n").map(line => /^:(\d+) (\d+) \S+ \S+ \S+\t(.+)$/.exec(line)).find(found => found && found[1] !== found[2])?.[3]
+}
+
+/**
+ * Vite+ lists the files a run wrote, not what it deleted, the empty folders it made or a mode it changed:
+ * such a run looks as if it wrote nothing. Call it before the run, and what it returns after: that names
+ * the first such path, so its pass is never skipped. A second run in the same files finds its work done, so
+ * the commit counts too.
+ */
+export const watchUnlisted = (cwd: string): (() => string | undefined) => {
+  const before = checkoutState(cwd)
+  return () => {
+    const after = checkoutState(cwd), root = cacheRoot(cwd)
+    const holds = new Set([...after.keys()].map(path => resolve(path, "..")))
+    const found = [...before].find(([path, mode]) => after.get(path) !== mode)?.[0]
+      ?? [...after].find(([path, mode]) => !before.has(path) && (mode & 0o170000) === 0o040000 && !holds.has(path))?.[0]
+    return found ? relative(root, found) : unlikeCommit(root)
+  }
 }
 
 /**
@@ -277,9 +321,12 @@ export const writeInputEvidenceRecords = (
  * wasn't when it passed, on any commit. A trusted writer signs what Vite+ traced; a reader recomputes each digest.
  * Commands without a Vite+ trace always run.
  */
-export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => ({
+export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions): CheckCache => {
+  const watched = new Map<string, () => string | undefined>()
+  return {
   lookup: (request) => Effect.sync(() => {
     if (!request.trace || request.workspace.kind !== "local") return false
+    if (options.privateKey) watched.set(inputEvidenceKey(request), watchUnlisted(request.workspace.cwd))
     return readInputEvidenceRecords(options, inputEvidenceKey(request)).some(({ evidence, signature }) =>
       // A pass that wrote files runs again: Vite+ restores what it wrote from its cache.
       writesNothing(evidence) &&
@@ -290,7 +337,7 @@ export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions)
     if (!request.trace || !options.privateKey ||
       request.workspace.kind !== "local") return
     const evidence = traceRun(request.workspace.cwd, request.trace.task)
-    if (!evidence) return
+    if (!evidence || (writesNothing(evidence) && watched.get(inputEvidenceKey(request))?.() !== undefined)) return
     const signature = Buffer.from(sign(null, Buffer.from(canonical(evidence)), options.privateKey)).toString("base64url")
     const key = inputEvidenceKey(request)
     writeInputEvidenceRecords(options, key, [
@@ -298,4 +345,5 @@ export const inputEvidenceCheckCache = (options: InputEvidenceCheckCacheOptions)
       ...readInputEvidenceRecords(options, key).filter(record => canonical(record.evidence) !== canonical(evidence)),
     ].slice(0, maximumRecords))
   }),
-})
+  }
+}

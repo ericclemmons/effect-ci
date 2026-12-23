@@ -521,7 +521,7 @@ $ EFFECT_CI_APPROVAL_URL=https://<name>.trycloudflare.com ci run < /dev/null
 ⏸ Ship it? waits for your answer from a notification
 ```
 
-[Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)
+[Notifiers that show the links as buttons](../ci/NOTIFIER.md)
 
 An approval with a `command` runs it in your terminal when you approve, so
 another system's 2FA prompt appears there

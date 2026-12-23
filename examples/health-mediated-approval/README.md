@@ -20,4 +20,4 @@ Its administrative lab uses version-attributed HTTP probes against a dedicated
 target and restores the baseline after completion.
 
 Slack approval is not connected to this standalone recipe. See the
-[Slack release example](../cloudflare-hitl-release) for the approval integration.
+[notifications example](../notifications) for approvals in Slack.

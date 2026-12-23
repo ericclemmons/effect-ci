@@ -18,7 +18,6 @@ import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, deployTokenKnown, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
-import { taskCacheNamespace } from "./task-cache.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -31,7 +30,7 @@ import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { buildFailure } from "./check-failure.ts";
-import { chooseDependencies, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, imageFoundation, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
+import { chooseDependencies, commitDependencyKey, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, imageFoundation, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
@@ -182,15 +181,6 @@ const landedEventRun = async (environment: Environment, exports: unknown, parame
 /** reuseNamespacesOf for this run: the default branch from its Artifacts repository. */
 export const reuseNamespaces = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters) =>
   reuseNamespacesOf(parameters, await defaultRef(environment, parameters), await hostLandedRun(environment, exports, parameters));
-
-/** Vite+'s remote cache at cache.ci, for this run alone: its checks share what they build, and a
- * task's result counts only in the image it ran in (taskCacheNamespace, TaskCacheOutbound). */
-const taskCacheEnvironment = (environment: Environment, instanceId: string, parameters: GitHubCloudflare.WorkflowParameters): Record<string, string> => {
-  const repo = artifactsRepoName(environment, parameters.repository);
-  if (!environment.TASK_CACHE || !repo) return {};
-  const own = `${taskCacheNamespace(repo, instanceId)}@${imageContents(parameters)}`;
-  return { VP_REMOTE_CACHE_URL: "http://cache.ci", VP_REMOTE_CACHE: "read-write", EFFECT_CI_CACHE_WRITE: own, EFFECT_CI_CACHE_READS: own };
-};
 
 /** Images runs built (CI.image) are recorded beside the receipts too. */
 const imageStore = (exports: unknown) =>
@@ -820,7 +810,6 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
               isWithheld(environment as unknown as Environment)) };
         })(),
-        ...taskCacheEnvironment(environment as unknown as Environment, run.instanceId, parameters),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},
   },
@@ -943,13 +932,12 @@ const startDependencies = async (environment: Environment, exports: unknown, par
   const unable = noDependencyImages(environment, containersApiEnabled(environment));
   if (unable) return none(unable);
   try {
-    using artifacts = await environment.ARTIFACTS.get(repo);
     const store = imageStore(exports);
     const landed = hostLandedRun(environment, exports, parameters), slot = dependencySlot(repo, base);
     const chosen = await chooseDependencies({ repo,
       landed: () => landed,
       limit: 20_000,
-      key: () => dependencyKey(artifacts as unknown as DependencySource, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
+      key: () => commitDependencyKey(repo, () => environment.ARTIFACTS!.get(repo) as unknown as Promise<DependencySource & Disposable>, parameters.revision, environment.EFFECT_CI_CLI_VERSION || "latest", base),
       current: () => store.dependencyImage(slot) });
     const { build: wanted, ...choice } = chosen;
     if (choice.imageRef && !choice.older) await store.usesDependencyImage(slot);

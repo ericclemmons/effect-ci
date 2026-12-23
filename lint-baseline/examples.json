@@ -2,9 +2,6 @@
  "examples/approval-split/.agents/ci.ts": {
   "any-unknown-in-error-context": 7
  },
- "examples/approve-from-phone/.agents/ci.ts": {
-  "any-unknown-in-error-context": 8
- },
  "examples/artifacts-source/.agents/ci.ts": {
   "any-unknown-in-error-context": 1
  },
@@ -27,12 +24,6 @@
   "global-console": 2,
   "no-try": 1,
   "node-builtin-import": 1
- },
- "examples/cloudflare-hitl-release/.agents/ci.ts": {
-  "any-unknown-in-error-context": 3
- },
- "examples/cloudflare-hitl-release/.agents/ci/actions.ts": {
-  "any-unknown-in-error-context": 4
  },
  "examples/cloudflare-runner/.agents/ci.ts": {
   "any-unknown-in-error-context": 1
