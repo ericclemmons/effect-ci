@@ -32,7 +32,7 @@ await build({
 });
 const { EffectCIWorkflow, WorkspaceContainer, Host, answered } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
 /** The host's own Object, as deployed. */
-export { Host };
+export { Host, WorkspaceContainer };
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const example = new URL("../../../examples/supersede-by-inputs/", import.meta.url);

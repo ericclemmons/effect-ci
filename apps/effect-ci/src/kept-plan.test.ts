@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { traceBinary } from "@effect-ci/ci/trace";
 import * as CIInternal from "@effect-ci/ci/internal";
+import { nameDownloadableRelease } from "../../../scripts/downloadable-release.ts";
 import { plannedSteps } from "./plan.test-support.ts";
 import { answer, run, type Platform } from "./standalone-run.test-support.ts";
 
@@ -92,10 +93,11 @@ const host = (t: TestContext, { names = [], always = false, secret = false, cont
 };
 const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
 /** One of our examples, with no CI file: pushed to a host whose Containers run its real install and checks, traced. */
-const pushes = (t: TestContext, example: string, lock: string) => {
+const pushes = async (t: TestContext, example: string, lock: string) => {
   const { origin, commit, artifacts } = repository(t), machines = new Map<string, string>(), { EFFECT_CI_TRACED: _, ...env } = process.env;
   cpSync(new URL(`../../../examples/${example}`, import.meta.url), origin, { recursive: true, filter: path => !/\/(node_modules|dist|\.agents|\.github)$/.test(path) });
   if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n");
+  await nameDownloadableRelease(origin);
   execFileSync("sh", ["-c", lock], { cwd: origin, stdio: "ignore" });
   /** Container `name`: a folder with `revision` checked out, and the host's CLI. */
   const machine = (revision: string, name: string) => {
@@ -105,6 +107,8 @@ const pushes = (t: TestContext, example: string, lock: string) => {
       machines.set(`${revision} ${name}`, workspace); t.after(() => rmSync(workspace, { recursive: true, force: true }));
       execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory });
       mkdirSync(join(workspace, "bin")); writeFileSync(join(workspace, "bin/effect-ci"), `#!/bin/sh\nexec node ${cli} "$@"\n`, { mode: 0o755 });
+      // The CLI's own program that sums up what a check read, as each Container has it: a pnpm install reads thousands of files.
+      writeFileSync(join(workspace, "bin/check-reads-main.js"), `import ${JSON.stringify(new URL("../../../packages/cloudflare/src/check-reads-main.ts", import.meta.url).href)}\n`);
     }
     return {
       // The Container's paths and Linux's tools, in this folder.
@@ -135,7 +139,7 @@ const pushes = (t: TestContext, example: string, lock: string) => {
 const e2e = { skip: !traceBinary() && "no tracer here", timeout: 600_000 };
 
 test("npm scripts and no CI file: an empty commit and a README change start no run", e2e, async t => {
-  const { commit, change, push } = pushes(t, "zero-config", "true");
+  const { commit, change, push } = await pushes(t, "zero-config", "true");
   assert.deepEqual(await push(commit()), ["build", "lint", "plan", "test"]);
   assert.equal(await push(commit()), "answered");
   assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
@@ -149,7 +153,7 @@ test("npm scripts and no CI file: an empty commit and a README change start no r
 
 // Its build runs /bin/ps, whose reads macOS hides, so there the build rightly runs each time. A host's checks run on Linux.
 test("a Vite+ project and no CI file: an empty commit and a README change start no run", { ...e2e, skip: e2e.skip || process.platform === "darwin" && "macOS hides what its build reads" }, async t => {
-  const { commit, change, push } = pushes(t, "vite-react-cloudflare", "pnpm install --lockfile-only --prefer-offline");
+  const { commit, change, push } = await pushes(t, "vite-react-cloudflare", "pnpm install --lockfile-only --prefer-offline");
   assert.deepEqual(await push(commit()), ["build", "lint", "plan"]);
   assert.equal(await push(commit()), "answered");
   assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");

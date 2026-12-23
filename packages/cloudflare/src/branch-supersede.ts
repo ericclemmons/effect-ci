@@ -21,7 +21,7 @@ import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { RawTrace } from "@effect-ci/ci/trace"
-import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
+import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, sayTooMany, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
 import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
 import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
@@ -44,7 +44,7 @@ export interface InstalledFrom { readonly key: string; readonly made: Readonly<R
 export interface Because {
   /** `first-run`: no run of it before, on its branch or the default branch. `not-reusable`: a pass exists, and `name` says why it
    * doesn't count. */
-  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "forced" | "not-reusable"
+  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
   /** At most three, the one that decided first. A folder ends in `/`. */
   readonly files?: ReadonlyArray<string>
   /** What changed or stands in the way, by name: never a value. */
@@ -480,7 +480,7 @@ export interface SupersedeOptions {
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
-  /** A branch other than the default one: the same, for a check the default branch never ran as its own (`mainResult`). */
+  /** A branch other than the default one: the same, with this run's commit if it landed (`mainResult`). */
   readonly mainLandings?: SupersedeOptions["landings"]
   /** A merge queue run: the coordinator of the branch its commit, or one with the very same files, was pushed to, and the runs the host itself
    * started for that push; or `commit`'s, an earlier one. Only a check one of them ran on this very commit, or on one with
@@ -575,7 +575,7 @@ export const branchSupersede = (options: {
     : options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
   const isDefault = !queue && branch === options.defaultBranch
-  const candidates = async (base: string, landed: () => Promise<ReadonlyArray<string>>) => (await landed()).filter(commit => commit !== revision)
+  const candidates = async (base: string, landed: () => Promise<ReadonlyArray<string>>, but?: string) => (await landed()).filter(commit => commit !== but)
     .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, base, commit) }))
   return {
     coordinator: queue ? queueCoordinator(options.namespace, options.repository, queue.base, revision!)
@@ -594,7 +594,7 @@ export const branchSupersede = (options: {
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
-    ...(queue && landings ? { landings: () => candidates(queue.base, landings) } : {}),
+    ...(queue && landings ? { landings: () => candidates(queue.base, landings, revision) } : {}),
     ...(!isDefault && !queue && options.landed ? { mainLandings: () => candidates(options.defaultBranch, options.landed!) } : {}),
     ...(queue && pushed ? { pushed: async commit => {
       const found = await pushed(commit)
@@ -815,10 +815,10 @@ const becauseOf = ({ input, variable }: { readonly input: string; readonly varia
 const becauseText = ({ reason, files, name, from, to }: Because): string =>
   reason === "inputs-changed" ? `${files!.join(", ")} changed` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
     : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before"
-    : reason === "first-run" ? "its first run" : reason === "forced" ? "asked to run everything" : "it always runs"
+    : reason === "first-run" ? "its first run" : reason === "asks-approval" ? "it asks for approval each time" : reason === "forced" ? "asked to run everything" : "it always runs"
 
 /** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
-const asksFirst: Because = { reason: "always", name: "asks for an approval" }
+const asksFirst: Because = { reason: "asks-approval" }
 /** An attempt that ended without a pass. One that stopped to ask for an approval didn't fail. */
 const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
 /** What a newer commit changed, for people. */
@@ -829,12 +829,18 @@ const changedText = (input: string): string =>
 /** What differs from the check's last run, when it had another key: for people, never a decision. */
 const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Because | undefined> => {
   const step = checkStep(check), found = [await options.coordinator.previous(step, check.run)]
-  if (!found[0]) found.push(await options.fallback?.previous(step, check.run))
-  // A queued commit's own coordinator is new: its branch may have run the check.
-  if (!found.some(Boolean)) found.push(await (await options.pushed?.())?.coordinator.previous(step, check.run))
-  const before = found.find(Boolean)
-  // Null: it ran, too long ago to say more.
-  if (!before) return found.includes(null) ? undefined : { reason: "first-run" }
+  if (found[0] === undefined) {
+    // Where a pass to reuse is looked for: its branch's run of the same files, then what landed, newest first. The queue keeps
+    // what it ran with each commit, so the default branch's own record of the check can be much older.
+    const [pushed, landed, main] = await Promise.all([options.pushed?.().then(from => from?.coordinator.previous(step, check.run)),
+      (options.landings ?? options.mainLandings)?.().then(all => Promise.all(all.map(({ coordinator }) => coordinator.previous(step, check.run)))), options.fallback?.previous(step, check.run)])
+    const changes = pushed && await options.changes(pushed.commit, check.commit), same = changes && !changes.unknown && !changes.files.size && !changes.dirs.size
+    found.push(...same ? [pushed] : [], ...landed ?? [], main, pushed)
+  }
+  const before = found.find(attempt => attempt !== undefined)
+  if (before === undefined) return { reason: "first-run" }
+  // It ran, and its record is gone: an older one would give a reason that isn't true.
+  if (!before) return undefined
   const was = before.installed, now = options.installed
   const updated: Because | undefined = before.version && options.version && before.version !== options.version
     ? { reason: "setting-changed", name: "effect-ci", from: before.version, to: options.version } : undefined
@@ -909,13 +915,14 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run: reused`)
 }
 
-/** Then the last candidate that landed with an attempt at it.
+/** Then the last candidate that landed with an attempt at it. `ranThere`: with one that ran there, not a pass it took over from an earlier one.
  * Its pass counts when neither this commit nor any that landed since changed what it read, as on a branch
  * (`changedSince`). */
-const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
+const queuedResult = async (options: SupersedeOptions, check: AskedCheck, ranThere = false): Promise<ReusedCheck | undefined> => {
   const since = [check.commit]
   for (const { commit, coordinator } of await options.landings?.() ?? []) {
     const proven = await coordinator.latest(checkKey(options, check), check.run)
+    if (ranThere && proven?.reused) { since.push(commit); continue }
     if (!proven) {
       // The step ran there in another image or with another command.
       if (await coordinator.ran(checkStep(check))) return undefined
@@ -930,14 +937,29 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   return undefined
 }
 
+/** What landed after the default branch's own last run of `check`, newest first: all of it when it never ran it. A result it
+ * has for the same commit is the newer one. Nothing where the order isn't certain: its last one is gone, isn't its own push run's, or ran while another did. */
+const landedSince = async (options: SupersedeOptions, check: AskedCheck): ReturnType<NonNullable<SupersedeOptions["landings"]>> => {
+  // Its own first: what lands meanwhile is in the list then.
+  const own = await options.fallback!.previous(checkStep(check), check.run)
+  if (own === null || own?.overlapped || own && !await options.mainRun!(ownRun(own.run), own.commit)) return []
+  const landings = await options.mainLandings?.() ?? [], at = own ? landings.findIndex(({ commit }) => commit === own.commit) : -1
+  // Not among them: it landed before them all.
+  return at < 0 ? landings : landings.slice(0, at)
+}
+
 /** A branch's first look at a check it never ran: the default branch's last attempt at it. Its pass counts when
  * it is a push run's of a landed commit, this commit changed nothing it read and this run is given the same variables. The default branch's records
  * are only read. Never a check that is granted a secret: it can ship something, here to somewhere else.
- * One that main never ran by itself, as its other steps ran it or only the queue asks for it, counts from the queue that landed it. */
+ * The newest result on the default branch's line decides, whoever recorded it: the queue keeps its own with each commit it landed,
+ * so one that landed after the default branch last ran the check itself comes first (`landedSince`). A pass the queue only took over
+ * is as old as the run it came from: it says nothing about a failure on the default branch since. */
 const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.mainRun || !options.fallback || Object.keys(check.variables ?? {}).length) return undefined
+  const landings = await landedSince(options, check), own = landings.length > 0 && await options.fallback.ran(checkStep(check))
+  for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check)) && !(own && (await coordinator.latest(checkKey(options, check), check.run))?.reused))
+    return queuedResult({ ...options, landings: async () => landings }, check, own)
   const proven = await options.fallback.latest(checkKey(options, check), check.run)
-  if (!proven && options.mainLandings && !await options.fallback.ran(checkStep(check))) return queuedResult({ ...options, landings: options.mainLandings }, check)
   if (proven?.state !== "passed" || !proven.result || Object.values(proven.variables ?? {}).some(({ secret }) => secret)) return undefined
   if (!await options.mainRun(ownRun(proven.run), proven.commit) || await changedVariable(options, proven, check) !== undefined) return undefined
   if (changedRead(proven.reads, await changesFor(options, check, proven.commit, check.commit)) !== undefined) return undefined
@@ -976,8 +998,10 @@ export const reusedResult = async (options: SupersedeOptions, check: AskedCheck,
  * don't tell whether that changed. Then only a commit with the same files isn't asked again, and only if none with others ran since.
  * `later`: those checks. Each one given secrets must have been given the same ones the last time it started: a
  * deploy with another token or account is something new. Undefined when they aren't all known: ask.
+ * `ahead`: the step didn't start, as this commit's plan already says what it would ask. The run gets the same two records as one
+ * that asked, the question and then its yes, so the next run finds them together.
  */
-export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly sameFiles?: boolean; readonly later?: ReadonlyArray<AskedCheck> | undefined }): Promise<CheckResult | undefined> => {
+export const approvedResult = async (options: SupersedeOptions, check: AskedCheck & { readonly asked: string; readonly ahead?: boolean; readonly sameFiles?: boolean; readonly later?: ReadonlyArray<AskedCheck> | undefined }): Promise<CheckResult | undefined> => {
   if (!options.landed || options.forced || runsAlways(check)) return undefined
   const [last, proven] = await Promise.all([options.coordinator.latest(checkKey(options, { ...check, command: check.asked }), check.run),
     options.coordinator.latest(checkKey(options, check), check.run)])
@@ -996,6 +1020,11 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
     }
   }
   if ("input" in await changedSince(options, proven, check, check.run)) return undefined
+  if (check.ahead) {
+    const { because: _because, state, result, reads, ...question } = last, id = `${check.run}\n${last.key}`
+    await options.coordinator.start({ ...question, id, run: check.run, commit: check.commit, state: "running", countsFor: [] })
+    await options.coordinator.update(id, { state, ...(result ? { result } : {}), ...(reads ? { reads } : {}) })
+  }
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)
 }
 
@@ -1109,7 +1138,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.
-    `; status=$?; f=${quote(readsFile(tracePath))}; [ -s "$f" ] || f='.effect-ci/cache/supersede-*'; [ "$(cat $f 2>/dev/null | wc -c)" -le ${traceLimit} ] || { rm -f ${quote(readsFile(tracePath))}; ${leave("it and its install read too many files to compare")}}; exit $status`)
+    `; status=$?; f=${quote(readsFile(tracePath))}; [ -s "$f" ] || f='.effect-ci/cache/supersede-*'; [ "$(cat $f 2>/dev/null | wc -c)" -le ${traceLimit} ] || { rm -f ${quote(readsFile(tracePath))}; ${sayTooMany(check.root, tracePath)} || ${leave(`it and its install read ${tooManyFiles}`)}}; exit $status`)
   let current = check.commit
   let finished = false
   /** A new branch head: the check keeps running for it, or it is superseded. */

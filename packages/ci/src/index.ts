@@ -16,7 +16,7 @@ export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurr
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
@@ -33,7 +33,7 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
@@ -45,7 +45,7 @@ import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
-import { projectNodeHome } from "./project-node.ts"
+import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
@@ -60,7 +60,7 @@ class WorkflowOperationError extends Error {
 
 const isTaggedError = (error: unknown): error is Error & { readonly _tag: string } =>
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
-export { SourceComparison, SourceChanges } from "./source-changes.ts"
+export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
 export type { SourceQueries } from "./source-changes.ts"
@@ -224,6 +224,8 @@ export interface PlanApproval {
   readonly after: number
   /** `reused` when a matching earlier approval answered it. */
   readonly status: "planned" | "waiting" | "approved" | "rejected" | "reused"
+  /** In a plan: code before it learned something only a run knows, so a run may ask something else, or nothing. */
+  readonly guessed?: true
 }
 
 export interface PlanNode {
@@ -501,7 +503,7 @@ export interface RuntimeShape {
   ) => Effect.Effect<ApprovalResult, ApprovalError>
 }
 
-const eventFileDescriptor = Number(process.env.EFFECT_CI_EVENT_FD)
+const eventFileDescriptor = Number(givenVariable("EFFECT_CI_EVENT_FD"))
 
 export type RuntimeEventHandler = (event: RuntimeEvent) => void | Promise<void>
 export type WorkflowAttemptHandler = (attempt: WorkflowAttempt) => void | Promise<void>
@@ -538,8 +540,14 @@ export class Attempt extends Context.Service<Attempt, number>()("@effect-ci/Atte
 
 /** Capability-backed actions must be able to declare dependencies without executing during planning. */
 export const executionMode = Effect.gen(function* () {
-  return (yield* Runtime).mode
+  return guessing(yield* Runtime).mode
 })
+const currentMode = Effect.map(Runtime, ({ mode }) => mode)
+/** The project's code learns something here that a run may answer otherwise. */
+const guessing = (runtime: RuntimeShape): RuntimeShape => {
+  if (runtime.mode === "plan") planGuesses.count++
+  return runtime
+}
 
 /**
  * In a plan, succeeds with `value` instead of running the effect:
@@ -550,14 +558,14 @@ export const whenPlanning: {
   <A2>(value: () => A2): <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A | A2, E, R | Runtime>
   <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime>
 } = dual(2, <A, E, R, A2>(self: Effect.Effect<A, E, R>, value: () => A2): Effect.Effect<A | A2, E, R | Runtime> =>
-  Effect.flatMap(Runtime, (runtime): Effect.Effect<A | A2, E, R> => runtime.mode !== "plan" ? self : Effect.map(Effect.serviceOption(CurrentStep), step => {
+  Effect.flatMap(Runtime, (runtime): Effect.Effect<A | A2, E, R> => guessing(runtime).mode !== "plan" ? self : Effect.map(Effect.serviceOption(CurrentStep), step => {
     if (step._tag === "Some" && step.value === "$workflow") runtime.guess.given.add("CI.whenPlanning")
     return value()
   })))
 
 /** Whether this run skips cache reuse, so toolchains can bypass their own caches too. */
 export const forced = Effect.gen(function* () {
-  return (yield* Runtime).force
+  return guessing(yield* Runtime).force
 })
 class PolicyBody extends Context.Service<PolicyBody, boolean>()("@effect-ci/PolicyBody") {}
 
@@ -745,7 +753,7 @@ export class ImageNotFoundError extends Error {
 export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => Effect.suspend((): Effect.Effect<void, ImageRequiredError | ImageNotFoundError> => {
   const path = dockerfile.protocol === "file:" ? fileURLToPath(dockerfile) : undefined
   if (!path || !existsSync(path)) return Effect.fail(new ImageNotFoundError(path ?? dockerfile.href))
-  const current = process.env.EFFECT_CI_IMAGE
+  const current = givenVariable("EFFECT_CI_IMAGE")
   if (current === undefined) return Effect.void
   const name = dockerfileImageName(path)
   return current === name ? Effect.void
@@ -756,6 +764,8 @@ export const image = (dockerfile: URL): Effect.Effect<void, ImageRequiredError |
 export interface SecretResolver {
   /** Names this host also permits commands to receive. Default: none. */
   readonly allowEnv?: readonly string[]
+  /** Why a name has no value: nobody set it, or this run may not have it. Undefined when it has one, or nothing is known. */
+  readonly absent?: (name: string) => "unset" | "withheld" | undefined
   readonly resolve: (
     name: string,
   ) => Effect.Effect<Redacted.Redacted<string>, SecretError>
@@ -854,6 +864,12 @@ const gateReplay = Effect.gen(function* () {
  */
 export const secret = (
   name: string,
+): Effect.Effect<Redacted.Redacted<string>, SecretError, Runtime | CurrentStep | SecretStore> =>
+  Effect.andThen(Effect.map(Runtime, guessing), resolveSecret(name))
+
+/** For `CI.env`, which gives the project's code no value: a plan guesses nothing there. */
+const resolveSecret = (
+  name: string,
 ): Effect.Effect<Redacted.Redacted<string>, SecretError, Runtime | CurrentStep | SecretStore> => {
   if (!name.trim()) throw new Error("CI secret name cannot be empty")
 
@@ -877,27 +893,51 @@ export const secret = (
   })
 }
 
-/** Bind a host-approved secret, or what started the run (`GITHUB_REF`), to subsequent commands in this step
- * attempt. What started the run is an input of the step: another value runs it again. */
-export const env = (name: string) => Effect.gen(function* () {
+/** Gives the step's next commands a value the host compares. Planning gives none. */
+const bindInput = (scope: { readonly stepId: string; readonly declared: Map<string, string> }, name: string, mayBeUnset = false) => Effect.gen(function* () {
+  const runtime = yield* Runtime
+  if (runtime.mode === "plan") return
+  runtime.readEvent(scope.stepId, name)
+  const value = givenVariable(name)
+  if (value !== undefined) scope.declared.set(name, value)
+  else if (!mayBeUnset && EventInputs.hostNames.has(name)) return yield* Effect.fail(new SecretError(name, `${name} isn't set. A host sets it for the steps it runs.`))
+})
+
+/** What `CI.env` made, by name: `CI.optional` asks for it again. */
+const envNames = new WeakMap<object, string>()
+
+/** Bind a host-approved secret, what started the run (`GITHUB_REF`), or what a host says about itself (`EFFECT_CI_HOST_NAME`)
+ * to subsequent commands in this step attempt. All but the secret are inputs of the step: another value runs it again.
+ * One that isn't set fails the step, unless it is `CI.optional(CI.env("NAME"))`: then setting it runs the step again. */
+export const env = (name: string) => {
+  const bound = bindEnv(name, false)
+  envNames.set(bound, name)
+  return bound
+}
+/** Whether the account id here came with the host's deploy token, not as a secret the operator stored. */
+const ownAccount = (store: SecretResolver): boolean => onHost() && !store.allowEnv?.includes("CLOUDFLARE_ACCOUNT_ID") && !!givenVariable("CLOUDFLARE_ACCOUNT_ID")
+const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
   yield* gateReplay
   const scope = yield* StepEnvironment
   if (!scope || scope.stepId !== (yield* CurrentStep) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
     name === "EFFECT_CI_EVENT_FD" || name === "EFFECT_CI_ENV") {
     return yield* Effect.fail(new SecretError(name, "CI.env requires a valid variable name inside a step or action body"))
   }
-  if (EventInputs.eventVariables.has(name)) {
-    const runtime = yield* Runtime
-    if (runtime.mode === "plan") return
-    runtime.readEvent(scope.stepId, name)
-    const value = EventInputs.eventVariable(name)
-    if (value !== undefined) scope.declared.set(name, value)
-    return
+  if (EventInputs.isInput(name)) return yield* bindInput(scope, name, mayBeUnset)
+  const runtime = yield* Runtime
+  if (runtime.mode === "execute") {
+    const store = yield* SecretStore, absent = store.absent?.(name)
+    // The host's own, beside its deploy token: no secret, so compared like the host's other names.
+    if (name === "CLOUDFLARE_ACCOUNT_ID" && ownAccount(store)) return yield* bindInput(scope, name)
+    if (absent === "withheld") return yield* Effect.fail(new SecretError(name, `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
+    if (mayBeUnset) runtime.readEvent(scope.stepId, `${EventInputs.whetherSet}${name}`)
+    if (absent === "unset") return mayBeUnset ? undefined
+      : yield* Effect.fail(new SecretError(name, `${name} isn't set. Set it, or write CI.optional(CI.env("${name}")) if the step works without it.`))
+    if (!scope.supported || !store.allowEnv?.includes(name)) return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
   }
-  if ((yield* Runtime).mode === "execute" && (!scope.supported || !(yield* SecretStore).allowEnv?.includes(name))) {
-    return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
-  }
-  scope.bindings.set(name, yield* secret(name))
+  scope.bindings.set(name, yield* resolveSecret(name))
+  // A host gives its deploy token together with the account it is for: `cf deploy` needs both. The account is compared.
+  if (name === "CLOUDFLARE_API_TOKEN" && runtime.mode === "execute" && ownAccount(yield* SecretStore)) yield* bindInput(scope, "CLOUDFLARE_ACCOUNT_ID")
 })
 
 export class RollbackError extends Error {
@@ -935,6 +975,7 @@ export type WorkspaceKind = "local" | "remote"
 const lookedFor = (found: boolean) => Effect.gen(function* () {
   const { guess, mode } = yield* Runtime, stepId = yield* CurrentStep
   if (mode !== "plan" || (yield* OwnLookup)) return
+  planGuesses.count++
   if (!found) guess.absent.add(stepId)
   if (stepId === "$workflow") guess.given.add(stepId)
 })
@@ -1051,7 +1092,7 @@ export class Workspace {
       const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
       const declared = own?.declared.size ? Object.fromEntries(own.declared) : undefined
       if (runtime.mode === "execute") for (const name of EventInputs.hiddenNamed(command))
-        if (!own?.declared.has(name)) yield* Effect.logWarning(EventInputs.hiddenNote(name))
+        if (!own?.declared.has(name) && !own?.bindings.has(name)) yield* Effect.logWarning(EventInputs.hiddenNote(name))
       const { trace, ...rest } = options ?? {}
       const direct = { ...rest, ...(declared ? { [declaredEnv]: declared } : {}), ...(trace !== undefined ? { trace } : {}), ...(bindings ? { [boundEnv]: bindings } : {}) }
       // A CI.always step's commands run every time: no Vite+ cache, trace or replay.
@@ -1119,7 +1160,8 @@ export class Workspace {
   ): Effect.Effect<S["Type"], unknown, Runtime | CurrentStep | S["DecodingServices"]> {
     return Effect.flatMap(this.readFile(path), (text) => text === undefined
       ? Effect.fail(new WorkflowOperationError(`${path} doesn't exist`))
-      : Schema.decodeEffect(Schema.fromJsonString(schema))(text).pipe(
+      : Effect.promise(() => import("effect/Schema")).pipe(
+        Effect.flatMap(Schema => Schema.decodeEffect(Schema.fromJsonString(schema))(text)),
         Effect.mapError((error) => new WorkflowOperationError(`${path}: ${error.message}`, { cause: error })),
       ))
   }
@@ -1150,7 +1192,7 @@ export class Workspace {
       const runtime = yield* Runtime
       const stepId = yield* CurrentStep
 
-      return yield* runtime.checkpoint(stepId, workspace, name)
+      return yield* guessing(runtime).checkpoint(stepId, workspace, name)
     })
   }
 
@@ -1160,7 +1202,7 @@ export class Workspace {
   changed(patterns: string | ReadonlyArray<string>): Effect.Effect<boolean, unknown, Runtime | CurrentStep> {
     const workspace = this
     return Effect.gen(function* () {
-      return yield* (yield* Runtime).changed(yield* CurrentStep, workspace, patterns)
+      return yield* guessing(yield* Runtime).changed(yield* CurrentStep, workspace, patterns)
     })
   }
 
@@ -1329,7 +1371,7 @@ const vitePlusRun = (
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
-  const executing = (yield* executionMode) === "execute"
+  const executing = (yield* currentMode) === "execute"
   const root = Trace.cacheRoot(workspace.cwd)
   // The run plan, as Vite+ sees it now: before the run, what it read last time; after, what it read.
   const readPlan = Effect.tryPromise(async () => (await promisify(execFile)("sh",
@@ -1445,7 +1487,7 @@ const vitePlusRun = (
 const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
-    if ((yield* executionMode) !== "execute") return yield* workspace.exec(command, shown)
+    if ((yield* currentMode) !== "execute") return yield* workspace.exec(command, shown)
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const replay = yield* ownReplay
@@ -1644,7 +1686,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
  */
 const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    const script = (yield* executionMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
+    const script = (yield* currentMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
     const tasks = script ? aliasTasks(workspace.cwd, script) : undefined
     if (tasks) {
@@ -2382,15 +2424,18 @@ const decodeStepValue = (root: string, value: StepReplay.StoredValue): unknown =
 
 const actionIds = new WeakMap<object, string>()
 
+/** Lets the workflow pass when this step fails. Around `CI.env("NAME")`: the step also runs when nobody set NAME. */
 export const optional = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A | undefined, E, R | Runtime> => {
+  const name = envNames.get(effect as object)
+  if (name !== undefined) return bindEnv(name, true) as unknown as Effect.Effect<undefined, E, R>
   const stepId = actionIds.get(effect as object)
-  if (!stepId) throw new Error("CI.optional expects a CI action or step")
+  if (!stepId) throw new Error("CI.optional expects a CI action, a step or CI.env(\"NAME\")")
 
   const optionalEffect = Effect.gen(function* () {
     const runtime = yield* Runtime
-    yield* runtime.markOptional(stepId)
+    yield* guessing(runtime).markOptional(stepId)
     if (yield* PlanGate) return yield* effect.pipe(Effect.provideService(Asking, { ...(yield* Asking), optional: true }),
       Effect.catchIf((error) => { const failed = unlooked(error); return failed instanceof CheckFailed && failed.check.own && failed.check.id === stepId }, () => Effect.undefined))
     return yield* effect.pipe(
@@ -2540,7 +2585,7 @@ export interface GroupRun {
  */
 export const runs = (group: StepConcurrency): Effect.Effect<ReadonlyArray<GroupRun>, unknown, Runtime | WorkflowEvent> =>
   Effect.gen(function* () {
-    const runtime = yield* Runtime
+    const runtime = guessing(yield* Runtime)
     if (runtime.mode === "plan") return []
     const { coordinator } = runtime
     if (!coordinator) return yield* Effect.fail(new WorkflowPlanError("CI.runs needs a shared concurrency coordinator"))
@@ -2697,18 +2742,13 @@ const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_H
   "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
+  if (onHost()) return stepEnvironment(process.env)
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
   for (const name of markedSecrets.names) delete inherited[name]
   for (const name of hostControl) delete inherited[name]
   for (const name of EventInputs.eventVariables) delete inherited[name]
-  // On a host, tools send no telemetry unless the project, its image or its step says so: some ask Git for the commit
-  // to send it, and a check that reads the commit runs again on every one.
-  const telemetry = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? { DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1" } : {}
-  // On a host, the Node.js the project names is first (its install put it there). The CLI stays on the host's own.
-  const node = `${projectNodeHome}/current/bin`
-  const path = process.env.EFFECT_CI_HOST_WORKSPACE === "1" && existsSync(node) ? { PATH: `${node}:${inherited.PATH ?? ""}` } : {}
   // As on any CI, on a laptop too: test runners, package managers and projects' own configs ask for it.
-  return { ...telemetry, ...inherited, ...path, CI: "true" }
+  return { ...inherited, CI: "true" }
 }
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
@@ -2771,7 +2811,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
       if (bindings && stderrText) onOutput("stderr", stderrText)
       if (code !== 0) {
         // It may have failed for want of one. The ones it names, or else all.
-        const missing = (names: ReadonlyArray<string>) => names.filter(name => !(name in (declared ?? {})))
+        const missing = (names: ReadonlyArray<string>) => names.filter(name => !(name in (declared ?? {})) && !bindings?.has(name))
         const named = missing(EventInputs.hiddenNamed(`${command}\n${stdoutText}\n${stderrText}`))
         const names = named.length ? named : missing(EventInputs.hiddenNames())
         if (names.length) {
@@ -2913,6 +2953,7 @@ const makeRuntime = (
     }
     /** What each step, and the workflow, got from other steps so far. */
     const received = new Map<string, Map<string, unknown>>()
+    const guessesBefore = planGuesses.count
     const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>() }
     const demanders = new Map<string, Set<string>>()
     /** What a step may hold of that: its own, and for one made while others ran, theirs. */
@@ -3104,7 +3145,7 @@ const makeRuntime = (
             return undefined
           }
           // The whole environment, not the command's: which secrets are marked changes as steps run.
-          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), process.env,
+          const key = StepReplay.stepKey(id, definition.source, StepReplay.moduleGraph(workflowFile, root), EventInputs.startedWith(),
             eventInput(event))
           if (key === undefined) {
             yield* Effect.logInfo("not cached: a Cloudflare credential is set without CLOUDFLARE_ACCOUNT_ID, so its account is unknown")
@@ -3826,6 +3867,7 @@ const makeRuntime = (
           summary: request.summary ?? "",
           after: node.commands.length,
           status: mode === "plan" ? "planned" : "waiting",
+          ...(mode === "plan" && planGuesses.count !== guessesBefore ? { guessed: true as const } : {}),
         }
         node.approvals.push(approval)
 
@@ -4067,9 +4109,14 @@ const interpret = <A>(
     const event: Event = options.event ?? Event.Push({ raw: { provider: "local" } })
     const secrets: SecretResolver = options.secrets ?? {
       allowEnv: options.executor || typeof process === "undefined" ? [] :
-        process.env.EFFECT_CI_ENV?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
+        givenVariable("EFFECT_CI_ENV")?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
+      // A host says it for the names the plan showed it. For any other it is unknown, so the step fails.
+      absent: (name) => options.executor || typeof process === "undefined" ? undefined
+        : !onHost() ? givenVariable(name) === undefined ? "unset" : undefined
+        : givenVariable("EFFECT_CI_ENV_WITHHELD")?.split(",").includes(name) ? "withheld"
+        : givenVariable("EFFECT_CI_ENV_UNSET")?.split(",").includes(name) ? "unset" : undefined,
       resolve: (name) => {
-        const value = typeof process === "undefined" ? undefined : process.env[name]
+        const value = typeof process === "undefined" ? undefined : givenVariable(name)
         return value === undefined
           ? Effect.fail(new SecretError(name))
           : Effect.succeed(Redacted.make(value, { label: name }))
@@ -4346,13 +4393,16 @@ export const packageManagerOf = (
 }).pipe(Effect.provideService(OwnLookup, true))
 
 /** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again. */
-const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInstall): boolean =>
-  manager === "npm" ? !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE) : installStands(workspace, lockedInstall[manager])
+const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInstall): boolean => {
+  if (manager !== "npm") return installStands(workspace, lockedInstall[manager])
+  const trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
+  return !!trace && existsSync(trace) // in a Worker, existsSync("") is true
+}
 
 /** This very install is the one the host ran, or kept from the image, in this folder: no command ran since, and no code
  * of a step wrote to what it read or removed what it made. So it isn't started. */
 const installStands = (workspace: Workspace, command: string): boolean => {
-  const mark = hostInstalled(), trace = process.env.EFFECT_CI_INSTALL_TRACE
+  const mark = hostInstalled(), trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
   const manager = lockfileManagers.find(name => lockedInstall[name] === command)
   if (!mark || !trace || !manager) return false
   try {
@@ -4371,12 +4421,12 @@ const installStands = (workspace: Workspace, command: string): boolean => {
   } catch { return false }
 }
 const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const
-const hostInstalled = () => process.env.EFFECT_CI_INSTALL_TRACE && join(dirname(process.env.EFFECT_CI_INSTALL_TRACE), hostInstallName)
+const hostInstalled = () => { const trace = givenVariable("EFFECT_CI_INSTALL_TRACE"); return trace && join(dirname(trace), hostInstallName) }
 
 /** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
 const runInstall = (workspace: Workspace, install: string) => Effect.gen(function* () {
   if (install === lockedInstall.npm) return yield* workspace.exec(install)
-  if ((yield* executionMode) === "execute") recordWhy(yield* CurrentStep, { reason: "always", name: "checks installed packages" })
+  if ((yield* currentMode) === "execute") recordWhy(yield* CurrentStep, { reason: "always", name: "checks installed packages" })
   return yield* workspace.exec(install, { [uncached]: true })
 })
 
@@ -4473,7 +4523,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
   // from the Vite+ cache when it wrote files.
   const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
     step(name, function* () {
-      if ((yield* executionMode) === "plan") {
+      if ((yield* currentMode) === "plan") {
         yield* Effect.forEach(options.taskDependencies?.[name] ?? [], (dependency) => steps[dependency]!,
           { concurrency: "unbounded", discard: true })
       }
@@ -4498,7 +4548,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     /** Shared preparation for trusted runner-added checks; not a CLI target. */
     checkout,
     workflow: workflow(manifest.name ?? "ci", function* () {
-      if ((yield* executionMode) === "execute") return yield* Effect.fail(
+      if ((yield* currentMode) === "execute") return yield* Effect.fail(
         new WorkflowOperationError("Auto-discovered projects require an explicit step; choose from the discovered steps"),
       )
       // Package scripts are independent goals.

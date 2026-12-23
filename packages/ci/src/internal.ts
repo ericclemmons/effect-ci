@@ -36,7 +36,8 @@ import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
-export { hideEventVariables, startedWith } from "./event-inputs.ts"
+export { hideVariables, startedWith } from "./event-inputs.ts"
+export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
@@ -252,6 +253,14 @@ export const packageCacheEnvironment: Readonly<Record<string, string>> = {
   pnpm_config_store_dir: ".effect-ci/cache/pnpm",
   YARN_CACHE_FOLDER: ".effect-ci/cache/yarn",
   BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
+}
+
+/** The same for every step, install and plan on every host. A change here is a new image, and runs every check again. */
+export const constantEnvironment: Readonly<Record<string, string>> = {
+  CI: "true", LANG: "C.UTF-8", TZ: "UTC", TERM: "dumb",
+  // Some tools ask Git for the commit to send it: a check that reads the commit would run again on every one.
+  DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1",
+  ...packageCacheEnvironment,
 }
 
 /**
@@ -608,6 +617,10 @@ export const memoryMib = (memory: `${number} GiB` | undefined): number | undefin
   if (!match) throw new Error(`memory must look like "4 GiB", not ${JSON.stringify(memory)}`)
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))
 }
+
+/** How often a plan here gave the project's code an answer only a run knows: a question asked after one may not be what a run
+ * would ask. Only counts up, so plans at the same time can only make each other more careful. */
+export const planGuesses = { count: 0 }
 
 /** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
 export const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })

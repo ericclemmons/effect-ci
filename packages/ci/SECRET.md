@@ -27,6 +27,13 @@ Listed names are withheld from child processes even before the first lookup.
 Custom resolvers must list permitted names in `allowEnv`; the executor must
 support isolated bindings. Missing permissions or values fail with `SecretError`.
 
+```text
+NPM_TOKEN isn't set. Set it, or write CI.optional(CI.env("NPM_TOKEN")) if the step works without it.
+```
+
+With `CI.optional`, setting the name later, or taking it away, runs the step again. A secret the host has but keeps from this
+run, such as a deploy token on a branch, always fails the step.
+
 Only grant access to trusted commands. The runner scrubs literal bound values
 of any length from stdout, stderr and failure diagnostics. Local bound commands
 report output at exit so split writes cannot reveal the value. Files and

@@ -22,6 +22,15 @@ const hash = (prefix: string, n: number) => `${prefix}${n.toString(16).padStart(
 const blob = (n: number) => hash("e", n);
 const file = (name: string, n: number) => ({ name, mode: "100644", hash: blob(n) });
 
+/** A repository as Artifacts gives it: once closed, it answers what was already asked and refuses the rest. */
+const handle = <Calls extends object>(calls: Calls) => {
+  let closed = false;
+  return { ...Object.fromEntries(Object.entries(calls).map(([name, call]) => [name, async (...args: unknown[]) => {
+    if (closed) throw Error("RPC stub used after being disposed.");
+    return (call as (...args: unknown[]) => unknown)(...args);
+  }])), [Symbol.dispose]() { closed = true; } };
+};
+
 // A host whose repository's main is at `base`. Artifacts' Git endpoint is faked
 // at the protocol level: ref updates are compare-and-swaps, as recorded live, and
 // the packs the host writes (its rebases) are unpacked into the fake's objects.
@@ -77,7 +86,7 @@ const host = () => {
   } as unknown as Workflow<never>;
   const release = () => { hold = false; for (const [id, state] of states) if (state.includes(":")) states.set(id, state.slice(state.indexOf(":") + 1)); };
   const ARTIFACTS = {
-    get: async () => ({
+    get: async () => handle({
       info: async () => ({ remote, defaultBranch: "main" }),
       log: async ({ ref }: { ref: string }) => { const hash = refs.get(ref) ?? refs.get(`refs/heads/${ref}`); return hash ? [{ hash }] : []; },
       readCommit: async (hash: string) => commits.has(hash)
@@ -85,7 +94,6 @@ const host = () => {
       readTree: async (hash: string) => trees.get(hash) ?? null,
       createToken: async () => ({ plaintext: "write-token" }),
       revokeToken: async () => true,
-      [Symbol.dispose]() {},
     }),
   } as unknown as Artifacts;
   const store = new Map<string, string>();
@@ -400,6 +408,23 @@ test("a push on top of a commit that fails ahead of it is not told it is checked
   const [, { progress }] = await Promise.all([first, second]);
   const [a, b] = [broken.slice(0, 7), top.slice(0, 7)];
   assert.ok(progress.includes(`effect-ci: ${a} ahead did not land; ${b} contains it: checking ${b} again`), progress.join("\n"));
+});
+
+test("a push of two commits behind one that fails hears why it is checked again, and lands", { timeout: 10_000 }, async t => {
+  const { commit, push, history, holdRuns, release, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const broken = commit(base, { "broken.txt": 1 }, "broken"), two = commit(commit(base, { "one.txt": 2 }, "one"), { "two.txt": 3 }, "two");
+  const first = push("refs/heads/main", base, broken);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = push("refs/heads/main", base, two);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [failed, landed] = await Promise.all([first, second]);
+  assert.match(failed.report[1]!, /^ng refs\/heads\/main checks failed/, failed.progress.join("\n"));
+  assert.deepEqual(landed.report, ["unpack ok", "ok refs/heads/main"], landed.progress.join("\n"));
+  assert.ok(landed.progress.includes(`effect-ci: ${broken.slice(0, 7)} ahead did not land; checking ${two.slice(0, 7)} again without it`), landed.progress.join("\n"));
+  assert.deepEqual(history(), ["two", "one", "base"]);
 });
 
 test("a run that failed with a commit ahead of it is never reported after the push heard of its next one", async t => {
@@ -731,6 +756,29 @@ test("a push straight to Artifacts' main is taken back, then lands when its run 
   // Files that passed only on a branch don't vouch for main: main runs its own steps.
   const squashed = await dispatch(squash);
   assert.equal("gated" in squashed && squashed.gated, true);
+});
+
+for (const meanwhile of ["nothing", "a commit it is on top of"]) test(`a commit pushed straight to Artifacts still lands, and main's own run starts, when one storage call after its checks fails; landed meanwhile: ${meanwhile}`, async () => {
+  // The first of its landing's calls fails, then the second, until a try makes fewer calls.
+  let failed = true;
+  for (let nth = 1; failed; nth++) {
+    const { refs, params, commit, dispatch, environment, index, workflow, restore } = host();
+    const { ARTIFACTS } = environment as unknown as { ARTIFACTS: { get: (repo: string) => Promise<unknown> } }, get = ARTIFACTS.get;
+    try {
+      const raw = commit(fresh, { "raw.txt": 9 });
+      await dispatch(raw);
+      if (meanwhile !== "nothing") refs.set("refs/heads/main", fresh);
+      let call = 0;
+      failed = false;
+      ARTIFACTS.get = async repo => { if (++call === nth) { failed = true; throw Error("Artifacts 500"); } return get(repo); };
+      const land = () => landPendingMerge(environment, index, "walkthrough", raw, workflow, { queue: { base: "main" } });
+      // As its Workflow step does: tried again after an error.
+      await land().catch(land);
+      assert.equal(refs.get("refs/heads/main"), raw, `call ${nth}`);
+      assert.ok(params.has(landedRunId("walkthrough", "main", raw)), `main's own run, call ${nth}`);
+    } finally { restore(); }
+    assert.ok(nth < 20);
+  }
 });
 
 test("a used budget: no new checks start, whatever started lands, and the same push works once it is raised", async t => {

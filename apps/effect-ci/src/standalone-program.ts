@@ -13,7 +13,7 @@ import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.t
 import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
-import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
+import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -288,6 +288,8 @@ export interface PlannedCheck {
   readonly needs?: ReadonlyArray<string>;
   /** It asks for an approval, or waits for a check that does, maybe through others. */
   readonly approval?: true;
+  /** The one question it asks, prerequisites included, when a run surely asks this very one: the plan guessed nothing before it. */
+  readonly question?: Pick<WorkspaceApprovalRequest, "stepId" | "key">;
   /** One of its steps runs only on some events (`CI.when`). */
   readonly conditional?: true;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
@@ -318,7 +320,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
-  readonly approvals?: ReadonlyArray<unknown>;
+  readonly approvals?: ReadonlyArray<Pick<CI.PlanApproval, "key" | "guessed">>;
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
@@ -458,14 +460,16 @@ const noInstall = ":";
 /** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
 const keptInstall = `/workspace/${keptInstallName}`;
 
-/** An install doesn't know which run it is for, in an image's build or in a check: a script that asks gets no answer
- * (steps have `CI.env`). All other variables are compared, but for a shell's own, where the task cache is, the build's one
- * setting and the host's own certificate. */
+/** An install starts with the same variables in an image's build and in a check, so none has to be compared: PATH, HOME, the
+ * constant list, the certificate of the host's proxy and the build's one setting. It doesn't know which run it is for: a
+ * script that asks gets no answer (steps have `CI.env`). */
 const installVariables = [
+  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-}",
+  "for n in $(env | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\\1/p'); do case $n in",
+  "  k|d|n|_|PATH|HOME|PWD|OLDPWD|SHLVL|NODE_EXTRA_CA_CERTS|npm_config_side_effects_cache|pnpm_config_side_effects_cache) ;; *) unset \"$n\" ;; esac; done",
+  `export ${Object.entries(CIInternal.constantEnvironment).map(([name, value]) => `${name}=${value}`).join(" ")}`,
   // The user's own, as for its steps: a host's commands may start with another.
   "[ ! -w /home/node ] || export HOME=/home/node",
-  "for n in $(env | sed -nE 's/^((EFFECT_CI|GITHUB|CLOUDFLARE)_[A-Za-z0-9_]*)=.*/\\1/p') USER LOGNAME MAIL SHELL HOSTNAME TERM; do unset \"$n\"; done",
-  `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=|^NODE_EXTRA_CA_CERTS=/etc/cloudflare/' | LC_ALL=C sort > /workspace/${installVariablesName}`,
 ].join("\n");
 
 /** The install that is done here, and its folder. The CLI skips the same one, and deletes this before any command it runs. */
@@ -476,27 +480,22 @@ const markInstalled = (install: string) => `printf '%s\\n' ${shellQuote(install)
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
-  "export CI=true",
+  installVariables,
   `rm -f ${installedMark}`,
   traceInstall,
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
-  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-} r=",
+  "r=",
   // The files that name the Node.js version are among those the image's install read, and none of them changed: it is the image's.
   `if [ -f ${keptInstall} ]; then`,
   `  [ "$(cat ${keptInstall})" = ${shellQuote(install)} ] || r="its image has another install"`,
-  "  (", useProjectNode, installVariables, "  )",
-  // Names only: a value may be private.
-  `  n=$(LC_ALL=C comm -3 ${keptInstall}.variables /workspace/${installVariablesName} | tr -d '\\t' | cut -d= -f1 | sort -u | tr '\\n' ' ')`,
-  `  [ -z "$n" ] || r="\${r:-other variables than for its image: $n}"`,
   "  if [ -z \"$r\" ]; then",
   `    cp ${keptInstall}.json $t.json; ${markInstalled(install)}; echo "dependencies: from the project's image, no install" >&2; exit 0`,
   "  fi",
   `  git clean -ffdxq --exclude=/.effect-ci; xargs -0 rm -rf -- < ${keptInstall}.outside; rm -f ${keptInstall}`,
   "fi",
   chooseNode(folder),
-  installVariables,
   `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
   "[ -z \"$k\" ] || d=\"${r:-the project's image didn't start}\"",
   ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${d:-this run has no project image}\" >&2"]),
@@ -561,9 +560,13 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
   const sets = [...byId.values()].some(node => node.sets && !node.rollbackFor && !isSkipped(node, event));
   if (varies || made.length || unsure || sets || (!next.length && !asked.length)) return { made, varies };
+  const questionOf = (runs: ReadonlyArray<string>) => {
+    const [only, ...more] = runs.flatMap(node => (byId.get(node)?.approvals ?? []).map(({ key, guessed }) => ({ stepId: node, key, guessed })));
+    return only && !more.length && !only.guessed ? { question: { stepId: only.stepId, key: only.key } } : {};
+  };
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
@@ -695,6 +698,8 @@ export interface CheckEnd {
   readonly why?: string;
   /** The commit whose run a reused check's pass is. */
   readonly commit?: string;
+  /** Failed as the answer to its approval was no: `rejected by <who>`. */
+  readonly rejected?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
   /** The checks it waited for. */
@@ -732,8 +737,9 @@ export interface StandaloneOptions {
   readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly commit: string; readonly why: string }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
-   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
+   * `ahead`: asked before the step starts, so its question isn't in this run yet. */
+  readonly approved?: (check: CheckCommand & { readonly ahead?: true; readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -918,6 +924,19 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
     return true;
   };
+  /** The checks whose question this commit's own plan asks: never a kept plan's, whose text may hold an earlier day. */
+  const asksNow = new Set<string>();
+  /** Its question was answered before and nothing it read changed, so no Container has to ask it. Only when nothing after it
+   * runs either: each is reused, or its own question was answered the same way. With such a question after it, only the same files count,
+   * as when a run asks. */
+  const approvedBefore = async (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Promise<boolean> => {
+    const { question, stepId } = check, later = checksAfter(check, all), next = question && nextApproval([], question);
+    if (!next || !later || !options.approved || !options.reuse || force || check.always || !asksNow.has(stepId)) return false;
+    let sameFiles = false;
+    for (const each of later) if (!await options.reuse(askedCheck(each))) { sameFiles = true; if (!await approvedBefore(each, all)) return false; }
+    const { command: asked, ...rest } = askedCheck(check);
+    return options.approved({ ...rest, asked, command: goalsCommand([check.target], true, trusted !== undefined, next, check), ahead: true, sameFiles, later: later.map(askedCheck) });
+  };
 
   /** Evidence from receipts this host signed and verified, as the command that writes it. The CLI reads it once at
    * startup, before any project module, and reuses a check only when this checkout still has every input it names.
@@ -1073,6 +1092,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${next.checks.length} checks with no Container`);
+      for (const { stepId } of next.checks) asksNow.add(stepId);
       options.planned?.({ ...planOf(next.checks), reads: isolated.reads, dirs: isolated.dirs });
       return { ...next, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
@@ -1158,6 +1178,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
           saw(check, { result: "reused", ...(reused === true ? {} : reused) });
           return { check: check.target };
         }
+        if (check.question && (yield* Effect.promise(() => approvedBefore(check, all).catch(() => false)))) {
+          yield* Effect.logInfo(`${check.stepId}: ⚡ previously approved: same request, inputs unchanged, reused`);
+          saw(check, { result: "reused" });
+          return { check: check.target };
+        }
       }
       if ((yield* CI.executionMode) === "plan") { if (!options.checkout) yield* checkout; return { check: check.target }; }
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
@@ -1180,7 +1205,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }).pipe(Effect.tapError(error => Effect.sync(() => {
-        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
+        const no = error instanceof CI.ApprovalError && error.decision === "rejected" ? / was (rejected.*)$/s.exec(error.message)?.[1] ?? "rejected" : undefined;
+        if (no) saw(check, { rejected: no });
+        else if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
       }))), release);
     }, check.memory ? { memory: check.memory } : {});
     checks.set(check.stepId, action = step);

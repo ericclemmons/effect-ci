@@ -98,6 +98,35 @@ test("a Container a push started is the one its run gets; without a run it stops
   assert.equal(late.stored.has("stopBy"), false);
 });
 
+test("a Container whose run never came stops at once; one a run took stays", async () => {
+  for (const took of [false, true]) {
+    const { object, events, stored, at, settled } = forked();
+    await object.stopAhead("Its run didn't start");
+    assert.deepEqual([events, stored.has("stopBy")], [[], false], "nothing was started");
+    await object.startAhead(...at, { image: "one" }, 60_000);
+    if (took) await object.startFork(...at, { image: "one" });
+    await object.stopAhead("Its run didn't start");
+    await settled();
+    assert.deepEqual(events, took ? ["start one"] : ["start one", "stop: Its run didn't start"]);
+  }
+});
+
+test("a check's Object doesn't look for the commit its checkout starts from before the push has", async () => {
+  const { object, at } = forked(), asked: string[] = [];
+  Object.assign(object, { gitPackCache: () => ({ has: async () => false, take: async () => undefined, put: async () => {}, release: async () => {} }), prepareQuestions: async () => { asked.push("what changed"); },
+    async *checkoutAncestors() { asked.push("ancestors"); } });
+  await object.startAhead(...at, { image: "one" }, 60_000);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(asked, ["what changed"]);
+  await object.startFork(...at, { image: "one" });
+  await object.checkoutAhead(...at, undefined, { image: "one" });
+  assert.deepEqual(asked, ["what changed"], "its run has it");
+  await object.checkoutFork(...at, "/workspace/repository", { image: "one" }, "token");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual([...new Set(asked)], ["what changed", "ancestors"]);
+  assert.equal(asked.filter(each => each === "what changed").length, 1);
+});
+
 test("a Container a push started from something else than its run would is replaced, after the Object's restart too", async () => {
   for (const restart of [false, true]) {
     const { object, restarted, events, at } = forked();

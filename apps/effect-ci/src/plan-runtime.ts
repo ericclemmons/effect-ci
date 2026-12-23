@@ -39,7 +39,7 @@ const planOf = async (workflow: CI.Workflow<unknown>, cwd: string, event: EventS
   let failed: CI.WorkflowPlan | undefined;
   try {
     return { plan: (await Effect.runPromise(CI.run(workflow, {
-      mode: "plan", output: "silent", ci: true, env: "development",
+      mode: "plan", output: "silent", ci: true, env: "test",
       onEvent: seen => { if (seen.type === "workflow.plan") failed = seen.plan; },
       event: event
         ? CIInternal.eventFromName(event.name, { provider: "cloudflare", ...(event.ref ? { ref: event.ref } : {}), ...(event.payload !== undefined ? { payload: event.payload } : {}) })

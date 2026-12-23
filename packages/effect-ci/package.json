@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.298",
+  "version": "0.1.305",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -33,6 +33,10 @@
     "./source-changes": {
       "types": "./dist/types/source-changes.d.ts",
       "default": "./dist/source-changes.js"
+    },
+    "./source-schemas": {
+      "types": "./dist/types/source-schemas.d.ts",
+      "default": "./dist/source-schemas.js"
     },
     "./task-cache": {
       "types": "./dist/types/task-cache.d.ts",

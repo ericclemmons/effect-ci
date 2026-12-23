@@ -17,6 +17,8 @@ export interface HostStep {
   readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly name?: string; readonly from?: string; readonly to?: string };
   /** Reused: the commit its pass ran on. */
   readonly commit?: string;
+  /** Failed: the answer to its approval was no. */
+  readonly rejected?: true;
   /** The checks it waited for. */
   readonly needs?: ReadonlyArray<string>;
   /** What it needs that failed. */
@@ -45,6 +47,7 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
     case "first-run": return "its first run";
     case "forced": return "asked to run everything";
     case "always": return `it always runs${name ? `: ${name}` : ""}`;
+    case "asks-approval": return "it asks for approval each time";
     case "no-earlier-pass": return "no earlier pass it may reuse";
   }
 };
@@ -87,7 +90,7 @@ export class RunSteps {
     this.#steps.set(key, step);
     if (kind === "check") {
       const value = outputOf(output);
-      const { result, why, because, after, commit } = (value ?? {}) as { readonly result?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
+      const { result, why, because, after, commit, rejected } = (value ?? {}) as { readonly result?: string; readonly rejected?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
       const installed = installEnd(value);
@@ -97,6 +100,7 @@ export class RunSteps {
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
       if (step.status === "reused" && commit) step.commit = commit;
       if (step.status === "reused" && why === "only the commit id changed") step.because = { reason: "commit-id-only" };
+      if (rejected) step.rejected = true;
       if (after?.length) step.needs = after;
       if (needed) step.waitsFor = needed; else if (result === "cancelled" && why) step.why = why.slice(0, 200);
       return;

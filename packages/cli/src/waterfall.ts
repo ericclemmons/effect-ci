@@ -12,6 +12,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "setting-changed": return "from" in why ? `${why.name} ${why.from} → ${why.to}` : `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
     case "first-run": return "first run"
+    case "asks-approval": return "asks for approval"
     case "no-earlier-pass": return "no earlier pass it may reuse"
     case "failed-before": return "failed before"
     case "commit-id-only": return "only the commit id changed"

@@ -6,11 +6,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, commitDependencyKey, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, imageFoundation, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, commitDependencyKey, contentsOf, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, imageFoundation, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { lockedInstall } from "@effect-ci/ci";
-import { packageCacheEnvironment } from "@effect-ci/ci/internal";
+import { constantEnvironment, packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { checkDownloads, limitHardLinks } from "../../../packages/cloudflare/src/image-install.ts";
 import { useImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
@@ -119,12 +119,15 @@ test("only a landed commit builds an image, and every run of its repository star
   assert.deepEqual(await choose({ image: { name: "old", ref: "old", key: "other", foundation } }, true), { key, made, imageRef: "old", older: true, build: { name, dependencies } });
   // One that holds its install in another way, or is built on another CI.image, is never used; another repository's has a name of its own.
   assert.equal((await choose({ image: { name, ref: "old", key, foundation: "other" } }, false)).imageRef, undefined);
+  // Built before its install had these variables, or had others: the same key, and still not used.
+  for (const had of ["", " " + JSON.stringify({ ...constantEnvironment, TZ: "Asia/Tokyo" })]) assert.equal((await choose({ image: { name, ref: "old", key, foundation: foundation.replace(` ${JSON.stringify(constantEnvironment)}`, had) } }, false)).imageRef, undefined);
+  assert.notEqual(await contentsOf(["image"], "standard-1"), await contentsOf(["image"], "standard-2"), "another Container size reruns everything");
   assert.notEqual(await dependencyImageName("other", dependencies), name);
   // A failed build says which run failed; the image in use stays.
   assert.match((await choose({ image: { name: "x", ref: "old", key: "other", foundation: "other" }, failed: { name, run: "dependencies-x", why: "no disk" } }, false)).reason!, /^the image build failed: no disk \(run dependencies-x\)$/);
   assert.equal((await choose({ image: { name, ref: "ref-a", key, foundation }, failed: { name: "y", run: "r", why: "no" } }, false)).imageRef, "ref-a");
   // After a release the first landing builds it again, once, and every run uses the one there is until then.
-  const older = await dependencyImageName("app", { ...dependencies, cliVersion: "0.9.0" });
+  const older = await dependencyImageName("app", { ...dependencies, setup: standaloneSetup("0.9.0") });
   assert.notEqual(older, name);
   assert.equal(await dependencyImageName("app", { ...dependencies }), name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, false), { key, made, imageRef: "ref-a" });
@@ -222,7 +225,7 @@ for (const kind of ["pnpm", "npm", "yarn with node_modules", "yarn with Plug'n'P
   mkdirSync(checkout, { recursive: true });
   rmSync(join(origin, "node_modules"), { recursive: true, force: true });
   // Its context has no `.git` (writtenBuildCommand).
-  const build = shell(root, /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, command))![1]!.replace("cp -R /mnt/source/. .", "git -C /mnt/source archive HEAD | tar -x"));
+  const build = shell(root, /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0", setup: standaloneSetup("1.0.0") }, command))![1]!.replace("cp -R /mnt/source/. .", "git -C /mnt/source archive HEAD | tar -x"));
   assert.equal(build.status, 0, build.output);
   assert.match(build.output, /commits that change nothing this install read use it/);
   assert.equal(existsSync(join(checkout, "src")) || existsSync(join(checkout, ".git")), false, "no source is left");
@@ -275,7 +278,7 @@ test("an install no other commit can have is never used: one that asks for the c
       mkdirSync(checkout, { recursive: true }); mkdirSync(join(root, "home"));
       const { EFFECT_CI_TRACED: _, ...inherited } = process.env;
       const shell = (text: string) => { const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, text), "sh", checkout], { cwd: checkout, encoding: "utf8", env: { ...inherited, PATH: `${cli}:${process.env.PATH}`, HOME: join(root, "home") } }); return { status, output: stdout + stderr }; };
-      const build = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, install))![1]!);
+      const build = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0", setup: standaloneSetup("1.0.0") }, install))![1]!);
       assert.equal(build.status, 0, build.output);
       // The same files, as another commit.
       write(checkout, Object.fromEntries(["package.json", "package-lock.json", "a.txt", ...Object.keys(pnp)].map(path => [path, readFileSync(join(root, "source", path), "utf8")])));
@@ -288,7 +291,7 @@ test("an install no other commit can have is never used: one that asks for the c
   }
 });
 
-test("what an install made outside the checkout goes with it, one that changes what was there makes no image, and other variables install again", { skip: !traceBinary() && "no tracer here" }, () => {
+test("what an install made outside the checkout goes with it, one that changes what was there makes no image, and no variable changes an install", { skip: !traceBinary() && "no tracer here" }, () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-outside-"))), checkout = join(root, "workspace/repository"), cli = join(root, "cli"), home = join(root, "home"), image = join(root, "image");
   const PATH = `${cli}:${process.env.PATH}`;
   // As Cloudflare starts a check's command: of its image's variables it gets PATH only, and otherwise what the host passes.
@@ -298,7 +301,7 @@ test("what an install made outside the checkout goes with it, one that changes w
     write(join(root, "source"), { "package.json": manifest({ scripts: { prepare: "node p.js" } }), "package-lock.json": JSON.stringify({ name: "r", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "r", version: "1.0.0" } } }), "p.js": prepare, "a.txt": "1" });
     mkdirSync(checkout, { recursive: true }); write(home, { ".profile": "1" });
     // As `docker build` runs a RUN line: with every variable the image and its base declare.
-    const [, script, start] = /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE\n(?:#.*\n)*(.*)\n/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, "npm ci"))!;
+    const [, script, start] = /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE\n(?:#.*\n)*(.*)\n/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0", setup: standaloneSetup("1.0.0") }, "npm ci"))!;
     write(root, { "workspace/.install.sh": local(root, script!) });
     const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, start!.replace("su node -s ", ""))], { encoding: "utf8", env: { PATH, HOME: "/root", NODE_VERSION: "24.20.0", YARN_VERSION: "1.22.22", IMAGE_ONLY: "1" } });
     return { status, output: stdout + stderr };
@@ -331,8 +334,9 @@ test("what an install made outside the checkout goes with it, one that changes w
     check({}); assert.equal(shell(useImageInstall).status, 3); execFileSync("git", ["clean", "-ffdxq"], { cwd: checkout });
     assert.equal(existsSync(join(home, ".cache/browser")), false);
     assert.match(shell(projectInstall("npm ci")).output, /installing here/);
-    const mode = check({}, { MODE: "test" });
-    assert.match(mode.output, /installing here: other variables than for its image: MODE/); assert.equal(mode.ran, "undefinedtestundefined");
+    assert.match(check({}, { MODE: "test" }).output, /from the project's image, no install/);
+    const mode = check({ "p.js": "require('fs').writeFileSync('ran.txt', process.env.MODE + process.env.TZ + process.env.DO_NOT_TRACK)" }, { MODE: "test", TZ: "Asia/Tokyo" });
+    assert.match(mode.output, /installing here: p\.js changed/); assert.equal(mode.ran, "undefinedUTC1");
     assert.match(check({}, {}, "npm ci --no-audit").output, /installing here: its image has another install/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -403,7 +407,7 @@ test("an image whose CLI can't start, or is another version, isn't built", () =>
   try {
     // The setup itself runs in Docker only: here, what the build does once it has installed the tools.
     const after = (cliVersion: string) => {
-      const dockerfile = dependencyDockerfile({ key: "a", cliVersion }, "npm ci");
+      const dockerfile = dependencyDockerfile({ key: "a", cliVersion, setup: standaloneSetup(cliVersion) }, "npm ci");
       const setup = /DEPENDENCIES_SETUP'\n([\s\S]*?)\nDEPENDENCIES_SETUP/.exec(dockerfile)![1]!;
       return `set -eu\nnpm=\n${setup.slice(setup.indexOf(standaloneSetup(cliVersion)) + standaloneSetup(cliVersion).length)}`;
     };

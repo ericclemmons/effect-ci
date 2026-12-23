@@ -214,6 +214,8 @@ interface WorkspaceContainerStub {
   readonly hasForkCheckout: (...fork: ForkCheckout) => Promise<boolean>
   readonly checkoutFork: (...fork: ForkCheckout) => Promise<void>
   readonly checkoutAhead: (...fork: ForkCheckout) => Promise<void>
+  readonly stopAhead: (reason: string) => Promise<void>
+  readonly wake: () => Promise<void>
   readonly startFork: (revisionId: string, repository: string, revision: string, options?: WorkspaceContainerOptions) => Promise<void>
   readonly startAhead: (revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number) => Promise<void>
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
@@ -621,12 +623,17 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       },
       release: async key => { await pack(key).release() },
       has: async key => pack(key).has(),
+      base: async repository => pack(`${repository}:main-base`).base(),
     }
   }
 
   /** `revision`'s nearest first-parent ancestors, nearest first and read as they are asked for (a host that
    * reads commits overrides it): a stored one is a checkout's baseline. */
   protected async *checkoutAncestors(_repository: string, _revision: string): AsyncGenerator<string> {}
+
+  /** The commit is known, and its check starts seconds later: a host may read now what the check's reuse
+   * questions compare. Reads only, and nothing waits for it. */
+  protected async prepareQuestions(_repository: string, _revision: string): Promise<void> {}
 
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
@@ -1290,6 +1297,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** The stored ancestor a checkout of `revision` starts from: only the commits after it come from upstream (or the store:
    * the push prefetched them). Asked for once, as soon as the commit is known; with a token, those commits are fetched too. */
   private gitAhead(repository: string, revision: string, token?: string): Promise<string | undefined> {
+    this.questionsAhead(repository, revision)
     const packs = this.gitPackCache()
     if (!packs) return Promise.resolve(undefined)
     const started = Date.now(), key = `${repository} ${revision}`
@@ -1303,6 +1311,14 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return ahead.baseline
   }
   private ahead: { readonly key: string; baseline: Promise<string | undefined>; prefetch?: Promise<void> } | undefined
+  /** `prepareQuestions`, once for a commit. */
+  private questionsAhead(repository: string, revision: string): void {
+    const key = `${repository} ${revision}`
+    if (this.questioned === key || !this.gitPackCache()) return
+    this.questioned = key
+    this.ctx.waitUntil(this.prepareQuestions(repository, revision).catch(error => console.warn("[supersede] not prepared", String(error))))
+  }
+  private questioned: string | undefined
 
   private async checkOut(
     repository: string,
@@ -1564,24 +1580,37 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.fork(revisionId, repository, revision, options)
   }
 
-  /** `startFork` before the run asks: from the push that made the run. No secret is in it, and of the project
+  /** Called while a push still asks whether its checks must run: this Object's first start (~0.4 s) is over by the time
+   * they must. It does nothing else, and starts no Container. */
+  async wake(): Promise<void> {}
+
+  /** `startFork` before the run asks: from the push that makes the run. No secret is in it, and of the project
    * at most its files (`checkoutAhead`). It stops after `keepMs` unless its run took it, and never starts for a check
    * that already started or ended. */
   async startAhead(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number): Promise<void> {
     if (await this.ctx.storage.get("ahead") !== undefined || await this.ctx.storage.get("released") || this.forking || this.container().running) return
     await this.ctx.storage.put("ahead", startedFrom(options))
     await this.stopBy(Date.now() + keepMs, "Its run never used it")
-    await this.fork(revisionId, repository, revision, options, ["workingMutation", "forkCheckout"])
+    await this.fork(revisionId, repository, revision, options, true)
   }
 
-  private async fork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, stale = ["workingMutation", "forkCheckout", "stopBy"]): Promise<void> {
+  /** The run that `startAhead` was for never came to be: its Container stops now, not after `keepMs`. One that a run took stays. */
+  async stopAhead(reason: string): Promise<void> {
+    if (await this.ctx.storage.get("ahead") === undefined) return
+    await this.stopBy(Date.now(), reason)
+    this.ctx.waitUntil(this.stopDue())
+  }
+
+  private async fork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, byPush = false): Promise<void> {
     this.spans.attributes = { "ci.commit": revision }
     if (this.forking?.revisionId !== revisionId) {
       if (this.container().running) return
       await this.earlyOver()
-      await this.ctx.storage.delete([...stale, "early"])
-      // Needs no Container: what a checkout asks first is answered by the time it has one.
-      void this.gitAhead(repository, revision)
+      await this.ctx.storage.delete(["workingMutation", "forkCheckout", "early", ...(byPush ? [] : ["stopBy"])])
+      // Needs no Container: what a checkout asks first is answered by the time it has one. A push looks for the
+      // commit it starts from itself (`checkoutAhead` comes after that): asked here too, both would read it from Artifacts.
+      if (byPush) this.questionsAhead(repository, revision)
+      else void this.gitAhead(repository, revision)
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
       const done = this.ensureRunning(options).finally(() => { this.onStarted = undefined })
       const forking = this.forking = { revisionId, started, done }
@@ -2051,16 +2080,22 @@ const startedFrom = (options: WorkspaceContainerOptions) => JSON.stringify(optio
 const checkedOutFrom = ([revisionId, repository, revision, targetDirectory = defaultTargetDirectory, options = {}]: ForkCheckout) =>
   JSON.stringify([revisionId, repository, revision, targetDirectory, startedFrom(options)])
 
-/** Starts the Container of a run's check before the run asks for it (`startAhead`), as the run would, and checks the commit out there. */
-export const startCheckAhead = async (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs, withCheckoutToken }: {
+/** The Container of a run's check before the run asks for it, as the run would start it. */
+export const checkAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs }: {
   readonly workspaceId: string; readonly repository: string; readonly revision: string; readonly stepId: string
-  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number
-  readonly withCheckoutToken?: RunnerOptions["withCheckoutToken"] }): Promise<void> => {
+  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number }) => {
   const object = binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub
   const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, CIInternal.memoryMib(memory))
-  await object.startAhead(id, repository, revision, options, keepMs)
-  await withCheckoutToken?.(token => object.checkoutAhead(id, repository, revision, undefined, options, token))
+  return {
+    start: () => object.startAhead(id, repository, revision, options, keepMs),
+    checkout: (token: string | undefined) => object.checkoutAhead(id, repository, revision, undefined, options, token),
+    stop: (reason: string) => object.stopAhead(reason),
+  }
 }
+
+/** Wakes the Object of a run's check, with no Container (`wake`). */
+export const wakeCheck = (binding: { getByName(name: string): unknown }, workspaceId: string, stepId: string): Promise<void> =>
+  (binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub).wake()
 
 export const makeRunner = (options: RunnerOptions): Runner => {
   if (options.commandEnvironment && options.durableCommands) throw new Error("Ephemeral workload credentials cannot be recorded in durable commands")
