@@ -402,11 +402,11 @@ const eventRuns = [
   </div>
 </Section>
 
-<h2 class="chapter" id="green-main">Protected <code>main</code> <em>Only verified commits land.</em></h2>
+<h2 class="chapter" id="green-main">Protected <code>main</code> <em>A push lands when its checks pass.</em></h2>
 
 <Section id="protected-main" wide title="Branch protection, built in."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
-  <p slot="pitch">Fail on a branch as often as you like. A red check never lands on <code>main</code>, and there is no setting to forget.</p>
+  <p slot="pitch">Fail on a branch as often as you like. A failed check keeps the push off <code>main</code>, with nothing to set up.</p>
   <Terminal title="the same failing test, two branches" labels="always" source={{ kind: "illustration", note: "The host's real push messages (git-endpoint.ts, merge-queue.ts), not one recorded run" }} panes={[
     { label: "my-branch", tone: "github", lines: [
       "$ git push origin my-branch",
@@ -434,7 +434,7 @@ const eventRuns = [
   <MergeQueue />
 </Section>
 
-<Section id="trusted-checks" wide title="Iterate on your laptop. Trust the host."
+<Section id="trusted-checks" wide title="Iterate on your laptop. Land through the host."
   docs={{ label: "How receipts work", href: "/apps/effect-ci/self-host/#the-host-reuses-its-own-passes" }}>
   <Terminal title="fast here, signed there" labels="always" source={{ kind: "illustration", note: "The host's real push messages. Receipts are host-only (check-receipts.ts)" }} panes={[
     { label: "Your laptop: quick answers, never signed", tone: "github", lines: [
