@@ -21,7 +21,7 @@ import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { RawTrace } from "@effect-ci/ci/trace"
-import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, summarizeReads, summaryOf, tooManyFiles } from "./check-reads.ts"
+import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
 import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
 import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
@@ -1056,7 +1056,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const traced = calls + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; made\n${followTrace(tracePath, check.root, installTracePath, '"$checked"')}made "node: follow the links it read"; ${summarizeReads(tracePath, check.root)}made "node: check-reads-main.js"; (exit $c); ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', summarizer)}made "node: what it read"; (exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.
