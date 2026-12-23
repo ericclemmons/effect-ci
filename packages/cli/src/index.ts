@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { hasWorkloadIdentity, workloadHeaders } from "./workload-auth.ts"
 import { runOidc } from "./oidc.ts"
 import { followRun, hostSteps, localRuns, localTimeline, neededBy, runJson, stepNamed, type EndedRun, type RunRecord } from "./run-record.ts"
@@ -1062,8 +1063,13 @@ const projectName = (root: string): string => {
   return basename(root) || "ci"
 }
 
-/** `asked`: the names a run was asked for. */
-const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = []): Program => {
+/** Whether the project's scripts may run in another shell than `sh`. */
+const customShell = (root: string): boolean =>
+  Object.keys(process.env).some(name => /^p?npm_config_(script_shell|shell_emulator)$/i.test(name)) ||
+  [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
+
+/** `asked`: the names a run or a plan was asked for. */
+const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [], runs = false): Program => {
   const manifestPath = join(root, "package.json")
 
   if (!existsSync(manifestPath)) {
@@ -1080,10 +1086,10 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [])
     readonly dependencies?: Readonly<Record<string, string>>
     readonly devDependencies?: Readonly<Record<string, string>>
   }
-  let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {} }
+  let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {}, known: [] }
   // A script's step is the same whatever vite.config.ts says. Under a tracer, as on a host, a script runs as itself, not
   // through Vite+: loading that file would take 0.6 s there and count as a file every check read.
-  const scriptsOnly = tracedEnvironment() && asked.length > 0 && asked.every(name => Object.hasOwn(manifest.scripts ?? {}, name))
+  const scriptsOnly = tracedEnvironment() && runs && asked.length > 0 && asked.every(name => Object.hasOwn(manifest.scripts ?? {}, name))
   if (!scriptsOnly && (manifest.dependencies?.["vite-plus"] || manifest.devDependencies?.["vite-plus"])) {
     const began = Date.now()
     try { tasks = vitePlusTasks(root) }
@@ -1105,6 +1111,9 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [])
   return CI.fromPackageJson(manifest, {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
+    dependencySteps: tasks.known,
+    // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
+    ...(!customShell(root) ? { chains: CIInternal.scriptChains(manifest.scripts ?? {}, tasks.dependencies, asked.length ? asked : names) } : {}),
   })
 }
 
@@ -1720,7 +1729,7 @@ export const runCli = async (
       const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "run" || CIInternal.onHost()) restoreEnvironment = CIInternal.hideVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
       let program: Program
-      try { program = inferJavaScriptProgram(resolve(cwd), invocation.command === "run" ? invocation.targets : []) }
+      try { program = inferJavaScriptProgram(resolve(cwd), invocation.targets, invocation.command === "run") }
       catch (error) {
         if (invocation.help && error instanceof CliFailure &&
             ["CI_ZERO_CONFIG_UNSUPPORTED", "CI_ZERO_CONFIG_NO_TASKS"].includes(error.code)) {
