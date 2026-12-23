@@ -260,7 +260,7 @@ const approvalHandler = (
         const answer = approvalAnswer(event.payload)
         if (answer) return answer
         await step.do(`approval:unclear:${name}${again}`, async () => ({
-          stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with "no" to reject.`,
+          stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with {"decision": "no"} to reject.`,
         }))
         timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event.timestamp).getTime()))
       }
