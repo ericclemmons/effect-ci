@@ -1276,6 +1276,9 @@ const vitePlusRecord = (run: {
   const pattern = planned.filter(path => /\/vite\.config\.[cm]?[jt]s$/.test(path) && !path.includes("/node_modules/"))
     .flatMap(path => StepReplay.moduleTexts(path, root)).map(envPattern).find(Boolean)
   if (pattern) return `a task may use every variable named ${pattern}`
+  // Vite+ puts a link back, a record of ours only files.
+  const link = tasks.writes.find(path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
+  if (link !== undefined) return `a task makes the link '${relative(root, link)}'`
   const wrote = new Set(tasks.writes), generated = tasks.writes.filter(generatedFile)
   const record = Trace.recordRun(root, realpathSync(run.workspace.cwd), run.shown, {
     exitCode: 0, incomplete: null,

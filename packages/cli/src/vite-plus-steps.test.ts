@@ -197,6 +197,17 @@ writeFileSync("${client}/index.js", readFileSync("src/a.txt", "utf8"))\n` } })
     assert.equal(again.started, false, again.output)
   })
 
+test("a task that makes a link runs every time: Vite+ puts the link back", { skip }, () => {
+  using at = project("node link.mjs", { files: { "link.mjs": `import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+mkdirSync("out")
+writeFileSync("out/v1.txt", readFileSync("src/a.txt", "utf8"))
+symlinkSync("v1.txt", "out/latest.txt")\n` } })
+  assert.match(at.run().output, /not cached: a task makes the link 'out\/latest\.txt'/)
+  at.remove("out")
+  assert.equal(at.run().started, true)
+  assert.equal(readFileSync(join(at.root, "out/latest.txt"), "utf8"), "a1\n")
+})
+
 test("a task that writes a package into node_modules installs: it runs every time", { skip }, () => {
   using at = project("node install.mjs", { files: { "install.mjs": `import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 mkdirSync("node_modules/one", { recursive: true })
