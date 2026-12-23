@@ -58,16 +58,24 @@ test("recorded execution can be pending during workspace startup without treatin
 const forked = (broken = 0) => {
   const events: string[] = [], stored = new Map<string, any>(), background: Promise<unknown>[] = [];
   const container = { running: false, images: {}, start({ image }: { image: string }) { if (broken-- > 0) throw Error("no machine"); this.running = true; events.push(`start ${image}`); },
-    async destroy(reason: string) { if (this.running) events.push(`stop: ${reason}`); this.running = false; },
+    async destroy(reason: string) { if (this.running) events.push(`stop: ${reason}`); this.running = false; for (const checkout of going.splice(0)) checkout.reject(Error("its Container stopped")); },
     exec: async () => ({ output: async () => ({ exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() }) }) };
+  /** The checkouts that wait to be finished, once `hold` is on. */
+  const going: Array<{ readonly resolve: () => void; readonly reject: (error: Error) => void }> = [], hold = { on: false };
   const keys = (key: string | string[]) => [key].flat();
   class Forked extends WorkspaceContainer {
     constructor() { super({ container, exports: {}, waitUntil: (p: Promise<unknown>) => { background.push(p); }, blockConcurrencyWhile: (f: () => Promise<unknown>) => f(),
       storage: { list: async () => new Map(), get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); },
         delete: async (key: string | string[]) => { for (const each of keys(key)) stored.delete(each); return true; }, setAlarm: async () => {}, deleteAlarm: async () => {}, sync: async () => {} } }, {}); }
+    // The start a real one makes when there is no Container, then git.
+    async checkOut(_repository: string, revision: string, _folder: unknown, options: any, token?: string) {
+      await (this as any).ensureRunning(options);
+      events.push(`checkout ${revision[0]} in ${options.image}${token ? "" : " without a token"}`);
+      if (hold.on) await new Promise<void>((resolve, reject) => { going.push({ resolve, reject }); });
+    }
   }
   const at = ["live:1", "https://example.invalid/r.git", "a".repeat(40)] as const;
-  return { object: new Forked(), restarted: () => new Forked(), events, stored, at, settled: () => Promise.all(background) };
+  return { object: new Forked(), restarted: () => new Forked(), events, stored, at, going, hold, settled: () => Promise.all(background) };
 };
 
 test("a Container a push started is the one its run gets; without a run it stops after a minute, and starts again if the run still comes", async () => {
@@ -117,6 +125,127 @@ test("a push starts nothing for a check that started or ended, and its failed st
   await failed.settled();
   await failed.object.startFork(...failed.at, { image: "one" });
   assert.deepEqual(failed.events, ["start one"]);
+});
+
+/** What a push does, then what its run asks before its first command. */
+type Fork = ReturnType<typeof forked>;
+const early = async ({ object, at }: Fork) => { await object.startAhead(...at, { image: "one" }, 60_000); return { checkout: object.checkoutAhead(...at, undefined, { image: "one" }, "token") }; };
+const takes = async ({ at }: Fork, object: Fork["object"], image = "one") => {
+  await object.startFork(...at, { image });
+  if (!await object.hasForkCheckout(...at, "/workspace/repository", { image })) await object.checkoutFork(...at, "/workspace/repository", { image }, "token");
+};
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test("a push's checkout is the one its run uses, finished or still going, after the Object's restart too", async () => {
+  for (const restart of [false, true]) {
+    const fork = forked();
+    await (await early(fork)).checkout;
+    assert.equal(fork.stored.has("forkCheckout"), false, "its run writes that down");
+    await takes(fork, restart ? fork.restarted() : fork.object);
+    assert.deepEqual(fork.events, ["start one", "checkout a in one"]);
+    assert.equal(fork.stored.get("forkCheckout"), fork.at[0]);
+    assert.deepEqual(["early", "ahead", "stopBy", "workingMutation"].filter(key => fork.stored.has(key)), []);
+    assert.ok(!JSON.stringify([...fork.stored]).includes("token"));
+  }
+  const going = forked();
+  going.hold.on = true;
+  const { checkout } = await early(going), taking = takes(going, going.object);
+  await tick();
+  assert.deepEqual(going.events, ["start one", "checkout a in one"]);
+  going.going[0]!.resolve();
+  await Promise.all([checkout, taking]);
+  assert.deepEqual(going.events, ["start one", "checkout a in one"]);
+});
+
+test("a push's checkout that didn't finish is never gone on with: its run gets a fresh Container", async () => {
+  const fresh = ["start one", "checkout a in one", "stop: Its early checkout didn't finish", "start one", "checkout a in one"];
+  // The Object restarted: the Container and its git may still be going.
+  const restarted = forked();
+  restarted.hold.on = true;
+  void (await early(restarted)).checkout.catch(() => undefined);
+  await tick();
+  restarted.hold.on = false;
+  await takes(restarted, restarted.restarted());
+  assert.deepEqual(restarted.events, fresh);
+
+  const failed = forked();
+  failed.hold.on = true;
+  const { checkout } = await early(failed);
+  await tick();
+  failed.going.splice(0)[0]!.reject(Error("git fetch failed"));
+  await assert.rejects(checkout, /git fetch failed/);
+  failed.hold.on = false;
+  await takes(failed, failed.object);
+  assert.deepEqual(failed.events, fresh);
+
+  const slow = forked();
+  slow.hold.on = true;
+  (slow.object as any).earlyTimeout = 10;
+  const late = (await early(slow)).checkout.catch((error: Error) => error.message);
+  await tick();
+  slow.hold.on = false;
+  await takes(slow, slow.object);
+  assert.deepEqual(slow.events, fresh);
+  assert.equal(await late, "its Container stopped");
+  assert.equal(slow.stored.get("forkCheckout"), slow.at[0]);
+
+  // Another folder than its run's.
+  const other = forked();
+  await other.object.startAhead(...other.at, { image: "one" }, 60_000);
+  await other.object.checkoutAhead(...other.at, "/elsewhere", { image: "one" }, "token");
+  await takes(other, other.object);
+  assert.deepEqual(other.events, fresh);
+});
+
+test("a push's checkout in another image than its run's ends with that Container, and says nothing about the next", async () => {
+  const fork = forked();
+  fork.hold.on = true;
+  const refused = assert.rejects((await early(fork)).checkout, /its Container stopped/);
+  await tick();
+  await fork.object.startFork(...fork.at, { image: "two" });
+  await refused;
+  assert.equal(fork.stored.has("early"), false);
+  fork.hold.on = false;
+  await takes(fork, fork.object, "two");
+  assert.deepEqual(fork.events, ["start one", "checkout a in one", "stop: Its run starts from something else", "start two", "checkout a in two"]);
+});
+
+test("a push's checkout starts no Container: not one its run released, nor one that waited a minute; the next commit's begins empty", async () => {
+  const replaced = forked();
+  await replaced.object.startAhead(...replaced.at, { image: "one" }, 60_000);
+  await replaced.object.release("Check finished");
+  await replaced.settled();
+  await replaced.object.checkoutAhead(...replaced.at, undefined, { image: "one" }, "token");
+  await replaced.object.startAhead(...replaced.at, { image: "one" }, 60_000);
+  assert.deepEqual(replaced.events, ["start one", "stop: Check finished"]);
+
+  // Its run came first, and checks out itself.
+  const taken = forked();
+  await taken.object.startAhead(...taken.at, { image: "one" }, 60_000);
+  await taken.object.startFork(...taken.at, { image: "one" });
+  await taken.object.checkoutAhead(...taken.at, undefined, { image: "one" }, "token");
+  assert.deepEqual(taken.events, ["start one"]);
+
+  const during = forked();
+  during.hold.on = true;
+  const refused = assert.rejects((await early(during)).checkout, /its Container stopped/);
+  await tick();
+  await during.object.release("Replaced");
+  await during.settled();
+  await refused;
+  assert.deepEqual(during.events, ["start one", "checkout a in one", "stop: Replaced"]);
+  assert.notEqual(during.stored.get("early")?.done, true);
+
+  const late = forked();
+  await late.object.startAhead(...late.at, { image: "one" }, 0);
+  await late.object.alarm();
+  await assert.rejects(late.object.checkoutAhead(...late.at, undefined, { image: "one" }, "token"), /gone/);
+  assert.deepEqual(late.events, ["start one", "stop: Its run never used it"]);
+
+  // The next commit's run has another Object: nothing of the last one is in its storage, and its Container is its own.
+  const next = forked();
+  await takes(next, next.object);
+  assert.deepEqual(next.events, ["start one", "checkout a in one"]);
 });
 
 test("a fork's start returns when its Container answers; its checkout waits for the setup, starting nothing twice", async () => {
