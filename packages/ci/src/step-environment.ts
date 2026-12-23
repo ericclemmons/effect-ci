@@ -4,16 +4,8 @@
  * On your own machine a command gets your shell's variables.
  */
 import { existsSync } from "node:fs"
-import { packageCacheEnvironment } from "./internal.ts"
+import { constantEnvironment } from "./internal.ts"
 import { projectNodeHome } from "./project-node.ts"
-
-/** The same for every step, install and plan on every host. A change here is a new image, and runs every check again. */
-export const constantEnvironment: Readonly<Record<string, string>> = {
-  CI: "true", LANG: "C.UTF-8", TZ: "UTC", TERM: "dumb",
-  // Some tools ask Git for the commit to send it: a check that reads the commit would run again on every one.
-  DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1",
-  ...packageCacheEnvironment,
-}
 
 /** Passed on as this process got them. None can change a result: the image and the host's own command set PATH and HOME, the
  * task cache belongs to this run alone, the certificate is the host's proxy's, and without the tracer's own, reads are missed. */

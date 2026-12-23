@@ -270,7 +270,7 @@ test("an install no other commit can have is never used: one that asks for the c
   }
 });
 
-test("what an install made outside the checkout goes with it, one that changes what was there makes no image, and other variables install again", { skip: !traceBinary() && "no tracer here" }, () => {
+test("what an install made outside the checkout goes with it, one that changes what was there makes no image, and no variable changes an install", { skip: !traceBinary() && "no tracer here" }, () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-image-outside-"))), checkout = join(root, "workspace/repository"), cli = join(root, "cli"), home = join(root, "home"), image = join(root, "image");
   const PATH = `${cli}:${process.env.PATH}`;
   // As Cloudflare starts a check's command: of its image's variables it gets PATH only, and otherwise what the host passes.
@@ -313,8 +313,9 @@ test("what an install made outside the checkout goes with it, one that changes w
     check({}); assert.equal(shell(useImageInstall).status, 3); execFileSync("git", ["clean", "-ffdxq"], { cwd: checkout });
     assert.equal(existsSync(join(home, ".cache/browser")), false);
     assert.match(shell(projectInstall("npm ci")).output, /installing here/);
-    const mode = check({}, { MODE: "test" });
-    assert.match(mode.output, /installing here: other variables than for its image: MODE/); assert.equal(mode.ran, "undefinedtestundefined");
+    assert.match(check({}, { MODE: "test" }).output, /from the project's image, no install/);
+    const mode = check({ "p.js": "require('fs').writeFileSync('ran.txt', process.env.MODE + process.env.TZ + process.env.DO_NOT_TRACK)" }, { MODE: "test", TZ: "Asia/Tokyo" });
+    assert.match(mode.output, /installing here: p\.js changed/); assert.equal(mode.ran, "undefinedUTC1");
     assert.match(check({}, {}, "npm ci --no-audit").output, /installing here: its image has another install/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -10,7 +10,7 @@
 import type { IdentifiedImage } from "./host-images.ts";
 import { MissingObject, readEntries } from "./read-object.ts";
 import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
-import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
+import { hostImageName, constantEnvironment } from "@effect-ci/ci/internal";
 import { nodeFiles } from "@effect-ci/ci/project-node";
 import { beforeImageInstall, recordImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
 import { managedImage, projectInstall, standaloneSetup } from "./standalone-program.ts";
@@ -69,7 +69,7 @@ export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.nam
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
  * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
 export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, imageFoundation(base), dependencyBase, standaloneSetup("any"), cliDependencies, ...(base ? [base.path] : [])])));
+  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, imageFoundation(base), dependencyBase, standaloneSetup("any"), constantEnvironment, cliDependencies, ...(base ? [base.path] : [])])));
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
@@ -93,7 +93,7 @@ set -eu
 export HOME=/home/node
 # The settings of a check's own commands. Off: pnpm would keep what an install script made here, and give it to a later
 # install of another commit.
-export ${Object.entries({ ...packageCacheEnvironment, ...(install.startsWith("pnpm ") ? { npm_config_side_effects_cache: "false", pnpm_config_side_effects_cache: "false" } : {}) }).map(([name, value]) => `${name}=${value}`).join(" ")}
+export ${Object.entries({ ...constantEnvironment, ...(install.startsWith("pnpm ") ? { npm_config_side_effects_cache: "false", pnpm_config_side_effects_cache: "false" } : {}) }).map(([name, value]) => `${name}=${value}`).join(" ")}
 cd /workspace/repository
 cp -R /mnt/source/. .
 # A commit of its own, as in a check's checkout: an install that asks for the commit counts for no other.

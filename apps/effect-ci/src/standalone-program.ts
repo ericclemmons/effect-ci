@@ -13,7 +13,7 @@ import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.t
 import type { HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
-import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
+import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -458,14 +458,16 @@ const noInstall = ":";
 /** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
 const keptInstall = `/workspace/${keptInstallName}`;
 
-/** An install doesn't know which run it is for, in an image's build or in a check: a script that asks gets no answer
- * (steps have `CI.env`). All other variables are compared, but for a shell's own, where the task cache is, the build's one
- * setting and the host's own certificate. */
+/** An install starts with the same variables in an image's build and in a check, so none has to be compared: PATH, HOME, the
+ * constant list, the certificate of the host's proxy and the build's one setting. It doesn't know which run it is for: a
+ * script that asks gets no answer (steps have `CI.env`). */
 const installVariables = [
+  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-}",
+  "for n in $(env | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\\1/p'); do case $n in",
+  "  k|d|n|_|PATH|HOME|PWD|OLDPWD|SHLVL|NODE_EXTRA_CA_CERTS|npm_config_side_effects_cache|pnpm_config_side_effects_cache) ;; *) unset \"$n\" ;; esac; done",
+  `export ${Object.entries(CIInternal.constantEnvironment).map(([name, value]) => `${name}=${value}`).join(" ")}`,
   // The user's own, as for its steps: a host's commands may start with another.
   "[ ! -w /home/node ] || export HOME=/home/node",
-  "for n in $(env | sed -nE 's/^((EFFECT_CI|GITHUB|CLOUDFLARE)_[A-Za-z0-9_]*)=.*/\\1/p') USER LOGNAME MAIL SHELL HOSTNAME TERM; do unset \"$n\"; done",
-  `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=|^NODE_EXTRA_CA_CERTS=/etc/cloudflare/' | LC_ALL=C sort > /workspace/${installVariablesName}`,
 ].join("\n");
 
 /** The install that is done here, and its folder. The CLI skips the same one, and deletes this before any command it runs. */
@@ -476,20 +478,15 @@ const markInstalled = (install: string) => `printf '%s\\n' ${shellQuote(install)
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
-  "export CI=true",
+  installVariables,
   `rm -f ${installedMark}`,
   traceInstall,
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
   chooseNode(folder),
-  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-}",
-  installVariables,
   `if [ -f ${keptInstall} ]; then`,
   `  [ "$(cat ${keptInstall})" = ${shellQuote(install)} ] || r="\${r:-its image has another install}"`,
-  // Names only: a value may be private.
-  `  n=$(LC_ALL=C comm -3 ${keptInstall}.variables /workspace/${installVariablesName} | tr -d '\\t' | cut -d= -f1 | sort -u | tr '\\n' ' ')`,
-  `  [ -z "$n" ] || r="\${r:-other variables than for its image: $n}"`,
   "  if [ -z \"${r:-}\" ]; then",
   `    cp ${keptInstall}.json $t.json; ${markInstalled(install)}; echo "dependencies: from the project's image, no install" >&2; exit 0`,
   "  fi",

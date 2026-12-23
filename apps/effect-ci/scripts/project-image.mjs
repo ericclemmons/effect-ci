@@ -46,8 +46,7 @@ for (const [manager, install, linker] of [["pnpm", "pnpm install --frozen-lockfi
     if (manager === "pnpm") console.log(execFileSync("sh", ["-c", `docker save effect-ci/${image} | gzip -1 | wc -c`], { encoding: "utf8" }).trim(), "bytes compressed")
     // The record itself: what the project's own script read.
     const record = JSON.parse(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", "/workspace/.effect-ci-image-install.json"], { encoding: "utf8" }))
-    console.log(JSON.stringify({ never: record.never, untraced: record.trace.untraced, reads: record.reads, outside: record.outside, variables: record.variables.split("\n").map(line => line.split("=")[0]) }))
-    assert.doesNotMatch(record.variables, /NODE_VERSION|YARN_VERSION|IMAGE_ONLY/, "what only the image declares")
+    console.log(JSON.stringify({ never: record.never, untraced: record.trace.untraced, reads: record.reads, outside: record.outside }))
     assert.ok(record.reads.files["config.txt"] && record.reads.files["post.js"])
     const check = revision => {
       const script = ["set -e", "cd /workspace/repository", "git init -q", "git fetch -q /origin.bundle main", "git checkout -q --force --detach FETCH_HEAD",

@@ -10,7 +10,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { changedInput, changesOf, type ChangedPath } from "@effect-ci/ci/supersede"
 import { checkReadsOf, type InstallTrace } from "./check-reads.ts"
-import { imageInstallName, installVariablesName, keptInstallName } from "./source-checkout.ts"
+import { imageInstallName, keptInstallName } from "./source-checkout.ts"
 
 /** Package managers' downloads (`packageCacheEnvironment`). */
 const downloads = ".effect-ci"
@@ -26,8 +26,6 @@ interface ImageInstall {
   readonly reads: { readonly files: Readonly<Record<string, true>>; readonly dirs: Readonly<Record<string, true>> }
   /** What it made outside the checkout, such as a browser in the home folder. */
   readonly outside: ReadonlyArray<string>
-  /** The variables it had (standalone-program.ts `installVariables`). */
-  readonly variables: string
   readonly trace: InstallTrace
   /** When it started, in ms. */
   readonly at: number
@@ -117,7 +115,7 @@ export const recordInstall = (root: string, workspace: string, command: string):
     : git(root, "status", "--porcelain", "--untracked-files=no") ? "it changes a file the project committed"
     // Such as Husky's: a checkout doesn't have them.
     : settings(before) !== settings(join(root, ".git")) ? "it changes Git's settings" : undefined
-  const record: ImageInstall = { command, files, reads: { files: known?.files ?? {}, dirs: known?.dirs ?? {} }, outside, variables: readFileSync(join(workspace, installVariablesName), "utf8"), trace, at: Math.floor(statSync(before).mtimeMs), ...(never ? { never } : {}) }
+  const record: ImageInstall = { command, files, reads: { files: known?.files ?? {}, dirs: known?.dirs ?? {} }, outside, trace, at: Math.floor(statSync(before).mtimeMs), ...(never ? { never } : {}) }
   writeFileSync(join(workspace, imageInstallName), JSON.stringify(record))
   rmSync(before, { recursive: true })
   for (const path of Object.keys(files)) rmSync(join(root, path), { force: true })
@@ -182,7 +180,6 @@ export const useInstall = (root: string, workspace: string, caches: ReadonlyArra
   for (const path of read) utimesSync(join(root, path), image.at / 1000, image.at / 1000)
   execFileSync("git", ["-C", root, "update-index", "-z", "--stdin"], { input: read.map(path => `${path}\0`).join("") })
   writeFileSync(`${kept}.json`, `${JSON.stringify(image.trace)}\n`)
-  writeFileSync(`${kept}.variables`, image.variables)
   writeFileSync(`${kept}.outside`, image.outside.map(path => `${path}\0`).join(""))
   writeFileSync(kept, image.command)
   return "nothing this commit's install reads has changed"

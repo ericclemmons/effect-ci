@@ -254,6 +254,14 @@ export const packageCacheEnvironment: Readonly<Record<string, string>> = {
   BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
 }
 
+/** The same for every step, install and plan on every host. A change here is a new image, and runs every check again. */
+export const constantEnvironment: Readonly<Record<string, string>> = {
+  CI: "true", LANG: "C.UTF-8", TZ: "UTC", TERM: "dumb",
+  // Some tools ask Git for the commit to send it: a check that reads the commit would run again on every one.
+  DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1",
+  ...packageCacheEnvironment,
+}
+
 /**
  * The `effect-ci-trace` binary that caches local commands by the files they touch (see trace.ts).
  * Undefined turns tracing off. The CLI provides it for local runs.

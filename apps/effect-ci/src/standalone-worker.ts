@@ -145,12 +145,14 @@ const imageContents = (parameters: GitHubCloudflare.WorkflowParameters): string 
 
 /** An image is known by what went into it, so rebuilding the same one reruns nothing. The project's dependencies are
  * known by what their install depends on, whether they come from its image or from an install in the check. One the host
- * can't tell is this run's alone. Cloudflare names its own managed image and says no more about it. */
+ * can't tell is this run's alone. Cloudflare names its own managed image and says no more about it.
+ * Another Container size reruns everything too: a tool may choose what it does by the CPUs and memory it finds. */
 const identifyContents = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string): Promise<string> => {
   const dependencies = runDependencies(parameters);
   const image = GitHubCloudflare.runImage(parameters) ? (parameters as { readonly imageName?: string }).imageName : await hostImage(environment);
   return hex(JSON.stringify(["image-contents", "v1", image ?? `unknown in ${instanceId}`, dependencies?.key ?? (dependencies?.imageRef ? `unknown in ${instanceId}` : null),
-    selfHostContainerOptions(undefined, environment.EFFECT_CI_CLI_VERSION || undefined).setupCommand, environment.EFFECT_CI_CLI_PACKAGE ?? null]));
+    selfHostContainerOptions(undefined, environment.EFFECT_CI_CLI_VERSION || undefined).setupCommand, environment.EFFECT_CI_CLI_PACKAGE ?? null,
+    instance(environment), CIInternal.constantEnvironment]));
 };
 /** The host's default image: Cloudflare's, by name, or the operator's own, by the digest its deploy bound. */
 const hostImage = async (environment: Environment): Promise<string | undefined> => {
