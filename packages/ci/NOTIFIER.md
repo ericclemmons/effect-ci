@@ -25,7 +25,7 @@ text of `ci.ts`, so a message never runs a step's code. A step the text doesn't 
 such as one in a loop, joins the list when it starts:
 
 ```text
-∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
+∗ notifications · Ship it? · Awaiting review · 2 steps done
 acme/shop@0123456 • Dashboard
 └ thread
   1. ✅ lint
@@ -75,7 +75,7 @@ fails when one is missing:
 
 | Event | When | Fields |
 | --- | --- | --- |
-| `Started` | The run starts | `workflow`, and when the run has them `repository`, `revision`, `url` (its page, such as the GitHub Actions run), `steps` (what it will do and ask, in order), `moreSteps` (there may be more) |
+| `Started` | The run starts | `workflow`, and when the run has them `repository`, `revision`, `url` (its page, such as the GitHub Actions run), `steps` (what it will do and ask, in order), as far as the text says |
 | `StepStarted` | A step starts to work | `workflow`, `step` |
 | `StepFinished` | A step passes, fails, replays from cache, or is skipped | `workflow`, `step`, `status` |
 | `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `request` (names the question), `title`, `summary`, `links` |

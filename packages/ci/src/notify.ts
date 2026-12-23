@@ -11,7 +11,6 @@ import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { ApprovalLinks } from "./approval-links.ts"
 import type { RuntimeEvent } from "./index.ts"
-import type { StepsAhead } from "./internal.ts"
 
 /** What a run will do or ask, known from its workflow's text before anything runs. */
 export type StepAhead =
@@ -33,10 +32,8 @@ export type RunEvent = Data.TaggedEnum<{
     readonly revision?: string
     /** The run's page. */
     readonly url?: string
-    /** What the run will do and ask, in order, as far as the workflow's text says. */
+    /** What the run will do and ask, in order, as far as the workflow's text says. More may come, such as a step in a loop. */
     readonly steps?: ReadonlyArray<StepAhead>
-    /** `steps` isn't all of it, such as a step in an `if` that only the run can decide. */
-    readonly moreSteps?: true
   }
   StepStarted: { readonly workflow: string; readonly step: string }
   StepFinished: {
@@ -106,7 +103,6 @@ export interface RunSource {
   readonly revision?: string
   readonly url?: string
   readonly steps?: ReadonlyArray<StepAhead>
-  readonly moreSteps?: true
 }
 
 export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): RunEvent | undefined => {
@@ -165,7 +161,7 @@ export const makeNotifiers = (
   scope: Scope.Scope,
   source: RunSource = {},
   /** Asked only when a notifier was built. It runs none of the workflow's code. */
-  ahead: Effect.Effect<StepsAhead | undefined> = Effect.undefined,
+  ahead: Effect.Effect<ReadonlyArray<StepAhead> | undefined> = Effect.undefined,
 ): Effect.Effect<Notifiers> => Effect.gen(function* () {
   const built = yield* Effect.forEach(layers, (layer) => Layer.buildWithScope(layer, scope).pipe(
     Effect.provideService(NotifierSecrets, secrets),
@@ -181,7 +177,7 @@ export const makeNotifiers = (
     }
   }
   const known = notifiers.length ? yield* ahead : undefined
-  const started = known ? { ...source, steps: known.steps, ...(known.more ? { moreSteps: true as const } : {}) } : source
+  const started = known ? { ...source, steps: known } : source
   return {
     publish: (runtimeEvent) => {
       const event = fromRuntimeEvent(runtimeEvent, started)

@@ -82,8 +82,6 @@ const runCard = () => {
   type Line = { readonly id: string; readonly label: string; readonly status: SlackCard.CardStatus }
   const lines: Array<Line> = []
   let last: string | undefined
-  /** The list holds the whole run, so its progress can be counted. */
-  let whole = false
   /** Changes the line `id`. A new one goes before `before`, or else before what is still to come. */
   const show = (id: string, label: string, status: SlackCard.CardStatus, before?: string): void => {
     const line: Line = { id, label, status }, at = lines.findIndex(each => each.id === id)
@@ -109,7 +107,6 @@ const runCard = () => {
           workflow = started.workflow
           source = { ...(started.repository ? { repository: started.repository } : {}),
             ...(started.revision ? { revision: started.revision } : {}), ...(started.url ? { detailsUrl: started.url } : {}) }
-          whole = !!started.steps?.length && !started.moreSteps
           lines.push(...(started.steps ?? []).map((ahead, index): Line => "question" in ahead
             ? { id: `question:${index}`, label: ahead.question, status: "planned" }
             : { id: ahead.step, label: ahead.step, status: ahead.skipped ? "skipped" : "planned" }))
@@ -148,7 +145,7 @@ const runCard = () => {
         lines.find(line => line.status === "running")?.label ??
         lines.find(line => line.id === last)?.label
       const title = SlackCard.statusTitle({ workflowId: workflow, phase, ...(current ? { current } : {}),
-        done: lines.filter(line => SlackCard.finished.has(line.status)).length, ...(whole ? { total: lines.length } : {}) })
+        done: lines.filter(line => SlackCard.finished.has(line.status)).length })
       return { text: title, blocks: SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)) }
     },
     /** The thread reply: the step list and the questions still waiting. None while nothing is known. */

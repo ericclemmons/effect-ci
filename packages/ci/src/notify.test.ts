@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as CI from "./index.ts"
-import { ReadStepsAhead, type StepsAhead } from "./internal.ts"
+import { ReadStepsAhead, type StepAhead } from "./internal.ts"
 import * as Slack from "./slack.ts"
 import { localRunEnv } from "./local-run-env.test-support.ts"
 
@@ -76,7 +76,7 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   const { default: workflow } = await import(new URL("../../../examples/notifications/.agents/ci.ts", import.meta.url).href) as { readonly default: CI.Workflow<unknown> }
   // As the CLI reads them, from the file's text.
   const { stepsAhead } = await import(new URL("../../cli/src/steps-ahead.ts", import.meta.url).href) as
-    { readonly stepsAhead: (entry: string, targets: ReadonlyArray<string>) => (event: CI.Event) => StepsAhead | undefined }
+    { readonly stepsAhead: (entry: string, targets: ReadonlyArray<string>) => (event: CI.Event) => ReadonlyArray<StepAhead> | undefined }
   const calls: Array<{ readonly method: string; readonly body: Record<string, any>; readonly auth: string | null }> = []
   const original = globalThis.fetch
   let replies = 0
@@ -123,14 +123,14 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   // One summary message, posted once and then updated.
   const root = calls.filter(({ body }) => !body.thread_ts && body.ts !== "1765900000.000200")
   assert.deepEqual({ method: root[0]?.method, channel: root[0]?.body.channel, text: root[0]?.body.text },
-    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing · ▱▱▱▱ 0/4" })
+    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing" })
   assert.ok(root.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
   assert.deepEqual(root.at(-1)?.body.blocks, [
-    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · ▰▰▰▰ 4/4*", verbatim: true } },
+    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · 4 steps done*", verbatim: true } },
     { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
       `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] },
   ])
-  assert.ok(root.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · ▰▰▱▱ 2/4"))
+  assert.ok(root.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · 2 steps done"))
   // One thread reply under it, also updated in place.
   const thread = calls.filter(({ body }) => body.thread_ts || body.ts === "1765900000.000200")
   assert.equal(thread.filter(({ method }) => method === "chat.postMessage").length, 1)
@@ -160,8 +160,8 @@ test("the Slack step list shows what is still to come, two questions of a run, w
     const source = yield* CI.Source
     yield* (yield* source.checkout()).exec(command)
   })
-  const all: StepsAhead = { steps: [{ step: "test" }, { question: "Ship it?" }, { step: "deploy" }, { step: "smoke" }, { question: "Announce it?" }, { step: "announce" }, { step: "tag", skipped: true }] }
-  const lists = async (smoke: string, known?: StepsAhead, twice = false) => {
+  const all: ReadonlyArray<StepAhead> = [{ step: "test" }, { question: "Ship it?" }, { step: "deploy" }, { step: "smoke" }, { question: "Announce it?" }, { step: "announce" }, { step: "tag", skipped: true }]
+  const lists = async (smoke: string, known?: ReadonlyArray<StepAhead>, twice = false) => {
     const seen: Array<string> = [], sent = new Map<string, string>(), original = globalThis.fetch
     globalThis.fetch = async (_, init) => {
       const { blocks, ts, text } = JSON.parse(String(init?.body)), content = JSON.stringify([ts, text, blocks])
@@ -199,7 +199,7 @@ test("the Slack step list shows what is still to come, two questions of a run, w
   const red = await lists("false", all)
   assert.equal(red.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ❌ smoke — failed\n5. ➖ Announce it? — skipped\n6. ➖ announce — skipped\n7. ➖ tag — skipped")
   // What isn't known shows when it comes, before what is still to come. Without a list, each line comes with its event.
-  const part = await lists("true", { steps: [{ step: "test" }, { step: "deploy" }, { step: "announce" }], more: true }, true)
+  const part = await lists("true", [{ step: "test" }, { step: "deploy" }, { step: "announce" }], true)
   assert.equal(part[0], "1. ○ test\n2. ○ deploy\n3. ○ announce")
   assert.ok(part.includes("1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ Really? — approved\n4. ✅ deploy\n5. ▶️ *smoke* — running\n6. ○ announce"), part.join("\n\n"))
   const none = await lists("true")

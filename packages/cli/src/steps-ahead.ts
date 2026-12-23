@@ -4,15 +4,11 @@ import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import type { NodePath, Scope } from "@babel/traverse"
 import * as CI from "@effect-ci/ci"
-import { matchesCondition, type StepsAhead } from "@effect-ci/ci/internal"
+import { matchesCondition, type StepAhead } from "@effect-ci/ci/internal"
 import { projectFile } from "./changed-variables.ts"
 
 interface Module { readonly path: string; readonly program: NodePath }
 const sdk = ["effect-ci", "@effect-ci/ci"]
-/** What of the SDK is, or makes, a step or a question. */
-const makers = ["step", "workflow", "on", "approval", "workspace", "Toolchain", "fromPackageJson"]
-/** Other packages that start none. */
-const plain = /^(node:|effect(\/|$)|@effect\/|effect-ci(\/|$)|@effect-ci\/ci(\/|$))/
 const nameOf = (key: unknown): string | undefined => {
   const { name, value } = key as { readonly name?: unknown; readonly value?: unknown }
   return typeof name === "string" ? name : typeof value === "string" ? value : undefined
@@ -25,14 +21,14 @@ const children = (at: NodePath): ReadonlyArray<NodePath> => {
 }
 
 /**
- * Reads ci.ts, and the project's files it imports, for one event. What it lists surely comes: a step in an `if` it can't
- * decide, in a loop, or after a possible early `return` isn't listed, and `more` says so. Undefined: it can't be read.
+ * Reads ci.ts, and the project's files it imports, for one event. It lists only what surely comes: not a step in an `if`
+ * it can't decide, in a loop, or after a possible early `return`. Undefined: it can't be read.
  */
-export const stepsAhead = (entry: string, targets: ReadonlyArray<string>) => (event: CI.Event): StepsAhead | undefined => {
+export const stepsAhead = (entry: string, targets: ReadonlyArray<string>) => (event: CI.Event): ReadonlyArray<StepAhead> | undefined => {
   try { return read(resolve(entry), targets.length ? targets : ["default"], event) } catch { return undefined }
 }
 
-const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): StepsAhead => {
+const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): ReadonlyArray<StepAhead> => {
   const require = createRequire(import.meta.url)
   const { parse } = require("@babel/parser") as typeof import("@babel/parser")
   const { default: traverse } = require("@babel/traverse") as typeof import("@babel/traverse")
@@ -48,8 +44,7 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
     return module
   }
 
-  const steps: Array<StepsAhead["steps"][number]> = [], started = new Set<string>()
-  let more = false
+  const steps: Array<StepAhead> = [], started = new Set<string>()
   /** What a function's first parameter holds. */
   const given = new Map<unknown, unknown>()
 
@@ -163,48 +158,18 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
     return kind === "all" || kind === "any" ? CI.Condition[kind](...inner) : kind === "not" && inner[0] ? CI.Condition.not(inner[0]) : undefined
   }
 
-  /** Whether running this may start a step or ask something that isn't read here. */
-  const mayStart = (at: NodePath, seen = new Set<unknown>(), later = at.isFunction()): boolean => {
-    if (seen.has(at.node)) return false
-    seen.add(at.node)
-    // A `yield*` in the line itself has run by then, and what a step returned is not a step.
-    if (at.isYieldExpression() && !later) return false
-    if ((at.isMemberExpression() || at.isIdentifier()) && makers.some(name => isSdk(at, name))) return true
-    if (at.isMemberExpression() || at.isObjectProperty()) {
-      const found = at.isMemberExpression() ? value(at) : undefined
-      if (found && found !== at) return mayStart(found, seen)
-      return (at.isMemberExpression() ? [at.get("object") as NodePath, ...at.node.computed ? [at.get("property") as NodePath] : []] : [at.get("value") as NodePath]).some(each => mayStart(each, seen, later || each.isFunction()))
-    }
-    if (at.isIdentifier()) {
-      const binding = at.scope.getBinding(at.node.name)
-      if (!binding) return false
-      const { path } = binding, from = path.parentPath
-      if (binding.kind === "param") return false
-      if (from?.isImportDeclaration()) {
-        if (plain.test(from.node.source.value)) return false
-        const found = bound(at.scope, at.node.name)
-        return !found || mayStart(found, seen)
-      }
-      if (!binding.constant) return true
-      if (path.isVariableDeclarator()) { const init = path.get("init") as NodePath; return !!init.node && mayStart(init, seen) }
-      return mayStart(path, seen)
-    }
-    return children(at).some(child => mayStart(child, seen, later || child.isFunction()))
-  }
-
   /** What running this effect starts, in order. */
   const effect = (at: NodePath): void => {
     const found = value(at)
-    if (!found) { if (mayStart(at)) more = true; return }
+    if (!found) return
     if (found.isConditionalExpression()) {
       const test = known(found.get("test"))
       if (test) effect(found.get(test.is ? "consequent" : "alternate") as NodePath)
-      else if (mayStart(found)) more = true
       return
     }
     if (found.isFunction()) return void body(found)
     if (isSdk(found, "workspace")) return start("install")
-    if (!found.isCallExpression()) { if (mayStart(found)) more = true; return }
+    if (!found.isCallExpression()) return
     const callee = found.get("callee") as NodePath, given = args(found)
     if (called(found, "step")) return step(found)
     if (called(found, "when")) return when(given[0]!, given[1])
@@ -217,19 +182,15 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
       const each = list?.isArrayExpression() ? list.get("elements") as Array<NodePath>
         : list?.isObjectExpression() ? list.get("properties").map(item => item.isObjectProperty() ? item.get("value") as NodePath : item) : undefined
       if (each?.every(item => item.isExpression())) each.forEach(effect)
-      else more = true
       return
     }
     if (callee.isMemberExpression()) {
       const name = nameOf(callee.node.property), object = callee.get("object")
       if (name === "pipe") return pipe(object, given)
-      // Outside a step, a command is a step of its own.
-      if (name === "exec" && !inside) more = true
       const service = object.isIdentifier() ? object.scope.getBinding(object.node.name)?.path : undefined
       const init = service?.isVariableDeclarator() ? service.get("init") as NodePath : object
       if (name === "request" && init.isYieldExpression() && isSdk(init.get("argument") as NodePath, "Approval")) return question(given[0])
     }
-    if (mayStart(found)) more = true
   }
   /** `self.pipe(through…)`. */
   const pipe = (self: NodePath, through: ReadonlyArray<NodePath>): void => {
@@ -237,13 +198,12 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
     if (!last) return effect(self)
     const before = () => pipe(self, rest)
     if (called(last, "when")) return when(before, args(last)[0], self)
-    // `Effect.flatMap(() => deploy)` starts more than what it is called on. An undo step comes only after a failure.
-    if (!called(last, "rollback") && mayStart(last)) more = true
-    before()
+    // Anything else may keep it from starting (`Effect.when`): it joins when it starts.
+    if (called(last, "rollback", "provide") || isSdk(last, "always") || isSdk(last, "optional")) before()
   }
   const when = (does: NodePath | (() => void), on: NodePath | undefined, self = does as NodePath): void => {
     const asked = condition(on)
-    if (!asked) { more = true; return }
+    if (!asked) return
     if (matchesCondition(asked, event)) return typeof does === "function" ? does() : effect(does)
     let found = value(self)
     while (found?.isCallExpression() && !called(found, "step")) {
@@ -251,27 +211,22 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
       found = value(callee.isMemberExpression() && nameOf(callee.node.property) === "pipe" ? callee.get("object") : args(found)[0])
     }
     const id = found && text(args(found)[0])
-    if (id === undefined) more = true
-    else if (!steps.some(line => "step" in line && line.step === id)) steps.push({ step: id, skipped: true })
+    if (id !== undefined && !steps.some(line => "step" in line && line.step === id)) steps.push({ step: id, skipped: true })
   }
   const question = (request: NodePath | undefined): void => {
     const title = text(property(request, "title"))
-    if (title === undefined) more = true
-    else steps.push({ question: title })
+    if (title !== undefined) steps.push({ question: title })
   }
   const step = (at: NodePath): void => {
     const [name, does] = args(at), id = text(name)
-    if (id === undefined || !does) { more = true; return }
+    if (id === undefined || !does) return
     start(id, does)
   }
-  let inside = 0
   /** What a step needs and asks, then the step. */
   const start = (id: string, does?: NodePath): void => {
     if (started.has(id)) return
     started.add(id)
-    inside++
     if (does) effect(does)
-    inside--
     const skipped = steps.findIndex(line => "step" in line && line.step === id)
     if (skipped >= 0) steps.splice(skipped, 1)
     steps.push({ step: id })
@@ -286,10 +241,10 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
     let handler: NodePath | undefined
     if (tags?.isArrayExpression()) {
       const names = (tags.get("elements") as Array<NodePath>).map(text)
-      if (names.includes(undefined)) { more = true; return }
+      if (names.includes(undefined)) return
       handler = names.includes(event._tag) ? shared : undefined
     } else if (tags?.isObjectExpression() && tags.get("properties").every(item => !item.isSpreadElement() && !item.node.computed)) handler = property(tags, event._tag)
-    else { more = true; return }
+    else return
     if (!handler) return
     const found = value(handler)
     if (found?.isFunction()) given.set(found.node, event)
@@ -299,7 +254,7 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
   /** A function's code, line by line. An effect it returns runs, unless it is a generator. */
   const body = (at: NodePath): void => {
     if (!at.isFunction()) return
-    if (at.node.async) { if (children(at).some(child => mayStart(child))) more = true; return }
+    if (at.node.async) return
     const does = at.get("body") as NodePath
     if (!does.isBlockStatement()) return effect(does)
     lines(does.get("body"), !at.node.generator)
@@ -329,18 +284,10 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
       if (test) return does.node ? statement(does, returns) : false
     }
     if (at.isIfStatement() || isLoop(at)) {
-      const ends = mayEnd(at)
-      if (ends || starts(at)) more = true
-      return ends
+      return mayEnd(at)
     }
     expression(at)
     return at.isThrowStatement()
-  }
-  /** Whether code that may or may not run holds a `yield*` that starts something. */
-  const starts = (at: NodePath): boolean => {
-    let found = at.isYieldExpression() && mayStart(at.get("argument") as NodePath)
-    at.traverse({ Function(inner) { inner.skip() }, YieldExpression(inner) { if (mayStart(inner.get("argument") as NodePath)) found = true } })
-    return found
   }
   /** Every `yield*` of a line, in the order they run. */
   const expression = (at: NodePath): void => {
@@ -351,7 +298,6 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
       const test = known(first)
       const does = at.isConditionalExpression() ? at.get(test?.is ? "consequent" : "alternate") : at.get("right")
       if (at.isConditionalExpression() && test) return expression(does as NodePath)
-      if (children(at).some(child => child.node !== first.node && starts(child))) more = true
       return
     }
     children(at).forEach(expression)
@@ -361,7 +307,6 @@ const read = (entry: string, targets: ReadonlyArray<string>, event: CI.Event): S
   for (const target of targets) {
     const found = value(exported(entry, target))
     if (found) effect(found)
-    else more = true
   }
-  return { steps, ...(more ? { more: true as const } : {}) }
+  return steps
 }

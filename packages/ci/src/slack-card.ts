@@ -61,7 +61,7 @@ export const statusTitle = (options: {
   readonly restored?: boolean
 }): string => {
   const { workflowId, phase, current, done, total, restored } = options
-  const count = total ? `${total > 20 ? "" : `${"▰".repeat(done)}${"▱".repeat(total - done)} `}${done}/${total}` :
+  const count = total ? `${"▰".repeat(done)}${"▱".repeat(total - done)} ${done}/${total}` :
     done ? `${done} step${done === 1 ? "" : "s"} done` : undefined
   const symbol = { running: "►", waiting: "∗", success: "✓", failure: "✗" }[phase]
   return `${symbol} ${workflowId.slice(0, 70)}${current ? ` · ${current.slice(0, 100)}` : " · Preparing"}${phase === "waiting" ? " · Awaiting review" : ""}${restored ? " · Restored" : ""}${count ? ` · ${count}` : ""}`.replace(/[\r\n]/g, " ")

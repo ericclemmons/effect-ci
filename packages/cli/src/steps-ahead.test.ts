@@ -6,7 +6,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import * as CI from "@effect-ci/ci"
-import type { StepsAhead } from "@effect-ci/ci/internal"
+import type { StepAhead } from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 import { stepsAhead } from "./steps-ahead.ts"
@@ -21,7 +21,7 @@ const project = (files: Readonly<Record<string, string>>, above = tmpdir()) => {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, ".agents", name), text)
   return root
 }
-const shown = (known: StepsAhead | undefined) => known && [...known.steps.map(line => "question" in line ? line.question : line.skipped ? `(${line.step})` : line.step), ...known.more ? ["…"] : []].join(", ")
+const shown = (known: ReadonlyArray<StepAhead> | undefined) => known?.map(line => "question" in line ? line.question : line.skipped ? `(${line.step})` : line.step).join(", ")
 const of = (body: string, ref?: string, extra: Readonly<Record<string, string>> = {}) => {
   const root = project({ "ci.ts": `import * as CI from "@effect-ci/ci"\nimport * as Effect from "effect/Effect"\n${body}`, ...extra })
   try { return shown(stepsAhead(join(root, ".agents/ci.ts"), [])(push(ref))) } finally { rmSync(root, { recursive: true, force: true }) }
@@ -67,7 +67,7 @@ export default workflow.pipe(CI.provide(CI.notifier("seen", event => { if (event
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test("only what surely comes is listed, and … says when there may be more", () => {
+test("only what surely comes is listed", () => {
   const steps = `const step = CI.step
 export const lint = CI.step("lint", Effect.void), test = CI.step("test", Effect.void)
 const deploy = CI.step("deploy", function* () { yield* test; yield* CI.approval({ title: "Ship it?" }) })
@@ -80,22 +80,25 @@ const deploy = CI.step("deploy", function* () { yield* test; yield* CI.approval(
   assert.equal(push("yield* lint; if (event.branch !== 'main') return; yield* deploy", "refs/heads/x"), "lint")
   assert.equal(push("yield* deploy.pipe(CI.when(CI.Condition.ref('refs/heads/main')))", "refs/heads/x"), "(deploy)")
   // Only the run can decide.
-  assert.equal(push("yield* lint; if (yield* changed) yield* deploy"), "lint, …")
-  assert.equal(push("yield* lint; if (process.env.FAST) return; yield* test"), "lint, …")
-  assert.equal(push("yield* lint; for (const n of [1, 2]) yield* CI.step(`shard ${n}`, Effect.void)"), "lint, …")
-  assert.equal(push("yield* lint; yield* Effect.gen(function* () { yield* deploy })"), "lint, …")
+  assert.equal(push("yield* lint; if (yield* changed) yield* deploy"), "lint")
+  assert.equal(push("yield* lint; if (process.env.FAST) return; yield* test"), "lint")
+  assert.equal(push("yield* lint; for (const n of [1, 2]) yield* CI.step(`shard ${n}`, Effect.void)"), "lint")
+  assert.equal(push("yield* lint; yield* Effect.gen(function* () { yield* deploy })"), "lint")
+  assert.equal(push("yield* lint; yield* deploy.pipe(Effect.when(Effect.sync(() => false)))"), "lint")
+  assert.equal(push("for (const one of [lint, deploy]) yield* one"), "")
+  assert.equal(push("yield* lint.pipe(CI.always)"), "lint")
   assert.equal(push("yield* CI.step('a', function* () { yield* (yield* lint).exec('ls') })"), "lint, a")
-  assert.equal(push("yield* lint; yield* Effect.forEach([deploy], one => one)"), "lint, …")
-  assert.equal(push("const files = (yield* (yield* CI.Source).checkout()); yield* files.exec('ls'); yield* lint"), "lint, …")
+  assert.equal(push("yield* lint; yield* Effect.forEach([deploy], one => one)"), "lint")
+  assert.equal(push("const files = (yield* (yield* CI.Source).checkout()); yield* files.exec('ls'); yield* lint"), "lint")
   // From another file of the project, by every kind of import.
   assert.equal(of(`import * as actions from "./actions.ts"\nimport { pack as packed } from "./actions.ts"\nimport unknown from "elsewhere"
 export default CI.workflow("ci", function* ({ event }) { yield* actions.lint; yield* packed; if (event._tag === "Push") yield* unknown })`, undefined,
-  { "actions.ts": `import { step } from "@effect-ci/ci"\nexport const lint = step("lint", function* () {})\nconst made = step("pack", function* () { yield* lint })\nexport { made as pack }` }), "lint, pack, …")
+  { "actions.ts": `import { step } from "@effect-ci/ci"\nexport const lint = step("lint", function* () {})\nconst made = step("pack", function* () { yield* lint })\nexport { made as pack }` }), "lint, pack")
   assert.equal(of("export default ("), undefined)
 })
 
-test("what the examples' text says is what their plans say", async () => {
-  let whole = 0
+test("for every example, nothing is listed that its plan doesn't have", async () => {
+  let compared = 0
   for (const path of globSync("*/.agents/ci.ts", { cwd: examples })) {
     const { default: workflow } = await import(join(examples, path)) as { readonly default?: CI.Workflow<unknown> }
     if (!workflow) continue
@@ -105,13 +108,11 @@ test("what the examples' text says is what their plans say", async () => {
         .then(ran => ran.plan, () => undefined)
       const known = stepsAhead(join(examples, path), [])(push(ref))
       if (!plan || !known) continue
-      const listed = known.steps.flatMap(line => "step" in line && !line.skipped ? [line.step] : [])
+      const listed = known.flatMap(line => "step" in line && !line.skipped ? [line.step] : [])
       const planned: ReadonlyArray<string> = plan.nodes.map(node => node.id)
       assert.deepEqual(listed.filter(step => !planned.includes(step)), [], `${path} on ${ref} lists what the plan doesn't have`)
-      if (known.more || known.steps.some(line => "skipped" in line)) continue
-      whole++
-      assert.deepEqual(plan.nodes.filter(node => node.kind !== "approval" && !node.rollbackFor && !node.condition && !listed.includes(node.id)).map(node => node.id), [], `${path} on ${ref} is said to be whole`)
+      compared++
     }
   }
-  assert.ok(whole > 30, `only ${whole} are whole`)
+  assert.ok(compared > 80, `only ${compared} compared`)
 })
