@@ -22,6 +22,9 @@ effect-ci doctor
 effect-ci push
 ```
 
+`main` moves only when the checks pass. Any other branch is stored first and may fail:
+`git push` still exits 0 then, and `effect-ci push` exits 1, which is why workflows use it.
+
 Local users need an authorized Access session. The host runs the pushed commit,
 not uncommitted local edits. [Host setup](../apps/effect-ci/SELF-HOST.md), or run `effect-ci setup`.
 
