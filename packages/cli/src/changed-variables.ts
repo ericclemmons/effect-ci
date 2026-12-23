@@ -10,7 +10,7 @@ import type { Binding, NodePath, Scope } from "@babel/traverse"
 type Program = ParseResult["program"]
 
 /** Calls that change what they are called on. */
-const changes = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear", "append"])
+export const changes = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear", "append"])
 const iterates = new Set(["forEach", "map", "flatMap", "filter", "reduce", "some", "every", "find"])
 const extensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", "/index.ts", "/index.js"]
 
@@ -30,10 +30,10 @@ const withoutTypes = (text: string): string => {
 }
 
 /** A module's functions by their source, its exports, and what each binding is. */
-interface Module { readonly functions: Map<string, NodePath>; readonly program: Scope; readonly path: string }
+export interface Module { readonly functions: Map<string, NodePath>; readonly program: Scope; readonly path: string }
 
-/** For a step's source, why it can't be reused: a variable it uses, itself or through the project's functions it calls, that a function changes. */
-export const changedVariables = (entry: string): ((source: string) => string | undefined) => {
+/** The project's own code, read as text: ci.ts and the files it imports. */
+export const projectModules = () => {
   const modules = new Map<string, Module | undefined>()
   let babel: typeof import("@babel/parser") & { traverse: typeof import("@babel/traverse").default } | undefined
   const load = (path: string): Module | undefined => {
@@ -61,6 +61,19 @@ export const changedVariables = (entry: string): ((source: string) => string | u
     const found = projectFile(from, specifier)
     return found ? load(found) : undefined
   }
+  const files = (module: Module | undefined, all = new Set<Module>()): Set<Module> => {
+    if (!module || all.has(module)) return all
+    all.add(module)
+    for (const statement of (module.program.path as NodePath<Program>).get("body"))
+      if ((statement.isImportDeclaration() || statement.isExportNamedDeclaration() || statement.isExportAllDeclaration()) && statement.node.source) files(local(module.path, statement.node.source.value), all)
+    return all
+  }
+  return { load, local, files }
+}
+
+/** For a step's source, why it can't be reused: a variable it uses, itself or through the project's functions it calls, that a function changes. */
+export const changedVariables = (entry: string): ((source: string) => string | undefined) => {
+  const { load, local, files } = projectModules()
   /** Whether a function inside the binding's own scope changes it, so when it does depends on what has run. */
   const changed = (binding: Binding): boolean => {
     const later = (node: NodePath) => {
@@ -127,13 +140,6 @@ export const changedVariables = (entry: string): ((source: string) => string | u
     if (!binding || seen.has(binding)) return undefined
     seen.add(binding)
     return changed(binding) ? target : follow(module, binding, seen)
-  }
-  const files = (module: Module | undefined, all = new Set<Module>()): Set<Module> => {
-    if (!module || all.has(module)) return all
-    all.add(module)
-    for (const statement of (module.program.path as NodePath<Program>).get("body"))
-      if ((statement.isImportDeclaration() || statement.isExportNamedDeclaration() || statement.isExportAllDeclaration()) && statement.node.source) files(local(module.path, statement.node.source.value), all)
-    return all
   }
   const answers = new Map<string, string | undefined>()
   return source => {

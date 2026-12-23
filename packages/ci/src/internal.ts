@@ -49,8 +49,6 @@ export const stepDefinitions = new WeakMap<object, { readonly id: string; readon
 export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean }
 /** The one step ci.ts made with an id while it loaded. Undefined where it made more: the event may pick. */
 export const loadedSteps = new Map<string, Effect.Effect<unknown, unknown, any> | undefined>()
-/** Whether a handler or workflow body of ci.ts may set something its steps read (`where = "production"`): then which one ran counts. */
-export const bodies = { set: false }
 /** Told that the event picked the handler that runs. */
 export const Routed = Context.Reference<() => void>("@effect-ci/Routed", { defaultValue: () => () => reportField("_tag") })
 /** Gathers every step a plan asks for, by id: exactly the one the workflow yields, exported or not. */

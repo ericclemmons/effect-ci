@@ -32,7 +32,7 @@ import { isOwnQuestion, makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, bodies, Routed, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, Routed, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
@@ -2392,14 +2392,9 @@ const runStep = <A>(
 
 /** Plans again as if step `id` gave the workflow `value`. */
 const Instead = Context.Reference<{ readonly id: string; readonly value: unknown } | undefined>("@effect-ci/Instead", { defaultValue: () => undefined })
-/** `CI.all`s of nothing but steps. */
-const stepsTogether = new WeakSet<object>()
-/** Runs steps and no other code: any other Effect may do anything. A workflow's own body is looked at where it's made. */
-const onlySteps = (action: unknown): boolean => actionIds.has(action as object) || stepsTogether.has(action as object) || workflowDefinitions.has(action as object)
 /** The texts and numbers workflow bodies hold: what a value may be compared with (`=== "release"`). */
 const bodyTexts = new Set<unknown>()
 const readTexts = (body: unknown): void => {
-  if (typeof body === "function" ? setsOutside(body.toString()) !== undefined : body !== undefined && !onlySteps(body)) bodies.set = true
   if (typeof body === "function") for (const [, , text, number] of body.toString().matchAll(/(["'`])((?:\\.|(?!\1)[^\\])*)\1|\b(\d+(?:\.\d+)?)\b/g)) bodyTexts.add(number === undefined ? text : Number(number))
 }
 /** A generator without `return` gives nothing, whatever its steps read. */
@@ -2601,8 +2596,6 @@ export const all = <const Arg extends Iterable<Goal<any>> | Record<PropertyKey, 
       return yield* (yield* runtime.opening(parent)) ? run.pipe(Effect.provideService(Together, { parent, ids: ids as ReadonlyArray<string> })) : run
     })
   })
-  // Any other iterable may give its actions only once.
-  if ((Array.isArray(actions) || !(Symbol.iterator in Object(actions))) && Object.values(actions).every(onlySteps)) stepsTogether.add(together)
   return together as never
 }
 

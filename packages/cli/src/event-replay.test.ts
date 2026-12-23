@@ -130,11 +130,11 @@ test("the host is told what each run used of its event", { timeout: 60_000 }, t 
   // As the host runs each of a pushed commit's checks: by its export, never through the handlers.
   assert.deepEqual(told(`export const verify = CI.step("verify", function* () { const w = yield* CI.workspace; yield* w.exec("sh ref.sh") })
 export default CI.on({ Push: () => verify, MergeQueue: () => verify })\n`), [])
-  // One it has no export of it finds by the handler of this event: that counts only where another event may get another.
+  // One it has no export of it finds by the handler of this event: that counts only where another event may get another, or the handler hands it something.
   const unexported = `const verify = CI.step("verify", function* () { const w = yield* CI.workspace; yield* w.exec("sh ref.sh") })\n`
   assert.deepEqual(told(`${unexported}export default CI.on(["Push", "MergeQueue"], function* () { yield* verify })\n`, ["--step=verify"]), [])
   assert.deepEqual(told(`${unexported}export default CI.on({ Push: () => verify, MergeQueue: verify })\n`, ["--step=verify"]), [])
-  assert.deepEqual(told(`${unexported}export default CI.on(["Push", "MergeQueue"], function* ({ ref }) { if (ref) yield* verify })\n`, ["--step=verify"]), ["GITHUB_REF"])
+  assert.deepEqual(told(`${unexported}export default CI.on(["Push", "MergeQueue"], function* ({ ref }) { if (ref) yield* verify })\n`, ["--step=verify"]), [], "choosing is the plan's")
   const hosted = (workflow: string, target = ["--step=verify"]) => told(workflow, target, false, { EFFECT_CI_HOST_WORKSPACE: "1" })
   const shards = `const tests = ["verify", "more"].map(id => CI.step(id, function* () { const w = yield* CI.workspace; yield* w.exec("sh ref.sh", { trace: false }) }))\n`
   assert.deepEqual(hosted(`${shards}export default CI.on({ Push: CI.all(tests), MergeQueue: CI.all(tests) })\n`), [])
