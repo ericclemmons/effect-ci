@@ -38,7 +38,6 @@ const ARTIFACTS = {
     readCommit: async hash => ({ hash, parents: [], treeHash: "f".repeat(40), message: "", author: { name: "a", email: "a@example.invalid" }, authoredAt: 1, committedAt: 1 }),
     readTree: async () => [],
     createToken: async () => ({ plaintext: "token" }),
-    revokeToken: async () => true,
     [Symbol.dispose]() {},
   }),
 };
@@ -202,7 +201,7 @@ test("in workerd, a push to protected main streams each check as it ends, like a
     assert.ok(checks[0]!.at < took - 600, `the first check's output waited for the end of the run:\n${shown}`);
   }
   const named = await (await host.dispatchFetch("https://host.invalid/calls", {})).json() as string[];
-  for (const name of ["artifacts.info", "artifacts.createToken", "artifacts.revokeToken", "fetch git-receive-pack", "queue.enqueue", "startArtifactsBranchRun", "workflow.create", "workflow.status"])
+  for (const name of ["artifacts.info", "artifacts.createToken", "fetch git-receive-pack", "queue.enqueue", "startArtifactsBranchRun", "workflow.create", "workflow.status"])
     assert.ok(named.includes(name), `${name} has no time: ${named.join(", ")}`);
 });
 

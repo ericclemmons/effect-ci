@@ -6,6 +6,7 @@ import { build, deploy, lint } from "./ci.ts"
 const ntfy = CI.notifier("ntfy", async (event) => {
   const text = CI.RunEvent.$match(event, {
     Started: () => undefined,
+    StepStarted: () => undefined,
     StepFinished: () => undefined,
     ApprovalRequested: ({ title }) => `⏸ ${title}`,
     ApprovalResolved: () => undefined,

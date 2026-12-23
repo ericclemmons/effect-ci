@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { RunSteps } from "@effect-ci/app/run-steps"
+import { localTimeline } from "./run-record.ts"
 import { parseEvents, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } from "./profile.ts"
 
 // A host run's shape: checkout, the plan's two commands, then a check whose first
@@ -114,4 +115,21 @@ test("with the push's own times, 0 is the stored code: PUSH before it, CI after 
   const plain = renderTimeline(timeline)
   assert.match(plain, /^PUSH total: 2\.00 s, not covered: 0\.50 s$/m)
   assert.match(plain, /^CI total: 5\.00 s, not covered: 2\.10 s$/m)
+})
+
+test("a command shows the script it runs, where that is, and the time of each command in it", () => {
+  const script = { text: "rm -rf dist && tsc -b && vp build", file: "app/package.json" }, end = (at: number) => 1_000_000 + at
+  const run = (id: string) => ({ id, events: [
+    { type: "step_started", timestamp: end(0), stepName: 'command:["build",0]:launch-1' },
+    { type: "step_completed", timestamp: end(10), stepName: 'command:["build",0]:launch-1', output: { exec: "ci run build" } },
+    { type: "wait_started", timestamp: end(10), stepName: 'command:["build",0]:result' },
+    { type: "wait_completed", timestamp: end(5000), stepName: 'command:["build",0]:result' },
+    { type: "step_started", timestamp: end(5000), stepName: 'check:"build"' },
+    { type: "step_completed", timestamp: end(5010), stepName: 'check:"build"', output: { spans: [{ name: "$ pnpm build", where: "exec", start: end(1000), end: end(4000),
+      script: { ...script, parts: [{ name: "rm -rf dist" }, { name: "tsc -b", start: end(1500), end: end(2500) }, { name: "vp build", start: end(2500), end: end(4000) }] } }] } },
+  ] })
+  const text = renderTimeline(timelineOf([run("one")]))
+  assert.match(text, /\$ pnpm build +█+\n +app\/package\.json: rm -rf dist && tsc -b && vp build\n +rm -rf dist\n +1\.50 +1\.00 +tsc -b +█+\n +2\.50 +1\.50 +vp build +█+\n/)
+  // A part covers nothing of its own: the command's time counts once.
+  assert.equal(localTimeline({ id: "r", totalMs: 100, calls: [{ step: "build", name: "$ pnpm build", startMs: 0, endMs: 60, script: { text: "a && b", parts: [{ name: "a", startMs: 0, endMs: 60 }] } }] }).uncoveredMs, 40)
 })

@@ -14,19 +14,28 @@ const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
 const worker = `
 import {DurableObject} from "cloudflare:workers";
 import * as CI from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal";
 import {workflowEntrypoint} from "./index.ts";
 export class WorkspaceContainer extends DurableObject {}
+// Its machine is kept for 2 s. Saving it takes 1.5 s.
+const held = CI.step("held", function* () {
+  const did = [];
+  yield* (yield* CI.Approval).request({ title: "Ship it?", [CIInternal.heldApproval]: { ms: 2000, here: async () => true, lost: () => {},
+    save: async () => { did.push("saved"); await new Promise(resolve => setTimeout(resolve, 1500)); } } });
+  yield* (yield* CI.Approval).request({ title: "Announce it?" });
+  return did;
+});
 const deploy = CI.step("deploy web", function* () {
   const approval = yield* CI.Approval;
   const first = yield* approval.request({ title: "Ship it?" });
   const second = yield* approval.request({ title: "Announce it?" });
   return { first, second };
 });
-export const Run = workflowEntrypoint(CI.workflow("release", function* () { return yield* deploy; }), { cache: false });
+export const Run = workflowEntrypoint((_, { ref }) => CI.workflow("release", function* () { return yield* ref === "refs/heads/held" ? held : deploy; }), { cache: false });
 export default { async fetch(request, env, ctx) {
-  const { op, id, type, payload } = await request.json();
+  const { op, id, type, payload, ref = "refs/heads/main" } = await request.json();
   if (op === "start") {
-    await ctx.exports.Run.create({ id, params: { trigger: "remote", repository: "https://github.com/acme/shop", ref: "refs/heads/main", revision: "a".repeat(40) } });
+    await ctx.exports.Run.create({ id, params: { trigger: "remote", repository: "https://github.com/acme/shop", ref, revision: "a".repeat(40) } });
     return Response.json({});
   }
   const run = await ctx.exports.Run.get(id);
@@ -75,6 +84,7 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const [first] = waits(asked)
   assert.match(first!, /^approve-deploy-web-[0-9a-f]{8}$/, "a person can read what it approves")
   assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/dash\.cloudflare\.com\/\?to=\/:account\/workers\/workflows\/my-host\/instance\/yes"/)
+  assert.ok(JSON.stringify(asked.events).includes(JSON.stringify({ type: first, workflow: "approval-answers-run", instance: "yes" })), "who follows the run learns the event that answers it")
 
   // Unclear: still the same question, and the run says so.
   await call({ op: "send", id: "yes", type: first, payload: { decision: "maybe" } })
@@ -99,6 +109,30 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   await call({ op: "send", id: "no", type: question, payload: "no" })
   const refused = await until("no", seen => seen.status.status === "errored")
   assert.match(refused.status.error!.message, /deploy web was rejected by Cloudflare dashboard/)
+})
+
+test("a machine is kept for a quick answer, and one that comes while it is being saved counts once, for that question", { timeout: 60_000 }, async t => {
+  const runtime = await host()
+  t.after(() => runtime.dispose())
+  const call = async (body: object): Promise<Seen> => (await runtime.dispatchFetch("https://host.invalid", { method: "POST", body: JSON.stringify(body) })).json()
+  const until = async (id: string, what: (seen: Seen) => boolean) => {
+    for (let attempt = 0; attempt < 40; attempt++) { const seen = await call({ op: "see", id }); if (what(seen)) return seen }
+    return assert.fail(`${id}: ${JSON.stringify(await call({ op: "see", id }))}`)
+  }
+  const waits = (seen: Seen) => seen.events.filter(event => event.type === "wait_started").map(event => event.eventType!)
+  for (const id of ["quick", "saving"]) {
+    await call({ op: "start", id, ref: "refs/heads/held" })
+    const [first] = waits(await until(id, seen => waits(seen).length === 1))
+    // The machine is looked for once the time is over, and then saved.
+    if (id === "saving") await until(id, seen => seen.events.some(event => event.type === "step_completed" && event.stepName?.startsWith("approval:held:")))
+    // Twice: the second is no answer to the next question.
+    for (const _ of [1, 2]) await call({ op: "send", id, type: first })
+    const seen = await until(id, seen => waits(seen).some(type => type !== first))
+    assert.deepEqual(waits(seen).filter(type => type === first).length, id === "quick" ? 1 : 2)
+    await call({ op: "send", id, type: waits(seen).at(-1), payload: "yes" })
+    const done = await until(id, seen => seen.status.status === "complete")
+    assert.ok(done, id)
+  }
 })
 
 test("only a clear yes is a yes, and a name is one short line", () => {

@@ -109,6 +109,10 @@ export const reuseNamespacesOf = (parameters: {
   return { reads: parameters.ref === main && landed ? [queueNamespace(parameters.revision)] : [] };
 };
 
+/** Whether this run's passing checks become receipts at all: its evidence is of no use to anyone else. */
+export const signsReceipts = (parameters: Parameters<typeof reuseNamespacesOf>[0]): boolean =>
+  reuseNamespacesOf(parameters, "refs/heads/main", false).own !== undefined;
+
 /**
  * Receipts for a host run's own passing steps. The run's container
  * reports one `{ subject, evidence }` line per reusable step that ran and passed (the CLI's
@@ -153,7 +157,7 @@ export const artifactsRepoName = (repository: string, namespace: string | undefi
 export const trustedEvidence = async (environment: ReceiptEnvironment, exports: unknown,
   parameters: { readonly repository: string }, namespaces: ReuseNamespaces, image: string): Promise<ReadonlyArray<TrustedEvidence>> => {
   const repo = artifactsRepoName(parameters.repository, environment.EFFECT_CI_ARTIFACTS_NAMESPACE);
-  if (!repo || !environment.EFFECT_CI_RECEIPT_KEY) return [];
+  if (!repo || !environment.EFFECT_CI_RECEIPT_KEY || !namespaces.reads.length) return [];
   const trusted: TrustedEvidence[] = [];
   for (const receipt of await store(exports).forRepository(repo)) {
     const subject = receipt.claim?.subject;

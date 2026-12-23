@@ -6,7 +6,7 @@ import { Host, run } from "./standalone-run.test-support.ts";
 
 const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
 const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main" }),
-  createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) };
+  createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) };
 
 /** A host of two Containers. Each run has two checks, `check-a` and `check-b`, which take one each until `drain` ends them. */
 const busyHost = () => {

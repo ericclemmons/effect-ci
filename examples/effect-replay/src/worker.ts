@@ -144,7 +144,7 @@ export class ReplayWorkflow extends WorkflowEntrypoint<Environment, ReplayParame
     const withCheckoutToken = async (checkout: (token: string) => Promise<void>) => {
       using repo = await this.env.ARTIFACTS.get(this.env.REPLAY_REPOSITORY)
       const token = await repo.createToken("read", 600)
-      try { await checkout(token.plaintext) } finally { await repo.revokeToken(token.plaintext).catch(() => false) }
+      await checkout(token.plaintext)
     }
     const runIn = async <A>(runner: Cloudflare.Runner, jobStep: WorkflowStep, definition: CI.Workflow<A>) => {
       await Cloudflare.planWorkspaceFanout(runner, jobStep, definition, runEvent)

@@ -41,10 +41,13 @@ export default CI.on(["Push"], ship)\n`)
   const profile = ci("profile").stdout
   assert.match(profile, /^ci run · /); assert.match(profile, /^lint ran: src\/a\.txt changed$/m); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
 
+  // What is in a command, each with its own time.
+  assert.match(profile, /^ +\d+\.\d\d +(0\.[89]\d|1\.[0-2]\d) +sleep 1 +█+$/m)
+
   // One step: its calls and those of the steps it needed. Reused, it is the run that did the work. It has a commit's name too.
   git("branch", "test")
   const build = ci("profile", "build").stdout
-  assert.match(build, /^build · ci run · /); assert.match(build, / install +(mac|exec) /); assert.ok(!/ (ci|ship) +(mac|exec) /.test(build), build); assert.match(build, /^Total: \d+\.\d\d s/m)
+  assert.match(build, /^build · ci run · /); assert.match(build, / install +(effect-ci|exec) /); assert.ok(!/ (ci|ship) +(effect-ci|exec) /.test(build), build); assert.match(build, /^Total: \d+\.\d\d s/m)
   assert.match(ci("profile", "test").stdout, /^test reused from (r-\w+) · \d\.\d s then\ntest · ci run · .* · \1\n/)
   assert.equal(ci("profile", "tell").stdout, "tell hasn't run here yet: ci run tell\n")
 
@@ -122,6 +125,17 @@ test("a push's waterfall: two totals, each check lighter until its own command b
   assert.equal(end(true, { earlier: true, why: "already passed on feature" }), "✓ already passed on feature · push 0.5 s, then CI 0.9 s")
   assert.equal(end(false, { superseded: true }), "↷ superseded · push 0.5 s, then CI 0.9 s")
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
+})
+
+test("a check that waited for a free Container counts as one Container, with the time it waited", () => {
+  const seen = new RunSteps(), step = (type: string, stepName: string, timestamp: number, output?: unknown) => seen.saw("run", { type, stepName, timestamp, output })
+  step("step_started", `start:"test"-1`, 1000); step("step_completed", `start:"test"-1`, 1050, false)
+  assert.equal(seen.take().containers, 0)
+  step("wait_started", `slot:"test":granted-1`, 1100); step("wait_completed", `slot:"test":granted-1`, 3100)
+  step("step_started", `start:"test"-2`, 3100); step("step_completed", `start:"test"-2`, 3200)
+  step("step_started", `start:"lint"-1`, 1000); step("step_completed", `start:"lint"-1`, 1050, true)
+  assert.equal(seen.take().containers, 2)
+  assert.equal(seen.take().steps.find(({ id }) => id === "test")?.waitMs, 2000)
 })
 
 test("a check whose run was still going when the push stopped following it says so; the host's own steps and a run that ended don't", () => {

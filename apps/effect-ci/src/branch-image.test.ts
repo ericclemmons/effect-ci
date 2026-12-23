@@ -15,7 +15,7 @@ import { committedImage } from "./image-source.ts";
 import { run } from "./standalone-run.test-support.ts";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { commitChecks } from "./commit-checks.ts";
-import { setupDone, standaloneSetup } from "./standalone-program.ts";
+import { installedBy, setupDone, standaloneSetup } from "./standalone-program.ts";
 import { buildCommand } from "./host-images.ts";
 import { buildContext, deployedContent } from "../workflow-images.ts";
 
@@ -23,7 +23,8 @@ registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare
   ? { url: "data:text/javascript,export const tracing={startSpan:()=>({spanContext(){},setAttribute(){},end(){}}),withActiveSpan:(_,work)=>work()};export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as unknown as { readonly Host: new (ctx: object, env: object) =>
   { readonly buildsDependencyImage: (slot: string, name: string) => Promise<boolean>; readonly usesDependencyImage: (slot: string) => Promise<void>;
-    readonly failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => Promise<void>; readonly dependencyImage: (slot: string) => Promise<object | undefined> } };
+    readonly failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => Promise<void>;
+    readonly buildingDependencyImage: (slot: string, building: { name: string; run: string; at: number }) => Promise<void>; readonly dependencyImage: (slot: string) => Promise<object | undefined> } };
 const account = "0db135ec469e2f216fcea26426f29755";
 type Files = Readonly<Record<string, string | { readonly link: string }>>;
 
@@ -82,6 +83,7 @@ const host = (t: TestContext) => {
     dependencyImage: async (slot: string) => ({ ...await hosted.dependencyImage(slot), ...(baked.has(slot) ? { image: baked.get(slot) } : {}) }),
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
     failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => hosted.failDependencyImage(slot, failed),
+    buildingDependencyImage: (slot: string, building: { name: string; run: string; at: number }) => hosted.buildingDependencyImage(slot, building),
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
   const baked = new Map<string, { name: string; ref: string; key: string; foundation: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
@@ -109,11 +111,11 @@ const host = (t: TestContext) => {
   };
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const platform = (name: string) => ({ EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
-    ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } });
+    ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } });
   /** A run the host created itself, with the parameters it created it with: every command, by its Container. */
-  const runCreated = async ({ id, params }: { id: string; params: object }, fails = false) => {
+  const runCreated = async ({ id, params }: { id: string; params: object }, fails = false, files?: (name: string, path: string) => Promise<string | undefined>) => {
     const commands: string[] = [];
-    const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, onCommand: (_, command) => {
+    const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, ...(files ? { files } : {}), onCommand: (_, command) => {
       commands.push(command);
       const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
       if (tag) registry.set(tag, digest(tag));
@@ -405,10 +407,12 @@ test("a build that failed isn't one nobody used: the next landing with other dep
   let reason: string | undefined;
   t.mock.method(console, "info", (label: string, data?: { reason?: string }) => { if (label === "[dependencies]") reason = data?.reason; });
   const land = (n: number) => push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {}, [`node_modules/a${n}`]: {} } }) }), undefined);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-21T04:10:00Z") });
+  const building = (run: string) => `the project has no image yet: it is being built since 04:10 UTC (${run}), and a small project's takes about 3 minutes`;
   for (let n = 1; n <= 4; n++) {
     await land(n);
-    if (n === 1) assert.equal(reason, "the project has no image yet; this run started its build");
-    else assert.equal(reason, `the project has no image yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
+    if (n === 1) assert.equal(reason, building(created[0]!.id));
+    else assert.equal(reason, `${building(created[n - 1]!.id)}. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
     assert.equal(created.length, n, `landing ${n} starts a build`);
     baked.clear();
     assert.ok((await runCreated(created[n - 1]!, true)).failure, "its run fails");
@@ -418,6 +422,38 @@ test("a build that failed isn't one nobody used: the next landing with other dep
   assert.equal(created.length, 6);
   await land(7);
   assert.equal(created.length, 6, "after two nobody used, none");
+});
+
+test("while an image is built, runs without one name its run and when it started; its machine isn't saved between build and push", async t => {
+  const { repo, push, created, baked, runCreated } = host(t), { commit } = repo("app");
+  const said: string[] = [];
+  t.mock.method(console, "info", (label: string, data?: { reason?: string }) => { if (label === "[dependencies]") said.push(data?.reason ?? "its image"); });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-21T04:10:30Z") });
+  const project: Files = { "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
+  const branch = (n: number) => push("app", commit({ ...project, "app.txt": `${n}` }), undefined, path, "refs/heads/feature");
+  await branch(1);
+  await push("app", commit(project), undefined);
+  baked.clear();
+  t.mock.timers.setTime(Date.parse("2026-12-21T04:12:00Z"));
+  await branch(2);
+  const since = `the project has no image yet: it is being built since 04:10 UTC (${created[0]!.id}), and a small project's takes about 3 minutes`;
+  assert.deepEqual(said.splice(0), ["the project has no image yet: one is built when a commit lands on the default branch", since, since]);
+  assert.equal(installedBy(`dependencies: installing here: ${since}\n`).why, since, "a check's terminal shows all of it");
+
+  // As on the platform, a plan has no checkout to read.
+  const files = async (_: string, path: string) => path.endsWith("package.json") ? "{\"packageManager\":\"npm@11.0.0\"}" : undefined;
+  const built = await runCreated(created[0]!, false, files);
+  assert.equal(built.failure, undefined, String(built.failure));
+  assert.ok(built.commands.findIndex(command => /docker build /.test(command)) < built.commands.findIndex(command => /docker push /.test(command)));
+  assert.deepEqual(built.calls.filter(call => call.endsWith(" checkpoint")), []);
+  await branch(3);
+  assert.deepEqual(said.splice(0), ["its image"]);
+
+  baked.clear();
+  // A run that was lost never says it ended.
+  t.mock.timers.setTime(Date.parse("2026-12-21T05:11:00Z"));
+  await branch(4);
+  assert.deepEqual(said, ["the project has no image yet: one is built when a commit lands on the default branch"]);
 });
 
 test("a landing after midnight UTC starts no second build of an image that is still being built", async t => {

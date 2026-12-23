@@ -10,7 +10,7 @@ export type CardStatus =
   | "waiting" | "approved" | "rejected"
 
 export const symbols: Record<CardStatus, string> = {
-  planned: "⏳", queued: "⏳", running: "▶️", complete: "✅",
+  planned: "○", queued: "⏳", running: "▶️", complete: "✅",
   reused: "♻️", verified: "✅", warning: "⚠️", failed: "❌", skipped: "➖",
   waiting: "⏳", approved: "✅", rejected: "❌",
 }
@@ -90,9 +90,9 @@ export const checklistBlocks = (lines: ReadonlyArray<string>, empty = "Preparing
   return blocks
 }
 
-/** A step-list line: `2. ✅ build`, `3. ⏳ deploy — waiting`. */
-export const checklistLine = (index: number, status: CardStatus, label: string): string =>
-  `${index + 1}. ${symbols[status]} ${label}${status === "complete" ? "" : ` — ${status}`}`
+/** A step-list line: `2. ✅ build`, `3. ⏳ *Ship it?* — waiting` (the current one is bold), `4. ○ deploy` (still to come). */
+export const checklistLine = (index: number, status: CardStatus, label: string, current = false): string =>
+  `${index + 1}. ${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
 
 /** The question a run waits on, and its buttons. */
 export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [

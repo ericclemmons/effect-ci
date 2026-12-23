@@ -204,16 +204,18 @@ export const pushedImage = async (target: Registry, tag: string, credential: Reg
 /** `POST /accounts/:id/containers/image-preparations` until the image is ready
  * to start. Idempotent: a prepared image answers `ready` at once. */
 export const prepareImage = async (target: Registry, ref: string, token: string,
-  options: { readonly fetch?: typeof fetch; readonly attempts?: number; readonly wait?: (ms: number) => Promise<void> } = {}) => {
+  options: { readonly fetch?: typeof fetch; readonly minutes?: number; readonly wait?: (ms: number) => Promise<void> } = {}) => {
   const wait = options.wait ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)))
-  for (let attempt = 1; attempt <= (options.attempts ?? 60); attempt++) {
+  const minutes = options.minutes ?? 5
+  // A ready image is seen within 2 s: a run may wait for it.
+  for (let attempt = 1; attempt <= minutes * 30; attempt++) {
     const { status, reason } = await api<{ status?: string; reason?: string }>(options.fetch ?? fetch, token,
       `/accounts/${target.accountId}/containers/image-preparations`, { image: ref })
     if (status === "ready") return ref
     if (status === "error") throw Error(`Cloudflare could not prepare ${ref}: ${reason ?? "no reason given"}`)
-    await wait(5_000)
+    await wait(2_000)
   }
-  throw Error(`${ref} was not ready to start after 5 minutes`)
+  throw Error(`${ref} was not ready to start after ${minutes} minutes`)
 }
 
 export const tagsOf = async (repository: string, credential: RegistryCredential, fetcher: typeof fetch = fetch): Promise<ReadonlyArray<string>> => {
