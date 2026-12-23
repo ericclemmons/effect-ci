@@ -1,6 +1,6 @@
 # CI.always
 
-Steps are cached and signed by default. When a step's traced inputs are unchanged
+Steps are reused by default. When a step's traced inputs are unchanged
 since a pass, the step can be reused, and the files it wrote come back:
 
 > [!NOTE]
@@ -12,21 +12,22 @@ since a pass, the step can be reused, and the files it wrote come back:
 
 | Step, same traced inputs as an earlier pass on its branch | What happens |
 | --- | --- |
-| `ci run lint` (wrote nothing) | `◆ lint … verified by the receipt for host-run:…`: skipped |
+| `ci run lint` (wrote nothing) | `⚡ lint  reused: inputs unchanged`: skipped |
 | `ci run build` (wrote `dist/`) | `$ node scripts/build.js ⚡ cached`: the Vite+ cache restores `dist/` |
 | an approved step | reuses its pass and replays its approval: `⚡ previously approved` |
 | `CI.step(…).pipe(CI.always)` | runs |
 
-A pass that wrote nothing is skipped on its host receipt (or signed Git notes).
-A pass that wrote files runs through Vite+, whose cache restores what it wrote
-without running it. When a traced input changed, the step runs, and the run
-prints the first difference. `effect-ci run --force` runs everything.
+The host skips a step from its own record of what each pass read, and starts no
+container. On your machine, a pass that wrote files runs through Vite+, whose cache
+restores what it wrote without running it. Signed Git notes can carry a pass between
+machines ([example](../../examples/verification-evidence)). When a traced input
+changed, the step runs, and the run prints the first difference. `effect-ci run --force` runs everything.
 
-Only traced commands are reused: a package.json script run through Vite+ with
-`workspace.exec("pnpm build")`. A command Vite+ doesn't trace always runs.
+Only traced commands are reused. One that can't be traced, or runs with
+`trace: false`, runs again on every commit.
 
 Pipe a step through `CI.always` to run it every time, such as a smoke test
-against production. It opts out of receipts, the Vite+ cache and step replay:
+against production. It opts out of the host's record, signed notes, the Vite+ cache and step replay:
 
 ```ts
 export const smoke = CI.step("smoke", function* () {

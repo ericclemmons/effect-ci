@@ -478,12 +478,11 @@ git push origin my-branch             # the helper trades the service token for 
 > This is a prototype: reuse can miss a changed input. Where a wrong reuse would matter,
 > run with `--force` or pipe the step through `CI.always`.
 
-The host can reuse a step one of its own runs already passed for the same traced
-files, with no configuration: zero-config scripts (`ci run lint`, `ci run build`…)
-and every step that runs a package.json script with `workspace.exec("pnpm lint")`.
-That runs through Vite+, which traces what it reads and writes. A step that wrote
-nothing is skipped on its receipt; a step that wrote files is restored from the
-Vite+ task cache. Only
+The host reuses a step that one of its own runs already passed, with no
+configuration, while nothing the step read has changed. The host traces every file
+the step reads, and keeps the pass and that list in its own record (a Durable
+Object). It compares the list with each new commit before it starts a container, so
+a reused step starts none. The record isn't signed: only the host can write to it. Only
 `CI.always` steps run every time
 ([CI.always](../../packages/ci/ALWAYS.md)):
 
@@ -494,24 +493,19 @@ export const lint = CI.step("lint", function* () {
 });
 ```
 
-1. A whole-project host run reports what Vite+ traced each passing check reading:
-   a SHA-256 for each file the trace saw it read, its directory listings and env vars.
-2. The host signs a receipt with `EFFECT_CI_RECEIPT_KEY` (`host-run:<run>`). Setup
-   generates that key once, as a Worker secret. The receipt binds the repository,
-   the check, the evidence digest, and the run.
-3. When the merge queue lands that commit, the default branch's run of it prints
-   `◆ lint … verified by the receipt for host-run:…` instead of running lint again.
+When the merge queue lands a commit, the default branch's run of it takes the queue's passes:
 
-A receipt counts for one commit: its merge-queue run writes it, and the default
-branch's run of that same commit reads it. No other run writes or reads any. The
-evidence comes from the run's own container, where the project's code runs beside
-the CLI that reports it, so a branch could forge it. The queue therefore runs every
-check again, unless an earlier commit that landed passed it there with the same inputs, or
+```
+remote: effect-ci: ⚡ lint: reused from 1de112c: same commit
+```
+
+The queue runs a check again unless an earlier commit that landed passed it with the same inputs, or
 the branch whose files are landing passed it, and nothing it read changed since the commit it
 ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
 branch. When main moved, the files differ, and the check runs if anything it reads changed since it
 last passed on main.
-The price: someone who can push could fake a pass on a branch, and main would take it, even when
+The price: the project's code runs beside the tracer, so someone who can push could fake a pass on a
+branch, and main would take it, even when
 the commit that faked it is gone from the final diff. Later commits can keep reusing it until
 something makes the check run: `--force`, another command, image or dependencies, or a new
 effect-ci version.
@@ -519,9 +513,12 @@ The branch's pass doesn't count for a check that uses the event, reads the commi
 or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.
 
-Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
-files: an older receipt or cached result would match again, skip the deploy and
-leave B live.
+A rollback deploys. Land A, land B, then revert to A's files: A's pass matches again, but B
+changed what the deploy read in between, so the deploy runs and B doesn't stay live.
+
+A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
+Package scripts that Vite+ traced inside it get a signed receipt in the queue
+(`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of that same commit reads it.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
@@ -551,7 +548,7 @@ setting: set them in the script, or list them in the task's `cache.untrackedEnv`
 
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
-own passes never count for another branch, and in the merge queue only for that same commit.
+own passes never count for another branch, and in the merge queue only when that branch's files land.
 
 On the default branch, a check that is granted a secret can deploy something, so
 two commits that land together take turns: the newer one waits for the older one.
@@ -572,10 +569,9 @@ A run started by hand (`POST /runs`) is always forced: every check runs, whateve
 passed before, and its result replaces the saved one. Rerunning an older commit
 ships that commit again.
 
-Only the host's own runs produce receipts. `effect-ci run` on a developer's or
+Only the host's own runs are in its record. `effect-ci run` on a developer's or
 agent's machine runs every check there, with its Vite+ cache, and never submits
-evidence, so nothing it does can make the host skip a check. Receipts an older
-host issued for an agent's pass are no longer trusted.
+evidence, so nothing it does can make the host skip a check.
 
 Reads inside `node_modules` are not compared file by file. The lockfile's digest and
 the package manager version (`packageManager` or `devEngines.packageManager`) stand

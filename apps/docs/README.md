@@ -31,7 +31,7 @@ the taller one scrolls at the shorter one's height). Approvals are tabs, one per
 (`Approvals.astro`), the agent loop is a chat beside its terminal (`AgentLoop.astro`).
 Effect CI output is the CLI's real output, trimmed. Each headline ends with a muted
 "Docs →". Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+, ↺ reused from a
-host-signed receipt. Brand accent is Cloudflare orange against gray; no red/green or
+pass the host recorded. Brand accent is Cloudflare orange against gray; no red/green or
 blue/green pairs.
 It states no times or costs: add one only from a host run a user would get today, linked to
 its run id and date. Durations are trimmed from recorded output.
