@@ -174,7 +174,7 @@ test("Slack gets one message: progress, source, what runs and a waiting question
     [["*∗ ci · Ship it? · Awaiting review · ▰▰▱▱ 2/4*", "Ship it?", "Lint and build passed.", "Approve Reject"]])
   const waiting = calls.find(({ body }) => body.blocks?.some((block: any) => block.type === "actions"))!
   assert.deepEqual(waiting.body.blocks.find((block: any) => block.type === "actions"), {
-    type: "actions", block_id: "approval:deploy", elements: [
+    type: "actions", elements: [
       { type: "button", text: { type: "plain_text", text: "Approve" }, style: "primary", url: "https://approve.example/approvals/yes?via=slack" },
       { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: "https://approve.example/approvals/no?via=slack" },
     ] })
@@ -240,23 +240,28 @@ test("Slack counts two questions of a run, not what this event skips, and shows 
 
 test("one Slack message holds a run of any size, and a question that can't ring changes nothing", async () => {
   const sent: Array<{ readonly text: string; readonly blocks: ReadonlyArray<any> }> = [], original = globalThis.fetch
-  let rings = 0
+  let rings = 0, release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
   globalThis.fetch = async (_, init) => {
     const body = JSON.parse(String(init?.body ?? "{}"))
     if (body.blocks) sent.push(body)
-    else rings++
+    else { rings++; await held }
     return Response.json(body.blocks ? { ok: true, channel: "C1", ts: "1" } : { ok: false, error: "ratelimited" })
   }
   const steps = Array.from({ length: 100 }, (_, index) => `step ${index + 1} ${"&".repeat(200)}`), workflow = "ci", links = { approve: "https://a.example/yes", reject: "https://a.example/no" }
   const events = [
     RunEvent.Started({ workflow, steps: steps.map(step => ({ step })) }),
     ...steps.slice(0, 40).map((step, index) => RunEvent.StepFinished({ workflow, step, status: index < 20 ? "failed" : "passed" })),
-    ...steps.slice(41, 61).map(step => RunEvent.ApprovalRequested({ workflow, step, request: step, title: step, summary: "why ".repeat(2000), links })),
+    ...steps.slice(41, 61).map(step => RunEvent.ApprovalRequested({ workflow, step: "release", request: step, title: step, summary: "why ".repeat(2000), links })),
   ]
   try {
     await Effect.runPromise(Effect.gen(function* () {
       const notifier = yield* Notifier
+      // Slack hangs on the first question's own message: all that follows still shows.
       for (const event of events) yield* notifier.notify(event)
+      assert.equal(sent.length, 61)
+      release()
+      yield* notifier.notify(RunEvent.Finished({ workflow, conclusion: "failure" }))
     }).pipe(Effect.provide(Slack.layer({ channel: "#deploys" })), Effect.provideService(NotifierSecrets, { resolve: () => Effect.succeed(Redacted.make("xoxb-test")) })))
   } finally { globalThis.fetch = original }
   // Slack refuses more blocks, and longer texts in one.
@@ -265,7 +270,11 @@ test("one Slack message holds a run of any size, and a question that can't ring 
   assert.deepEqual(shown, ["*► ci · step 1  · ▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱ 40/100*", ...Array.from({ length: 15 }, (_, index) => `❌ step ${index + 1}  — failed`), "5 more"])
   // Each asked for its link and tried its message once.
   assert.equal(rings, 40)
-  assert.equal(sent.length, 61)
+  // Twenty questions of one step: ten with their buttons, and nothing in one message carries the same id twice.
+  const last = sent[60]!.blocks
+  assert.equal(last.filter(block => block.type === "actions").length, 10)
+  assert.equal(last.at(-1).text.text, "10 more\n")
+  assert.ok(last.every(block => !("block_id" in block)))
 })
 
 test("a failing notifier warns once, gets no more events, and never fails the run", async () => {

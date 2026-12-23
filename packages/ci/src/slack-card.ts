@@ -104,7 +104,7 @@ export const stepLine = (status: CardStatus, label: string, current = false): st
   `${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
 
 /** The question a run waits on, and its buttons. */
-export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [
+export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>): Array<SlackBlock> => [
   { type: "section", text: { type: "plain_text", text: [request.title, request.summary].filter(Boolean).join("\n").slice(0, 3000) } },
-  ...(buttons.length ? [{ type: "actions", ...(blockId ? { block_id: blockId.slice(0, 255) } : {}), elements: buttons }] : []),
+  ...(buttons.length ? [{ type: "actions", elements: buttons }] : []),
 ]

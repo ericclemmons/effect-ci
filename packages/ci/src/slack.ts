@@ -66,16 +66,19 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
     await call("chat.update", { channel: asked.channel, ts: asked.ts,
       text: SlackCard.escape(`${SlackCard.symbols[status]} ${asked.title} — ${status === "skipped" ? "not answered, the run ended" : status}${actor ? ` by ${actor}` : ""}`) })
   }
-  // These are extra: one that fails changes nothing for the run's own message.
-  const extra = (work: Promise<unknown>) => work.catch(() => undefined)
+  // These are extra, one after the other: one that fails or hangs holds up neither the question nor the run's own message.
+  let extras: Promise<unknown> = Promise.resolve()
+  const extra = (work: () => Promise<unknown>) => { extras = extras.then(work).catch(() => undefined) }
 
   return {
     id: "slack",
     notify: (event) => Effect.tryPromise(async () => {
       card.add(event)
-      await Promise.all([show(), ...RunEvent.$is("ApprovalRequested")(event) ? [extra(ring(event))]
-        : RunEvent.$is("ApprovalResolved")(event) ? [extra(answered(event.request, event.decision, event.actor))]
-        : RunEvent.$is("Finished")(event) ? [...rung.keys()].map(request => extra(answered(request, "skipped"))) : []])
+      if (RunEvent.$is("ApprovalRequested")(event)) extra(() => ring(event))
+      if (RunEvent.$is("ApprovalResolved")(event)) extra(() => answered(event.request, event.decision, event.actor))
+      if (!RunEvent.$is("Finished")(event)) return await show()
+      extra(() => Promise.all([...rung.keys()].map(request => answered(request, "skipped"))))
+      await Promise.all([show(), extras])
     }),
   }
 }))
@@ -109,7 +112,7 @@ const runCard = () => {
     else show(id, label, status)
   }
   // Link buttons for each approval that waits; Slack opens them in the browser.
-  const waiting = new Map<string, { readonly step: string; readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
+  const waiting = new Map<string, { readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
 
   /** Only what runs or failed: a waiting question shows below with its buttons, the bar counts the rest, and the dashboard has every step. */
   const list = (): ReadonlyArray<string> => {
@@ -138,10 +141,10 @@ const runCard = () => {
           show(step, step, status === "passed" ? "complete" : status === "replayed" ? "reused" : status)
           if (status !== "skipped") last = step
         },
-        ApprovalRequested: ({ step, request, title, summary, approveLabel, rejectLabel, links }) => {
+        ApprovalRequested: ({ request, title, summary, approveLabel, rejectLabel, links }) => {
           phase = "waiting"
           ask(request, title, "waiting")
-          waiting.set(request, { step, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
+          waiting.set(request, { title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
         },
         ApprovalResolved: ({ request, title, decision, actor }) => {
           phase = decision === "approved" ? waiting.size > 1 ? "waiting" : "running" : "failure"
@@ -173,7 +176,8 @@ const runCard = () => {
         ...[...waiting.values()].slice(0, mostQuestions).flatMap(request => SlackCard.approvalBlocks(request, request.links ? [
           { type: "button", text: { type: "plain_text", text: (request.approveLabel ?? "Approve").slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },
           { type: "button", text: { type: "plain_text", text: (request.rejectLabel ?? "Reject").slice(0, 75) }, style: "danger", url: `${request.links.reject}?via=slack` },
-        ] : [], `approval:${request.step}`)),
+        ] : [])),
+        ...(waiting.size > mostQuestions ? SlackCard.checklistBlocks([`${waiting.size - mostQuestions} more`]) : []),
       ] }
     },
   }
