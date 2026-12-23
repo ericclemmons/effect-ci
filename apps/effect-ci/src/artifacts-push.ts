@@ -229,8 +229,9 @@ const workersModule = (): Promise<unknown> => import("cloudflare:workers");
 /** A replaced main base stays this long: checks already reading it as their baseline finish. */
 const unpinnedBase = 10 * 60_000;
 
-/** With a read token on `repo` and the GitPackStore: `work`, best effort, past the response. */
-const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>): Promise<void> => {
+/** With the GitPackStore and `ask`, which reads `repo` from Artifacts: `work`, best effort, past the response.
+ * Its read token is made when it first asks, and revoked after: most of the time everything is stored already. */
+const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, ask: Ask) => Promise<void>): Promise<void> => {
   const started = Date.now();
   const running = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
@@ -239,9 +240,15 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
     const binding = (workers?.env as ArtifactsEnvironment | undefined)?.ARTIFACTS;
     if (!packs || !binding) return;
     using artifacts = await binding.get(repo);
-    const token = await artifacts.createToken("read", 120);
-    try { await work(name => packs.getByName(name), artifacts, token.plaintext); }
-    finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
+    let token: ReturnType<ArtifactsRepo["createToken"]> | undefined;
+    const signIn = () => token ??= artifacts.createToken("read", 120);
+    const ask = Object.assign(async (request: Request) => {
+      const signed = new Request(request);
+      signed.headers.set("authorization", `Bearer ${(await signIn()).plaintext}`);
+      return fetch(signed);
+    }, { soon: () => void signIn().catch(() => undefined) });
+    try { await work(name => packs.getByName(name), artifacts, ask); }
+    finally { await token?.then(({ plaintext }) => artifacts.revokeToken(plaintext)).catch(() => false); }
     console.info(label, { ms: Date.now() - started });
   })().catch(error => console.warn(label, "failed", String(error)));
   (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(running), () => undefined);
@@ -249,6 +256,8 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
 };
 
 type ArtifactsRepo = Awaited<ReturnType<Artifacts["get"]>>;
+/** A signed-in request to Artifacts. `soon`: it is about to ask, so its token is made now. */
+type Ask = ((request: Request) => Promise<Response>) & { readonly soon: () => void };
 
 /** The Object that remembers which commit's pack is `repository`'s base, and what is known to come after it. */
 const mainBase = (packs: (name: string) => PackStub, repository: string) => packs(`${repository}:main-base`);
@@ -277,26 +286,47 @@ export async function* firstParents(artifacts: Pick<ArtifactsRepo, "readCommit">
  * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself.
  * Done once that ancestor is known, and remembered for the checks (GitPackStore): they needn't look for it too. */
 const prefetchRunCheckout = (repository: string, repo: string, revision: string): Promise<void> => new Promise(based =>
-  void withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
-    const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
-    const cache = packCache(packs);
-    const baseline = await checkoutBaseline(repository, revision, firstParents(artifacts, revision), cache);
+  void withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, ask) => {
+    // The checks ask ~0.8 s from now, and the pack alone takes Artifacts 0.5 s: what comes before it goes side by side.
+    ask.soon();
+    const parents = started(firstParents(artifacts, revision));
+    const { prefetchCheckout, checkoutBaseline, checkoutDeltaKeys } = await import("@effect-ci/cloudflare/git-checkout-proxy");
+    const cache = packCache(packs), base = mainBase(packs, repository).base();
+    // Most likely what is fetched next: a new pack's Object takes a while to open.
+    void base.then(async found => found && Promise.all((await checkoutDeltaKeys(repository, revision, found.commit)).map(key => packs(key).has()))).catch(() => undefined);
+    let remembered: Promise<void> | undefined;
+    const baseline = await checkoutBaseline(repository, revision, parents, { ...cache, base: () => base,
+      pushed: async (...known) => { remembered = cache.pushed?.(...known).catch(() => undefined); } });
     console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
-    based();
-    await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
+    void Promise.resolve(remembered).then(based);
+    const { has: _, ...claims } = cache;
+    // What came after a base is small, and new: claimed without asking first whether it is stored.
+    await prefetchCheckout(repository, revision, "", baseline ? claims : cache, ask, baseline);
+    await remembered;
   }).then(based));
+
+/** `list` with its first item already on its way. */
+async function* rest<A>(first: Promise<IteratorResult<A>>, list: AsyncGenerator<A>): AsyncGenerator<A> {
+  const { done, value } = await first;
+  if (!done) { yield value; yield* list; }
+}
+const started = <A>(list: AsyncGenerator<A>): AsyncGenerator<A> => {
+  const first = list.next();
+  first.catch(() => undefined);
+  return rest(first, list);
+};
 
 /** Main moved to `revision`: its pack becomes the repository's pinned base, the old one goes. */
 const pinBase = (repository: string, repo: string, revision: string) =>
-  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
+  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, ask) => {
     const { pinMainBase } = await import("@effect-ci/cloudflare/git-checkout-proxy");
-    const outcome = await pinMainBase(repository, revision, token, packCache(packs), {
+    const outcome = await pinMainBase(repository, revision, "", packCache(packs), {
       pin: key => packs(key).pin(),
       unpin: key => packs(key).unpin(unpinnedBase),
       swap: (from, commit) => mainBase(packs, from).swapBase(commit),
       current: from => mainBase(packs, from).base(),
       landed: (from, base, commit, distance) => mainBase(packs, from).after("landed", base, commit, distance),
-    }, fetch, firstParents(artifacts, revision));
+    }, ask, firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
