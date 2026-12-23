@@ -244,7 +244,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           // On a Mac, pnpm runs macOS's xattr on what it puts in a new store, and nothing sees what that reads: this machine's store.
           .replaceAll(/ p?npm_config_store_dir=\S+/g, "")
         execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
-          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : 0, stdout, stderr }))
+          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr }))
       })
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
     }

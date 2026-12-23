@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, installTracePath, reusedResult, runSuperseded, sealedVariables, traceLimit, type SupersedeRun } from "./branch-supersede.ts"
@@ -183,18 +184,20 @@ export default CI.workflow("w", function* () { yield* check })\n`,
 })
 
 // The host compares the files of steps that share a folder. The CLI's own look would make every file an input of the check.
+// EFFECT_CI_INSTALLED: the folder of the `effect-ci` command of an installed package (effect-ci's package.test.ts).
+const installedCli = process.env.EFFECT_CI_INSTALLED
 test("a check whose steps share a folder is reused after a change to a file none of them read", { timeout: 180_000, skip: !traceBinary() && "no tracer here" }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-shared-reuse-")))
   t.after(() => rmSync(base, { recursive: true, force: true }))
-  const root = join(base, "project"), home = join(base, "home"), cli = join(base, "cli")
-  for (const folder of [join(root, ".agents"), home, cli]) mkdirSync(folder, { recursive: true })
+  const root = join(base, "project"), home = join(base, "home"), cli = installedCli ?? join(base, "cli")
+  for (const folder of [join(root, ".agents"), home, ...(installedCli ? [] : [cli])]) mkdirSync(folder, { recursive: true })
   // The host's CLI in its Container, with the helper beside it.
-  writeFileSync(join(cli, "effect-ci"), "", { mode: 0o755 })
-  for (const [name, file] of [["check-reads-main", "./check-reads-main.ts"], ["folder-look-main", "../../ci/src/folder-look-main.ts"]] as const)
+  if (!installedCli) writeFileSync(join(cli, "effect-ci"), "", { mode: 0o755 })
+  if (!installedCli) for (const [name, file] of [["check-reads-main", "./check-reads-main.ts"], ["folder-look-main", "../../ci/src/folder-look-main.ts"]] as const)
     writeFileSync(join(cli, `${name}.js`), `import(${JSON.stringify(new URL(file, import.meta.url).href)})`)
   for (const [path, text] of Object.entries({
     "package.json": JSON.stringify({ name: "shared-reuse", private: true, type: "module" }), ".gitignore": ".effect-ci\ndist*\n", "input.txt": "one", "other.txt": "one",
-    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(installedCli ? "effect-ci" : ci)}
 const step = (id: string, command: string) => CI.step(id, function* () { const w = yield* CI.workspace; return yield* w.exec(command) })
 const build = step("build", "cat input.txt > dist-build"), lint = step("lint", "echo linted > dist-lint")
 export const check = CI.step("check", function* () { yield* CI.all([build, lint]); yield* CI.step("deploy", function* () { const w = yield* build; yield* w.exec("cat dist-build") }) })
@@ -209,7 +212,7 @@ export default CI.workflow("w", function* () { yield* check })\n` })) writeFileS
     const before = executed
     const result = await runSuperseded({ coordinator: Object.assign(state, { watch: async () => {}, unwatch: async () => {} }), branch: "main", protected: true, environment: "image", tracer: traceBinary()!,
       changes: async (from, to) => Supersede.commitChanges(root, from, to), subscribe: async () => async () => {} }, {
-      stepId: "check", command: `${process.execPath} ${bin} run --format=text`, root, cwd: root, run: revision, commit: revision, interrupt: async () => {},
+      stepId: "check", command: `${installedCli ? "effect-ci" : `${process.execPath} ${bin}`} run --format=text`, root, cwd: root, run: revision, commit: revision, interrupt: async () => {},
       execute: async command => {
         executed++
         const { status, stdout, stderr } = spawnSync("sh", ["-c", command.replaceAll(installTracePath, join(base, "no-install"))], { cwd: root, encoding: "utf8",
@@ -223,11 +226,25 @@ export default CI.workflow("w", function* () { yield* check })\n` })) writeFileS
   }
   assert.equal(await push(commit()), true)
   assert.match(output, /lint/)
+  assert.ok(!output.includes(CIInternal.noHelper), output)
   const said = async () => (await state.timeline()).join("\n")
   assert.equal(await push(commit("other.txt")), false, `an unrelated file\n${await said()}`)
   assert.equal(await push(commit("new.txt")), false, `a new file\n${await said()}`)
   assert.equal(await push(commit("input.txt")), true, "what the build read")
   assert.deepEqual(readdirSync(base).filter(name => name.startsWith("tmp.")), [], "the helper's folder is gone")
+})
+test("a host's CLI without its helper says so", { timeout: 60_000, skip: !traceBinary() && "no tracer here" }, t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-no-helper-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, ".agents"))
+  writeFileSync(join(root, "package.json"), '{"name":"no-helper","private":true,"type":"module"}')
+  writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+const step = (id: string) => CI.step(id, function* () { yield* (yield* CI.workspace).exec("true") })
+export default CI.workflow("w", function* () { yield* step("a"); yield* step("b") })\n`)
+  assert.equal(spawnSync("git", ["init", "-q", root]).status, 0)
+  const { stderr } = spawnSync(traceBinary()!, [join(root, "trace.json"), process.execPath, bin, "run", "--format=text"], { cwd: root, encoding: "utf8",
+    env: { PATH: process.env.PATH!, HOME: root, EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_TRACED: "1" } as unknown as NodeJS.ProcessEnv })
+  assert.ok(stderr.includes(CIInternal.noHelper), stderr)
 })
 
 // Live on 2026-12-22: reading back what a check and its install read took the Object over its 128 MB, at every check's end.

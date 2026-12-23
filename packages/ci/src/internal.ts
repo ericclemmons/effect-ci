@@ -404,6 +404,8 @@ export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unkno
 
 /** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
 export const callsName = "EFFECT_CI_CALLS"
+/** What a host's CLI says when it has to look at the checkout under its own trace (folder-look.ts). Tests fail on it. */
+export const noHelper = "effect-ci: folder-look-main.js is missing beside the CLI, so this check counts every file as read and runs again after any change. Install effect-ci again"
 /** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */
 export type Why =
   /** The first is the one that decided. `fileCount`: how many changed, once the step's own record says so. */

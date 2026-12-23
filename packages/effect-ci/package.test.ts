@@ -64,6 +64,26 @@ test("npm gets the dependencies package.json lists", () => {
   }
 })
 
+// The tarball, installed as in a host's Container, under the real tracer and the host's own command.
+test("the installed package finds its helper, and a check whose steps share a folder is reused after an unrelated change", { timeout: 600_000 }, () => {
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-installed-"))
+  // dist is built already.
+  process.env.pnpm_config_ignore_scripts = "true"
+  try {
+    const { NODE_TEST_CONTEXT: _, ...env } = process.env, file = pack(directory), linux = process.platform === "linux"
+    // On a Mac not --global: Vite+'s npm would point the user's own `effect-ci` here.
+    execFileSync("npm", ["install", ...(linux ? ["--global"] : []), "--prefix", directory, "--no-fund", "--no-audit", "--loglevel=error", file], { stdio: ["ignore", "ignore", "inherit"], env })
+    const bin = join(directory, linux ? "bin" : "node_modules/.bin")
+    assert.ok(existsSync(join(bin, "effect-ci")))
+    const output = execFileSync(process.execPath, ["--test", "--test-reporter=tap", "--test-name-pattern=share a folder is reused", join(root, "../cloudflare/src/host-variables.test.ts")],
+      { encoding: "utf8", env: { ...env, EFFECT_CI_INSTALLED: bin } })
+    assert.match(output, /^ok \d+ - a check whose steps share a folder is reused[^#]*$/m, output)
+  } finally {
+    delete process.env.pnpm_config_ignore_scripts
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test("the built CLI checks the Node.js version before it links anything that needs Node.js 22.15", () => {
   // Node.js links every static import before running any code: an export missing from an older
   // Node.js (node:module registerHooks) fails there, and the version check would never print.

@@ -39,6 +39,7 @@ import {
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
+  noHelper,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -4621,10 +4622,20 @@ const installStands = (workspace: Workspace, command: string): boolean => {
   } catch { return false }
 }
 const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const
+/** Without the helper beside a host's CLI. Under the host's trace that would quietly cost every reuse, so it says so. */
+const lookHere = () => {
+  const look = makeLook()
+  let said = !Trace.tracedEnvironment()
+  return (ask: Parameters<typeof look>[0]) => {
+    if (!said) console.error(noHelper)
+    said = true
+    return look(ask)
+  }
+}
 /** What a host's steps do to its checkout. `previous`: the attempt that stopped to ask. */
 const hostFiles = (root: string, previous: WorkflowAttempt | undefined) => {
   const helper = givenVariable("EFFECT_CI_LOOK"), trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
-  return folderFiles({ root, look: helper && existsSync(join(helper, "ask")) ? askHelper(helper) : makeLook(),
+  return folderFiles({ root, look: helper && existsSync(join(helper, "ask")) ? askHelper(helper) : lookHere(),
     installed: () => {
       if (!trace || !existsSync(trace)) return []
       try {
