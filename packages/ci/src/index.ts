@@ -2733,10 +2733,10 @@ export const on: {
 } = (first: ReadonlyArray<EventTag> | EventHandlers, shared?: EventHandler<any>): Workflow<void> => {
   const handlers: EventHandlers = Array.isArray(first) ? Object.fromEntries(first.map(tag => [tag, shared])) : first as EventHandlers
   const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, event => {
-    // Which handler runs, not what its steps do: only a host's pass of the whole workflow depends on it.
     const { _tag: tag } = EventInputs.unwatched(event)
-    EventInputs.reportField("_tag")
     const handler = handlers[tag] as EventHandler<any> | undefined
+    // Which handler runs, not what its steps do: what a host runs of this workflow depends on it, unless all events share one.
+    if (Object.values(handlers).some(each => each !== handler)) EventInputs.reportField("_tag")
     if (!handler) return Effect.void
     // A handler may be or return another workflow (`Push: checks`): run it, as `yield*` would.
     return Effect.asVoid(bodyToEffect(() => {
