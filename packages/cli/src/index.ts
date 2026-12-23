@@ -46,6 +46,8 @@ export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
 export interface Program {
   readonly requiresTarget?: boolean
+  /** Without a ci.ts, the scripts a push runs: what a host's `--step` was planned among. */
+  readonly usual?: ReadonlyArray<string>
   /** What `ci run <target>` can select: exported steps and workflows. */
   readonly steps?: Readonly<Record<string, unknown>>
   readonly local?: CI.RunConfiguration | ((context: LocalContext) => CI.RunConfiguration)
@@ -1040,12 +1042,12 @@ export const loadProgram = async (
   // inferred workflow's working root identical to ordinary local discovery.
   if (lstatSync(selected.path).isDirectory()) {
     return { args: selected.args, path: join(selected.path, ".agents/ci.ts"),
-      program: inferJavaScriptProgram(selected.path) }
+      program: inferJavaScriptProgram(selected.path, parseInvocation(selected.args)) }
   }
   // Empty markers also work in CommonJS packages, where import otherwise yields default {}.
   if (basename(selected.path).startsWith("ci.") && readFileSync(selected.path, "utf8").trim() === "") {
     return { args: selected.args, path: selected.path,
-      program: inferJavaScriptProgram(projectRoot(selected.path)) }
+      program: inferJavaScriptProgram(projectRoot(selected.path), parseInvocation(selected.args)) }
   }
   reportCode(CIInternal.codeUsed)
   followWorkflowCode(pathToFileURL(selected.path).href)
@@ -1061,7 +1063,7 @@ export const loadProgram = async (
     return {
       args: selected.args,
       path: selected.path,
-      program: inferJavaScriptProgram(projectRoot(selected.path)),
+      program: inferJavaScriptProgram(projectRoot(selected.path), parseInvocation(selected.args)),
     }
   }
 
@@ -1098,7 +1100,7 @@ const customShell = (root: string): boolean =>
   [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
 
 /** `asked`: the names a run or a plan was asked for. */
-const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [], runs = false): Program => {
+const inferJavaScriptProgram = (root: string, { targets, step, command }: Pick<ParsedInvocation, "targets" | "step" | "command">): Program => {
   const manifestPath = join(root, "package.json")
 
   if (!existsSync(manifestPath)) {
@@ -1115,6 +1117,8 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [],
     readonly dependencies?: Readonly<Record<string, string>>
     readonly devDependencies?: Readonly<Record<string, string>>
   }
+  // `--step` names one of a push's steps, and which scripts a script starts with depends on what else the push asks for.
+  const usual = CIInternal.usualScripts(manifest.scripts), asked = targets.length || step === undefined ? targets : usual, runs = command === "run"
   let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {}, known: [] }
   // A script's step is the same whatever vite.config.ts says. Under a tracer, as on a host, a script runs as itself, not
   // through Vite+: loading that file would take 0.6 s there and count as a file every check read.
@@ -1137,13 +1141,13 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [],
     )
   }
 
-  return CI.fromPackageJson(manifest, {
+  return { usual, ...CI.fromPackageJson(manifest, {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
     dependencySteps: tasks.known,
     // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
     ...(!customShell(root) ? { chains: CIInternal.scriptChains(manifest.scripts ?? {}, tasks.dependencies, asked.length ? asked : names) } : {}),
-  })
+  }) }
 }
 
 const printJson = (value: unknown): void => {
@@ -1459,8 +1463,8 @@ export const main = async (
       }
     }
 
-    if (invocation.command === "run" && program.requiresTarget) requireTarget(invocation.targets)
-    const selected = selectedWorkflow(program, invocation.targets)
+    if (invocation.command === "run" && program.requiresTarget && invocation.step === undefined) requireTarget(invocation.targets)
+    const selected = selectedWorkflow(program, invocation.step !== undefined && !invocation.targets.length ? program.usual ?? [] : invocation.targets)
 
     const root = projectRoot(workflowPath)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
@@ -1746,7 +1750,7 @@ export const runCli = async (
           resolve(cwd, ".agents/ci.ts"))
         return
       }
-      if (!invocation.help && invocation.command === "run" && !invocation.targets.length) {
+      if (!invocation.help && invocation.command === "run" && !invocation.targets.length && invocation.step === undefined) {
         const path = findWorkflow(cwd)
         if (!path || (basename(path).startsWith("ci.") && readFileSync(path, "utf8").trim() === "")) {
           requireTarget(invocation.targets)
@@ -1759,7 +1763,7 @@ export const runCli = async (
       const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "run" || CIInternal.onHost()) restoreEnvironment = CIInternal.hideVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
       let program: Program
-      try { program = inferJavaScriptProgram(resolve(cwd), invocation.targets, invocation.command === "run") }
+      try { program = inferJavaScriptProgram(resolve(cwd), invocation) }
       catch (error) {
         if (invocation.help && error instanceof CliFailure &&
             ["CI_ZERO_CONFIG_UNSUPPORTED", "CI_ZERO_CONFIG_NO_TASKS"].includes(error.code)) {

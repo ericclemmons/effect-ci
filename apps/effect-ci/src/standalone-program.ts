@@ -946,7 +946,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     }
     const manifest = yield* workspace.readFile("package.json");
     const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
-    return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");
+    return CIInternal.usualScripts(scripts);
   });
   const { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory } = checkCommands({ root, targets, workflow, verbose, force, reports: report !== undefined, trusted: trusted !== undefined, event: options.event });
 
