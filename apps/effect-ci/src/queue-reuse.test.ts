@@ -3,8 +3,13 @@
 import { checkEndLines } from "./git-endpoint.ts";
 import { plannedSteps } from "./plan.test-support.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import test from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { BranchState, reusedResult, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
@@ -472,7 +477,7 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}), ...more.environment };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void; readonly report?: string };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; /** Or what the real CLI says, which then is the check. */ readonly names?: ReadonlyArray<string> | ((check: string, given: Readonly<Record<string, string>>) => ReadonlyArray<string>); readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void; readonly report?: string };
   let said: ReadonlyArray<{ check: string; because?: object }> = [];
   /** Runs what the host started last: which checks ran. */
   const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no, report }: Options = {}) => {
@@ -486,10 +491,10 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
         if (!supersede) return;
         const asking = (asks || stepId === "approve" || stepId === "release") && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : fails === stepId ? CIInternal.checkExit.own : 0;
         // As the Container's Object does: the reason goes with the result.
-        let because: object | undefined;
+        let because: object | undefined, told: ReadonlyArray<string> = typeof names === "function" ? [] : names;
         const result = await runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {}, because: why => { because = why; },
-          execute: async () => { if (!asking) ran.push(stepId); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${no ? `${CIInternal.approvalUndoMarker}["undo"]\n` : ""}` : "" }; },
-          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(names) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/${reads}`], readDirs: [], writes: [] }) });
+          execute: async () => { if (!asking) ran.push(stepId); if (typeof names === "function") told = names(stepId, await options.variables!.plain!()); return { exitCode, stdout: "", stderr: asking ? `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${no ? `${CIInternal.approvalUndoMarker}["undo"]\n` : ""}` : "" }; },
+          readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(told) : !traced ? undefined : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads: [`${root}/${reads}`], readDirs: [], writes: [] }) });
         return { ...result, ...(because ? { because } : {}) };
       },
     }, id);
@@ -1093,4 +1098,88 @@ test("an approval given in a run that installed counts in one from the image wit
   assert.equal(await push({ ...project, "readme.txt": "3" }, { dependencies: "install" }), again);
   assert.equal(await push({ ...project, "pnpm-lock.yaml": `${lock}# changed\n` }, { dependencies: "image" }), ran);
   assert.equal(await push({ ...project, "pnpm-lock.yaml": `${lock}# changed\n`, "package.json": '{"name":"app","engines":{"node":"26"}}' }, { dependencies: "install" }), ran);
+});
+
+/** A project with this ci.ts, as a host has it: the real CLI plans it for each event, and runs each check, which says what of the event it used. */
+const realProject = (t: TestContext, workflow: string, steps?: string) => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-real-")), cli = fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, ".agents"));
+  writeFileSync(join(root, "package.json"), '{"name":"real","private":true,"type":"module"}');
+  writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from "effect-ci"\n${workflow}`);
+  if (steps) writeFileSync(join(root, ".agents/ci.steps.ts"), `import * as CI from "effect-ci"\n${steps}`);
+  const ci = (args: ReadonlyArray<string>, env: object) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, HOME: root, EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", ...env } as unknown as NodeJS.ProcessEnv });
+    assert.equal(status, 0, stdout + stderr);
+    return stdout;
+  };
+  const plans = new Map<string, any>(), { commit, push, queue, land } = landing(), told = join(root, "told.json"), said: string[] = [];
+  const on = (event: string, ref: string) => {
+    const at = `${event} ${ref}`, plan = plans.get(at) ?? plans.set(at, JSON.parse(ci(["plan", "--format=json"], { EFFECT_CI_FAILED_CHECKS: "[]", EFFECT_CI_EVENT: event, GITHUB_REF: ref }))).get(at)!;
+    return { secrets: [], plan: () => JSON.stringify({ plan }), names: (check: string, given: Readonly<Record<string, string>>) => {
+      const { target, loaded } = plan.plan.nodes.find(({ id }: { readonly id: string }) => id === check);
+      said.push(...ci(["run", ...(target ? [target] : [`--step=${check}`, ...(loaded ? ["--loaded"] : [])]), "--format=text"], { ...given, EFFECT_CI_IMAGE: "", EFFECT_CI_HOST_CHECK: "1", EFFECT_CI_HOST_VARIABLES: told }).match(/target=\w+$/gm) ?? []);
+      return JSON.parse(readFileSync(told, "utf8"));
+    } };
+  };
+  return { commit, /** What the checks printed since the last time. */ said: () => [...new Set(said.splice(0))],
+    push: (branch: string, revision: string) => push(branch, revision, on("push", `refs/heads/${branch}`)),
+    queue: (revision: string) => queue(revision, on("merge_group", `refs/effect-ci/queue/main/${revision}`)),
+    land: (revision: string) => land(revision, on("push", "refs/heads/main")) };
+};
+
+// A step needs no export for this: what the handler reads to choose the steps is the plan's.
+const makes = 'const step = (id: string) => CI.step(id, function* () { yield* (yield* CI.workspace).exec("echo " + id) })\n', named = 'const lint = step("lint"), test = step("test"), build = step("build")\n';
+const deploys = `const deploy = CI.step("deploy", function* () { yield* build; yield* (yield* CI.workspace).exec("echo deploy") })
+const checks = CI.all([lint, test, build])\n`, onMain = 'export default CI.on({ MergeQueue: checks, Push: ({ branch }) => (branch === "main" ? deploy : checks) })\n';
+for (const [how, workflow, steps] of [
+  ["without an export", makes + named + deploys + onMain],
+  ["with one", `${makes}export ${named}${deploys}${onMain}`],
+  ["imported from ci.steps.ts", `import { lint, test, build } from "./ci.steps.ts"\n${deploys}${onMain}`, `${makes}export ${named}`],
+  ["imported and exported again", `import { lint, test, build } from "./ci.steps.ts"\nexport { lint, test, build }\n${deploys}${onMain}`, `${makes}export ${named}`],
+  ["chosen by a helper", `${makes}${named}${deploys}const isMain = (branch: string) => /^(main|release\\/.*)$/.test(branch)
+function stepsFor(branch: string) { return isMain(branch) ? deploy : checks }
+export default CI.on({ MergeQueue: checks, Push: function* ({ branch }) { yield* stepsFor(branch) } })\n`],
+] as ReadonlyArray<readonly [string, string, string?]>) test(`a green branch lands and no check runs again: steps ${how}`, async t => {
+  const { commit, push, queue, land } = realProject(t, workflow, steps), all = ["build", "lint", "test"], squash = commit({ ...tree, "app.txt": "2" });
+  const first = commit(tree);
+  assert.deepEqual(await queue(first), all);
+  assert.deepEqual(await land(first), ["deploy"]);
+  assert.deepEqual(await push("feature", commit({ ...tree, "app.txt": "2" })), all);
+  assert.deepEqual(await queue(squash), []);
+  assert.deepEqual(await land(squash), ["deploy"]);
+});
+
+test("what the handler hands to a step counts: the queue runs it again, with its own value", async t => {
+  const { commit, push, queue, said } = realProject(t, `let target = "none"
+const choose = (branch: string) => { target = branch }
+const build = CI.step("build", function* () { yield* (yield* CI.workspace).exec("echo target=" + target) })
+export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { choose(branch); yield* build } })\n`);
+  assert.deepEqual([await push("feature", commit(tree)), said()], [["build"], ["target=feature"]]);
+  assert.deepEqual([await queue(commit(tree)), said()], [["build"], ["target=none"]]);
+});
+
+// Reads or changes `handedValues` can't see. The workflow's code doesn't run beside the step, so none reaches it uncounted.
+const steps = (value: string) => `const build = CI.step("build", function* () { yield* (yield* CI.workspace).exec("echo target=" + ${value}) })\n`;
+for (const [how, workflow, pushed = "none", queued] of [
+  ["it remembers what it read", `let where: string | undefined
+const target = function* () { return where ??= (yield* CI.WorkflowEvent)._tag as string }
+${steps("(yield* target())")}export default CI.on({ MergeQueue: build, Push: function* () { yield* build } })\n`, "Push", "MergeQueue"],
+  ["a shallow copy", `const config = { env: { target: "none" } }
+${steps("config.env.target")}export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { const own = { ...config }; own.env.target = branch; yield* build } })\n`],
+  ["another name for Object.assign", `const config = { target: "none" }
+${steps("config.target")}export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { const { assign } = Object; assign(config, { target: branch }); yield* build } })\n`],
+  ["a loop's variable", `let target = "none"
+${steps("target")}export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { for (target of [branch]) yield* build } })\n`],
+] as ReadonlyArray<readonly [string, string, string?, string?]>) test(`a step gets the same for every event, or runs again: ${how}`, async t => {
+  const { commit, push, queue, said } = realProject(t, workflow);
+  assert.deepEqual([await push("feature", commit(tree)), said()], [["build"], [`target=${pushed}`]]);
+  assert.deepEqual([await queue(commit(tree)), said()], queued ? [["build"], [`target=${queued}`]] : [[], []]);
+});
+
+test("a step beside one that the handler gives a rollback is reused", async t => {
+  const { commit, push, queue } = realProject(t, `${makes}${named}const undo = step("undo")
+export default CI.on({ MergeQueue: CI.all([lint, build]), Push: function* ({ branch }) { yield* lint; yield* build.pipe(CI.rollback(undo)) } })\n`);
+  await push("feature", commit(tree));
+  assert.deepEqual((await queue(commit(tree))).filter(id => id === "lint"), []);
 });

@@ -992,7 +992,10 @@ test("a project's checks are the steps its workflow asks for itself; ordering, s
   const last = { target: "e2e", id: "e2e", stepId: "e2e", after: ["deploy"], recovers: "own", secrets: ["NPM_TOKEN"] };
   // What a step needs counts for its secrets too: one `effect-ci run deploy` runs build on its way.
   // A check that isn't exported runs by its id.
-  assert.deepEqual(await checksOf(workflow, { lint, test, deploy }), [...tests, deploys, { ...last, byId: true }]);
+  assert.deepEqual(await checksOf(workflow, { lint, test, deploy }), [...tests, deploys, { ...last, byId: true, loaded: true }]);
+  // The workflow gives it more, or one that runs with it: the CLI finds it in the workflow again.
+  const undo = CI.step("undo", running("undo"));
+  for (const more of [e2e.pipe(CI.rollback(undo)), CI.always(e2e)]) assert.deepEqual((await checksOf(function* () { yield* more; }, {}))?.map(({ byId, loaded }) => [byId, loaded]), [[true, undefined]]);
   assert.deepEqual(await checksOf(workflow, steps), [...tests, deploys, last]);
   // One the workflow makes while it runs can't run by itself: the whole workflow runs instead.
   assert.equal(await checksOf(function* () { yield* lint; yield* CI.step("late", running("late")); }, { lint }), undefined);
