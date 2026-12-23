@@ -10,6 +10,7 @@ import { packageCacheEnvironment } from "@effect-ci/ci/internal"
 import { useImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts"
 import { dependencyBase, dependencyDockerfile } from "../src/dependency-image.ts"
 import { writtenBuildCommand } from "../src/host-images.ts"
+import { pushCommand } from "../src/push-image.ts"
 import { projectInstall, setupDone, standaloneSetup } from "../src/standalone-program.ts"
 
 const cli = process.argv[2], image = "dependencies-0123456789ab"
@@ -42,8 +43,25 @@ for (const [manager, install, linker] of [["pnpm", "pnpm install --frozen-lockfi
     assert.match(built.stdout + built.stderr, /commits that change nothing this install read use it/, "it was traced")
     console.log(`${manager} ${linker ?? ""}: built in ${Date.now() - started} ms, ${execFileSync("docker", ["image", "inspect", "--format", "{{.Size}}", `effect-ci/${image}`], { encoding: "utf8" }).trim()} bytes`)
     console.log(execFileSync("docker", ["history", "--format", "{{.Size}}\t{{printf \"%.90s\" .CreatedBy}}", `effect-ci/${image}`], { encoding: "utf8" }))
-    // What a pull moves.
-    if (manager === "pnpm") console.log(execFileSync("sh", ["-c", `docker save effect-ci/${image} | gzip -1 | wc -c`], { encoding: "utf8" }).trim(), "bytes compressed")
+    // Pushed as a host does, to a registry here, and started from there.
+    if (manager === "pnpm") {
+      const registry = execFileSync("docker", ["run", "--detach", "--rm", "--publish", "127.0.0.1:5000:5000", "registry:2"], { encoding: "utf8" }).trim(), repository = "127.0.0.1:5000/account/images"
+      const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim()
+      try {
+        execFileSync("curl", ["-sf", "--retry", "20", "--retry-connrefused", "--retry-delay", "1", "http://127.0.0.1:5000/v2/"])
+        const began = Date.now()
+        console.log(execFileSync("sh", ["-c", pushCommand(image, "pushed")], { encoding: "utf8", env: { ...process.env, EFFECT_CI_REGISTRY_USER: "user", EFFECT_CI_REGISTRY_PASSWORD: "none", EFFECT_CI_REGISTRY_REPOSITORY: repository } }), `${Date.now() - began} ms`)
+        const id = docker("image", "inspect", "--format", "{{json .RootFS.Layers}} {{json .Config}}", `effect-ci/${image}`), before = Date.now()
+        docker("tag", `effect-ci/${image}`, `${repository}:docker`); docker("push", "--quiet", `${repository}:docker`)
+        console.log(`docker push: ${Date.now() - before} ms`)
+        // Its layers unpacked anew, not the ones built here.
+        docker("image", "rm", "--force", `effect-ci/${image}`, `${repository}:docker`); docker("builder", "prune", "--all", "--force")
+        docker("pull", "--quiet", `${repository}:pushed`)
+        assert.equal(docker("image", "inspect", "--format", "{{json .RootFS.Layers}} {{json .Config}}", `${repository}:pushed`), id, "the same layers and settings")
+        assert.equal(docker("run", "--rm", "--user", "node", `${repository}:pushed`, "/workspace/repository/node_modules/.bin/tsc", "--version"), "Version 5.9.3")
+        docker("tag", `${repository}:pushed`, `effect-ci/${image}`)
+      } finally { docker("stop", registry) }
+    }
     assert.match(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", setupDone], { encoding: "utf8" }), /^[0-9a-f]{64} latest\n$/, "a check's Container sets up nothing in it")
     // The record itself: what the project's own script read.
     const record = JSON.parse(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", "/workspace/.effect-ci-image-install.json"], { encoding: "utf8" }))

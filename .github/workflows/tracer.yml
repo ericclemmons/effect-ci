@@ -10,6 +10,7 @@ on:
       - packages/effect-ci/trace/**
       - packages/cloudflare/src/image-install*.ts
       - apps/effect-ci/src/dependency-image.ts
+      - apps/effect-ci/src/push-image.ts
       - apps/effect-ci/scripts/project-image.mjs
   workflow_dispatch:
 

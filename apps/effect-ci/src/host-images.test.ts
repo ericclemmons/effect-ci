@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
 import {
-  buildCommand, builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushCommand, pushedImage, registry, requiredImage,
+  buildCommand, builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, requiredImage,
   staleImages, type ImageBuilder, type ImageHost, type ImageSteps,
 } from "./host-images.ts";
 
@@ -99,11 +99,10 @@ test("a failed run never starts again in an image because of what it printed", a
   assert.equal(runs, 1);
 });
 
-test("the build gets no credentials; only the push step logs in, with its own config", () => {
+test("the build gets no credentials", () => {
   assert.equal(buildCommand({ image, path: "app/.agents/ci/Dockerfile" }).split("\n")[0],
     `docker build --platform linux/amd64 --file 'app/.agents/ci/Dockerfile' --tag effect-ci/${image} 'app/.agents/ci' || exit $?`);
   assert.doesNotMatch(buildCommand({ image, path: "Dockerfile" }), /REGISTRY|TOKEN|PASSWORD/);
-  assert.match(pushCommand(image, "image-tag"), /DOCKER_CONFIG="\$\(mktemp -d\)"[\s\S]*--password-stdin[\s\S]*docker push "\$EFFECT_CI_REGISTRY_REPOSITORY:image-tag"/);
 });
 
 test("only digests in this account's registry can be started from run parameters", () => {

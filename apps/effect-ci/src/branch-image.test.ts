@@ -117,7 +117,7 @@ const host = (t: TestContext) => {
     const commands: string[] = [];
     const result = await run(params, { store, environment: platform("app"), plan: () => checksPlan, ...(files ? { files } : {}), onCommand: (_, command) => {
       commands.push(command);
-      const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
+      const tag = command.match(/ - effect-ci\/\S+ (\S+) <<\S*PUSH_IMAGE/)?.[1];
       if (tag) registry.set(tag, digest(tag));
     }, ...(fails ? { onLaunch: async ({ command }) => /^docker build /m.test(command) ? { exitCode: 1, stdout: "", stderr: buildOutput } : undefined } : {}) }, id);
     return { ...result, commands };
@@ -145,7 +145,7 @@ const host = (t: TestContext) => {
         const [, staged] = command.match(/^c=\$\(mktemp -d\) && tar -C '([^']+)' /) ?? [], own = command.match(/--file "\$c\/([^"]+)"/)?.[1];
         const file = staged ? `${staged}/${own}` : command.match(/^docker build .*--file '([^']+)'/)?.[1];
         if (file) { built = digest(git("show", `${revision}:${file}`)); builds.push(`${name} ${file}`); }
-        const tag = command.match(/docker push "[^"]*:([^":]+)"/)?.[1];
+        const tag = command.match(/ - effect-ci\/\S+ (\S+) <<\S*PUSH_IMAGE/)?.[1];
         if (tag) registry.set(tag, built!);
       },
     }, `run-${++runs}`);
@@ -333,7 +333,7 @@ test("a landing's dependency image is built by the run the host creates for it, 
     baked.clear();
     const { failure, commands } = await runCreated(build);
     assert.equal(failure, undefined, String(failure));
-    assert.deepEqual(commands.map(command => command.match(/^docker (build|push) /m)?.[1]), ["build", "push"], "no plan, no check");
+    assert.deepEqual(commands.map(command => command.match(/^docker build |PUSH_IMAGE/m)?.[0]), ["docker build ", "PUSH_IMAGE"], "no plan, no check");
     const name = build.params.build.image;
     assert.equal(baked.get(slot)?.name, name);
     const next = await push("app", commit({ ...project, "app.txt": `${label} 2` }), label);
@@ -444,7 +444,7 @@ test("while an image is built, runs without one name its run and when it started
   const files = async (_: string, path: string) => path.endsWith("package.json") ? "{\"packageManager\":\"npm@11.0.0\"}" : undefined;
   const built = await runCreated(created[0]!, false, files);
   assert.equal(built.failure, undefined, String(built.failure));
-  assert.ok(built.commands.findIndex(command => /docker build /.test(command)) < built.commands.findIndex(command => /docker push /.test(command)));
+  assert.ok(built.commands.findIndex(command => /docker build /.test(command)) < built.commands.findIndex(command => /<<\S*PUSH_IMAGE/.test(command)));
   assert.deepEqual(built.calls.filter(call => call.endsWith(" checkpoint")), []);
   await branch(3);
   assert.deepEqual(said.splice(0), ["its image"]);

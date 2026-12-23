@@ -266,18 +266,6 @@ export const writtenBuildCommand = (image: string, dockerfile: string, base?: Re
   buildProcessesGone,
 ].join("\n")
 
-/** The push step's command: log in with the short-lived credential in its own
- * Docker config (removed after), tag the built image, push it. The credential
- * reaches only this command, never the build. */
-export const pushCommand = (image: string, tag: string) => [
-  "set -eu",
-  'export DOCKER_CONFIG="$(mktemp -d)"',
-  'trap \'rm -rf "$DOCKER_CONFIG"\' EXIT',
-  'printf %s "$EFFECT_CI_REGISTRY_PASSWORD" | docker login registry.cloudflare.com --username "$EFFECT_CI_REGISTRY_USER" --password-stdin >/dev/null',
-  `docker tag effect-ci/${image} "$EFFECT_CI_REGISTRY_REPOSITORY:${tag}"`,
-  `docker push "$EFFECT_CI_REGISTRY_REPOSITORY:${tag}"`,
-].join("\n")
-
 /** Ends a build step: fails unless every process its image build started is gone. Each `RUN` has a pid
  * namespace of its own, which the kernel empties when it ends. The next command holds the registry
  * login, so nothing a project's install script or Dockerfile started may still be running. */
