@@ -51,7 +51,7 @@ export default CI.on(["Push"], ship)\n`)
   const said = (name: string, key: string) => Object.values(span(name).attributes.find(each => each.key === key)?.value ?? {})[0]
   const above = (each: Span): ReadonlyArray<string> => { const parent = spans.find(({ spanId }) => spanId === each.parentSpanId); return parent ? [parent.name, ...above(parent)] : [] }
   assert.deepEqual(spans.filter(each => !each.parentSpanId).map(each => each.name), ["ci run"]); assert.ok(spans.every(each => each === span("ci run") || above(each).at(-1) === "ci run"))
-  assert.deepEqual([said("lint", "effect_ci.reused"), said("lint", "effect_ci.why"), said("test", "effect_ci.reused"), said("test", "effect_ci.why")], [false, "src/a.txt changed", true, "nothing it reads changed"])
+  assert.deepEqual([said("lint", "effect_ci.reused"), said("lint", "effect_ci.why"), said("test", "effect_ci.reused"), said("test", "effect_ci.why")], [false, "src/a.txt changed", true, "inputs unchanged"])
   assert.deepEqual(above(span("sleep 1")).slice(1), ["build", "ci run"])
   const slept = Number(BigInt(span("sleep 1").endTimeUnixNano) - BigInt(span("sleep 1").startTimeUnixNano)) / 1e6; assert.ok(slept > 500 && Math.abs(Number(BigInt(span("ci run").startTimeUnixNano) / 1_000_000n) - Date.now()) < 120_000)
   assert.ok(span("build").links!.some(({ spanId }) => spanId === span("lint").spanId)); assert.equal(span("build").status!.code, 1)
