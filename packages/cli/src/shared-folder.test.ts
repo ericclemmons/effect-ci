@@ -147,6 +147,16 @@ for (const [name, build, right] of [
   else assert.deepEqual(shipped, right, output)
 })
 
+// What the real tools leave behind: lint, build and deploy of one project get no error, in either order.
+for (const [name, lint, build, ships, installed] of [
+  ["Nuxt: the install, lint and build each generate .nuxt", "mkdir -p dist-nuxt; echo types > dist-nuxt/types.d.ts", "rm -rf dist-nuxt dist-output; mkdir -p dist-nuxt dist-output; echo types > dist-nuxt/types.d.ts; echo built > dist-output/server", "dist-output/server", { "dist-types": "types\n" }],
+  ["Vite+: lint and build each keep a cache in node_modules", "mkdir -p node_modules/.vite; echo lint > node_modules/.vite/task", "mkdir -p node_modules/.vite dist-output; echo build > node_modules/.vite/task; echo built > dist-output/server", "dist-output/server", {}],
+] as const) for (const order of ["build, lint, deploy", "lint, build, deploy", "deploy, lint"]) test(`a host: ${name}; ${order}`, { timeout: 60_000 }, t => {
+  const { ok, output, shipped } = run(t, inRelease(`const lint = ${step("lint", lint)}, build = ${step("build", build)}, deploy = ${ship("deploy", "build", ships)}`, `yield* CI.all([${order}])`), true, {}, {}, installed)
+  assert.equal(ok, true, output)
+  assert.deepEqual(shipped, ["deploy: built"], output)
+})
+
 test("on your own machine, independent steps still run at the same time", { timeout: 60_000 }, t => {
   // Each waits for the other one to have started.
   const meets = (name: string, other: string) => `CI.step("${name}", function* () { const w = yield* CI.workspace; yield* w.exec("touch dist-${name}; for i in $(seq 100); do [ -e dist-${other} ] && exit 0; sleep 0.1; done; exit 1") })`
