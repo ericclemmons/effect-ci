@@ -31,7 +31,7 @@
   "node-builtin-import": 2,
   "prefer-schema-over-json": 1
  },
- "packages/cli/src/effect-ci.ts": {
+ "packages/cli/src/main.ts": {
   "async-function": 1,
   "global-console": 3,
   "global-fetch": 1,

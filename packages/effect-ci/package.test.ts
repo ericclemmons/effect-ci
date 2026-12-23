@@ -64,6 +64,22 @@ test("npm gets the dependencies package.json lists", () => {
   }
 })
 
+test("the built CLI checks the Node.js version before it links anything that needs Node.js 24", () => {
+  // Node.js links every static import before running any code: an export missing from an older
+  // Node.js (node:module registerHooks) fails there, and the version check would never print.
+  const bin = join(root, manifest.bin["effect-ci"]), seen = new Set<string>(), queue = [bin]
+  for (let file = queue.shift(); file; file = queue.shift()) {
+    if (seen.has(file)) continue
+    seen.add(file)
+    const text = readFileSync(file, "utf8")
+    assert.doesNotMatch(text, /registerHooks/, `${file} is linked before the version check`)
+    // Static imports only (`import … from "./x.js"`, `import "./x.js"`), not `import("./x.js")`.
+    for (const [, path] of text.matchAll(/^\s*import\s*(?:[^"'()]*?\s*from\s*)?["'](\.{1,2}\/[^"']+)["']/gm))
+      queue.push(join(file, "..", path!))
+  }
+  assert.ok(seen.size >= 1)
+})
+
 test("the built CLI starts and lists login", () => {
   const output = execFileSync(process.execPath, [join(root, manifest.bin["effect-ci"]), "--help"],
     { cwd: root, encoding: "utf8", env: { ...process.env, AI_AGENT: "" } })
