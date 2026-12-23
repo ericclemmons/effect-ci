@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Cloudflare from "@effect-ci/cloudflare"
 import * as Effect from "effect/Effect"
 import { imageBuildProgram } from "../../../apps/effect-ci/src/standalone-program.ts"

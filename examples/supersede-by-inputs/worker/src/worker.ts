@@ -50,7 +50,7 @@ export const SupersedeWorkflow = Cloudflare.workflowEntrypoint<unknown, Environm
   checkout: environment => async checkout => {
     using repo = await environment.ARTIFACTS.get(environment.REPOSITORY)
     const token = await repo.createToken("read", 600)
-    try { await checkout(token.plaintext) } finally { await repo.revokeToken(token.plaintext).catch(() => false) }
+    await checkout(token.plaintext)
   },
   // The run's branch is its event's ref. main is the protected default branch.
   supersede: (environment, { exports, parameters }) => Cloudflare.branchSupersede({

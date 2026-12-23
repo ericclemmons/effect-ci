@@ -30,10 +30,11 @@ gh variable set EFFECT_CI_REMOTE_URL --body https://<worker>.<subdomain>.workers
 ## 3. Replace the job's steps
 
 ```yaml title=".github/workflows/ci.yml"
-- uses: actions/checkout@v4
-  with: { fetch-depth: 0, persist-credentials: false }
-- run: git checkout -B "gh/pr-${{ github.event.pull_request.number }}"
-- run: npx --yes effect-ci push --force --format=text
+- uses: actions/checkout@v7
+  with: { fetch-depth: 0 }
+- uses: actions/setup-node@v7
+  with: { node-version: 24 }
+- run: npx effect-ci push
   env:
     EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
     CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

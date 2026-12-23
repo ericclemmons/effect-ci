@@ -37,6 +37,7 @@ import { cliVersion } from "./version.ts"
 import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
 import { changedVariables } from "./changed-variables.ts"
+import { stepsAhead } from "./steps-ahead.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
@@ -308,6 +309,19 @@ const pushThroughHost = async (options: {
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 2, ok: true, ...facts, ...approvals, ...(overBudget?.length ? { overBudget } : {}), ...more }))
 }
 
+/** A GitHub Actions run for a pull request checks out GitHub's merge commit, detached. It is pushed as
+ * gh/pr-<number>, a branch GitHub owns: each update makes a new merge commit, so it replaces the host's copy.
+ * Only the number is read. The pull request's branch name is its author's choice and never reaches Git.
+ * Any other event (a push to main included) pushes the checked-out branch, never replaced. */
+export const actionsPullRequest = (env: NodeJS.ProcessEnv, read = (path: string) => readFileSync(path, "utf8")): { readonly branch: string } | undefined => {
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_EVENT_NAME !== "pull_request") return undefined
+  let number: unknown
+  try { number = (JSON.parse(read(env.GITHUB_EVENT_PATH ?? "")) as { pull_request?: { number?: unknown } }).pull_request?.number } catch {}
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "GitHub Actions said pull_request, but its event file has no pull request number")
+  return { branch: `gh/pr-${number}` }
+}
+
 /** `ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
 const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
@@ -323,17 +337,21 @@ container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
 origin when it points at the host, else cloudflare, added on first use). --force
 replaces the host's branch even when it isn't an ancestor of HEAD (a rebased or
-amended branch, or a mirror of one). --env-file loads host settings from a file.`)
+amended branch, or a mirror of one). --env-file loads host settings from a file.
+
+In GitHub Actions, a pull_request run pushes as gh/pr-<number> and replaces it;
+other events push the checked-out branch.`)
   const to = args[0] === "--to" ? args[1] : undefined
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>] [--force]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push runs inside a Git repository")
-  const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  const pullRequest = actionsPullRequest(process.env)
+  const branch = pullRequest?.branch ?? gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`${force ? "+" : ""}HEAD:refs/heads/${branch}`],
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`${force || pullRequest ? "+" : ""}HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
@@ -446,7 +464,7 @@ const hostRun = async (found: ReadonlyArray<{ readonly id: string; readonly even
   const { steps, containers } = seen.take(), at = found.flatMap(({ events }) => events.map(({ timestamp }) => timestamp)), id = found[0]?.id
   return { ...(id ? { id } : {}), ok: !found.some(({ events }) => events.some(({ type }) => /^workflow_(errored|terminated)$/.test(type))), totalMs: timeline.totalMs,
     steps: hostSteps(steps, times?.stored ?? (at.length ? Math.min(...at) : 0), at.length ? Math.max(...at) : undefined),
-    calls: [...timeline.push?.rows ?? [], ...timeline.rows].filter(row => !row.uncovered).map(({ lane, runId, name, where, startMs, endMs }) => ({ ...(runId === "push" || lane === "run" ? {} : { step: lane }), name, where, startMs, endMs })),
+    calls: [...timeline.push?.rows ?? [], ...timeline.rows].filter(row => !row.uncovered).map(({ lane, runId, name, where, startMs, endMs, script }) => ({ ...(runId === "push" || lane === "run" ? {} : { step: lane }), name, where, startMs, endMs, ...(script ? { script } : {}) })),
     host: { ...(id ? { url: `${origin}/runs/${id}` } : { earlier: true }), ...(timeline.push && !timeline.push.hostOnly ? { pushMs: timeline.push.totalMs } : {}), ...(containers ? { containers } : {}) } }
 }
 
@@ -472,12 +490,12 @@ const budgetsAfterPush = async (root: string, connection: ReturnType<typeof host
  * `--budgets` checks the runs' median phase times against `.agents/budgets.json` instead, and fails over them. */
 const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
-  if (requested !== undefined && requested !== "text" && requested !== "json")
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci profile supports --format=text or --format=json")
-  const format: OutputFormat = requested ?? detected
+  if (requested !== undefined && requested !== "text" && requested !== "json" && requested !== "otlp")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci profile supports --format=text, --format=json or --format=otlp")
+  const otlp = requested === "otlp", format: OutputFormat = otlp ? "json" : requested ?? detected
   const runs = input.filter(arg => !arg.startsWith("-"))
-  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile [<step, run or commit>] [--format=text|json]
-       ci [--env-file <path>] profile <run> <step> [--format=text|json]
+  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile [<step, run or commit>] [--format=text|json|otlp]
+       ci [--env-file <path>] profile <run> <step> [--format=text|json|otlp]
        ci [--env-file <path>] profile <run> <after run> [--format=text|json]
        ci [--env-file <path>] profile <run>... --budgets[=<file>] [--format=text|json]
 
@@ -487,13 +505,17 @@ checkout, whichever was later. It never runs anything. A step has the name ci ru
 gives it: the last run that had it, with only its calls and those of the steps it needed.
 A run is its id or its URL; a commit is anything Git can name. With two runs,
 compare their phases before → after.
+--format=otlp prints the run as an OpenTelemetry trace, for any viewer that opens
+OTLP JSON: ci profile --format=otlp > trace.json
 --budgets fails when the runs' median time in a phase is over its budget in
 .agents/budgets.json. Give three runs, so one slow Container fails nothing.
 A Container start over 2 s is cold: listed apart, not counted.`)
   const budgetsFlag = input.find(arg => arg === "--budgets" || arg.startsWith("--budgets="))
   if ((budgetsFlag && runs.length < 1) || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile [<step, run or commit>], ci profile <run> <step>, ci profile <run> <after run>, or ci profile <run>... --budgets")
   const { onlyOf, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } = await import("./profile.ts")
+  const oneTrace = () => new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--format=otlp is for one run: ci profile [<run or commit>] [<step>] --format=otlp")
   if (budgetsFlag) {
+    if (otlp) throw oneTrace()
     const path = budgetsFlag.includes("=") ? resolve(cwd, budgetsFlag.slice("--budgets=".length)) : join(gitOptional(cwd, "rev-parse", "--show-toplevel") ?? cwd, budgetsFile)
     const budgets = await projectBudgets(path)
     if (!budgets) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `No budgets at ${path}`)
@@ -514,16 +536,18 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     // What a reused step took is in the run that did the work.
     const did = from === undefined ? undefined : records.find(run => run.id === from), run = did ?? local
     const lanes = asked && neededBy(run, asked.id), timeline = lanes ? onlyOf(localTimeline(run), lanes) : localTimeline(run)
+    if (otlp) return console.log(JSON.stringify((await import("./otlp.ts")).otlpOf(run, localTimeline(run), { began: run.at, name: run.command, version: cliVersion(), only: lanes })))
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: run.ok, command: "profile", ...(asked ? { step: asked.id, ...(from === undefined ? {} : { reusedIn: local.id }) } : {}),
       ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))
     if (asked?.status === "reused") console.log(`${asked.id} reused${from === undefined ? "" : ` from ${from}`}${asked.thenMs === undefined ? "" : ` · ${(asked.thenMs / 1000).toFixed(1)} s then`}`)
     if (asked?.status === "reused" && !did) return console.log(`The run that did the work isn't kept here. To run it again: ci run ${runs.at(-1)} --force`)
-    return console.log(`${asked ? `${asked.id} · ` : ""}${run.command} · ${new Date(run.at).toLocaleString()} · ${run.id}\n${whyLines(asked ? run.steps.filter(({ id }) => id === asked.id) : run.steps).map(line => `${line}\n`).join("")}${renderTimeline(timeline, { colour: inColour(), ...(asked ? { leastMs: 10 } : {}) })}`)
+    return console.log(`${asked ? `${asked.id} · ` : ""}${run.command} · ${new Date(run.at).toLocaleString()} · ${run.id}\n${whyLines(asked ? run.steps.filter(({ id }) => id === asked.id) : run.steps, run.steps).map(line => `${line}\n`).join("")}${renderTimeline(timeline, { colour: inColour(), ...(asked ? { leastMs: 10 } : {}) })}`)
   }
   // Neither a step that ran here, a commit nor a run: nothing to look back at.
   const name = step ? undefined : runs.length === 2 ? await namesRun(runs[1]!, root) ? undefined : runs[1] : runs[0] !== undefined && !await namesRun(runs[0], root) ? runs[0] : undefined
   if (name !== undefined) {
     const run = `ci run ${name}`
+    if (otlp) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${name} hasn't run yet, so it has no trace: ${run}`)
     return console.log(format === "json" ? JSON.stringify({ schemaVersion: 2, ok: true, command: "profile", step: name, steps: [], more: run }) : `${name} hasn't run ${runs.length === 2 ? `in ${runs[0]}` : "here"} yet: ${run}`)
   }
   const connection = hostConnection(cwd)
@@ -533,17 +557,25 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     if (!whole.runs.length && ciSeconds === undefined) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `The host has no run of ${revision?.slice(0, 7) ?? runs[0]}`)
     const run = await hostRun(found, whole, times, new URL(connection.remoteUrl).origin), asked = step && run.steps.find(({ id }) => id === step.id)
     const lanes = step && neededBy(run, step.id), timeline = lanes ? onlyOf(whole, lanes) : whole
+    if (otlp) {
+      // The timeline's 0, as in timelineOf.
+      const began = times?.stored ?? Math.min(...found.flatMap(({ events }) => events.map(({ timestamp }) => timestamp)))
+      if (!Number.isFinite(began) || step && !asked) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `${step ? `${step.id} hasn't run there` : "No run: earlier results answered it"}, so it has no trace`)
+      const { otlpOf, stillGoing } = await import("./otlp.ts")
+      return console.log(JSON.stringify(otlpOf(run, whole, { going: stillGoing(found), began, name: "CI", revision, version: cliVersion(), only: lanes })))
+    }
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: run.ok, command: "profile", ...(step ? { step: step.id } : {}), ...(revision ? { revision } : {}),
       ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))
     if (step && !asked) return console.log(`${step.id} hasn't run in ${runs[0]}: ci run ${step.id}`)
     if (revision) console.log(`commit ${revision.slice(0, 7)}${ciSeconds === undefined ? "" : `: CI ${ciSeconds.toFixed(1)} s after the code was stored`}`)
     if (asked?.status === "reused") return console.log(`${asked.id} reused in ${run.id}: nothing it reads changed`)
     if (asked?.status === "skipped" || asked && !timeline.runs.length) return console.log(`${asked.id} didn't run in ${run.id}${asked.why ? `: it ${whyText(asked.why)}` : ""}`)
-    for (const line of whyLines(asked ? [asked] : run.steps)) console.log(line)
+    for (const line of whyLines(asked ? [asked] : run.steps, run.steps)) console.log(line)
     if (timeline.runs.length || timeline.push) console.log(renderTimeline(timeline, { colour: inColour(), ...(step ? { leastMs: 10 } : {}) }))
     if (!timeline.runs.length) console.log("No run: earlier results answered it.")
     return
   }
+  if (otlp) throw oneTrace()
   const profiles = await Promise.all(runs.map(async run => profileOf(runIdOf(run), await runEvents(connection, runIdOf(run)))))
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
   else console.log(renderProfile(profiles[0]!, profiles[1]))
@@ -1345,7 +1377,7 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } catch (error) {
         if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
           keepPassedSteps(root, ended)

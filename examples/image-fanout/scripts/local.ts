@@ -12,7 +12,7 @@ import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { dockerfileImageName } from "@effect-ci/ci/internal"
+import { dockerfileImageName } from "effect-ci/internal"
 import { checks, install } from "../src/workflow.ts"
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..")

@@ -143,6 +143,8 @@ export interface DependencyImage {
   readonly image?: { readonly name: string; readonly ref: string; readonly key: string; readonly foundation: string };
   /** The last build that failed: the image it was for, its run, and why. The image in use stays. */
   readonly failed?: { readonly name: string; readonly run: string; readonly why: string };
+  /** The image being built, by which run, since when. */
+  readonly building?: { readonly name: string; readonly run: string; readonly at: number };
 }
 
 /** What a run starts with: the project's image, or why its checks install. */
@@ -163,6 +165,11 @@ export interface DependencyChoice {
 
 export const tooSlow = "the host took too long to read the commit's dependencies";
 
+/** A build says when it ends, unless its run was lost: after this long, in ms, it isn't running. */
+const longestBuild = 3_600_000;
+/** What three small projects took, from the landing to the image in use. */
+const buildTime = "a small project's takes about 3 minutes";
+
 /** Choose a run's image. Only `landed` (a commit the host landed on the default branch) builds one. */
 export const chooseDependencies = async (options: {
   readonly repo: string;
@@ -171,6 +178,7 @@ export const chooseDependencies = async (options: {
   /** How long to wait for `key`, in ms. */
   readonly limit: number;
   readonly current: () => Promise<DependencyImage | undefined>;
+  readonly now?: number;
 }): Promise<DependencyChoice> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dependencies = await Promise.race([options.key(), new Promise<DependencyKey>(resolve => {
@@ -185,8 +193,12 @@ export const chooseDependencies = async (options: {
   if (current?.image?.foundation === imageFoundation(dependencies.base)) return { key, made, imageRef: current.image.ref,
     ...(current.image.key === key ? {} : { older: true as const }), ...build };
   // The key even without an image: a pass from an install counts in the image that holds the same install.
-  if (current?.failed?.name === name) return { key, made, reason: `the image ${failed}`, ...build };
-  return { key, made, reason: `the project has no image yet; ${landed ? "this run started its build" : "one is built when a commit lands on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
+  const now = options.now ?? Date.now(), run = dependencyRunId(name, now), { building } = current ?? {};
+  // This landing starts it, unless today's attempt failed.
+  const by = building && now - building.at < longestBuild ? building : landed && current?.failed?.run !== run ? { run, at: now } : undefined;
+  if (!by && current?.failed?.name === name) return { key, made, reason: `the image ${failed}`, ...build };
+  // One line without `;`: a check's terminal shows it up to there (standalone-program.ts installedBy).
+  return { key, made, reason: `the project has no image yet: ${by ? `it is being built since ${new Date(by.at).toISOString().slice(11, 16)} UTC (${by.run}), and ${buildTime}` : "one is built when a commit lands on the default branch"}${failed ? `. The last ${failed}` : ""}`, ...build };
 };
 
 /** A build's run: one attempt a day for each image, so a failing build isn't repeated on every landing. */
@@ -210,5 +222,5 @@ export const setupDependencies = async (options: {
   // Only the host's own part is another: not for a project that may get no push for weeks.
   if (current?.image?.key === dependencies.key && current.image.foundation === imageFoundation(dependencies.base))
     return { message: "the project's image is ready: checks install nothing. The next commit that lands builds it again for this version of the host, in the background" };
-  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed. It goes on in the background: until it is ready, checks install`, build: { name, dependencies, revision: head.revision } };
+  return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed. It goes on in the background: until it is ready, checks install (${buildTime})`, build: { name, dependencies, revision: head.revision } };
 };

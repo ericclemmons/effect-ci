@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
@@ -17,7 +17,7 @@ type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, deployTokenKnown, revokeRunCredentials, runEnvironment, runEventName, type Minting, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -25,6 +25,7 @@ import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
+import { unreadableHosts } from "./secret-proxy.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
@@ -255,7 +256,6 @@ async function route(request: Request, environment: Environment, context: Execut
           return made;
         } },
         environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
-        later: work => context.waitUntil(work),
         workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,
@@ -397,7 +397,8 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   const landed = needsLanded(secrets) && await (remote?.event ? landedEventRun : hostLandedRun)(environment, exports, parameters);
   const held = runSecrets(hostSecrets(environment), landed);
   const deploys = deployTokenFor(environment, { landed, ...(parameters.ref ? { ref: parameters.ref } : {}), event: remote?.event, queue: remote?.queue });
-  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
+  const unreadable = unreadableHosts(environment);
+  return Object.fromEntries(secrets.map(name => [name, unreadable.includes(name) ? "\0unreadable hosts" : name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
     : held[name] ?? (isWithheld(environment)(name) ? "\0withheld" : null)]));
 };
 /** Whether this host has `name`: a run that doesn't get it then isn't allowed to, which is not the same as nobody having set it. */
@@ -453,6 +454,9 @@ const timedSupersede = (plain: Awaited<ReturnType<typeof runSupersede>>, calls: 
   ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
   ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}),
   changes: (from: string, to: string) => calls.time("worker", "changes between commits", () => plain.changes(from, to)),
+  ...(plain.pushed ? { pushed: (commit?: string) => calls.time("worker", "the branch's own runs", () => plain.pushed!(commit)) } : {}),
+  ...(plain.landings ? { landings: () => calls.time("worker", "what landed", () => plain.landings!()) } : {}),
+  ...(plain.mainLandings ? { mainLandings: () => calls.time("worker", "what landed", () => plain.mainLandings!()) } : {}),
   ...(plain.variables ? { variables: { ...plain.variables, ...(plain.variables.plain ? { plain: () => calls.time("worker", "givenPlain", async () => plain.variables!.plain!()) } : {}) } } : {}) } : plain;
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
@@ -554,6 +558,12 @@ const releaseContainer = (exports: unknown, name: string, reason: string) => ret
 /** The CI.image each attempt's plan asked for, by the attempt's own parameters: in memory, as a replay asks again. */
 const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
+/** The Containers this try of a run is done with. They stop beside its last steps: it ends once they have. */
+const releasing = new WeakMap<object, Array<Promise<unknown>>>();
+const besideTheEnd = async (parameters: object, work: Promise<unknown>): Promise<void> => {
+  const going = releasing.get(parameters);
+  if (going) going.push(work); else await work;
+};
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
 /** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
@@ -601,12 +611,23 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
       variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }, () => { already = true; }) };
 };
+/** The checks of a pushed commit, planned for its own event and with no Container, as its run would ask about them. Undefined: a run decides. */
+const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.WorkflowParameters) => {
+  const { event } = projectEvent(pushed), planned = projectRoot(environment) === "." ? await isolatePlanner(environment, pushed)?.([], ".agents/ci.ts") : undefined;
+  const own = planned && !("refused" in planned) ? answerableChecks(planned.planned, event) : undefined;
+  return own && { checks: own.checks.map(checkCommands({ root: ".", reports: true, trusted: true, event }).askedCheck), skipped: own.skipped };
+};
 /** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
-const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit }: AnsweredBy): Promise<AnsweredBy> => {
+const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit, reused = [] }: AnsweredBy): Promise<AnsweredBy> => {
   const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
-  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}` };
+  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}`, reused };
+  // The branch's last push started no run: an earlier one of that branch answered it.
+  for (const run of pushed?.runs ?? []) {
+    const by = await runIndex(exports).answeredBy?.(run).catch(() => undefined);
+    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}`, reused };
+  }
   // Its checks passed one by one, over more than one run.
-  return { run: first, commit, why: "checks passed" };
+  return { run: first, commit, reused };
 };
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
@@ -639,13 +660,19 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // `later`: other requests may wait for the same read, so this push doesn't end before it does.
     if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
+    const answers = new Map<string, Promise<Cloudflare.ReusedCheck | undefined>>();
+    const ask = async (check: AskedCommand) => {
+      const key = await askedKey(check), known = answers.get(key) ?? calls.time("worker", "reuse question", () => asked!.question!.ask(check));
+      answers.set(key, known);
+      return known;
+    };
     const asking = async () => {
       const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
       const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
       const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
       const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
       asked = { parameters, question };
-      return question && { changes: question.changes, ask: (check: AskedCommand) => calls.time("worker", "reuse question", () => question.ask(check)) };
+      return question && { changes: question.changes, ask: (check: AskedCommand) => ask(check) };
     };
     // Only the newest landing gets here (`nothingSince`). The queue's own candidates and other branches have no part in main's list.
     const landing = at.main ? { commit: revision, coordinator: timedCalls(calls, "coordinator",
@@ -653,11 +680,23 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // Of main's, only the checks this branch's run starts with too, whatever its event.
     const told = await askKept(kept, asking(), landing, own ? kept.checks : kept.checks.filter(check => first.has(check.stepId)));
     if (!told || !asked) return undefined;
-    const { same, mustRun } = told, { parameters, question } = asked;
-    const by = own && same && !mustRun.length ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question!.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
+    const { same } = told, { parameters, question } = asked;
+    let { mustRun } = told, by: AnsweredBy | undefined, asks = kept.checks;
+    // Its own first push, which may need nothing: main's plan was made for another event, so this commit is planned for its own.
+    if (!own && same && !mustRun.length && first.size) {
+      const planned = await calls.time("worker", "plan", () => plannedByPush(timed, pushed)).catch(error => { console.warn("[answer] not planned", String(error)); return undefined; });
+      if (planned) {
+        asks = planned.checks;
+        const passed = await Promise.all(asks.map(async check => !!await ask(check)));
+        mustRun = planned.checks.filter((_, index) => !passed[index]);
+        if (!mustRun.length) by = { run: kept.run, commit: kept.commit, checks: planned.checks.map(check => check.stepId), skipped: planned.skipped, why: ["checks passed on main, nothing they read changed", ...planned.skipped].join("; ") };
+      }
+    } else by = own && same && !mustRun.length ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question!.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
-    const answer = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { run: by.run, commit: by.commit, why: passedInQueue } : by;
+    // Each was asked above: its answer is there.
+    const heard: AnsweredBy | undefined = by && { ...by, reused: (await Promise.all(asks.map(async check => { const pass = await ask(check); return pass ? [{ check: check.stepId, ...pass.reused }] : []; }))).flat() };
+    const answer = heard && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, heard) : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
     const ahead = same && later ? mustRun.flatMap(check => first.get(check.stepId) ?? []) : [];
@@ -755,13 +794,20 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
+        ...(signsReceipts(parameters) ? {} : { unsigned: true }),
         ...projectEvent(parameters),
-        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle),
+        releaseCheckpoint: handle => besideTheEnd(parameters, releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle)
+          .catch(error => console.warn("[approval-checkpoint] not released", { instanceId, error: String(error) }))),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
         releasePlan: () => releaseContainer(exports, workspace, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
-        releaseCheck: stepId => releaseCheck(exports, parameters, instanceId, stepId),
+        releaseCheck: stepId => {
+          const started = Date.now();
+          return besideTheEnd(parameters, releaseCheck(exports, parameters, instanceId, stepId)
+            .then(() => console.info("[phase] check Container stopped", { revision: parameters.revision, check: stepId, ms: Date.now() - started })));
+        },
+        holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
           // The push that started this run just asked. In a CI.image it is another question, and a check that waited for
@@ -784,7 +830,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           const supersede = await runSupersede(environment, { exports, parameters });
           if (!supersede) return false;
           const given = async ({ secrets, ...asked }: AskedCommand) => ({ ...asked, variables: await Cloudflare.sealedVariables(supersede, secrets), run: workspace, commit: parameters.revision });
-          return !!await Cloudflare.approvedResult(supersede, { ...await given(check), asked: check.asked, sameFiles: check.sameFiles, later: check.later && await Promise.all(check.later.map(given)) });
+          return !!await Cloudflare.approvedResult(supersede, { ...await given(check), asked: check.asked, ahead: check.ahead === true, sameFiles: check.sameFiles, later: check.later && await Promise.all(check.later.map(given)) });
         } }),
         landedLater: () => landedLater(environment as unknown as Environment, exports, parameters),
         replaced: async stepId => replacedCommit(await (await runSupersede(environment, { exports, parameters }))?.coordinator.replaced(instanceId), stepId),
@@ -851,7 +897,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed }, minting(run.exports));
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
-              isWithheld(environment as unknown as Environment)) };
+              isWithheld(environment as unknown as Environment), unreadableHosts(environment)) };
         })(),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},
@@ -960,6 +1006,7 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
   const id = `${dependencyRunId(build.name, Date.now())}-setup-${Date.now().toString(36)}`;
   await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision: build.revision,
     build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters });
+  await imageStore(exports).buildingDependencyImage(repo, { name: build.name, run: id, at: Date.now() });
   console.info("[dependencies] setup build started", { id, repo });
   return { message, instanceId: id };
 };
@@ -994,7 +1041,10 @@ const startDependencies = async (environment: Environment, exports: unknown, par
       // Already created today (a concurrent landing, or a failed attempt): that one stands.
       await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: parameters.repository, ref: parameters.ref,
         revision: parameters.revision, build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters })
-        .then(() => console.info("[dependencies] build started", { id, repo }), error => console.info("[dependencies] build not started", { id, error: String(error) }));
+        .then(async () => {
+          await store.buildingDependencyImage(slot, { name: build.name, run: id, at: Date.now() });
+          console.info("[dependencies] build started", { id, repo });
+        }).catch(error => console.info("[dependencies] build not started", { id, error: String(error) }));
     }
     console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, image: choice.imageRef, reason: choice.reason });
     return choice;
@@ -1018,7 +1068,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const target = hostRegistry(environment);
       const token = await imageToken(environment, exports, instanceId);
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
-      return prepareImage(target, pushed, token, { attempts: 150 });
+      return prepareImage(target, pushed, token, { minutes: 12 });
     });
     await step.do("use the dependency image", () => store.setDependencyImage(slot, { name, ref, key: dependencyBuild(parameters)!.key, foundation: imageFoundation(dependencyBuild(parameters)!.base) }, Date.now()));
     console.info("[dependencies] image ready", { repo, name, ref });
@@ -1054,10 +1104,12 @@ export class EffectCIWorkflow extends RunWorkflow {
       checkEnds.set(payload, end => { ended.push(end); ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
       const planned: { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
       plans.set(payload, planned);
+      const stopping: Array<Promise<unknown>> = [];
+      releasing.set(payload, stopping);
       const result = markReused(await super.run({ ...event, payload }, step).catch((error: unknown) => {
         const ask = imageAsks.get(payload);
         throw ask ? new ImageAsked(ask) : error;
-      }).finally(() => Promise.all(ends)), ended);
+      }).finally(() => Promise.all([...ends, ...stopping])), ended);
       done = GitHubCloudflare.runBuild(event.payload) === undefined;
       const { plan, asked } = planned, checks = plan?.checks.flatMap(id => asked.get(id) ?? []);
       // Green, and it asked about every check it planned: a forced run, or one that left a check to another commit, didn't.

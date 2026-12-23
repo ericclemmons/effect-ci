@@ -127,7 +127,9 @@ runs: what a command with a secret writes is never kept for reuse.
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
 ✓ passed in <…> s                                               ran 2 · reused 3
 
-  ⚡ 3 reused  build, test, pack
+  ⚡ build  reused: inputs unchanged
+  ⚡ test   reused: inputs unchanged
+  ⚡ pack   reused: inputs unchanged
 ```
 
 Change the code without a new version, and npm refuses it:

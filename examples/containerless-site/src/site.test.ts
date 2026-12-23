@@ -73,7 +73,7 @@ test(
         contents: `
     import {SiteRevisions} from './worker.ts';
     import {buildSite,serveSite,digest,filesFor} from './site.ts';
-    import * as CI from '@effect-ci/ci';
+    import * as CI from 'effect-ci';
     import * as Effect from 'effect/Effect';
     import workflow,{SiteHost} from '../.agents/ci.ts';
     export class Revisions extends SiteRevisions {

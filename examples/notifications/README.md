@@ -41,18 +41,17 @@ repository@commit and Dashboard, and one thread reply with the step list. Both
 update in place (`chat.postMessage`, then `chat.update`):
 
 ```text
-✓ notifications · deploy · 4 steps done
+∗ notifications · Ship it? · Awaiting review · 2 steps done
 acme/shop@0123456 • Dashboard
 └ thread
   1. ✅ lint
   2. ✅ build
-  3. ✅ Ship it? by eric — approved
-  4. ✅ deploy
+  3. ⏳ *Ship it?* — waiting
+  4. ○ deploy
 ```
 
-While an approval waits, the summary reads `∗ notifications · Ship it? · Awaiting
-review · 2 steps done`, and the thread shows the question with Approve and
-Reject buttons.
+The thread lists every step from the start, with the current one in bold. While an
+approval waits, it also shows the question with Approve and Reject buttons.
 
 ## Write your own notifier
 

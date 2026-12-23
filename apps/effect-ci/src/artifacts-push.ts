@@ -5,7 +5,9 @@ import { runEventName } from "./deploy-credentials.ts";
 import { answering } from "./answering.ts";
 import { MissingObject, readObject } from "./read-object.ts";
 import type { Calls } from "./timed-calls.ts";
+import type { AnsweredCheck } from "./run-steps.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
+import { artifactsTree } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
 export interface ArtifactsEnvironment {
@@ -51,8 +53,19 @@ export interface RunIndex {
 }
 /** A green run, and its commit. */
 export interface AnsweredBy { readonly run: string; readonly commit: string; /** Why the push started no run, unless it is `nothingChanged`. */ readonly why?: string;
-  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true }
+  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true 
+  /** This commit's own checks, when `run` had others: main's, which may deploy too. */ readonly checks?: ReadonlyArray<string>;
+  /** Each check of this commit, and the pass that answered it. Said to the pusher, not kept. */ readonly reused?: ReadonlyArray<AnsweredCheck>;
+  /** Those this event has nothing for: `ship: skipped, only on main`. */ readonly skipped?: ReadonlyArray<string> }
 export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
+/** `⚡ lint: reused from 7ffcb8d: inputs unchanged`. */
+export const reusedLine = ({ check, commit, why }: { readonly check: string; readonly commit?: string | undefined; readonly why?: string | undefined }) =>
+  `⚡ ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`.replace(/[\r\n]+/g, " ");
+/** What a push hears about a commit an earlier run answered: a line for each check, then the commit's own. `said`: lines it heard already. */
+export const answeredLines = (label: string, { reused = [], skipped = [], why }: Pick<AnsweredBy, "reused" | "skipped" | "why">, after = "", said: ReadonlyArray<string> = []): ReadonlyArray<string> => {
+  const passed = !reused.length ? why ?? nothingChanged : why?.startsWith("already passed") ? why : ["checks passed", ...skipped].join("; ");
+  return [...reused.map(reusedLine).filter(line => !said.includes(line)), `✓ ${label}: ${passed}${after}`];
+};
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
 export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>
@@ -115,15 +128,17 @@ export const pushedRuns = async (index: RunIndex, repo: string, revision: string
 
 /** The run index key of the last commit with these files whose branch push the host ran. */
 const pushedTreeKey = (tree: string) => `tree/${tree}`;
-/** `revision`'s files, as Artifacts names them: never as a push, the CLI or a Container says. */
-const treeOf = async (environment: ArtifactsEnvironment, repo: string, revision: string) => {
-  using artifacts = await environment.ARTIFACTS!.get(repo);
-  return (await artifacts.readCommit(revision))?.treeHash;
-};
-/** The host started a run for a push of `revision` to a branch, not the default one. Best effort: without it the queue runs a squash of it again. */
+/** Await it before the push ends: other requests may wait for the same read. */
+const treeOf = (environment: ArtifactsEnvironment, repo: string, revision: string) => artifactsTree(environment.ARTIFACTS!, repo, revision).catch(() => undefined);
+/** The host started a run for a push of `revision` to a branch, not the default one, or an earlier run answered it. Best effort: without it the queue runs a squash of it again. */
 const pushedTree = async (index: RunIndex | undefined, repo: string, revision: string, asked: Promise<string | undefined>) => {
   const tree = await asked;
   if (tree) await index?.setRunFor(repo, pushedTreeKey(tree), revision).catch(() => undefined);
+};
+/** An earlier run answered this push to a branch: the queue finds the branch's passes by it all the same. */
+const answeredPush = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, ref: string, revision: string, main: string) => {
+  await Promise.all([index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined),
+    ref === `refs/heads/${main}` ? undefined : pushedTree(index, repo, revision, treeOf(environment, repo, revision))]);
 };
 /** `pushedRuns` of a commit in the queue, or, when it was never pushed to a branch (`ci merge` squashes one into a new commit), of the last one
  * with the very same files that was. This only finds a commit: its passes are held to the same rules (`pushedResult`). */
@@ -229,8 +244,9 @@ const workersModule = (): Promise<unknown> => import("cloudflare:workers");
 /** A replaced main base stays this long: checks already reading it as their baseline finish. */
 const unpinnedBase = 10 * 60_000;
 
-/** With a read token on `repo` and the GitPackStore: `work`, best effort, past the response. */
-const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>): Promise<void> => {
+/** With the GitPackStore and `ask`, which reads `repo` from Artifacts: `work`, best effort, past the response.
+ * Its read token is made when it first asks: most of the time everything is stored already. */
+const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, ask: Ask) => Promise<void>): Promise<void> => {
   const started = Date.now();
   const running = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
@@ -239,9 +255,14 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
     const binding = (workers?.env as ArtifactsEnvironment | undefined)?.ARTIFACTS;
     if (!packs || !binding) return;
     using artifacts = await binding.get(repo);
-    const token = await artifacts.createToken("read", 120);
-    try { await work(name => packs.getByName(name), artifacts, token.plaintext); }
-    finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
+    let token: ReturnType<ArtifactsRepo["createToken"]> | undefined;
+    const signIn = () => token ??= artifacts.createToken("read", 120);
+    const ask = Object.assign(async (request: Request) => {
+      const signed = new Request(request);
+      signed.headers.set("authorization", `Bearer ${(await signIn()).plaintext}`);
+      return fetch(signed);
+    }, { soon: () => void signIn().catch(() => undefined) });
+    await work(name => packs.getByName(name), artifacts, ask);
     console.info(label, { ms: Date.now() - started });
   })().catch(error => console.warn(label, "failed", String(error)));
   (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(running), () => undefined);
@@ -249,6 +270,8 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
 };
 
 type ArtifactsRepo = Awaited<ReturnType<Artifacts["get"]>>;
+/** A signed-in request to Artifacts. `soon`: it is about to ask, so its token is made now. */
+type Ask = ((request: Request) => Promise<Response>) & { readonly soon: () => void };
 
 /** The Object that remembers which commit's pack is `repository`'s base, and what is known to come after it. */
 const mainBase = (packs: (name: string) => PackStub, repository: string) => packs(`${repository}:main-base`);
@@ -277,26 +300,47 @@ export async function* firstParents(artifacts: Pick<ArtifactsRepo, "readCommit">
  * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself.
  * Done once that ancestor is known, and remembered for the checks (GitPackStore): they needn't look for it too. */
 const prefetchRunCheckout = (repository: string, repo: string, revision: string): Promise<void> => new Promise(based =>
-  void withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
-    const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
-    const cache = packCache(packs);
-    const baseline = await checkoutBaseline(repository, revision, firstParents(artifacts, revision), cache);
+  void withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, ask) => {
+    // The checks ask ~0.8 s from now, and the pack alone takes Artifacts 0.5 s: what comes before it goes side by side.
+    ask.soon();
+    const parents = started(firstParents(artifacts, revision));
+    const { prefetchCheckout, checkoutBaseline, checkoutDeltaKeys } = await import("@effect-ci/cloudflare/git-checkout-proxy");
+    const cache = packCache(packs), base = mainBase(packs, repository).base();
+    // Most likely what is fetched next: a new pack's Object takes a while to open.
+    void base.then(async found => found && Promise.all((await checkoutDeltaKeys(repository, revision, found.commit)).map(key => packs(key).has()))).catch(() => undefined);
+    let remembered: Promise<void> | undefined;
+    const baseline = await checkoutBaseline(repository, revision, parents, { ...cache, base: () => base,
+      pushed: async (...known) => { remembered = cache.pushed?.(...known).catch(() => undefined); } });
     console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
-    based();
-    await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
+    void Promise.resolve(remembered).then(based);
+    const { has: _, ...claims } = cache;
+    // What came after a base is small, and new: claimed without asking first whether it is stored.
+    await prefetchCheckout(repository, revision, "", baseline ? claims : cache, ask, baseline);
+    await remembered;
   }).then(based));
+
+/** `list` with its first item already on its way. */
+async function* rest<A>(first: Promise<IteratorResult<A>>, list: AsyncGenerator<A>): AsyncGenerator<A> {
+  const { done, value } = await first;
+  if (!done) { yield value; yield* list; }
+}
+const started = <A>(list: AsyncGenerator<A>): AsyncGenerator<A> => {
+  const first = list.next();
+  first.catch(() => undefined);
+  return rest(first, list);
+};
 
 /** Main moved to `revision`: its pack becomes the repository's pinned base, the old one goes. */
 const pinBase = (repository: string, repo: string, revision: string) =>
-  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
+  withPacks(`[main-base] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, ask) => {
     const { pinMainBase } = await import("@effect-ci/cloudflare/git-checkout-proxy");
-    const outcome = await pinMainBase(repository, revision, token, packCache(packs), {
+    const outcome = await pinMainBase(repository, revision, "", packCache(packs), {
       pin: key => packs(key).pin(),
       unpin: key => packs(key).unpin(unpinnedBase),
       swap: (from, commit) => mainBase(packs, from).swapBase(commit),
       current: from => mainBase(packs, from).base(),
       landed: (from, base, commit, distance) => mainBase(packs, from).after("landed", base, commit, distance),
-    }, fetch, firstParents(artifacts, revision));
+    }, ask, firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
@@ -334,18 +378,19 @@ export async function dispatchArtifactsPush(
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
   const earlier = existing.state ? undefined : await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
-  if (earlier && "run" in earlier) return { skipped: `no check would run: ${earlier.run} answers it` };
+  if (earlier && "run" in earlier) {
+    await answeredPush(environment, index, event.source.repoName, event.payload.ref, event.payload.after, defaultBranch);
+    return { skipped: `no check would run: ${earlier.run} answers it` };
+  }
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
-  // Asked while the run starts: the push waits for nothing more.
-  const tree = treeOf(environment, event.source.repoName, event.payload.after).catch(() => undefined);
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, earlier);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
-  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
+  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, treeOf(environment, event.source.repoName, event.payload.after));
   return { instanceId: result.instanceId, started: result.started };
 }
 
-/** Mint a short-lived read token for this run's repository, revoke it after checkout.
+/** Mint a short-lived read token for this run's repository; it simply expires.
  * The token reaches only the host Git proxy, never the workspace. */
 export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters: WorkflowParameters) => {
   const name = artifactsRepoName(environment, parameters.repository);
@@ -353,9 +398,7 @@ export const artifactsCheckout = (environment: ArtifactsEnvironment, parameters:
   if (!name || !binding) return undefined;
   return async (checkout: (token: string | undefined) => Promise<void>) => {
     using repo = await binding.get(name);
-    const token = await repo.createToken("read", 600);
-    try { await checkout(token.plaintext); }
-    finally { await repo.revokeToken(token.plaintext).catch(() => false); }
+    await checkout((await repo.createToken("read", 600)).plaintext);
   };
 };
 
@@ -454,12 +497,11 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
   if (earlier && "run" in earlier) {
-    await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
+    await answeredPush(environment, index, repo, ref, revision, at.defaultBranch);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
-  const tree = treeOf(environment, repo, revision).catch(() => undefined);
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, earlier);
-  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
+  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, treeOf(environment, repo, revision));
   return "retry" in result ? undefined : result;
 };
 
@@ -532,8 +574,8 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
  * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
-  branch: string, base: string, revision: string, later?: Later, calls?: Calls): Promise<"ok" | "moved" | string> => {
-  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, later, calls);
+  branch: string, base: string, revision: string, calls?: Calls): Promise<"ok" | "moved" | string> => {
+  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, calls);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
@@ -556,29 +598,22 @@ export const dropRef = async (environment: ArtifactsEnvironment, repo: string, r
   const write = await artifacts.createToken("write", 60);
   try { await updateRef(remote, write.plaintext, ref, revision, zero); }
   catch { /* already gone */ }
-  finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
 };
 
-/** Move `branch` as the host, remembering the move so its own pushed event passes through.
- * `later`: the token is revoked after the answer, on a handle that closes only then. */
+/** Move `branch` as the host, remembering the move so its own pushed event passes through. */
 const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, branch: string,
-  before: string, after: string, later?: Later, calls?: Calls): Promise<"ok" | string> => {
-  const artifacts = await environment.ARTIFACTS!.get(repo);
+  before: string, after: string, calls?: Calls): Promise<"ok" | string> => {
+  using artifacts = await environment.ARTIFACTS!.get(repo);
   const minted = artifacts.createToken("write", 120);
   // Recorded before the branch can move.
   const recorded = Promise.resolve(index?.recordHostMove?.(repo, branch, before, after));
   const forget = () => index?.forgetHostMove?.(repo, branch, before, after).catch(() => undefined);
-  try {
-    const [{ remote }, write] = await Promise.all([artifacts.info(), minted, recorded])
-      .catch(async (error: unknown) => { await recorded.catch(() => undefined); await forget(); throw error; });
-    const move = () => updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
-    const moved = await (calls ? calls.time("worker", "push the landing", move) : move());
-    if (moved !== "ok") await forget();
-    return moved;
-  } finally {
-    const revoked = minted.then(write => artifacts.revokeToken(write.plaintext)).catch(() => false).finally(() => { artifacts[Symbol.dispose]?.(); });
-    if (later) later(revoked); else await revoked;
-  }
+  const [{ remote }, write] = await Promise.all([artifacts.info(), minted, recorded])
+    .catch(async (error: unknown) => { await recorded.catch(() => undefined); await forget(); throw error; });
+  const move = () => updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+  const moved = await (calls ? calls.time("worker", "push the landing", move) : move());
+  if (moved !== "ok") await forget();
+  return moved;
 };
 
 /** Where a take-back returns the branch: `before`, unless `before` is itself a raw push the host
@@ -626,8 +661,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Park the commit first, so it is never only on a branch the host is about to move.
   using artifacts = await environment.ARTIFACTS!.get(repo);
   const write = await artifacts.createToken("write", 120);
-  try { await updateRef(repository, write.plaintext, queueRef(defaultBranch, after), zero, after); }
-  finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+  await updateRef(repository, write.plaintext, queueRef(defaultBranch, after), zero, after);
   // Pending before the take-back, so a raw push on top of this one returns past it.
   const base = await trustedBase(index, repo, before);
   await index.setPendingMerge(repo, after, { branch: defaultBranch, base });

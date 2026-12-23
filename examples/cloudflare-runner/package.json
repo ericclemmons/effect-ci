@@ -10,7 +10,7 @@
     "trigger": "node ../../scripts/local-workflow.ts effect-ci-cloudflare-runner"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*"
   },
   "devDependencies": {

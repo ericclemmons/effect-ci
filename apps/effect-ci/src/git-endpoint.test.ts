@@ -93,7 +93,6 @@ const host = () => {
         ? { hash, author: { name: "agent", email: "agent@example.invalid" }, authoredAt: 1, committedAt: 1, ...commits.get(hash)! } : null,
       readTree: async (hash: string) => trees.get(hash) ?? null,
       createToken: async () => ({ plaintext: "write-token" }),
-      revokeToken: async () => true,
     }),
   } as unknown as Artifacts;
   const store = new Map<string, string>();
@@ -632,30 +631,6 @@ test("a commit that landed is answered before the queue's own ref of it is gone"
   assert.ok(!refs.has(own));
 });
 
-test("every token the queue makes to land a commit is revoked, each on a handle that is still open, also after the answer", async t => {
-  const { push, answerWith, environment, left, leave, restore } = host();
-  t.after(restore);
-  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base }));
-  const storage = environment.ARTIFACTS as unknown as { get: (repo: string) => Promise<object> }, get = storage.get.bind(storage);
-  const live = new Set<string>();
-  let made = 0, open = 0;
-  storage.get = async repo => {
-    let usable = true;
-    open++;
-    const wait = async () => { await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(usable, "used after it closed"); };
-    return { ...await get(repo),
-      createToken: async () => { await wait(); const plaintext = `token-${made++}`; live.add(plaintext); return { plaintext }; },
-      revokeToken: async (token: string) => { await wait(); return live.delete(token); },
-      [Symbol.dispose]() { usable = false; open--; } };
-  };
-  leave(Promise.resolve());
-  await push("refs/heads/main", base, fresh);
-  await Promise.all(left);
-  assert.ok(made > 1);
-  assert.deepEqual([...live], [], "none left alive");
-  assert.equal(open, 0, "every handle closed");
-});
-
 test("a commit that failed is answered only once the queue's own ref of it is gone: pushed again, it gets a new one", async t => {
   const { push, commit, refs, left, leave, restore } = host();
   t.after(restore);
@@ -680,23 +655,26 @@ test("git push of a branch moves the branch at once and streams its run", async 
 test("a branch's commit that no check would run for is answered in the push, with no run", async t => {
   const { created, push, answerWith, restore } = host();
   t.after(restore);
-  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", commit: base } : undefined);
+  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", commit: base, reused: ["lint", "build"].map(check => ({ check, commit: base, why: "inputs unchanged" })), skipped: ["ship: skipped, only on main"] } : undefined);
   const { progress, report } = await push("refs/heads/feature", zero, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/feature"]);
-  assert.ok(progress.includes("effect-ci: ✓ feature 3333333: checks passed, nothing they read changed: https://host.invalid/runs/earlier-run"), progress.join("\n"));
+  assert.deepEqual(progress.filter(line => /[✓⚡]/.test(line)), ["effect-ci: ⚡ lint: reused from bbbbbbb: inputs unchanged", "effect-ci: ⚡ build: reused from bbbbbbb: inputs unchanged",
+    "effect-ci: ✓ feature 3333333: checks passed; ship: skipped, only on main: https://host.invalid/runs/earlier-run"]);
   assert.deepEqual(created, []);
 });
 
 test("a commit for main that no check would run for lands in the push, with no run in the queue or on main", async t => {
   const { created, push, answerWith, refs, restore } = host();
   t.after(restore);
-  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, ...(queue ? {} : { why: "reused from 1111111: only the commit id changed" }) }));
+  const reused = [{ check: "lint", commit: base, why: "only the commit id changed" }];
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, why: "reused from bbbbbbb: only the commit id changed", reused: queue ? reused : [...reused, { check: "docs", commit: base, why: "inputs unchanged" }] }));
   const { progress, report } = await push("refs/heads/main", base, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
-  assert.deepEqual(progress.filter(line => line.includes("✓")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
-    "effect-ci: ✓ 3333333: checks passed, nothing they read changed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
-    "effect-ci: ✓ 3333333 on main: reused from 1111111: only the commit id changed (N s)"]);
+  assert.deepEqual(progress.filter(line => /[✓⚡]/.test(line)).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
+    "effect-ci: ⚡ lint: reused from bbbbbbb: only the commit id changed", "effect-ci: ✓ 3333333: checks passed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
+    // Only what this push hasn't said yet.
+    "effect-ci: ⚡ docs: reused from bbbbbbb: inputs unchanged", "effect-ci: ✓ 3333333 on main: checks passed (N s)"]);
   assert.deepEqual(created, []);
 });
 
@@ -939,7 +917,7 @@ test("a push says how each check ended, once, and a failed run names every check
   setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
-  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
+  assert.deepEqual(said.filter(line => /^[✓×↷⚡] /u.test(line)), ["⚡ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
     "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
     "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
   // What failed, how to see the rest, and apart from both, where its dependencies came from.
@@ -1069,9 +1047,9 @@ test("the push gate calls the merge queue again after the runtime's internal err
   assert.equal(calls, 3);
 });
 
-test("a request to storage waits only for what it needs, and its token is revoked on an open handle", async t => {
+test("a request to storage waits only for what it needs, and its handle closes once its token came", async t => {
   const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  let live = new Set<string>(), closed = 0, refuseEarly = false;
+  let made = 0, closed = 0, refuseEarly = false;
   const began: string[] = [];
   const open = async () => {
     let usable = true, known = false;
@@ -1080,35 +1058,30 @@ test("a request to storage waits only for what it needs, and its token is revoke
       info: () => call("info", () => { known = true; return { remote: "https://storage.invalid/app.git", defaultBranch: "main" }; }),
       createToken: (scope: string, seconds: number) => {
         const early = !known;
-        return call(`createToken ${scope} ${seconds}`, () => { if (refuseEarly && early) throw Error("not yet"); const plaintext = `token-${live.size}`; live.add(plaintext); return { plaintext }; });
+        return call(`createToken ${scope} ${seconds}`, () => { if (refuseEarly && early) throw Error("not yet"); return { plaintext: `token-${made++}` }; });
       },
-      revokeToken: (token: string) => call("revokeToken", () => live.delete(token)),
       [Symbol.dispose]() { usable = false; closed++; },
     };
   };
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = (async (_url: string, init: RequestInit) => { began.push(`fetch ${init.method}`); return new Response("0000"); }) as typeof fetch;
-  const later: Promise<unknown>[] = [];
   const ask = async (path: string, init: RequestInit = {}) => {
-    began.length = 0; later.length = 0; closed = 0; live = new Set();
+    began.length = 0; closed = 0;
     const response = await gitEndpoint(new Request(`https://host.invalid/git/app.git${path}`, init), { environment: { ARTIFACTS: { get: open } as unknown as Artifacts },
-      workflow: {} as never, runUrl: id => id, events: async () => new Response(""), queue: () => { throw Error("no queue"); }, later: work => { later.push(work); } });
+      workflow: {} as never, runUrl: id => id, events: async () => new Response(""), queue: () => { throw Error("no queue"); } });
     const answered = [...began];
     await response.arrayBuffer();
-    await Promise.all(later);
-    assert.equal(live.size, 0, "every token was revoked");
+    assert.equal(closed, answered.length ? 1 : 0, "its handle closed");
     return { status: response.status, answered };
   };
   for (const early of [false, true]) {
     refuseEarly = early;
     const again = early ? ["createToken write 60"] : [];
-    assert.deepEqual(await ask("/info/refs?service=git-receive-pack"), { status: 200, answered: ["createToken write 60", "info", ...again, "fetch GET", "revokeToken"] });
-    assert.deepEqual([began.length, closed, later.length], [4 + again.length, 1, 1], "the answer came before the revoke ended");
+    assert.deepEqual(await ask("/info/refs?service=git-receive-pack"), { status: 200, answered: ["createToken write 60", "info", ...again, "fetch GET"] });
   }
   refuseEarly = false;
   assert.deepEqual(await ask("/git-upload-pack", { method: "POST", body: "0000" }), { status: 200, answered: ["createToken read 600", "info", "fetch POST"] });
-  assert.equal(closed, 1);
   // Git's empty request before a large push asks storage nothing.
   assert.deepEqual(await ask("/git-receive-pack", { method: "POST", body: "0000", headers: { "content-length": "4" } }), { status: 200, answered: [] });
 });

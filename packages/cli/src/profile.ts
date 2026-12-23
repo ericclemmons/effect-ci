@@ -106,6 +106,17 @@ export interface TimelineRow {
   /** The rows after it with `inside` say what it did, so it covers none of its own time. */
   readonly split?: true
   readonly inside?: true
+  readonly script?: TimelineScript
+}
+/** What a row's command runs. */
+export interface TimelineScript { readonly text: string; readonly file?: string; readonly parts?: ReadonlyArray<{ readonly name: string; readonly startMs?: number; readonly endMs?: number }> }
+/** `of`, its times from `from`. */
+export const scriptFrom = (of: unknown, from: number): TimelineScript | undefined => {
+  const text = field(of, "text"), file = field(of, "file"), parts = field(of, "parts")
+  return typeof text !== "string" ? undefined : { text, ...(typeof file === "string" ? { file } : {}), ...(Array.isArray(parts) ? { parts: (parts as ReadonlyArray<unknown>).flatMap(part => {
+    const [name, start, end] = ["name", "start", "end"].map(key => field(part, key))
+    return typeof name !== "string" ? [] : [{ name, ...(typeof start === "number" && typeof end === "number" ? { startMs: Math.round(start - from), endMs: Math.round(end - from) } : {}) }]
+  }) } : {}) }
 }
 /** CI, from when the host had the code; without `push`, from when the first run's Workflow is created. */
 export interface Timeline {
@@ -133,7 +144,7 @@ const stepOf = (stepName: string, lines: ReadonlyMap<string, string>): Pick<Time
   if (own) return { lane: laneOf(own[2]!), where: own[3] ? "workflow" : "step.do", name: own[3] ? "waitForEvent: slot" : own[1]! }
   const machine = /^(.+):(checkpoint-.+|restore)$/.exec(plain)
   if (machine) return { lane: laneOf(machine[1]!), where: "step.do", name: machine[2]! }
-  const approval = /^approval:(request:|unclear:)?([^:]+):.+$/.exec(plain)
+  const approval = /^approval:(request:|held:|unclear:)?([^:]+):.+$/.exec(plain)
   if (approval) return { lane: laneOf(approval[2]!), where: approval[1] ? "step.do" : "workflow", name: approval[1] ? `approval:${approval[1].slice(0, -1)}` : "waitForEvent: approval" }
   return { lane: "run", where: "step.do", name: plain }
 }
@@ -190,12 +201,13 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
         const step = stepOf(stepName, lines), spans = field(output, "spans")
         steps.push({ runId, ...step, startMs: (started.get(stepName) ?? timestamp) - t0, endMs: timestamp - t0 })
         for (const span of Array.isArray(spans) ? spans as ReadonlyArray<unknown> : []) {
+          const script = scriptFrom(field(span, "script"), t0)
           const [name, where, start, end, machine] = ["name", "where", "start", "end", "machine"].map(name => field(span, name))
           if (field(span, "install") === true && typeof name === "string" && typeof start === "number" && typeof end === "number")
             installs.push({ runId, lane: step.lane, where: "exec", name: ready.has(step.lane) ? "dependencies ready" : name, startMs: Math.max(from, start) - t0, endMs: Math.min(to, end) - t0 })
           else if (typeof name === "string" && wheres.has(where) && typeof start === "number" && typeof end === "number")
             (/^check:/.test(stepName) ? insides : parts).push({ runId, lane: step.lane, where: where as Where, name, startMs: Math.max(from, start) - t0, endMs: Math.min(to, end) - t0,
-              ...(typeof machine === "object" && machine !== null ? { machine: machine as Readonly<Record<string, string | number>> } : {}) })
+              ...(script ? { script } : {}), ...(typeof machine === "object" && machine !== null ? { machine: machine as Readonly<Record<string, string | number>> } : {}) })
         }
       }
     }
@@ -246,7 +258,7 @@ export const onlyOf = (timeline: Timeline, lanes: ReadonlySet<string>): Timeline
   const gaps = gapsIn(rows.filter(row => !row.machine && !row.split), from, to)
   const all = [...rows, ...gaps.map((gap): TimelineRow => ({ runId, lane: [...lanes][0]!, where: "workflow", name: "not covered", uncovered: true, ...gap }))].sort(inOrder)
   return { ...(timeline.local ? { local: true } : {}), only: true, runs: [runId], totalMs: to - from, uncoveredMs: gaps.reduce((sum, gap) => sum + gap.endMs - gap.startMs, 0),
-    rows: all.map(row => ({ ...row, startMs: row.startMs - from, endMs: row.endMs - from })) }
+    rows: all.map(row => ({ ...row, startMs: row.startMs - from, endMs: row.endMs - from, ...(row.script?.parts ? { script: { ...row.script, parts: row.script.parts.map(part => part.startMs === undefined ? part : { ...part, startMs: part.startMs - from, endMs: part.endMs! - from }) } } : {}) })) }
 }
 /** A split row first, then what is inside it. */
 const inOrder = (a: TimelineRow, b: TimelineRow) => a.startMs - b.startMs || Number(!!b.split) - Number(!!a.split) || a.endMs - b.endMs
@@ -258,17 +270,25 @@ const colours: Record<Where, number> = { mac: 214, network: 245, worker: 33, "st
 export const renderTimeline = ({ local, only, push, runs, totalMs, uncoveredMs, rows }: Timeline, { colour = false, leastMs = 100, width = 40 } = {}): string => {
   const shown = [...push?.rows ?? [], ...rows].filter(row => row.endMs - row.startMs >= leastMs)
   const s = (ms: number) => `${(ms / 1000).toFixed(2)}`.padStart(7)
-  const labelOf = (row: TimelineRow) => row.uncovered ? "" : row.where
-  const nameOf = (row: TimelineRow) => `${row.inside ? "  " : ""}${row.name.length > 60 ? `${row.name.slice(0, 59)}…` : row.name}`
-  const lanes = Math.max(3, ...shown.map(row => row.lane.length)), names = Math.max(4, ...shown.map(row => nameOf(row).length))
+  // On this machine it is a command of the project, or effect-ci's own work.
+  const labelOf = (row: TimelineRow) => row.uncovered ? "" : local && row.where === "mac" ? "effect-ci" : row.where, labels = local ? 9 : 8
+  const cut = (text: string, most = 60) => text.length > most ? `${text.slice(0, most - 1)}…` : text
+  const nameOf = (row: TimelineRow) => `${row.inside ? "  " : ""}${cut(row.name)}`
+  const partsOf = (row: TimelineRow) => (row.script?.parts ?? []).map(part => ({ ...part, shown: `${row.inside ? "  " : ""}  ${cut(part.name, 40)}` }))
+  const lanes = Math.max(3, ...shown.map(row => row.lane.length)), names = Math.max(4, ...shown.flatMap(row => [nameOf(row), ...partsOf(row).map(part => part.shown)]).map(name => name.length))
   const paint = (row: TimelineRow, text: string) => colour && !row.uncovered ? `\x1b[38;5;${colours[row.where]}m${text}\x1b[39m` : text
   const table = (title: string, own: ReadonlyArray<TimelineRow>, from: number, lengthMs: number) => {
     const scale = (ms: number) => Math.round((ms - from) / Math.max(1, lengthMs) * width)
     const small = own.filter(row => row.endMs - row.startMs < leastMs), covered = small.filter(row => !row.uncovered), gaps = small.length - covered.length
     return ["", title, `${"start".padStart(7)} ${"time".padStart(7)}`,
-      ...own.filter(row => shown.includes(row)).map(row => {
-        const start = Math.min(scale(row.startMs), width - 1)
-        return `${s(row.startMs)} ${s(row.endMs - row.startMs)}  ${row.lane.padEnd(lanes)}  ${paint(row, labelOf(row).padEnd(8))}  ${nameOf(row).padEnd(names)}  ${" ".repeat(start)}${paint(row, (row.uncovered || row.split ? "░" : "█").repeat(Math.max(1, scale(row.endMs) - start)))}`
+      ...own.filter(row => shown.includes(row)).flatMap(row => {
+        const bar = (startMs: number, endMs: number) => { const start = Math.min(scale(startMs), width - 1); return `${" ".repeat(start)}${paint(row, (row.uncovered || row.split ? "░" : "█").repeat(Math.max(1, scale(endMs) - start)))}` }
+        const line = (time: string, lane: string, label: string, name: string, drawn: string) => `${time.padEnd(15)}  ${lane.padEnd(lanes)}  ${paint(row, label.padEnd(labels))}  ${name.padEnd(names)}  ${drawn}`.trimEnd()
+        const { script } = row
+        return [line(`${s(row.startMs)} ${s(row.endMs - row.startMs)}`, row.lane, labelOf(row), nameOf(row), bar(row.startMs, row.endMs)),
+          // What the command runs, and where that is written.
+          ...(script?.file ? [line("", "", "", `${row.inside ? "  " : ""}  ${cut(`${script.file}: ${script.text.split("\n")[0]}`)}`, "")] : []),
+          ...partsOf(row).map(({ shown, startMs, endMs }) => startMs === undefined || endMs === undefined ? line("", "", "", shown, "") : line(`${s(startMs)} ${s(endMs - startMs)}`, "", "", shown, bar(startMs, endMs)))]
       }),
       ...(small.length ? [`not drawn, each under ${leastMs / 1000} s: ${[covered.length && `${covered.length} call${covered.length === 1 ? "" : "s"}`, gaps && `${gaps} gap${gaps === 1 ? "" : "s"}`].filter(Boolean).join(", ")}`] : []),
       ...own.flatMap(({ lane, machine }) => machine ? [`machine of ${lane}: ${[`${machine.cpus} CPUs`, machine.model, `counted in ${machine.cpuMs} ms`, machine.location, machine.size, `started from ${machine.from}`].filter(Boolean).join(", ")}`] : [])]

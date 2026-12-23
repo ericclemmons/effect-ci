@@ -12,6 +12,11 @@ const repository = "https://github.com/owner/private.git"
 const token = "host-only-secret-canary"
 const url = "http://github-checkout.ci/owner/private.git/info/refs?service=git-upload-pack"
 
+const framed = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`
+const capabilitiesAnswer = `${framed("version 2\n")}${framed("fetch=shallow\n")}0000`
+/** A fetch's answer as Git frames it, with a pack that says `says`. */
+const packAnswer = (says: string, sidebandAll = false) => `${framed(`${sidebandAll ? "\x01" : ""}packfile\n`)}${framed(`\x02counting\n`)}${framed(`\x01PACK ${says}`)}0000`
+
 test("safe Git failure categories never include reflected tokens or arbitrary output", () => {
   assert.equal(authenticatedGitFailure("clone", `fatal: ${token} requested URL returned error: 403`).message, "Authenticated git clone failed (HTTP 403)")
   assert.equal(authenticatedGitFailure("clone", `destination ${token} already exists and is not an empty directory`).message, "Authenticated git clone failed (destination is not empty)")
@@ -102,7 +107,7 @@ test("a fetch fixed by its arguments reaches upstream once per repository, in on
   const upstream = async (incoming: Request) => {
     const body = await incoming.text()
     upstreamBodies.push(body)
-    return new Response(`pack for ${new URL(incoming.url).pathname} ${body.includes("sideband-all") ? "sidebanded" : "plain"}`, { headers: { "content-type": "application/x-git-upload-pack-result" } })
+    return new Response(packAnswer(`pack for ${new URL(incoming.url).pathname} ${body.includes("sideband-all") ? "sidebanded" : "plain"}`, body.includes("sideband-all")), { headers: { "content-type": "application/x-git-upload-pack-result" } })
   }
   const fetchFrom = async (repository: string, body: string) => {
     const path = new URL(repository).pathname
@@ -117,7 +122,7 @@ test("a fetch fixed by its arguments reaches upstream once per repository, in on
   for (const check of await Promise.all([1, 2, 3].map(() => fetchFrom(artifacts, git239b)))) assert.deepEqual(check, first, "the same pack, for another Git version")
   assert.equal(upstreamBodies.length, 1, "later fetches of the commit never reach Artifacts")
   const sidebanded = await Promise.all([1, 2].map(() => fetchFrom(artifacts, git254)))
-  assert.equal(sidebanded.every(({ text }) => text.endsWith("sidebanded")), true, "a Git that asks for sideband-all gets that framing")
+  assert.equal(sidebanded.every(({ text }) => text.includes("sidebanded")), true, "a Git that asks for sideband-all gets that framing")
   assert.equal(upstreamBodies.length, 2, "sideband-all is its own pack, fetched once, concurrent fetches included")
   await fetchFrom(other, git239)
   assert.equal(upstreamBodies.length, 3, "another repository's fetch of the same commit is its own")
@@ -138,14 +143,40 @@ test("a fetch fixed by its arguments reaches upstream once per repository, in on
     headers: protocol ? { "git-protocol": protocol } : {},
   }), artifacts, token, async () => {
     upstreamBodies.push("advertisement")
-    return new Response(protocol ? "version 2" : "refs", { headers: { "content-type": "application/x-git-upload-pack-advertisement" } })
+    return new Response(protocol ? capabilitiesAnswer : "refs", { headers: { "content-type": "application/x-git-upload-pack-advertisement" } })
   }, cache).then(async response => [response.headers.get("content-type"), await response.text()])
-  assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", "version 2"])
-  assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", "version 2"])
+  assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", capabilitiesAnswer])
+  assert.deepEqual(await advertise("version=2"), ["application/x-git-upload-pack-advertisement", capabilitiesAnswer])
   assert.equal(upstreamBodies.length, before + 1, "the v2 capabilities are fetched once")
   await advertise()
   await advertise()
   assert.equal(upstreamBodies.length, before + 3, "a v0 advertisement lists refs: always upstream")
+})
+
+test("only a whole pack, or v2's capabilities, is stored for the next check", async () => {
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git", path = new URL(repository).pathname
+  const kept = async (answer: string, advertisement = false) => {
+    let stored = 0, released = 0
+    const response = await gitCheckoutRequest(new Request(`http://github-checkout.ci${path}/${advertisement ? "info/refs?service=git-upload-pack" : "git-upload-pack"}`, advertisement
+      ? { headers: { "git-protocol": "version=2" } }
+      : { method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" }, body: `${framed("command=fetch\n")}0001${framed(`want ${"e".repeat(40)}\n`)}${framed("done\n")}0000` }),
+    repository, "test-token", async () => new Response(answer, { headers: { "content-type": `application/x-git-upload-pack-${advertisement ? "advertisement" : "result"}` } }),
+    { take: async () => undefined, put: async () => { stored++ }, release: async () => { released++ } })
+    assert.equal(await response.text(), answer, "Git reads what Artifacts said")
+    assert.equal(stored + released, 1, "stored or handed back")
+    return stored === 1
+  }
+  const whole = packAnswer("the pack")
+  assert.equal(await kept(whole), true)
+  assert.equal(await kept(packAnswer("the pack", true)), true, "every line banded")
+  assert.equal(await kept(`${framed("acknowledgments\n")}${framed("ready\n")}0001${whole}`), true, "after a negotiation")
+  for (const [bad, why] of [[`${framed("ERR upload-pack: not our ref\n")}`, "an error alone"], [`${framed("ERR upload-pack: not our ref\n")}0000`, "an error, ended"],
+    [`${framed("\x03not our ref\n")}0000`, "the error band"], [whole.replace("0000", `${framed("\x03died\n")}0000`), "an error after the pack began"],
+    [whole.slice(0, -4), "no end"], [whole.slice(0, -9), "cut off"], [`${framed("acknowledgments\n")}${framed("NAK\n")}0000`, "no pack"], ["0000", "nothing"], ["", "empty"],
+    [whole.replace("PACK", "JUNK"), "not a pack"]] as const) assert.equal(await kept(bad), false, why)
+  assert.equal(await kept(capabilitiesAnswer, true), true)
+  assert.equal(await kept(`${framed("# service=git-upload-pack\n")}0000${capabilitiesAnswer}`, true), true, "after the service's name")
+  for (const bad of [capabilitiesAnswer.slice(0, -4), `${framed("ERR busy\n")}0000`, ""]) assert.equal(await kept(bad, true), false)
 })
 
 test("a pack's fetch that fails hands the key back: the waiting checks fetch for themselves, the next one fills it", async () => {
@@ -180,7 +211,7 @@ test("a prefetch started with the Container is what the checkout's fetch reads: 
     const advertisement = incoming.method === "GET"
     asked.push(advertisement ? "capabilities" : "pack")
     if (!advertisement) await slow
-    return new Response(advertisement ? "version 2" : "the pack", { headers: { "content-type": `application/x-git-upload-pack-${advertisement ? "advertisement" : "result"}` } })
+    return new Response(advertisement ? capabilitiesAnswer : packAnswer("the pack", true), { headers: { "content-type": `application/x-git-upload-pack-${advertisement ? "advertisement" : "result"}` } })
   }
   const prefetch = prefetchCheckout(repository, sha, token, cache, upstream)
   const path = new URL(repository).pathname
@@ -193,8 +224,8 @@ test("a prefetch started with the Container is what the checkout's fetch reads: 
   await new Promise(resolve => setTimeout(resolve, 5))
   arrive()
   await prefetch
-  assert.equal(await (await caps).text(), "version 2")
-  assert.equal(await (await pack).text(), "the pack")
+  assert.equal(await (await caps).text(), capabilitiesAnswer)
+  assert.equal(await (await pack).text(), packAnswer("the pack", true))
   assert.deepEqual(asked.sort(), ["capabilities", "pack"], "the checkout's requests wait on the prefetch, not on Artifacts")
   await prefetchCheckout(repository, "not-a-commit", token, cache, upstream)
   assert.equal(asked.length, 2, "only an exact commit is prefetched")

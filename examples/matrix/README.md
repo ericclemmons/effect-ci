@@ -1,5 +1,8 @@
 # Test every combination of locale and currency
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 > How do I check every combination of two independent configuration axes?
 
 ```mermaid

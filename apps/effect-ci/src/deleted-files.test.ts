@@ -46,7 +46,7 @@ export default CI.on({ Push: () => ship })\n`,
 test("no Container gets another's Vite+ results", async () => {
   const repository = "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/acme/deleted.git", given: Record<string, string>[] = [];
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: repository }), log: async () => [], readCommit: async () => null, readTree: async () => null,
-    createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) };
+    createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) };
   await run({ repository }, { environment: { TASK_CACHE: {}, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts },
     onContainer: (_, method, options) => { if (method === "launchCheck") given.push(options[4] as Record<string, string>); } });
   assert.ok(given.some(variables => Object.keys(variables).length > 0), "the project's variables");

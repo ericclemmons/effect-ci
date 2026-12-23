@@ -58,11 +58,10 @@ $ ci run lint build
 ci profile · every call
 ```
 
-It ends with what ran, when, and why, when there is room: `src/port.ts changed`. A run that had nothing to do says so in one line,
-`✓ nothing they read changed · 0.5 s`. [`ci profile`](#reference) shows every call.
+It ends with what ran, when, and why, when there is room: `src/port.ts changed`. Each reused step has a line with ⚡. [`ci profile`](#reference) shows every call.
 
 `--log=grouped` prints one step at a time instead, holding the others' lines
-until it ends. A step reused from an earlier run prints `↺ <step>  reused`; a
+until it ends. A step reused from an earlier run prints `⚡ <step>  reused`; a
 failed one `× <step>  <time>  failed`.
 
 <details>
@@ -79,19 +78,22 @@ failed one `× <step>  <time>  failed`.
   "longest": "build",
   "reused": ["install", "lint"],
   "steps": [
+    { "id": "install", "status": "reused", "why": { "reason": "inputs-unchanged" } },
+    { "id": "lint", "status": "reused", "why": { "reason": "inputs-unchanged" } },
     { "id": "test", "status": "ran", "durationMs": 963,
       "why": { "reason": "inputs-changed", "files": ["src/b.ts"], "fileCount": 1 },
-      "timeMs": { "exec": 951, "notCovered": 12 } },
+      "timeMs": { "exec": 951, "effectCi": 9, "notCovered": 3 } },
     { "id": "build", "status": "ran", "durationMs": 1448,
       "why": { "reason": "dependency-ran", "step": "test" },
-      "timeMs": { "exec": 1426, "notCovered": 22 } }
+      "timeMs": { "exec": 1426, "effectCi": 15, "notCovered": 7 } }
   ],
   "more": "ci profile r-89147173 --format=json"
 }
 ```
 
-- `status`: `ran`, `failed`, `cancelled`, `skipped`, `waiting` for an approval, or on a host `running`. A host's `running` and `waiting` have `durationMs` until the command ended. A failed one with `rejected` got a no to its approval. Reused steps are only named, but for one that is reused although the commit id changed:
-  `{ "id": "build", "status": "reused", "commit": "7ffcb8d…", "why": { "reason": "commit-id-only" } }`. `commit` is the one it ran on.
+- `status`: `ran`, `failed`, `cancelled`, `skipped`, `waiting` for an approval, or on a host `running`. A host's `running` and `waiting` have `durationMs` until the command ended. A failed one with `rejected` got a no to its approval. A reused step says why too:
+  `{ "id": "build", "status": "reused", "commit": "7ffcb8d…", "why": { "reason": "inputs-unchanged" } }`. `commit` is the one it ran on, on a host.
+  Other reasons for it: `same-commit`, `commit-id-only`, `previously-approved`.
   No `steps` at all: the host didn't say what its checks did.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
@@ -99,11 +101,13 @@ failed one `× <step>  <time>  failed`.
   `not-reusable` (`name`: why its last pass doesn't count), `always` (`name`: what for, where effect-ci runs it itself), `forced`, `waits-for` (it didn't run),
   `asks-approval` (a host starts a step with an approval each time, to ask), `no-earlier-pass` (a host knows of no pass this check may reuse),
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
-- `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
+- `timeMs` is where a step's time went: its commands (`exec`), effect-ci's own work for it (`effectCi`: comparing and recording what it read), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
   sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`, or `only the commit id changed` since `run.commit`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push.
 - A failed run has `error`, with the command, its exit code and the end of its output.
-- `more` prints the same with every call and its time.
+- `more` prints the same with every call and its time. A command has its `script`: the `text` and `file` of the `package.json` script it runs, and `parts`,
+  the commands in it joined by `&&`, `||` or `;`, as they are written there. A part has `startMs` and `endMs` when its process was seen: not one the shell runs itself (`cd`),
+  that took a few milliseconds, or that never started. A script with a pipe, a subshell or a loop has no `parts`.
 
 </details>
 
@@ -113,7 +117,13 @@ While nothing a step read has changed, the next run starts nothing for it:
 
 ```console
 $ ci run lint build
-✓ nothing they read changed · 0.5 s
+…
+✓ passed in 0.5 s                                                      reused 2
+
+  ⚡ lint   reused: inputs unchanged
+  ⚡ build  reused: inputs unchanged
+
+ci profile · every call
 ```
 
 When something did change, the step runs, and Vite+ still replays its unchanged tasks.
@@ -168,7 +178,7 @@ $ vp lint ⚡ cached
 …
 ✓ passed in 1.1 s                                               ran 1 · reused 1
 
-  ⚡ 1 reused  lint
+  ⚡ lint  reused: inputs unchanged
   install  0.1 s             ███  always runs: checks installed packages
 ```
 
@@ -186,7 +196,7 @@ conditions: see
 
 ## Plan without running
 
-`ci plan` resolves the same graph and runs nothing:
+`ci plan` resolves the same graph. It runs no command and makes no [`fetch` of a step](../ci/STEP.md#runtime-context):
 
 ```console
 $ ci plan lint build
@@ -342,7 +352,7 @@ $ ci login https://<host>
 git now signs in to https://<host> with effect-ci (credential.https://<host>.helper)
 $ ci push
 remote: effect-ci: my-branch 5df4365: run https://<host>/runs/artifacts-my-app-5df4365…
-remote: effect-ci: ✓ lint: reused from 7ffcb8d: inputs unchanged
+remote: effect-ci: ⚡ lint: reused from 7ffcb8d: inputs unchanged
 remote: effect-ci: ✓ build: ran, src/port.ts changed
 remote: effect-ci: ✓ my-branch 5df4365: checks passed
  * [new branch]      my-branch -> my-branch
@@ -397,7 +407,7 @@ remote: effect-ci: ✓ main 149f63d: checks passed
 
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
-main's do. Checks the branch already passed with the very same files don't run again. It refuses uncommitted changes. A branch you haven't pushed goes up
+main's do. Checks the branch already passed don't run again when the files that land are the branch's. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console
@@ -420,12 +430,14 @@ remote: effect-ci: ✓ 3094609 on main: checks passed
 A commit that changes nothing your checks read lands with no run:
 
 ```console
-remote: effect-ci: ✓ 7c1f0aa: checks passed, nothing they read changed (<seconds>): https://<host>/runs/artifacts-queue-app-3094609…
+remote: effect-ci: ⚡ lint: reused from 3094609: inputs unchanged
+remote: effect-ci: ⚡ build: reused from 3094609: inputs unchanged
+remote: effect-ci: ✓ 7c1f0aa: checks passed (<seconds>): https://<host>/runs/artifacts-queue-app-3094609…
 remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
-remote: effect-ci: ✓ 7c1f0aa on main: checks passed, nothing they read changed (<seconds>)
+remote: effect-ci: ✓ 7c1f0aa on main: checks passed (<seconds>)
 ```
 
-One that passed on its branch says that instead: `already passed on <branch>`.
+One that passed on its branch says so: `already passed on <branch>`.
 
 Once main moves, the push follows main's own run: deploys happen there, and their
 [approvals](#approvals) ask there. A branch run that is still going then keeps
@@ -467,11 +479,19 @@ a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
-Scripts send the same event, or `POST {"decision":"approved"}` or
-`{"decision":"rejected"}` to the host's address that `ci push --format=json` prints:
+Without a terminal, as when an agent pushes, the push says how to pass on a person's yes.
+`cf` needs their Cloudflare sign-in:
 
-```sh
-cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+```console
+$ git push
+…
+remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
+remote: effect-ci:   🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:
+remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
+remote: effect-ci:      After their no, the same with "no".
+remote: effect-ci:      Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,
@@ -508,7 +528,7 @@ Agents get the same in JSON, with the steps that passed before it stopped:
   },
   "workflow": "notifications",
   "reused": ["lint", "build"],
-  "steps": [{ "id": "deploy", "status": "waiting", … }],
+  "steps": [{ "id": "lint", "status": "reused", … }, { "id": "build", "status": "reused", … }, { "id": "deploy", "status": "waiting", … }],
   …
 }
 ```
@@ -593,8 +613,9 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
+| `ci profile [<run or commit>]` | Show where CI's time went: every call, the commands inside a script with their times, and the time no call covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
 | `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |
+| `ci profile [<run or commit>] [<step>] --format=otlp` | The same run as an OpenTelemetry trace (OTLP JSON), for any viewer that opens one, such as Jaeger: `ci profile --format=otlp > trace.json`. The run, its steps, their calls and the commands inside a script, with OpenTelemetry's own names for CI (`cicd.pipeline.*`), and `effect_ci.reused` and `effect_ci.why`. It is only printed, never sent anywhere. A reused step has only the time it took to find out. |
 | `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |
 | `ci doctor` | Check host access without starting a run. |

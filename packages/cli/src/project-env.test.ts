@@ -185,6 +185,10 @@ export default CI.workflow("x", function* () { yield* CI.step("publish", functio
       // It is set, but not for this run: that never counts as unset.
       const withheld = await run({ ...host, EFFECT_CI_ENV_WITHHELD: "MY_TOKEN" })
       assert.deepEqual([withheld.status === 0, withheld.ran], [false, false], withheld.output); assert.match(withheld.output, /MY_TOKEN is withheld from this run/)
+      // Nor one that goes to no step because its hosts can't be read.
+      const unreadable = await run({ ...host, EFFECT_CI_ENV_UNREADABLE_HOSTS: "MY_TOKEN" })
+      assert.deepEqual([unreadable.status === 0, unreadable.ran], [false, false], unreadable.output)
+      assert.match(unreadable.output, /MY_TOKEN goes to no step: this host can't use the list of hosts it is for\. .*EFFECT_CI_SECRET_HOSTS_MY_TOKEN="api\.example\.com" ci setup/)
       // A name the plan never showed the host: it knows nothing of it.
       const unknown = await run(host)
       assert.deepEqual([unknown.status === 0, unknown.ran], [false, false], unknown.output)

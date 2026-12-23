@@ -12,7 +12,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { supersededBy } from "./superseded.ts";
-import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+import { answeredLines, reusedLine, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
@@ -164,14 +164,14 @@ export interface GitHost {
   readonly prepare?: (repo: string, repository: string, landing?: { readonly branch: string; readonly commit: string }) => Promise<unknown>;
   /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
   readonly setupImage?: (repo: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
-  /** Keeps the request's Worker alive for work its answer doesn't wait for. */
-  readonly later?: (work: Promise<unknown>) => void;
   /** How often a waiting push asks its queue (ms). */
   readonly pollMs?: number;
   /** How long a Container may take to start before the push says so. */
   readonly containerWaitMs?: number;
   /** What this push's runs did, as it follows them. */
   readonly ran?: RunSteps;
+  /** The pusher is a `ci push` that wants to know what this push did here. */
+  readonly tellCalls?: boolean;
 }
 
 const untimed: Calls = { time: (_where, _name, work) => work() };
@@ -180,7 +180,7 @@ const route = /^\/git\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}?)\.git(\/info\/refs|\/gi
 
 export const isGitRoute = (pathname: string) => route.test(pathname);
 
-/** The repository with a token for it, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
+/** The repository with a token for it that simply expires, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
 const existing = (binding: Artifacts, repo: string, scope: "read" | "write", seconds: number) => {
   const code = (error: unknown) => (error as { readonly code?: unknown } | undefined)?.code;
   const open = async () => {
@@ -190,25 +190,20 @@ const existing = (binding: Artifacts, repo: string, scope: "read" | "write", sec
       const early = repository.createToken(scope, seconds);
       early.catch(() => undefined);
       const close = () => { repository[Symbol.dispose]?.(); };
-      const { remote, defaultBranch } = await repository.info().catch(async (error: unknown) => {
-        await early.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false);
-        close();
-        throw error;
-      });
+      const { remote, defaultBranch } = await repository.info().catch((error: unknown) => { close(); throw error; });
       const token = early.catch(() => repository.createToken(scope, seconds));
-      // Waited for as long as a read, never asked for a second time: that would leave a token behind.
+      // The handle closes only after: a call on a closed one never arrives.
+      token.catch(() => undefined).finally(close);
+      // Waited for as long as a read, never asked for a second time.
       const minted = answering("token", () => token);
       minted.catch(() => undefined);
-      return { remote, defaultBranch, minted,
-        /** The handle closes only after: a call on a closed one never arrives. */
-        revoke: () => token.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
+      return { remote, defaultBranch, minted };
     } catch (error) {
       if (typeof code(error) === "string" && code(error) !== "NOT_FOUND") throw error;
       return undefined;
     }
   };
-  // One that opens too late is closed, and its token revoked.
-  return retryInternal(() => answering("open", open, unused => unused?.revoke()), 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
+  return retryInternal(() => answering("open", open), 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
 };
 
 /** What a repository without a ref tells a push. */
@@ -305,7 +300,7 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
     if (!failed) made = { branch, guessed: named ? named.startsWith("?") || branch !== project : !updates.some(({ ref }) => ref === `refs/heads/${branch}`),
       ...(other ? { other } : {}), ...(project && branch !== project ? { refused: project } : {}) };
   }
-  const { remote, defaultBranch, minted, revoke } = repository;
+  const { remote, defaultBranch, minted } = repository;
   try {
     const authorization = `Bearer ${(await minted).plaintext}`;
     const upstream = (path: string, init: RequestInit) => fetch(`${remote}${path}`, { ...init,
@@ -315,31 +310,22 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
         const response = await answering("refs", () => upstream(`/info/refs?service=${service}`, { method: "GET" }), unused => unused.body?.cancel());
         return { response, body: await response.arrayBuffer() };
       });
-      const revoked = revoke();
-      // Nobody waits for it: a token whose revoke fails ends by itself after a minute.
-      if (host.later) host.later(revoked); else await revoked;
       const said = scope === "write" ? host.calls?.log("GET info/refs") : undefined;
       return new Response(body, { status: response.status, headers: { ...(said ? { [callsHeader]: JSON.stringify(said) } : {}), "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
     }
     if (upload) {
       const { bytes, budget } = await upload;
-      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, revoke, authorization, tellCalls: request.headers.has(callsHeader), ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
+      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, authorization, tellCalls: request.headers.has(callsHeader), ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
     }
     const encoding = request.headers.get("content-encoding");
     const body = new Uint8Array(await request.arrayBuffer());
     const response = await upstream("/git-upload-pack", { method: "POST", body: body as Uint8Array<ArrayBuffer>,
       headers: { "content-type": "application/x-git-upload-pack-request", ...(encoding ? { "content-encoding": encoding } : {}) } });
     const v0Round = request.headers.get("git-protocol")?.includes("version=2") ? undefined : roundWithoutDone(encoding === "gzip" ? await gunzip(body) : body);
-    // Revoke once the pack has been sent.
-    const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
-      ?.pipeThrough(new TransformStream({ flush: () => host.later ? host.later(revoke()) : revoke().then(() => undefined) }));
+    const answer = v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body;
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
   } catch (error) {
-    const revoked = revoke();
-    if (!isNotAnswering(error)) { await revoked; throw error; }
-    // Its token may never come; one that does is revoked then.
-    host.later?.(revoked);
-    if (upload) return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
+    if (upload && isNotAnswering(error)) return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
     throw error;
   }
 }
@@ -375,12 +361,10 @@ async function forward(context: Pick<GitHost, "calls"> & { readonly repo: string
 
 async function forwardPush(body: Uint8Array, given: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
-  readonly authorization: string; readonly revoke: () => Promise<unknown>;
+  readonly authorization: string;
   readonly budget?: ReturnType<typeof refusedByBudget>;
   /** The default branch, when this push created the repository with it. */
   readonly made?: Made;
-  /** The pusher is a `ci push` that wants to know what this push did here. */
-  readonly tellCalls?: boolean;
   /** What the pusher's project calls its default branch, in a repository that exists. */
   readonly project?: string;
 }): Promise<Response> {
@@ -388,7 +372,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   const { repo, defaultBranch } = context;
   const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
-  if (!updates.length) { await context.revoke(); return receivedNothing(); }
+  if (!updates.length) return receivedNothing();
   const protectedRef = `refs/heads/${defaultBranch}`;
   const sideBand = capabilities.includes("side-band-64k") ? 65520 : capabilities.includes("side-band") ? 1000 : 0;
   const results = new Map<string, string | undefined>();
@@ -437,7 +421,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         : `If your project's main branch is ${context.made.other ? `${context.made.other}, as this clone says` : "another, such as master"}, push that one first, to a new repository name`}`);
     }
     // Beside the run's start, not before it: the pusher's checks don't wait on it.
-    const tasks: Promise<void>[] = [context.revoke().then(() => undefined, error => console.warn("[git] token not revoked", String(error)))];
+    const tasks: Promise<void>[] = [];
     // From the whole upload to a queued run: no Workflow step covers it.
     const queued = () => console.info("[phase] push", { bytes: body.byteLength, store: stored - received, queue: Date.now() - stored });
     // A push that also moves the default branch ends once it decided (ci merge): a branch run
@@ -454,8 +438,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
-        if ("answered" in run) earlier = run.answered;
-        if ("answered" in run) return progress(`✓ ${label}: ${run.answered.why ?? nothingChanged}: ${context.runUrl(run.instanceId)}`);
+        if ("answered" in run) { earlier = run.answered; ran.reused(earlier.reused ?? []); }
+        if ("answered" in run) return answeredLines(label, run.answered, `: ${context.runUrl(run.instanceId)}`).forEach(progress);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
@@ -481,7 +465,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; }));
+      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; ran.reused(by.reused ?? []); }));
     })().catch(error => { results.set(update.ref, isNotAnswering(error) ? notAnswering : `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -494,10 +478,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       } else {
         using artifacts = await context.environment.ARTIFACTS.get(repo);
         const token = await artifacts.createToken("write", 600);
-        try {
-          const answer = await forward({ ...context, authorization: `Bearer ${token.plaintext}` }, held, capabilities, pack, shallow);
-          held.forEach(update => results.set(update.ref, answer.errors.get(update.ref)));
-        } finally { await artifacts.revokeToken(token.plaintext).catch(() => false); }
+        const answer = await forward({ ...context, authorization: `Bearer ${token.plaintext}` }, held, capabilities, pack, shallow);
+        held.forEach(update => results.set(update.ref, answer.errors.get(update.ref)));
         held.forEach(runBranch);
       }
     }
@@ -695,7 +677,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
-          for (const text of approvalLines(approval)) progress(text);
+          for (const text of approvalLines(approval, context.tellCalls)) progress(text);
         }
       }
       if (ended) cancel();
@@ -788,7 +770,7 @@ export const checkEndLines = ({ check, result, optional, dependencies, why, comm
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
   const ran = result !== "cancelled" && because ? whyRan(because) : undefined;
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
-  if (result === "reused") return [one(`${mark} ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`)];
+  if (result === "reused") return [reusedLine({ check, commit, why })];
   if (rejected) return [one(`${mark} ${check}: ${rejected}`)];
   if (result !== "failed") return [one(`${mark} ${check}: ${[result === "passed" ? "ran" : result, ran, about].filter(Boolean).join(", ")}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
@@ -810,6 +792,8 @@ export interface PushApproval {
   readonly runUrl: string;
   /** The run's page in Cloudflare's dashboard, where a person can answer too. */
   readonly detailsUrl?: string;
+  /** What answers it with the person's own `cf`. */
+  readonly event?: CIInternal.ApprovalEvent;
 }
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
@@ -826,14 +810,16 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   const [approveLabel, rejectLabel, detailsUrl] = [approval.approveLabel, approval.rejectLabel, approval.detailsUrl].map(text);
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
     ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl,
-    ...(detailsUrl ? { detailsUrl } : {}) };
+    ...(detailsUrl ? { detailsUrl } : {}), ...(approval.event ? { event: approval.event as CIInternal.ApprovalEvent } : {}) };
 };
 
-/** What the pusher reads: the request and the one link that answers it, then the line `effect-ci push` answers it from. */
-export const approvalLines = (approval: PushApproval): string[] => [
+/** What the pusher reads: the request and the one link that answers it, then the line `effect-ci push` answers it from.
+ * `effect-ci push` asks in a terminal and says itself how else to answer (`asks`); a plain `git push` can't ask. */
+export const approvalLines = (approval: PushApproval, asks = false): string[] => [
   `⏸ Approval requested: ${approval.title}`,
   ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
   approval.detailsUrl ? `  Answer: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
+  ...(asks ? [] : CIInternal.approvalEventLines(approval.event).map(line => `  ${line}`)),
   `${CIInternal.pushApprovalMarker}${JSON.stringify(approval)}`,
 ];
 

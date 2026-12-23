@@ -1,5 +1,5 @@
 import * as Cloudflare from "@effect-ci/cloudflare"
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"

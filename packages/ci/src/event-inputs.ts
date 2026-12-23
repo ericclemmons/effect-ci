@@ -41,7 +41,6 @@ export const hiddenNote = (name: string) => `${name} is hidden from this step. A
 /** The hidden variables `text` names. */
 export const hiddenNamed = (text: string): ReadonlyArray<string> =>
   [...hidden.keys()].filter(name => new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(text))
-export const hiddenNames = (): ReadonlyArray<string> => [...hidden.keys()].filter(name => eventVariables.has(name))
 
 /**
  * Hides the event variables from everything that loads after it, until the returned function is called. On a host, ci.ts

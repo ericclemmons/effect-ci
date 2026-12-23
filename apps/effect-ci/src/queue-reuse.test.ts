@@ -5,7 +5,7 @@ import { plannedSteps } from "./plan.test-support.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { BranchState, reusedResult, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,9 @@ import { splitPlan } from "./standalone-program.ts";
 import { dispatchArtifactsPush, forcedRun, landedRunId, startLandedRun, startQueueRun } from "./artifacts-push.ts";
 import { commitChecks } from "./commit-checks.ts";
 import { dependencyKey, type DependencySource } from "./dependency-image.ts";
-import { run } from "./standalone-run.test-support.ts";
+import { type CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import { queueNamespace, signReceipt } from "./check-receipts.ts";
+import { run, type Platform } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
 const sha = (text: string) => createHash("sha1").update(text).digest("hex");
@@ -36,7 +38,7 @@ const repository = () => {
     artifacts: { get: async () => ({ info: async () => ({ defaultBranch: "main" }), log: async () => [],
       readCommit: async (id: string) => commits.has(id) ? { treeHash: commits.get(id) } : null, readTree: async (hash: string) => trees.get(hash) ?? null,
       readBlob: async (hash: string) => blobs.has(hash) ? new Response(blobs.get(hash)) : null,
-      createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts,
+      createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } as unknown as Artifacts,
   };
 };
 
@@ -128,7 +130,7 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
       store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
         dependencyImage: async () => image && { image: { key: image.key, ref: "registry/app@sha256:1", name: "dependencies-1" } } },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
-      onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
+      onApproval: name => { if (!name.includes("(wait ")) asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         if (behind.includes(stepId)) return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
@@ -458,25 +460,26 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 
 /** A commit from its branch's push through the merge queue to main, each run started as the host starts it. check-b is granted a secret. */
 /** `project`: its dependency image, on a host that has them. */
-const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }) => {
+/** `more`: what else the host has, and `onContainer`, every call to a run's Containers. */
+const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }, more: { readonly environment?: object; readonly store?: object; readonly onContainer?: Platform["onContainer"] } = {}) => {
   const { commit, artifacts } = repository(), landed: string[] = [], slots: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const store = { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
     runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image },
-    acquire: async (_run: string, step: string) => { slots.push(step); return true; } };
+    acquire: async (_run: string, step: string) => { slots.push(step); return true; }, ...more.store };
   const binding = { get: async () => ({ ...await artifacts.get("app"), info: async () => ({ defaultBranch: "main", remote: url }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
-  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}) };
+  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}), ...more.environment };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void; readonly report?: string };
   let said: ReadonlyArray<{ check: string; because?: object }> = [];
   /** Runs what the host started last: which checks ran. */
-  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no }: Options = {}) => {
+  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no, report }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure, ends } = await run({ ...params, ...(force ? { force } : {}) }, {
-      plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store,
+      plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store, ...(report ? { report } : {}), ...(more.onContainer ? { onContainer: more.onContainer } : {}),
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => { no?.(); return no ? "rejected" : "approved"; },
       onCommand: (_container, command) => { if (command.includes(CIInternal.undoVariable)) ran.push("undo"); },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
@@ -600,11 +603,41 @@ test("the merge queue takes what a branch passed for the commit that squashes it
     assert.deepEqual(await byHand("feature", commit(tree)), both);
     assert.deepEqual(await queue(commit(tree)), both);
   });
-  await t.test("not when the branch's last commit took the pass from other files", async () => {
+  // The check's own run is of the commit before the branch's last one, which changed only the README.
+  const app = (text: string, more: object = {}) => ({ ...tree, "app.txt": text, ...more });
+  const pushes = async (files: object, last: object, { onMain = [tree] as ReadonlyArray<object>, squash = last, reads = "app.txt" } = {}) => {
+    const { commit, push, queue, land, landed } = landing();
+    await queue(commit(tree)); await land(commit(tree));
+    assert.deepEqual(await push("feature", commit(files as never), { reads }), both);
+    const answered = await push("feature", commit(last as never), { reads });
+    for (const moved of onMain.slice(1)) landed.unshift(commit(moved as never));
+    return { answered, ran: await queue(commit(squash as never), { reads }) };
+  };
+  const last = app("2", { "readme.txt": "2" });
+  await t.test("after a README change on top of what it ran on", async () =>
+    assert.deepEqual(await pushes(app("2"), last), { answered: [], ran: ["check-b"] }));
+  await t.test("from the README's own commit when it read that", async () =>
+    assert.deepEqual(await pushes(app("2"), last, { reads: "readme.txt" }), { answered: both, ran: ["check-b"] }));
+  await t.test("after two README changes, the first with the code", async () =>
+    assert.deepEqual(await pushes(app("2", { "readme.txt": "2" }), app("2", { "readme.txt": "3" })), { answered: [], ran: ["check-b"] }));
+  // Accepted: whoever can push may have forged that pass (SELF-HOST.md).
+  await t.test("though the commit it ran on had a file that didn't land", async () =>
+    assert.deepEqual(await pushes(app("2", { "evil.txt": "1" }), app("2")), { answered: [], ran: ["check-b"] }));
+  await t.test("though main changed a file it never read", async () =>
+    assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, { ...tree, "readme.txt": "2" }] })).ran, ["check-b"]));
+  await t.test("not when it asks for an approval", async () => {
+    const { commit, push, queue } = landing(), asks = { asks: true };
+    await push("feature", commit(app("2", { "readme.txt": "2" }) as never), asks);
+    await push("feature", commit(app("2", { "readme.txt": "3" }) as never), asks);
+    assert.deepEqual(await queue(commit(app("2", { "readme.txt": "3" }) as never), asks), both);
+  });
+  await t.test("not when main, or a commit ahead in the queue, changed what it read", async () =>
+    assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, app("3")], squash: app("3", { "readme.txt": "2" }) })).ran, both));
+  await t.test("when nothing landed yet", async () => {
     const { commit, push, queue } = landing();
     await push("feature", commit(tree));
     assert.deepEqual(await push("feature", commit(readme)), []);
-    assert.deepEqual(await queue(commit(readme)), both);
+    assert.deepEqual(await queue(commit(readme)), ["check-b"]);
   });
   await t.test("not when the last commit with these files failed", async () => {
     const { commit, push, queue } = landing();
@@ -617,6 +650,66 @@ test("the merge queue takes what a branch passed for the commit that squashes it
     await queue(commit(tree));
     assert.deepEqual(await queue(commit(tree)), both);
   });
+});
+
+// `evil.txt` makes the checks of its commit report whatever it likes. Its author deletes it, and squashes.
+test("a pass never holds a step's result from an earlier commit that didn't land", async t => {
+  const forged = { ...tree, "evil.txt": "1" }, evidence = { root: ".", inputs: {}, env: {}, set: [] };
+  const report = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "check-a", command: "true", scope: "inputs" }, evidence });
+  // Accepted: whoever can push is trusted that far (SELF-HOST.md). Never with a secret or an approval.
+  await t.test("the forged pass itself does count for the clean commit, but not for a check with a secret or an approval", async () => {
+    for (const asks of [false, true]) {
+      const { commit, push, queue } = landing();
+      await push("feature", commit(forged), { asks });
+      await push("feature", commit(tree), { asks });
+      assert.deepEqual(await queue(commit(tree), { asks }), asks ? both : ["check-b"]);
+    }
+  });
+  await t.test("the clean commit's checks run: they get no result of a step from an earlier run", async () => {
+    // Even receipts this host signed: the one of the forged commit's own run in the queue, and the same as its branch's.
+    const environment = { EFFECT_CI_RECEIPT_KEY: receiptKey, TASK_CACHE: {} }, receipts: CheckReceipt[] = [], calls: Array<readonly [string, string]> = [];
+    let asked = 0;
+    const { commit, push, queue, land } = landing(undefined, { environment, onContainer: (name, method, args) => { calls.push([name, `${method} ${JSON.stringify(args)}`]); },
+      store: { forRepository: async () => { asked++; return receipts; }, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } } });
+    const bad = commit(forged), clean = { ...tree, "app.txt": "2" }, given = () => {
+      const all = calls.splice(0), names = new Set(all.map(([name]) => name)), text = all.map(([, call]) => call).join("\n");
+      return { names, text, evidence: [...new Set([...text.matchAll(/<<'EFFECT_CI_EOF'\\n(.*?)\\nEFFECT_CI_EOF/g)].map(match => match[1]))] };
+    };
+    assert.deepEqual(await push("feature", bad, { report }), both);
+    assert.equal(receipts.length, 0, "the host signs nothing a branch's run reports");
+    assert.doesNotMatch(calls.map(([, call]) => call).join("\n"), /^readFile .*host-evidence/m, "so its run doesn't read it");
+    await queue(bad, { report });
+    assert.match(calls.map(([, call]) => call).join("\n"), /^readFile .*host-evidence/m);
+    assert.equal(asked, 0, "no receipt counts for either, so neither looks them up");
+    const first = given(), { subject } = receipts[0]!.claim;
+    assert.equal(subject.namespace, queueNamespace(bad));
+    for (const namespace of ["refs/heads/feature", "feature"]) receipts.push(await signReceipt(environment, { ...subject, namespace }, evidence, "host-run:forged"));
+    assert.deepEqual(await push("feature", commit(clean)), both, "they read what it changed");
+    const next = given();
+    assert.ok(first.names.size && next.names.size && [...next.names].every(name => !first.names.has(name)), "no Container of the forged run");
+    assert.deepEqual(next.evidence, ["[]"], "no step to replay");
+    assert.doesNotMatch(next.text, /EFFECT_CI_CACHE_|VP_REMOTE_CACHE_URL\\?":|forged/, "no task result to read");
+    const squash = commit(clean);
+    assert.deepEqual(await queue(squash), ["check-b"], "that pass is the clean commit's own");
+    assert.deepEqual(given().evidence, ["[]"]);
+    // The same receipt does count for main's run of the very commit it names, once that landed.
+    receipts.push(await signReceipt(environment, { ...subject, namespace: queueNamespace(squash) }, evidence, "host-run:own"));
+    await land(squash, { always: true });
+    assert.match(given().text, /host-run:own/);
+  });
+});
+
+test("the queue takes a branch's pass only when what changed since is known, and is nothing the check read", async () => {
+  const [ran, tip] = ["1".repeat(40), "2".repeat(40)], feature = new BranchState(storage()), root = "/workspace/checkout";
+  const check = { stepId: "check-a", command: "# effect-ci run checkA\n", root, cwd: root };
+  const options = (coordinator: BranchState, changed: object) => ({ branch: "b", coordinator, environment: "image", changes: async (from: string, to: string) => ({ from, to, files: new Set(), dirs: new Set(), ...changed }),
+    subscribe: async () => async () => {}, pushed: async () => ({ coordinator: feature, runs: ["push"] }) }) as unknown as Parameters<typeof runSuperseded>[0];
+  await runSuperseded({ ...options(feature, {}), pushed: undefined } as never, { ...check, run: "push", commit: ran, interrupt: async () => {}, execute: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+    readFile: async (path: string) => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) } as never);
+  const reused = async (changed: object) => !!await reusedResult(options(new BranchState(storage()), changed), { ...check, run: "queue", commit: tip });
+  assert.equal(await reused({ files: new Set(["readme.txt"]) }), true);
+  assert.equal(await reused({ files: new Set(["app.txt"]) }), false);
+  assert.equal(await reused({ unknown: true }), false);
 });
 
 // `MergeQueue: test`, and main only deploys: `test` is never a check of main's own.
@@ -802,11 +895,11 @@ test("the merge queue runs a check itself when the branch's pass may not be of t
     await push("feature", revision, { names });
     assert.deepEqual(await queue(revision, { names }), ["check-b"]);
   });
-  await t.test("its pass is an older commit's of the branch", async () => {
+  await t.test("its pass is an older commit's of the branch: only the check with a secret", async () => {
     const { commit, push, queue } = landing(), revision = commit({ ...tree, "readme.txt": "2" });
     await push("feature", commit(tree));
     assert.deepEqual(await push("feature", revision), []);
-    assert.deepEqual(await queue(revision), both);
+    assert.deepEqual(await queue(revision), ["check-b"], "nothing it read changed since");
   });
   await t.test("its pass is main's", async () => {
     const { commit, push, queue, land } = landing(), first = commit(tree), newer = commit({ ...tree, "app.txt": "2" }), revision = commit({ ...tree, "readme.txt": "2" });

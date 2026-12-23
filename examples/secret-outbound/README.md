@@ -1,5 +1,8 @@
 # Call a private API without giving the job a token
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Let a container request an authenticated operation while the credential stays
 with the host.
 

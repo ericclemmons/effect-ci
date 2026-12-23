@@ -12,6 +12,7 @@ import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
+import { approvalHoldMs } from "../../../packages/cloudflare/src/approval-hold.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
@@ -246,7 +247,11 @@ export function buildAndPush(image: string, command: string | ((install: string)
   });
   const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    const text = typeof command === "string" ? command : command(CI.lockedInstall[yield* CI.packageManagerOf(repository)]);
+    // Planned before there is a checkout to read. A step that fails there leaves the run without a plan, and then
+    // each step's machine is saved whole: nothing reads those saves.
+    const text = typeof command === "string" ? command : yield* CI.packageManagerOf(repository).pipe(Effect.match({
+      onSuccess: manager => command(CI.lockedInstall[manager]),
+      onFailure: error => `printf '%s\\n' ${shellQuote(error instanceof Error ? error.message : String(error))} >&2; exit 1` }));
     return yield* repository.exec(text, { [CIInternal.uncached]: true });
   });
   const push = CI.step(`push ${image}`, function* () {
@@ -288,6 +293,8 @@ export interface PlannedCheck {
   readonly needs?: ReadonlyArray<string>;
   /** It asks for an approval, or waits for a check that does, maybe through others. */
   readonly approval?: true;
+  /** The one question it asks, prerequisites included, when a run surely asks this very one: the plan guessed nothing before it. */
+  readonly question?: Pick<WorkspaceApprovalRequest, "stepId" | "key">;
   /** One of its steps runs only on some events (`CI.when`). */
   readonly conditional?: true;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
@@ -318,7 +325,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
-  readonly approvals?: ReadonlyArray<unknown>;
+  readonly approvals?: ReadonlyArray<Pick<CI.PlanApproval, "key" | "guessed">>;
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
@@ -495,7 +502,8 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   "fi",
   chooseNode(folder),
   `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
-  "[ -z \"$k\" ] || d=\"${r:-the project's image didn't start}\"",
+  // An image's install is taken once, by a Container's first checkout.
+  `[ -z "$k" ] || { d="the install in the project's image was used by an earlier checkout here"; [ ! -e ${CIInternal.otherImageFile} ] || d="the project's image didn't start"; d="\${r:-$d}"; }`,
   ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${d:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
@@ -558,9 +566,13 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
   const sets = [...byId.values()].some(node => node.sets && !node.rollbackFor && !isSkipped(node, event));
   if (varies || made.length || unsure || sets || (!next.length && !asked.length)) return { made, varies };
+  const questionOf = (runs: ReadonlyArray<string>) => {
+    const [only, ...more] = runs.flatMap(node => (byId.get(node)?.approvals ?? []).map(({ key, guessed }) => ({ stepId: node, key, guessed })));
+    return only && !more.length && !only.guessed ? { question: { stepId: only.stepId, key: only.key } } : {};
+  };
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
@@ -667,6 +679,8 @@ export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string
 
 /** Where the host checks a run's commit out (the runner's default target directory). */
 export const checkoutDirectory = "/workspace/repository";
+/** How often a step starts over because its Container was lost while it waited for an answer. */
+const maxLost = 2;
 /** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
 const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
 
@@ -723,6 +737,8 @@ export interface StandaloneOptions {
   readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** The host signs no receipt for what this run proves, so nobody reads what its checks report. */
+  readonly unsigned?: boolean;
   /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
    * platform's 30-day snapshot TTL removes it. Never throws. */
   readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
@@ -731,8 +747,9 @@ export interface StandaloneOptions {
   readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly commit: string; readonly why: string }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
-   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
+   * `ahead`: asked before the step starts, so its question isn't in this run yet. */
+  readonly approved?: (check: CheckCommand & { readonly ahead?: true; readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -744,6 +761,9 @@ export interface StandaloneOptions {
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
   readonly releaseCheck?: (stepId: string) => Promise<void>;
+  /** Whether the check's Container is still the one its last command ran in. Undefined: a check that asks for an approval is
+   * saved before it asks, not only when nobody answers soon. */
+  readonly holds?: (stepId: string) => Promise<boolean>;
   /** The commit as each check checks it out, in its own Container: the run needs no checkout of its
    * own unless its plan falls back to a Container. Undefined: checks share the run's checkout. */
   readonly checkout?: CI.Workspace;
@@ -798,6 +818,61 @@ export interface SandboxPlan {
   /** The goals it planned: the run's, or an empty ci.ts's usual scripts. */
   readonly goals: ReadonlyArray<string>;
 }
+
+/** The commands a run gives its checks, and the reuse question of each. A push that plans its commit itself asks the very same. */
+export const checkCommands = ({ root, targets = [], workflow, verbose, force, reports, trusted, event }: { readonly root: string; readonly targets?: ReadonlyArray<string>; readonly workflow?: string | undefined;
+  readonly verbose?: 1 | 2 | undefined; readonly force?: true | undefined; readonly reports: boolean; readonly trusted: boolean; readonly event?: CI.Event | undefined }) => {
+  // Explicit local execution cannot recurse into the host's remote endpoint.
+  // Images built from Dockerfile.standalone carry the runtime; others have the
+  // published CLI from the self-host's setup command. The host's own CLI runs,
+  // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
+  const cli = ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
+    // A host deployed with EFFECT_CI_CLI_PACKAGE (testing an unreleased CLI) runs that build.
+    "[ -z \"${EFFECT_CI_CLI_PACKAGE:-}\" ] || r=\"env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci\";"];
+  const flags = [...(workflow ? [`--workflow=${workflow}`] : []),
+    // Its stderr logs return in this step's output, in order, on the remote event stream.
+    ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []), ...(force ? ["--force"] : [])];
+  // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
+  // A monorepo project's run reports into the repository's own `.git`, above its directory.
+  const reporting = reports && !targets.length;
+  const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
+
+  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
+  // A check's first line names it: the branch coordinator labels its decisions with it.
+  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
+    marks: CheckMarks = {}) =>
+    // A step without an export runs by its id, out of what this run was asked for.
+    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
+      // In another image than the host chose, nothing is reused and nothing it proves is recorded.
+      `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
+      // An approval of a scheduled run never counts for a push: the step may do something else there.
+      ...(approved.length && event && event._tag !== "Push" ? [`: ${event._tag};`] : []),
+      // Steps that passed before a question keep their receipts: they don't run again after the yes.
+      ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
+      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
+      ...(check ? [checkRunMarker] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
+      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
+      ...approvalVariables(approved),
+      ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
+      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
+      "--format=text"].join(" ");
+  /** The folder a check's command runs in. */
+  const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
+  /** A check as the host's reuse question names it. */
+  const askedCheck = (check: PlannedCheck): AskedCommand =>
+    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted, [], check), cwd: checkDirectory, secrets: check.secrets });
+  return { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory };
+};
+
+/** The checks of a plan that a push may answer by itself, and what this event skips. Undefined when a run has to decide: the workflow
+ * goes on after them or could, one asks a person or always runs, or the plan isn't the whole of it. */
+export const answerableChecks = (planned: unknown, event?: CI.Event): { readonly checks: ReadonlyArray<PlannedCheck>; readonly skipped: ReadonlyArray<string> } | undefined => {
+  const next = splitPlan(planned, event);
+  if (!next || !("checks" in next) || !next.passes || !next.checks.length) return undefined;
+  if (next.checks.some(({ always, approval, question, recovers, looks, needs }) => always || approval || question || recovers || looks || needs)) return undefined;
+  return { checks: next.checks, skipped: skippedSteps(planned, event) };
+};
 
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in unprivileged workspaces through the same CLI used locally.
@@ -869,53 +944,29 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
     return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");
   });
-  // Explicit local execution cannot recurse into the host's remote endpoint.
-  // Images built from Dockerfile.standalone carry the runtime; others have the
-  // published CLI from the self-host's setup command. The host's own CLI runs,
-  // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
-  const cli = ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
-    // A host deployed with EFFECT_CI_CLI_PACKAGE (testing an unreleased CLI) runs that build.
-    "[ -z \"${EFFECT_CI_CLI_PACKAGE:-}\" ] || r=\"env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci\";"];
-  const flags = [...(workflow ? [`--workflow=${workflow}`] : []),
-    // Its stderr logs return in this step's output, in order, on the remote event stream.
-    ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []), ...(force ? ["--force"] : [])];
-  // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
-  // A monorepo project's run reports into the repository's own `.git`, above its directory.
-  const reporting = report !== undefined && !targets.length;
-  const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
-
-  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
-  // A check's first line names it: the branch coordinator labels its decisions with it.
-  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
-    marks: CheckMarks = {}) =>
-    // A step without an export runs by its id, out of what this run was asked for.
-    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
-      // In another image than the host chose, nothing is reused and nothing it proves is recorded.
-      `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
-      // An approval of a scheduled run never counts for a push: the step may do something else there.
-      ...(approved.length && options.event && options.event._tag !== "Push" ? [`: ${options.event._tag};`] : []),
-      // Steps that passed before a question keep their receipts: they don't run again after the yes.
-      ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
-      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
-      ...(check ? [checkRunMarker] : []),
-      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
-      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
-      ...approvalVariables(approved),
-      ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
-      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
-      "--format=text"].join(" ");
+  const { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory } = checkCommands({ root, targets, workflow, verbose, force, reports: report !== undefined, trusted: trusted !== undefined, event: options.event });
 
   /** After a no: undoes a step that passed before the question. No check, and nothing it proves is recorded. */
   const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
     "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
 
-  /** A check as the host's reuse question names it. */
-  const askedCheck = (check: PlannedCheck): AskedCommand =>
-    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted !== undefined, [], check), cwd: checkDirectory, secrets: check.secrets });
   const allReused = async (checks: ReadonlyArray<PlannedCheck> | undefined) => {
     if (!checks || !options.reuse) return false;
     for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
     return true;
+  };
+  /** The checks whose question this commit's own plan asks: never a kept plan's, whose text may hold an earlier day. */
+  const asksNow = new Set<string>();
+  /** Its question was answered before and nothing it read changed, so no Container has to ask it. Only when nothing after it
+   * runs either: each is reused, or its own question was answered the same way. With such a question after it, only the same files count,
+   * as when a run asks. */
+  const approvedBefore = async (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Promise<boolean> => {
+    const { question, stepId } = check, later = checksAfter(check, all), next = question && nextApproval([], question);
+    if (!next || !later || !options.approved || !options.reuse || force || check.always || !asksNow.has(stepId)) return false;
+    let sameFiles = false;
+    for (const each of later) if (!await options.reuse(askedCheck(each))) { sameFiles = true; if (!await approvedBefore(each, all)) return false; }
+    const { command: asked, ...rest } = askedCheck(check);
+    return options.approved({ ...rest, asked, command: goalsCommand([check.target], true, trusted !== undefined, next, check), ahead: true, sameFiles, later: later.map(askedCheck) });
   };
 
   /** Evidence from receipts this host signed and verified, as the command that writes it. The CLI reads it once at
@@ -932,8 +983,6 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     return { write: `cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF` };
   });
 
-  /** The folder a check's command runs in. */
-  const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
   const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}, start?: CheckStart) => {
@@ -955,9 +1004,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
     // environment gate. The workspace is checkpointed so no container is held
-    // while it waits, and restored to run again with that one step approved.
+    // while it waits long, and restored to run again with that one step approved.
+    // The first question is asked before that: a quick yes goes on in the same container.
     // Rejection fails the run.
-    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, first?: CI.CommandBefore): Effect.Effect<CI.Workspace, unknown, any> =>
+    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, first?: CI.CommandBefore, lost = 0): Effect.Effect<CI.Workspace, unknown, any> =>
       target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && !ofInstall(error) && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
@@ -973,28 +1023,42 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             return target;
           }
           // The container may stop while the run waits; keep the installed checkout.
-          const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
-          held.push(saved.handle);
+          let saved: CI.WorkspaceCheckpoint | undefined;
+          const save = target.checkpoint(`awaiting approval ${approved.length + 1}`).pipe(Effect.map(checkpoint => { saved = checkpoint; held.push(checkpoint.handle); }));
+          // Its container may be lost while it is kept: then the step starts over and asks again. Not one that did
+          // something it can undo, or what an earlier yes allowed: saved first, that never runs again.
+          const keeps = check && marks.stepId && options.holds && !approved.length && !undoOf(error).length;
+          if (!keeps) yield* save;
+          const services = yield* Effect.context<any>();
+          let gone = false;
+          const kept: CIInternal.HeldApproval | undefined = keeps ? { ms: approvalHoldMs, here: () => options.holds!(marks.stepId!), lost: () => { gone = true; },
+            save: () => Effect.runPromiseWith(services)(save) } : undefined;
           const approval = yield* CI.Approval;
-          yield* Effect.tapError(approval.request({
-            // Asked again with another request: another approval, never the first one's answer replayed.
-            id: approved.some(entry => entry.stepId === request.stepId) ? `${request.stepId} ${request.key}` : request.stepId,
+          const answered = Effect.tapError(approval.request({
+            ...(kept ? { [CIInternal.heldApproval]: kept } : {}),
+            // Asked again with another request, or by a step that started over: another approval, never the first one's answer replayed.
+            id: approved.some(entry => entry.stepId === request.stepId) ? `${request.stepId} ${request.key}` : lost ? `${request.stepId} again ${lost}` : request.stepId,
             title: request.title,
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
-          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
+          }), () => gone ? Effect.void : Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
             const undo = undoOf(error);
             if (!undo.length) return;
             // The answer may come hours later: what is live by then is the newer commit's.
             const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
             if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
-            const restored = yield* saved.restore();
+            const restored = yield* saved!.restore();
             yield* restored.exec(clearTaskCache, { diagnostic: true });
             for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
               Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
           }))));
-          const restored = yield* saved.restore();
+          yield* Effect.catchIf(answered, () => gone && lost < maxLost, () => Effect.void);
+          if (gone) {
+            yield* Effect.logWarning(`${request.stepId}: its Container was lost while it waited for an answer. It starts over and asks again`);
+            return yield* attempt(target, approved, start?.first, lost + 1);
+          }
+          const restored = saved ? yield* saved.restore() : target;
           // The steps before the question run again. Vite+ would replay them and bring back what they deleted.
           yield* restored.exec(clearTaskCache, { diagnostic: true });
           yield* writeEvidence(restored);
@@ -1002,7 +1066,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         }),
       ));
     const passed = yield* attempt(workspace, [], start?.first);
-    if (reporting) {
+    // Reading it is a step of the run (~80 ms).
+    if (reporting && !options.unsigned) {
       // A workspace reads only below itself: read from the repository root.
       const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
       const repository = root === "." ? passed : passed.kind === "remote"
@@ -1072,6 +1137,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${next.checks.length} checks with no Container`);
+      for (const { stepId } of next.checks) asksNow.add(stepId);
       options.planned?.({ ...planOf(next.checks), reads: isolated.reads, dirs: isolated.dirs });
       return { ...next, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
@@ -1155,6 +1221,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (reused) {
           yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
           saw(check, { result: "reused", ...(reused === true ? {} : reused) });
+          return { check: check.target };
+        }
+        if (check.question && (yield* Effect.promise(() => approvedBefore(check, all).catch(() => false)))) {
+          yield* Effect.logInfo(`${check.stepId}: ⚡ previously approved: same request, inputs unchanged, reused`);
+          saw(check, { result: "reused", why: "previously approved" });
           return { check: check.target };
         }
       }

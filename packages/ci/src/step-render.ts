@@ -5,7 +5,7 @@
  *   ▸ test  $ pnpm test          a header per command: the step and the command underneath it
  *     test │ ✓ src/a.test.ts     each output line, live, prefixed with its step
  *   ✓ test  1.6s                 a footer: the result and how long it took
- *   ↺ lint  reused               a step reused from an earlier run
+ *   ⚡ lint  reused               a step reused from an earlier run
  *   × build  0.4s  failed        a failure
  *
  * Prefixed (the default) keeps concurrent steps apart line by line, live. Grouped streams one
@@ -128,7 +128,7 @@ export const makeStepRenderer = (options: StepRenderOptions): StepRenderer => {
       flush(stepId)
       const took = step.started === undefined ? "" : `  ${paint.gray(formatDuration(Math.max(0, at - step.started)))}`
       // Quiet unless it showed something, or its result is news: reused, failed, a warning.
-      if (status === "reused" || status === "verified") emit(stepId, `${paint.gray("↺")} ${stepId}  ${paint.gray("reused")}`)
+      if (status === "reused" || status === "verified") emit(stepId, `${paint.gray("⚡")} ${stepId}  ${paint.gray("reused")}`)
       else if (status === "failed") emit(stepId, `${paint.orange("×")} ${paint.bold(stepId)}${took}  ${paint.orange("failed")}`)
       else if (status === "warning") emit(stepId, `${paint.orange("⚠")} ${stepId}${took}  ${paint.orange("failed (optional)")}`)
       else if (status === "skipped") { if (step.shown) emit(stepId, `${paint.gray("–")} ${stepId}  ${paint.gray("skipped")}`) }

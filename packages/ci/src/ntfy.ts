@@ -26,6 +26,7 @@ export const layer = (options: {
     notify: (event) => Effect.tryPromise(async () => {
       const message = RunEvent.$match(event, {
         Started: () => undefined,
+        StepStarted: () => undefined,
         StepFinished: () => undefined,
         ApprovalRequested: ({ workflow, title, summary, links }) => ({
           title: `⏸ ${workflow}: ${title}`,

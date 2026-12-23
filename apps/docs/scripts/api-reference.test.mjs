@@ -93,6 +93,7 @@ const internalEnvironment = {
   EFFECT_CI_CACHE_WRITE: "set by the host per command: the task cache namespace its cache.ci grant writes (standalone-worker.ts)",
   EFFECT_CI_CONTAINERS_TOKEN: "set by infrastructure.ts prepareDeployment to \"off\" when the cf login may not create the account's Containers token; the stack then skips it",
   EFFECT_CI_ENV_UNSET: "set by the host per command: the names its steps ask for that nobody set (secret-grants.ts)",
+  EFFECT_CI_ENV_UNREADABLE_HOSTS: "set by the host per command: the names its steps ask for whose EFFECT_CI_SECRET_HOSTS_<NAME> holds no host name (secret-grants.ts)",
   EFFECT_CI_ENV_WITHHELD: "set by the host per command: the names its steps ask for that this run may not have (secret-grants.ts)",
   EFFECT_CI_EOF: "heredoc delimiter in host commands, not a variable",
   EFFECT_CI_PLAN: "heredoc delimiter in the host's plan command, not a variable",

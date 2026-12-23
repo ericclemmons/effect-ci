@@ -43,6 +43,10 @@ interface Then {
   readonly checks?: ReadonlyArray<string>
   readonly prints?: string
   readonly neverPrints?: string
+  /** How many times a person is asked. */
+  readonly asks?: number
+  /** An empty commit right after it asks nobody, and starts this many Containers. */
+  readonly empty?: number
   /** Every check runs in the queue too. Pushed again as a user does, through the queue: an empty commit and a README change right after it run nothing. */
   readonly settles?: true
 }
@@ -54,6 +58,8 @@ interface Example {
   /** What a user runs in a copy, when `ci run` alone needs names. */
   readonly names?: ReadonlyArray<string>
   readonly then?: ReadonlyArray<Then>
+  /** With --lifecycle: the source file a pull request's changes go into. */
+  readonly life?: string
   /** Why a rerun where nothing changed is only a note for it: a changed file must still run the check. */
   readonly reruns?: string
 }
@@ -74,9 +80,35 @@ export const deploy = CI.step("deploy", function* () {
 export default CI.on({ Push: () => deploy, MergeQueue: () => deploy })
 `
 
+/** What the deploy does before its question, and the question. `empty`: only a run knows some of it, so on an empty commit a Container asks. */
+const questions = Object.entries<readonly [before: string, title: string, empty: number]>({
+  "another text is asked": ["", `"Ship it now?"`, 0],
+  "a text from a file": ["", "`Ship ${yield* workspace.readFile(\"package.json\")}?`", 1],
+  "a text from node:fs": ["", "`Ship ${existsSync(\"made-by-a-run\")}?`", 1],
+  "a changed file decides": [`if (yield* workspace.changed(["README.md"])) yield* workspace.exec("echo changed")`, `"Ship it?"`, 1],
+  "another step looks something up": ["const by = yield* who", "`Ship by ${by ?? \"you\"}?`", 1],
+  "a caught failure": [`yield* workspace.exec("exit 1").pipe(Effect.catch(() => workspace.exec("echo caught")))`, `"Ship it after all?"`, 0],
+}).map(([what, [before, title, empty]]): Then => ({ what, asks: 1, empty, adds: { ".agents/ci.ts": `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+import { existsSync } from "node:fs"
+
+export const who = CI.step("who", function* () {
+  return yield* (yield* CI.workspace).readFile("made-by-a-run")
+})
+
+export const deploy = CI.step("deploy", function* () {
+  const workspace = yield* CI.workspace
+  ${before}
+  yield* CI.approval({ title: ${title} })
+  yield* workspace.exec("echo cf deploy")
+})
+
+export default CI.on({ Push: () => deploy, MergeQueue: () => deploy })
+` } }))
+
 const examples: Readonly<Record<string, Example>> = {
-  "zero-config": { names: ["lint", "test", "build"] },
-  "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true },
+  "zero-config": { life: "app/index.js", names: ["lint", "test", "build"] },
+  "vite-react-cloudflare": { life: "src/main.tsx", names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true },
     { what: "the deploy never sees the source maps the build deleted", edit: ["package.json", "vp build", "vp build --sourcemap && find .cloudflare/output -name '*.map' -print -delete"], adds: { ".agents/ci.ts": shipsWithoutMaps }, prints: "index.js.map" },
     { what: "nor when only the deploy changed", edit: [".agents", "bundle/index.js", "bundle/index.js -a -d .cloudflare/output"] }] },
   "turborepo-cache": {},
@@ -84,16 +116,18 @@ const examples: Readonly<Record<string, Example>> = {
   "node-npm": {},
   "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"], settles: true }] },
-  "approval-split": { asks: 2, then: [{ what: "a no stops the deploy", edit: ["README.md", "", "\n"], no: true, fails: true, neverPrints: "echo cf deploy" }] },
+  "approval-split": { asks: 2, then: [{ what: "another empty commit", asks: 0, empty: 0 }, { what: "a no stops the deploy", edit: ["README.md", "", "\n"], no: true, fails: true, neverPrints: "echo cf deploy" }, ...questions] },
   "rollback-compensation": { then: [{ what: "a failed deploy is rolled back", edit: [".agents", "echo deploy", "exit 1"], fails: true, prints: "echo rollback" }] },
   "secure-secrets": { secrets: { GITHUB_TOKEN: "made-up-for-this-run" } },
 }
 
-interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly containers: number; readonly wrong: ReadonlyArray<string>; readonly notes?: ReadonlyArray<string> }
+interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly containers: number; readonly wrong: ReadonlyArray<string>; readonly notes?: ReadonlyArray<string>
+  /** Each command and reuse, in ms since the round started: the round's timeline. */
+  readonly steps?: ReadonlyArray<{ readonly step: string; readonly what: "plan" | "machine" | "install" | "work" | "reused"; readonly start: number; readonly end: number }> }
 /** On a Mac, a step that ran a program whose reads macOS hides isn't reused: best effort there, so a rerun is a note. */
 const rerunsBecause = (example: Example) => example.reruns ?? (process.platform === "darwin" ? "macOS hides what some programs read, so the step runs again" : undefined)
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, release: { type: "string" }, verbose: { type: "boolean", short: "v" } } })
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, release: { type: "string" }, lifecycle: { type: "boolean" }, verbose: { type: "boolean", short: "v" } } })
 if (!values.verbose) console.info = () => {}
 const repository = fileURLToPath(new URL("..", import.meta.url)), cli = join(repository, "packages/cli/src/hosted.ts"), root = "/workspace/repository"
 const tracer = traceBinary()
@@ -181,7 +215,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   /** How main's last green run was planned, and what it asked: a landing it answers for starts no run. */
   let kept: KeptPlan | undefined
 
-  const run = async (round: string, on: "branch" | "queue" | "main", { any, reuses, no, fails, checks, prints, neverPrints }: Partial<Then> & { readonly reuses?: true; /** What runs is the example's own business. */ readonly any?: true } = {}): Promise<Round> => {
+  const run = async (round: string, on: "branch" | "queue" | "main", { any, reuses, no, fails, checks, prints, neverPrints, asks: people, starts }: Partial<Then> & { readonly starts?: number; readonly reuses?: true; /** What runs is the example's own business. */ readonly any?: true } = {}): Promise<Round> => {
     const revision = git("rev-parse", "HEAD"), ref = on === "queue" ? `refs/effect-ci/queue/main/${revision}` : `refs/heads/${on === "main" ? "main" : "my-change"}`
     const queue = on === "queue" ? { queue: { base: "main" } } : {}
     const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...queue }, async () => {})
@@ -208,10 +242,11 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
     }
     const container = (stepId: string) => containers.get(stepId) ?? containers.set(stepId, start()).get(stepId)!
-    const ran = new Set<string>(), /** Those that ran up to a question answered before. */ approved = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
+    const ran = new Set<string>(), always = new Set<string>(), reused: Array<string> = [], printed: Array<string> = []
     let asked = 0, failure: unknown
     const check = (stepId: string, command: string) => ({ root, cwd: root, commit: revision, run: `${on} ${revision}`, stepId, command })
-    const reuse = async ({ stepId, command }: Pick<AskedCommand, "stepId" | "command">) => { const pass = await reusedResult(options, check(stepId, command)); if (pass) reused.push(stepId); return pass }
+    const steps: Array<NonNullable<Round["steps"]>[number]> = [], since = () => Date.now() - started
+    const reuse = async ({ stepId, command }: Pick<AskedCommand, "stepId" | "command">) => { const at = since(), pass = await reusedResult(options, check(stepId, command)); if (pass) { reused.push(stepId); steps.push({ step: stepId, what: "reused", start: at, end: since() }) } return pass }
     const asks = new Map<string, AskedCommand>()
     let plan: RunPlan | undefined
     const program = standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, {
@@ -220,12 +255,12 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       event: CIInternal.eventFromName(event.EFFECT_CI_EVENT!, { provider: "cloudflare", ref }),
       reuse: async (asked) => { asks.set(asked.stepId, asked); return !!await reuse(asked) },
       planned: (made) => { plan = made },
-      ...(on === "main" ? { approved: async ({ stepId, command, asked, sameFiles, later }) => { const pass = !!await approvedResult(options, { ...check(stepId, command), asked, sameFiles, later: later?.map((each) => check(each.stepId, each.command)) }); if (pass) approved.add(stepId); return pass } } : {}),
+      ...(on === "main" ? { approved: async ({ stepId, command, ahead, asked, sameFiles, later }) => { const pass = !!await approvedResult(options, { ...check(stepId, command), ahead: ahead === true, asked, sameFiles, later: later?.map((each) => check(each.stepId, each.command)) }); if (pass && ahead) reused.push(stepId); return pass } } : {}),
     })
     const started = Date.now()
     // As the host does for a commit its queue landed: main's last green run may answer for it.
     const answered = on === "main" && kept && await answers(kept, Promise.resolve({ ask: reuse, changes: (from) => changes(from, revision) }), { commit: revision, coordinator: options.coordinator })
-    if (!answered) reused.length = 0
+    if (!answered) reused.length = steps.length = 0
     if (!answered && on !== "queue") await options.coordinator.push(revision)
     if (!answered) try {
       await CI.runPromise(program.workflow, {
@@ -241,11 +276,12 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
         executor: { execute: ({ command, stepId, ...request }) => Effect.promise(async () => {
           const { execute, readFile } = container(stepId), names = (request as { readonly secrets?: ReadonlyArray<string> }).secrets ?? []
           const granted = Object.fromEntries(names.flatMap((name) => secrets[name] === undefined ? [] : [[name, secrets[name]]]))
-          const isRun = /\$r run /.test(command)
+          const isRun = /\$r run /.test(command), began = since()
           if (isRun) (command.includes(CIInternal.alwaysCheckMarker) ? always : ran).add(command.includes(checkRunMarker) ? stepId : "the whole workflow")
           const result = command.includes(checkRunMarker)
             ? await runSuperseded(options, { ...check(stepId, command), execute: (text) => execute(text, granted), readFile, interrupt: async () => {} })
             : await execute(command, granted)
+          steps.push({ step: stepId, what: isRun ? "work" : /\b(npm ci|npm install|pnpm install|vp install|yarn)\b/.test(command) ? "install" : "machine", start: began, end: since() })
           if (isRun || result.exitCode) printed.push(result.stdout, result.stderr)
           if (values.verbose) console.log(`--- ${name}, ${round}: ${stepId} exited ${result.exitCode}\n${result.stdout}${result.stderr}`)
           return result
@@ -258,7 +294,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       const checks = plan?.checks.flatMap((id) => asks.get(id) ?? [])
       kept = !failure && plan && checks?.length === plan.checks.length ? { run: `main ${revision}`, commit: revision, root: ".", plan, checks } : undefined
     }
-    const notReused = reuses && names.some((step) => !approved.has(step)) ? [`not reused: ${names.filter((step) => !approved.has(step)).join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []
+    const notReused = reuses && names.length ? [`not reused: ${names.join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []
     const notes = rerunsBecause(example) ? notReused : []
     const wrong = [
       ...(failure && !fails ? [`failed: ${(failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.slice(0, 160)}`] : []),
@@ -266,12 +302,14 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       ...(!failure && !ran.size && !always.size && !reused.length ? ["ran nothing"] : []),
       ...(notes.length ? [] : notReused),
       ...(checks && names.join() !== [...checks].sort().join() ? [`ran ${names.join(", ") || "nothing"}, not ${checks.join(", ")}`] : []),
-      ...(!any && !reuses && on === "main" && !no && !checks && !fails && asked !== (example.asks ?? 0) ? [`asked ${asked} times, not ${example.asks ?? 0}`] : []),
+      ...(!any && !reuses && on === "main" && people === undefined && !no && !checks && !fails && asked !== (example.asks ?? 0) ? [`asked ${asked} times, not ${example.asks ?? 0}`] : []),
+      ...(people !== undefined && asked !== people ? [`asked ${asked} times, not ${people}`] : []),
+      ...(starts !== undefined && containers.size !== starts ? [`started ${containers.size} Containers, not ${starts}`] : []),
       ...(prints && !output.includes(prints) ? [`never printed ${prints}`] : []),
       ...(neverPrints && output.includes(neverPrints) ? [`printed ${neverPrints}`] : []),
       ...(Object.values(secrets).some((secret) => output.includes(secret)) ? ["printed a secret"] : []),
     ]
-    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, containers: containers.size, wrong, ...(notes.length ? { notes } : {}) }
+    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, containers: containers.size, wrong, ...(notes.length ? { notes } : {}), steps: [{ step: "", what: "plan" as const, start: 0, end: Math.min(seconds * 1000, ...steps.map(({ start }) => start)) }, ...steps] }
   }
 
   const rounds: Array<Round> = []
@@ -280,6 +318,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   await add("first, queue", "queue")
   if (failed()) return rounds
   await add("first, main", "main")
+  if (values.lifecycle) { await lifecycle(example, git, add); return rounds }
   git("commit", "-q", "--allow-empty", "-m", "empty")
   await add("empty, queue", "queue", { reuses: true })
   await add("empty, main", "main", { reuses: true })
@@ -288,20 +327,25 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   writeFileSync(join(origin, "README.md"), "\nOne more line.\n", { flag: "a" })
   git("add", "README.md"); git("commit", "-qm", "readme")
   for (const on of ["branch", "queue", "main"] as const) await add(`readme, ${on}`, on, { any: true })
-  for (const { what, edit, adds = {}, settles, ...expected } of example.then ?? []) {
+  for (const { what, edit, adds = {}, settles, empty, ...expected } of example.then ?? []) {
     const change = (again = "") => {
-      if (!edit) return
+      for (const [added, contents] of Object.entries(adds)) { mkdirSync(dirname(join(origin, added)), { recursive: true }); writeFileSync(join(origin, added), contents); git("add", added) }
+      if (!edit) return void git("commit", "-q", "--allow-empty", "-m", what)
       const [path, from, to] = edit
       const file = git("ls-files", path).split("\n").find((each) => readFileSync(join(origin, each), "utf8").includes(from))
       if (file === undefined) throw new Error(`${path} has no ${JSON.stringify(from)}`)
       const text = readFileSync(join(origin, file), "utf8")
       writeFileSync(join(origin, file), from ? text.replace(from, () => to) : `${text}${to}${again}`)
-      for (const [added, contents] of Object.entries(adds)) { mkdirSync(dirname(join(origin, added)), { recursive: true }); writeFileSync(join(origin, added), contents); git("add", added) }
       git("commit", "-qam", what)
     }
     change()
     landed.unshift(git("rev-parse", "HEAD"))
     await add(what, "main", expected)
+    if (empty !== undefined) {
+      git("commit", "-q", "--allow-empty", "-m", "empty right after it")
+      landed.unshift(git("rev-parse", "HEAD"))
+      await add("empty right after it", "main", { any: true, asks: 0, starts: empty })
+    }
     if (!settles) continue
     change(" // 2\n")
     await add("source, queue", "queue", expected)
@@ -316,6 +360,20 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     await add("source again, main", "main", { reuses: true })
   }
   return rounds
+}
+
+/** A pull request's life, as a user's commits reach the host: the four rounds the homepage race shows. */
+const lifecycle = async (example: Example, git: (...args: ReadonlyArray<string>) => string, add: (round: string, on: "branch" | "queue" | "main", expected?: { readonly any?: true }) => Promise<boolean>) => {
+  const file = example.life
+  if (!file) throw new Error("--lifecycle needs the example's `life` file")
+  const origin = git("rev-parse", "--show-toplevel"), any = { any: true } as const
+  const append = (text: string, message: string) => { writeFileSync(join(origin, file), text, { flag: "a" }); git("commit", "-qam", message) }
+  git("checkout", "-qb", "pr")
+  append("export const opened = 1\n", "open a pull request"); await add("open", "branch", any)
+  append("export const pushed = 2\n", "a change that affects something"); await add("affects-something", "branch", any)
+  writeFileSync(join(origin, "README.md"), "\nOne more line.\n", { flag: "a" }); git("commit", "-qam", "a change that affects nothing"); await add("affects-nothing", "branch", any)
+  git("checkout", "-q", "main"); git("merge", "-q", "--squash", "pr"); git("commit", "-qm", "squash the pull request")
+  await add("merge-squash, queue", "queue", any); await add("merge-squash, main", "main", any)
 }
 
 /** The example as a user gets it: copied, installed from npm, run. Undefined when that works, else what broke. */
@@ -333,6 +391,12 @@ const runCopy = (name: string, example: Example, effectCi: string): string | und
   if (!existsSync(join(project, "package.json"))) writeFileSync(join(project, "package.json"), '{ "private": true, "type": "module" }\n')
   if (!existsSync(join(project, ".gitignore"))) writeFileSync(join(project, ".gitignore"), "node_modules\n.effect-ci\n")
   const pnpm = existsSync(join(project, "pnpm-lock.yaml")) || existsSync(join(project, "pnpm-workspace.yaml"))
+  // npm can't install what only pnpm in this repository understands.
+  const onlyHere = pnpm ? [] : readFileSync(join(project, "package.json"), "utf8").match(/"[^"]+":\s*"(?:workspace|catalog):[^"]*"/g) ?? []
+  if (onlyHere.length) return `install: npm can't install ${onlyHere.join(", ")}`
+  // First exactly what the READMEs say, from npm; then this checkout's build in its place.
+  const asReadme = attempt("install", pnpm ? "pnpm add -D effect-ci" : "npm i -D effect-ci")
+  if (asReadme) return asReadme
   const install = attempt("install", pnpm ? `pnpm add --save-dev '${effectCi}'` : `npm install --save-dev --no-fund --no-audit '${effectCi}'`)
   if (install) return install
   const missing = new Set<string>()

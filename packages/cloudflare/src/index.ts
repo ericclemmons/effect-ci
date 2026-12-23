@@ -1,3 +1,4 @@
+import { approvalHoldMs } from "./approval-hold.ts"
 import { instanceSize, meteredContainer, type ContainerInstance, type ContainerUsage } from "./container-meter.ts"
 export type { ContainerInstance }
 import * as CI from "@effect-ci/ci"
@@ -18,7 +19,7 @@ import * as Redacted from "effect/Redacted"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, imageInstallName, restoredBaseline, useImageInstall } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
-import { execLine, hostInstall, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
+import { execLine, hostInstall, setupSpans, shownLine, shownScript, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
 export { span, SpanLog, spanSteps, type SpanAttributes } from "./spans.ts"
 export type { TimedSpan, Where } from "./setup-times.ts"
@@ -43,8 +44,8 @@ export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, approvedResult, artifactsChanges, branchCoordinator, branchSupersede, queueCoordinator, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
-  type Because, type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
+  BranchState, approvedResult, artifactsChanges, artifactsTree, branchCoordinator, branchSupersede, queueCoordinator, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
+  type Because, type ReusedCheck, type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
 class RunnerOperationError extends Error {
@@ -89,6 +90,11 @@ const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("
 const forkCheckoutLost = "This fork's checkout is gone: its container stopped. Rerun the workflow"
 // Dependency and toolchain inputs. A prepared environment is saved again only when these change.
 const environmentFiles = /(^|\/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|deno\.lock|Cargo\.lock|go\.sum|uv\.lock|poetry\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|mise\.toml|\.tool-versions|\.nvmrc|\.node-version)$/
+const heldReason = "Its run never came back with an answer"
+/** The run came back: its Container isn't stopped for waiting too long any more. */
+const unheld = async (storage: DurableObjectStorage): Promise<void> => {
+  if ((await storage.get<{ readonly reason: string }>("stopBy"))?.reason === heldReason) await storage.delete("stopBy")
+}
 const uncheckpointedContainerLost = "Workspace has uncheckpointed changes but its container stopped; inspect the failed action, never restore an ancestor or rerun its commands automatically"
 
 export interface ContainerExecutionResult {
@@ -472,6 +478,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** Sends a launch's outcome to its run, retried, never polled; then forgets the outcome. */
   private async reportLaunch(key: string, instance: string, outcome: CheckOutcome): Promise<void> {
     const id = key.slice("check-launch:".length)
+    // It asked for an approval. Its run saves it, or goes on in it, before this: only a run that is gone leaves it here.
+    if (!this.launching.size && "exitCode" in outcome && outcome.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)))
+      await this.stopBy(Date.now() + approvalHoldMs + 30_000, heldReason)
     for (let attempt = 0; ; attempt++) {
       try {
         const record = await this.ctx.storage.get<LaunchRecord>(key)
@@ -509,6 +518,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!fresh) return this.spans.take()
     this.launching.add(key)
     this.stopped = undefined
+    await unheld(this.ctx.storage)
     if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
     const { command, cwd, stepId, root } = launch
     // `CI.env` bindings: visible to the command only, redacted from its output (run).
@@ -1109,7 +1119,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const [first] = output.calls ?? [], last = output.calls?.at(-1)
       if (first && last) checkCapture?.around.add({ name: "container.exec", where: "exec", start: Math.min(asked, first.start), end: first.start },
         { name: "read its result back", where: "exec", start: last.end, end: Math.max(last.end, Date.now()) })
-      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2) })))
+      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2), ...(call.script ? { script: shownScript(call.script, redact) } : {}) })))
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
       return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)), ...await killed(output.exitCode) }
@@ -1117,6 +1127,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const process = await this.container().exec(argv, execOptions)
     const output = await process.output()
     return { exitCode: output.exitCode, stderr: redact(decoder.decode(output.stderr)), stdout: redact(decoder.decode(output.stdout)), ...await killed(output.exitCode) }
+  }
+
+  /** Whether this check's Container is still the one that asked for an approval, with what it did there. */
+  async holds(): Promise<boolean> {
+    return this.container().running && !!await this.workingMutation()
   }
 
   /** Stops everything running in this workspace: a superseded check, whose workspace is discarded. */
@@ -1831,6 +1846,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!this.container().running && await this.workingMutation()) {
       throw new Error(uncheckpointedContainerLost)
     }
+    // Before the save: a long one must not be stopped halfway.
+    await unheld(this.ctx.storage)
     const snapshot = await this.container().snapshotContainer({ name })
     // A run waiting for an approval restores its checkpoint when answered; the host deletes it then.
     await this.tookSnapshot(snapshot, awaitsApproval(name) ? { keepMs: 7 * snapshotKeepMs } : {})
@@ -1894,7 +1911,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 }
 
-/** The checkpoint a check takes before it asks for an approval (standalone-program.ts). */
+/** The checkpoint of a check that waits for an approval (standalone-program.ts). */
 const awaitsApproval = (checkpoint: string) => checkpoint.startsWith("awaiting approval")
 
 export type WorkspaceSnapshots = "every-action" | "when-needed"
@@ -2191,16 +2208,23 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId))) return
     await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
-  /** A host-wide Container cap: the step waits for a slot before its Container first starts. */
-  const slot = async (stepId: string) => {
-    if (!options.containerSlots || slotted.has(stepId)) return
+  /** A host-wide Container cap: the step waits for a slot before its Container first starts. `start`: what starts it, in the
+   * step that got the slot (one step of the run takes ~80 ms). Says whether it did. */
+  const slot = async (stepId: string, start?: { readonly name: string; readonly run: () => Promise<unknown> }): Promise<boolean> => {
+    if (!options.containerSlots || slotted.has(stepId)) return false
     slotted.add(stepId)
     const slots = options.containerSlots
     const turn = (slotTurns.get(stepId) ?? 0) + 1
     slotTurns.set(stepId, turn)
     const at = `slot:${JSON.stringify(stepId)}${turn > 1 ? `#${turn}` : ""}`
-    if (!await options.step.do(at, () => slots.acquire(stepId, turn)))
-      await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId, turn), timeout: "24 hours" })
+    const got = await options.step.do(start?.name ?? at, async () => {
+      const free = await slots.acquire(stepId, turn)
+      if (free) await start?.run()
+      return free
+    })
+    // A run from before an update of the host has a start step that said nothing: it did start.
+    if (got === false) await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId, turn), timeout: "24 hours" })
+    return got !== false && start !== undefined
   }
   /** A step saved its workspace to wait for an answer, which may take days: its Container stops, and only
    * then is its slot another check's. `restore` asks for a slot again. Journaled: a replay after the
@@ -2221,9 +2245,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const startFork = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
     if (!options.checkEvents || !input?.checkout || activeBodies.has(stepId) || forkStarts.has(stepId) || await routes.get(stepId) === primaryName) return
     forkStarts.add(stepId)
-    await slot(stepId)
-    await options.step.do(`start:${JSON.stringify(stepId)}`, () =>
-      container.startFork(input.id, options.repository, options.revision, stepContainer(stepId)))
+    const start = { name: `start:${JSON.stringify(stepId)}`, run: () => container.startFork(input.id, options.repository, options.revision, stepContainer(stepId)) }
+    if (!await slot(stepId, start)) await options.step.do(start.name, start.run)
   }
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
@@ -2465,8 +2488,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
               }
             }
-            await slot(stepId)
             await startFork(stepId, container, input)
+            await slot(stepId)
             // A platform fault (a deploy or reset restarts the Object, its Container is gone) loses a
             // launch's result, never the check's: it launches again in a fresh Container, the step's
             // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).

@@ -231,10 +231,13 @@ test("real git: a run that waits for approval says where to answer it, and the p
     },
   });
   assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci: ::effect-ci-push-approval::/, result.output);
+  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci:   🤖 A person decides: ask them/, result.output);
+  assert.match(result.output, answersIt, "an agent can pass on a person's yes");
   assert.match(result.output, /remote: effect-ci: ✓ release \w{7}: checks passed/, result.output);
   assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }]);
 });
+/** The command that answers the run, once in the output. */
+const answersIt = /^(?![^]*events send[^]*events send)[^]* cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-app-[\w-]+ --body '\{"decision":"yes"\}'\s*\n/;
 
 /** `effect-ci push` from this checkout's CLI, signed in to the host with an API token. */
 const cli = (setup: { dir: string; port: number }) => ({
@@ -268,6 +271,7 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
   assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
+  assert.doesNotMatch(shown, /events send/, "a person at a terminal is asked there");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
   assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-[\w-]+\/approvals\/deploy-request$/);
 });
@@ -326,29 +330,33 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 
-test("effect-ci push --format=json: says where to answer on stderr, keeps following, and fails when the run is rejected", async t => {
-  const context = await setup();
-  const { work, port, commit, run, close } = context;
-  t.after(close);
-  commit("first");
-  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
-  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
-  git(work, "switch", "--quiet", "-c", "release");
-  commit("ship it");
-  const { bin, env } = cli(context);
-  let asked = false;
-  const result = await run(work, [bin, "push", "--format=json"], { command: process.execPath, env, onOutput: output => {
-    const url = output.match(/POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
-    if (!url || asked) return;
-    asked = true;
-    void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
-  } });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}POST /m);
-  const failure = JSON.parse(result.output.slice(result.output.indexOf("\n{\n") + 1));
-  assert.match(failure.error.message, /^✗ release \w{7}: checks failed$/);
-  assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
-  assert.doesNotMatch(result.output, /::effect-ci-push-approval::/);
+test("effect-ci push without a terminal, as text and as JSON: says that a person decides and how to pass on their answer, keeps following, and fails when the run is rejected", async t => {
+  for (const format of ["text", "json"]) {
+    const context = await setup();
+    const { work, port, commit, run, close } = context;
+    commit("first");
+    assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+    git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+    git(work, "switch", "--quiet", "-c", "release");
+    commit("ship it");
+    const { bin, env } = cli(context);
+    let asked = false;
+    const result = await run(work, [bin, "push", `--format=${format}`], { command: process.execPath, env, onOutput: output => {
+      const id = output.match(/events send .* --instance-id (\S+) --body/)?.[1];
+      if (!id || asked) return;
+      asked = true;
+      void fetch(`http://127.0.0.1:${port}/runs/${id}/approvals/deploy-request`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
+    } });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, answersIt, result.output);
+    assert.doesNotMatch(result.output, /::effect-ci-push-approval::/);
+    if (format === "text") { assert.match(result.output, /✗ release \w{7}: checks failed/); await close(); continue; }
+    assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}🤖 A person decides: ask them/m);
+    const failure = JSON.parse(result.output.slice(result.output.indexOf("\n{\n") + 1));
+    assert.match(failure.error.message, /^✗ release \w{7}: checks failed$/);
+    assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
+    await close();
+  }
 });
 
 test("ci push ends with what its checks did, from the run's own events: the waterfall for a person, the same as JSON for an agent", async t => {
@@ -363,7 +371,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
     // In a project's own image, after waiting for a free Container.
     step("wait_started", 'image-1:slot:"e2e":granted-1', 1000), step("wait_completed", 'image-1:slot:"e2e":granted-1', 3000), step("wait_started", 'image-1:command:["e2e",1]:result-1', 3500),
     step("step_completed", 'image-1:check:"e2e"-1', 5000, { check: "e2e", result: "passed", after: ["lint"], because: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } }),
-    ...(failing ? [step("step_completed", 'check:"deploy"-1', 9000, { check: "deploy", result: "cancelled", why: "test failed" })] : []),
+    ...(failing ? [step("step_completed", 'check:"deploy"-1', 9000, { check: "deploy", result: "cancelled", why: "test failed" })] : [{ type: "workflow_completed", timestamp: began + 9000 }]),
   ];
   let failing = false;
   const context = await setup({ calls: true, told: () => runs(failing) });
@@ -379,7 +387,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   const shown = await ci("text");
   assert.equal(shown.status, 0, shown.output);
   const end = shown.output.slice(shown.output.search(/^✓ passed/m));
-  assert.match(end, /^✓ passed · push \d+\.\d s, then CI \d+\.\d s +ran 2 · reused 1\n\n {2}⚡ 1 reused {2}lint\n/, shown.output);
+  assert.match(end, /^✓ passed · push \d+\.\d s, then CI \d+\.\d s +ran 2 · reused 1\n\n {2}⚡ lint {2}reused\n/, shown.output);
   assert.match(end, /^ {2}test {4}8\.0 s .*░+█+ {2}← longest {2}src\/a\.ts changed$/m, end);
   assert.match(end, /^ {2}e2e {5}4\.0 s .*░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/m, end);
   assert.ok(end.endsWith(`\n${url}\nci profile · every call\n`), end);
@@ -392,6 +400,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.deepEqual(said.steps, [
     { id: "test", status: "ran", durationMs: 8000, why: { reason: "inputs-changed", files: ["src/a.ts"] }, timeMs: { machine: 2000, exec: 6000 } },
     { id: "e2e", status: "ran", durationMs: 4000, why: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }, timeMs: { waiting: 2000, machine: 500, exec: 1500 } },
+    { id: "lint", status: "reused" },
   ]);
   assert.ok(said.pushMs > 0 && said.ciMs >= 0 && said.more === `ci profile ${said.run.id} --format=json`);
   assert.equal(said.lines, undefined, "small: the run's output isn't in it");
@@ -410,6 +419,14 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.match(await profile("lint"), new RegExp(`lint reused in ${said.run.id}: nothing it reads changed`));
   assert.match(await profile(), /^test ran: src\/a\.ts changed\ne2e ran: effect-ci 0\.1\.277 → 0\.1\.278\n/m);
   assert.match(await profile(id, "test"), /^Total: 8\.00 s/m);
+  // A pushed commit as an OpenTelemetry trace: the push, then its checks by the host's clock. No address of the host.
+  const text = await profile("HEAD", "--format=otlp"), spans: ReadonlyArray<{ name: string; spanId: string; parentSpanId?: string; startTimeUnixNano: string; endTimeUnixNano: string; attributes: ReadonlyArray<{ key: string; value: Record<string, unknown> }> }> = JSON.parse(text).resourceSpans[0].scopeSpans[0].spans;
+  const spanOf = (name: string) => spans.find(span => span.name === name)!, lasted = (name: string) => Number(BigInt(spanOf(name).endTimeUnixNano) - BigInt(spanOf(name).startTimeUnixNano)) / 1e6;
+  assert.deepEqual([spans.filter(span => !span.parentSpanId).map(span => span.name), lasted("test"), lasted("e2e"), lasted("lint")], [["CI"], 8000, 4000, 0], text);
+  assert.deepEqual(Object.fromEntries(spanOf("e2e").attributes.map(({ key, value }) => [key, Object.values(value)[0]])), { "cicd.pipeline.task.name": "e2e", "cicd.pipeline.task.run.result": "success", "effect_ci.status": "ran", "effect_ci.reused": false, "effect_ci.why": "effect-ci 0.1.277 → 0.1.278" });
+  assert.deepEqual(spanOf("CI").attributes.find(({ key }) => key === "cicd.pipeline.result")?.value, { stringValue: "success" }, "its run is over");
+  assert.equal(spans.find(span => span.name === "command 2")!.parentSpanId, spanOf("test").spanId);
+  assert.doesNotMatch(text, /127\.0\.0\.1|https?:|::effect-ci/);
   assert.equal(await profile("deploy"), "deploy hasn't run here yet: ci run deploy\n");
 
   failing = true;
@@ -418,7 +435,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal(red.status, 1, red.output);
   assert.deepEqual([failure.schemaVersion, failure.ok, failure.error.code], [2, false, "CI_WORKFLOW_FAILED"]);
   assert.deepEqual(failure.steps.map((step: { id: string; status: string; why?: object }) => [step.id, step.status, step.why]),
-    [["test", "failed", undefined], ["e2e", "ran", { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
+    [["test", "failed", undefined], ["e2e", "ran", { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }], ["lint", "reused", undefined], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
   assert.ok(failure.error.details.lines.some((line: string) => line.includes("src/a.test.ts:3 is wrong")), red.output);
 });
 

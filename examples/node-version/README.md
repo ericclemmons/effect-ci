@@ -1,5 +1,8 @@
 # Run CI with your project’s Node.js version
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/local-container` is not on npm.
+
 Run CI with the version your project declares.
 
 The snippets on this page come from this example's files, which CI runs end to

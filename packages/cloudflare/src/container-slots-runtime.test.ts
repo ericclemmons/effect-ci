@@ -23,8 +23,8 @@ test("a step past the host's Container cap waits for its slot before its Contain
         yield* CI.step('lint',function*(){const ws=yield* checkout;yield* ws.exec('lint')});
         yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.readFile('package.json');yield* ws.exec('install');yield* ws.exec('test')});
       });
-      export default{async fetch(){
-        const log=[];
+      export default{async fetch(request){
+        const log=[],names=[],{started}=await request.json();
         const stub=(name)=>({
           checkout:async()=>{},hasForkCheckout:async()=>false,exists:async()=>true,claimLineage:async()=>false,
           commitLive:async(n)=>({id:'live:'+name+n,name:n,size:0}),
@@ -36,7 +36,7 @@ test("a step past the host's Container cap waits for its slot before its Contain
         const stubs=new Map();
         const binding={getByName:name=>{if(!stubs.has(name))stubs.set(name,stub(name));return stubs.get(name);}};
         const step={
-          do:async(name,a,b)=>(typeof a==='function'?a:b)({attempt:1}),
+          do:async(name,a,b)=>{names.push(name);return name===started?undefined:(typeof a==='function'?a:b)({attempt:1});},
           waitForEvent:async(name,{type})=>{
             if(type.startsWith('slot-')){log.push('wait '+type);return {payload:{}};}
             return {payload:{exitCode:0,stdout:'',stderr:''}};
@@ -54,7 +54,7 @@ test("a step past the host's Container cap waits for its slot before its Contain
         try{await Effect.runPromise(CI.run(definition,{ci:true,env:'cloudflare',event,output:'silent',source:runner.source,
           executor:runner.executor,actionExecutor:runner.actionExecutor,workspaceFileSystem:runner.fileSystem,workspacePersistence:runner.persistence}));}
         catch(error){failure=String(error?.message??error);}
-        return Response.json({log,failure});
+        return Response.json({log,failure,names});
       }};`,
     },
     bundle: true, write: false, format: "esm", target: "esnext",
@@ -65,17 +65,25 @@ test("a step past the host's Container cap waits for its slot before its Contain
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
   } }] });
   try {
-    const response = await runtime.dispatchFetch("https://fixture.invalid", { method: "POST" });
-    const body = await response.text();
-    assert.equal(response.status, 200, body);
-    const { log, failure } = JSON.parse(body) as { log: string[]; failure?: string };
-    assert.equal(failure, undefined, `${failure}\n${log.join("\n")}`);
+    const run = async (started?: string) => {
+      const response = await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ started }) });
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      const { log, failure, names } = JSON.parse(body) as { log: string[]; failure?: string; names: string[] };
+      assert.equal(failure, undefined, `${failure}\n${log.join("\n")}`);
+      return { log, starts: names.filter(name => /^(slot|start):/.test(name)).sort() };
+    };
+    const { log, starts } = await run();
     const of = (stepId: string) => log.filter(entry => entry.split(" ")[1] === stepId || entry === `wait slot-${stepId}`);
     // test: refused, so it waits for its slot before its Container starts (its first operation is a
     // file read), then launches both its commands; it asks only once.
     assert.deepEqual(of("test"), ["acquire test", "wait slot-test", "start test", "launch test install", "launch test test"], log.join("\n"));
     // lint: granted at once, never waits.
     assert.deepEqual(of("lint"), ["acquire lint", "start lint", "launch lint lint"], log.join("\n"));
+    // The slot and the start are one step of the run; one that had to wait starts in a second.
+    assert.deepEqual(starts, ['start:"lint"', 'start:"test"', 'start:"test"']);
+    // A run that an older host began has its start step already, with nothing in it: it goes on, and waits for no slot.
+    assert.deepEqual((await run('start:"test"')).log.filter(entry => entry.includes("test")), ["launch test install", "launch test test"]);
   } finally {
     await runtime.dispose();
   }

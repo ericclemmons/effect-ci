@@ -10,7 +10,7 @@
     "deploy": "cf deploy"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*",
     "effect": "4.2.1"
   },

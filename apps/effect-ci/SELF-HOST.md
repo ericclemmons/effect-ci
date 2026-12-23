@@ -240,7 +240,7 @@ Remove it, then set the host up again with the settings you want (repositories s
 | `--instance-type` | `EFFECT_CI_INSTANCE_TYPE` | 4 vCPU, 4 GiB, 10 GB | Container size per check: `lite`, `standard-1` … `standard-4` replace the default, `default` goes back to it. See [instance size](#instance-size) |
 | `--max-runs` | `EFFECT_CI_MAX_RUNS` | `20` | Runs at once, GitHub Free's concurrent-job limit. Further pushes queue. |
 | | `EFFECT_CI_RUN_CONTAINERS` | `20` | Containers one run's checks use at once: each check runs in its own |
-| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot, main's first; one waiting for an approval holds none |
+| | `EFFECT_CI_MAX_CONTAINERS` | `20` | Check Containers all runs use at once, GitHub Free's 20 concurrent jobs: the most the host bills at a time. A check past it waits for a slot, main's first; one waiting for an approval keeps its own for a minute, then holds none |
 | `--deploy-from-main` | `EFFECT_CI_DEPLOY_FROM_MAIN=1` | off | [Deploy credentials](#deploy-from-main-with-short-lived-credentials) for runs on main. `--no-deploy-from-main` turns it off and deletes its tokens |
 | `--members`, `--no-members` | | on for a new host | Every member of the Cloudflare account [may sign in](#who-may-sign-in) |
 | `--email` | `EFFECT_CI_OPERATOR_EMAILS` | your `cf` login email | [Who else may sign in](#who-may-sign-in) (repeat it). On a host that exists only the flag changes it. The variable alone makes a new host for only the people it names |
@@ -506,10 +506,16 @@ branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
 the CLI that reports it, so a branch could forge it. The queue therefore runs every
 check again, unless an earlier commit that landed passed it there with the same inputs, or
-the very commit it tests passed it when its branch was pushed: that run ran the same code.
-The branch's pass doesn't count for a check that uses the event, is granted a secret, asks
-for an approval or waits for one. Nor does it count for a rebased or squashed commit, which
-is a new one.
+the branch whose files are landing passed it, and nothing it read changed since the commit it
+ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
+branch. When main moved, the files differ, and the check runs if anything it reads changed since it
+last passed on main.
+The price: someone who can push could fake a pass on a branch, and main would take it, even when
+the commit that faked it is gone from the final diff. Later commits can keep reusing it until
+something makes the check run: `--force`, another command, image or dependencies, or a new
+effect-ci version.
+The branch's pass doesn't count for a check that uses the event, reads the commit's message
+or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
@@ -518,8 +524,9 @@ leave B live.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
-commit the branch ran since then. A check that reads which commit it is, such as a
-build that reports it, runs on every commit.
+commit the branch ran since then. A check that asks Git only for its commit's name is
+reused too, and its output keeps the earlier name. It runs on every commit if it reads the
+commit's message or history, is granted a secret, asks for an approval or waits for one.
 
 ### Variables
 
@@ -683,7 +690,7 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 | Worker secret | What a run gets |
 | --- | --- |
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
-| `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. |
+| `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. Write only host names (`api.example.com`): setup refuses `https://…` and paths, and a host that can't read the list gives the secret to no step. |
 | `EFFECT_CI_EVENTS_SECRET` | Not given to runs. Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 

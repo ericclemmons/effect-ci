@@ -1,3 +1,4 @@
+import type { CallScript } from "@effect-ci/ci/internal"
 import type { MachineFacts } from "./machine-facts.ts"
 
 /** Where a call's time is spent. */
@@ -14,6 +15,8 @@ export interface TimedSpan {
   readonly machine?: MachineFacts
   /** The host's install, in its check's launch: only after it the check's own command began. */
   readonly install?: true
+  /** What a project's own command runs, its commands' times on the same clock. */
+  readonly script?: CallScript
 }
 
 /** Between the items of a setup script: says which one starts now. An image without GNU `date` says nothing. */
@@ -37,9 +40,10 @@ export const insideSpans = ([clock, ...lines]: ReadonlyArray<string>, now: numbe
   const behind = /^\d{13}$/.test(clock ?? "") ? now - Number(clock) : 0
   return lines.slice(0, 200).flatMap(line => {
     try {
-      const [name, start, end] = JSON.parse(line) as ReadonlyArray<unknown>
+      const [name, start, end, , script] = JSON.parse(line) as readonly [unknown, unknown, unknown, unknown?, CallScript?]
       return typeof name === "string" && typeof start === "number" && typeof end === "number" && start <= end
-        ? [{ name, where: "exec" as const, start: start + behind, end: end + behind }] : []
+        ? [{ name, where: "exec" as const, start: start + behind, end: end + behind, ...(typeof script?.text === "string" ? { script: { ...script,
+          ...(script.parts ? { parts: script.parts.map(part => part.start === undefined || part.end === undefined ? { name: part.name } : { name: part.name, start: part.start + behind, end: part.end + behind }) } : {}) } } : {}) }] : []
     } catch { return [] }
   })
 }
@@ -49,6 +53,9 @@ export const shownLine = (shown: string, redact: (text: string) => string): stri
   const [first = "", ...more] = redact(shown).trim().split("\n")
   return `$ ${first.slice(0, 200)}${more.length || first.length > 200 ? " …" : ""}`
 }
+
+/** What a command runs, without secrets. */
+export const shownScript = (script: CallScript, redact: (text: string) => string): CallScript => ({ ...script, text: redact(script.text), ...(script.parts ? { parts: script.parts.map(part => ({ ...part, name: redact(part.name) })) } : {}) })
 
 /** Whether the command is the host's install. Only its check's end says whether it installed, or the image had it all. */
 export const hostInstall = (command: string): boolean => command.startsWith("# effect-ci install\n")

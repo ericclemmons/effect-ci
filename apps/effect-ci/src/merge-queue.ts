@@ -8,7 +8,7 @@
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { nothingChanged, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
+import { answeredLines, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { contains, rebase, writePack } from "./rebase.ts";
 import type { Calls } from "./timed-calls.ts";
@@ -236,7 +236,7 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, later, this.#dependencies.calls);
+      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls);
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
@@ -246,7 +246,7 @@ export class BranchQueue implements MergeQueue {
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
       const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
-      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? none.why ?? nothingChanged : passedInQueue} (${since(asked)})`);
+      if (none) entry.lines.push(...answeredLines(`${short(head)} on ${branch}`, entry.answered ? none : { ...none, why: passedInQueue }, ` (${since(asked)})`, entry.lines));
       finish(entry, { landed: head, ...(none ? { answered: true as const, ...(entry.answered ? { by: entry.answered } : {}) } : {}) });
     }
 
@@ -298,7 +298,7 @@ export class BranchQueue implements MergeQueue {
         : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
       if ("answered" in run) {
         entry.answered = run.answered;
-        entry.lines.push(`✓ ${short(result.built)}: ${run.answered.why ?? nothingChanged} (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`);
+        entry.lines.push(...answeredLines(short(result.built), run.answered, ` (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`));
       }
       onto = result.built;
     }
@@ -333,11 +333,9 @@ export class BranchQueue implements MergeQueue {
     if (rebased.objects.size === 0 || rebased.head === onto) return { built: rebased.head };
     const { remote } = await artifacts.info();
     const write = await artifacts.createToken("write", 120);
-    try {
-      const pushed = await updateRef(remote, write.plaintext, queueRef(this.#dependencies.branch, rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
-      // Already parked by an earlier pass of the same rebase.
-      if (pushed !== "ok" && !/stale|exists/.test(pushed)) return { error: `could not store its rebase: ${pushed}` };
-    } finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+    const pushed = await updateRef(remote, write.plaintext, queueRef(this.#dependencies.branch, rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
+    // Already parked by an earlier pass of the same rebase.
+    if (pushed !== "ok" && !/stale|exists/.test(pushed)) return { error: `could not store its rebase: ${pushed}` };
     return { built: rebased.head };
   }
 }

@@ -1,5 +1,8 @@
 # Build a Git commit stored in Cloudflare Artifacts
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Build a commit stored in Artifacts without putting Git credentials in a container.
 
 A Worker reads the commit through its `ARTIFACTS` binding and supplies
