@@ -480,7 +480,7 @@ export interface SupersedeOptions {
   /** A merge queue run: the coordinators of the candidates that landed before it, newest first.
    * A pass there counts here when the check's inputs are unchanged since. */
   readonly landings?: () => Promise<ReadonlyArray<{ readonly commit: string; readonly coordinator: BranchCoordinatorApi }>>
-  /** A branch other than the default one: the same, for a check the default branch never ran as its own (`mainResult`). */
+  /** A branch other than the default one: the same, with this run's commit if it landed (`mainResult`). */
   readonly mainLandings?: SupersedeOptions["landings"]
   /** A merge queue run: the coordinator of the branch its commit, or one with the very same files, was pushed to, and the runs the host itself
    * started for that push; or `commit`'s, an earlier one. Only a check one of them ran on this very commit, or on one with
@@ -575,7 +575,7 @@ export const branchSupersede = (options: {
     : options.ref?.startsWith("refs/heads/") ? options.ref.slice("refs/heads/".length) : undefined
   if (!branch) return undefined
   const isDefault = !queue && branch === options.defaultBranch
-  const candidates = async (base: string, landed: () => Promise<ReadonlyArray<string>>) => (await landed()).filter(commit => commit !== revision)
+  const candidates = async (base: string, landed: () => Promise<ReadonlyArray<string>>, but?: string) => (await landed()).filter(commit => commit !== but)
     .slice(0, landingsLimit).map(commit => ({ commit, coordinator: queueCoordinator(options.namespace, options.repository, base, commit) }))
   return {
     coordinator: queue ? queueCoordinator(options.namespace, options.repository, queue.base, revision!)
@@ -594,7 +594,7 @@ export const branchSupersede = (options: {
     ...(isDefault && options.landed ? { landed: options.landed } : {}),
     ...(!isDefault && !queue && options.mainRun ? { mainRun: options.mainRun } : {}),
     ...(isDefault && options.revision ? { landedFrom: queueCoordinator(options.namespace, options.repository, branch, options.revision) } : {}),
-    ...(queue && landings ? { landings: () => candidates(queue.base, landings) } : {}),
+    ...(queue && landings ? { landings: () => candidates(queue.base, landings, revision) } : {}),
     ...(!isDefault && !queue && options.landed ? { mainLandings: () => candidates(options.defaultBranch, options.landed!) } : {}),
     ...(queue && pushed ? { pushed: async commit => {
       const found = await pushed(commit)
@@ -930,14 +930,27 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   return undefined
 }
 
+/** What landed after the default branch's own last run of `check`, newest first: all of it when it never ran it. A result it
+ * has for the same commit is the newer one. Nothing where the order isn't certain: its last one is gone, or isn't its own push run's. */
+const landedSince = async (options: SupersedeOptions, check: AskedCheck): ReturnType<NonNullable<SupersedeOptions["landings"]>> => {
+  // Its own first: what lands meanwhile is in the list then.
+  const own = await options.fallback!.previous(checkStep(check), check.run)
+  if (own === null || own && !await options.mainRun!(ownRun(own.run), own.commit)) return []
+  const landings = await options.mainLandings?.() ?? [], at = own ? landings.findIndex(({ commit }) => commit === own.commit) : -1
+  // Not among them: it landed before them all.
+  return at < 0 ? landings : landings.slice(0, at)
+}
+
 /** A branch's first look at a check it never ran: the default branch's last attempt at it. Its pass counts when
  * it is a push run's of a landed commit, this commit changed nothing it read and this run is given the same variables. The default branch's records
  * are only read. Never a check that is granted a secret: it can ship something, here to somewhere else.
- * One that main never ran by itself, as its other steps ran it or only the queue asks for it, counts from the queue that landed it. */
+ * The newest result on the default branch's line decides, whoever recorded it: the queue keeps its own with each commit it landed,
+ * so one that landed after the default branch last ran the check itself comes first (`landedSince`). */
 const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.mainRun || !options.fallback || Object.keys(check.variables ?? {}).length) return undefined
+  const landings = await landedSince(options, check)
+  for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check))) return queuedResult({ ...options, landings: async () => landings }, check)
   const proven = await options.fallback.latest(checkKey(options, check), check.run)
-  if (!proven && options.mainLandings && !await options.fallback.ran(checkStep(check))) return queuedResult({ ...options, landings: options.mainLandings }, check)
   if (proven?.state !== "passed" || !proven.result || Object.values(proven.variables ?? {}).some(({ secret }) => secret)) return undefined
   if (!await options.mainRun(ownRun(proven.run), proven.commit) || await changedVariable(options, proven, check) !== undefined) return undefined
   if (changedRead(proven.reads, await changesFor(options, check, proven.commit, check.commit)) !== undefined) return undefined
