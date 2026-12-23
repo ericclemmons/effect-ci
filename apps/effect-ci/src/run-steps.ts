@@ -66,7 +66,7 @@ export interface StepsEvent { readonly type?: string; readonly timestamp?: numbe
 type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number; run?: string; approval?: boolean };
 
 /** A Workflow step's check: `start:"test"-1`, `command:["test",3]:result-1`, after `<image>:` in a project's own image. */
-const named = /^(?:[^:["]+:)?(check|slot|start|pause|command|file):\[?"((?:[^"\\]|\\.)*)"(?:,(\d+))?/;
+const named = /^(?:[^:["]+:)?(check|slot|start|pause|waits|command|file):\[?"((?:[^"\\]|\\.)*)"(?:,(\d+))?/;
 
 /** What a Workflow's step returned: an object, or its text. */
 const outputOf = (output: unknown): unknown => { if (typeof output !== "string") return output; try { return JSON.parse(output); } catch { return undefined; } };
@@ -122,7 +122,7 @@ export class RunSteps {
     if (kind === "start" && type === "step_completed" && outputOf(output) === false) this.#containers.delete(`${run} ${name}`);
     // The last command is the check's own (standalone-program.ts).
     if (kind === "command" && type === "wait_started") step.own = timestamp;
-    if (kind === "slot" && name.includes(":granted")) {
+    if (kind === "waits" || kind === "slot" && name.includes(":granted")) {
       if (type === "wait_started") step.asked = timestamp;
       else if (type === "wait_completed" && step.asked !== undefined) step.waitMs = (step.waitMs ?? 0) + timestamp - step.asked;
     }

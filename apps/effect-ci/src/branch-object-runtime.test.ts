@@ -65,3 +65,50 @@ test("the Branch Object keeps supersede state, queue and schedule apart, on one 
     assert.equal(result.head, "a".repeat(40), "and the branch's supersede state whole");
   } finally { await runtime.dispose(); }
 });
+
+test("a run whose check waits for another run's holds nothing: the Branch Object wakes it by event once that check ended", { timeout: 60_000 }, async () => {
+  const output = await build({
+    stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
+      import { Branch as Base } from "./branch-object.ts";
+      import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
+      export class Host extends DurableObject {}
+      export class Branch extends Base { constructor(ctx, env) { super(ctx, { ...env, ARTIFACTS: {} }); } }
+      const waiter = (id, run) => ({ run: run + ":image-0123456789ab", stepId: "test", why: "waiting", event: "ended-" + id });
+      export class EffectCIWorkflow extends WorkflowEntrypoint {
+        async run({ instanceId, payload: { id, first } }, step) {
+          const branch = this.ctx.exports.Branch.getByName("repo\\nfeature");
+          const waits = await branch.tell(id, waiter(id, instanceId));
+          // The other check may end before this run listens.
+          if (first) await branch.update(id, { state: "passed" });
+          return waits ? (await step.waitForEvent("waits", { type: "ended-" + id, timeout: "1 minute" })).type : "it had ended";
+        }
+      }
+      export default { async fetch(request, env, ctx) {
+        const { Branch, EffectCIWorkflow } = ctx.exports, branch = Branch.getByName("repo\\nfeature");
+        const start = id => branch.start({ id, key: id, step: JSON.stringify([".", id]), label: id, run: "earlier-" + id, commit: "c1", state: "running", countsFor: [] });
+        const over = async (name) => { const run = await EffectCIWorkflow.get(name); for (;;) { const { status, output, error } = await run.status(); if (status === "complete" || status === "errored") return output ?? error; await scheduler.wait(20); } };
+        for (const id of ["passes", "stopped", "first"]) await start(id);
+        await EffectCIWorkflow.create({ id: "a", params: { id: "passes" } });
+        await EffectCIWorkflow.create({ id: "b", params: { id: "stopped" } });
+        while (!(await branch.waiting("a")).length || !(await branch.waiting("b")).length) await scheduler.wait(20);
+        const waiting = await branch.waiting("a");
+        await branch.update("passes", { state: "passed" });
+        await branch.ended("earlier-stopped");
+        await EffectCIWorkflow.create({ id: "c", params: { id: "first", first: true } });
+        await EffectCIWorkflow.create({ id: "d", params: { id: "passes" } });
+        const told = await Promise.all(["a", "b", "c", "d"].map(over));
+        while ((await branch.waiting("a")).length) await scheduler.wait(20);
+        return Response.json({ waiting, told });
+      } };
+    ` },
+    bundle: true, write: false, format: "esm", target: "esnext", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"],
+  });
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "branch-waits", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: output.outputFiles[0].text } } },
+    exports: { Branch: { type: "durable-object", storage: "sqlite" }, Host: { type: "durable-object", storage: "sqlite" }, EffectCIWorkflow: { type: "workflow", name: "branch-waits" } },
+  } }] });
+  try {
+    assert.deepEqual(await (await runtime.dispatchFetch("https://fixture.invalid")).json(), { waiting: ["test: waiting"], told: ["ended-passes", "ended-stopped", "ended-first", "it had ended"] });
+  } finally { await runtime.dispose(); }
+});

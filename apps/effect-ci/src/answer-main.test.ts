@@ -39,10 +39,13 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
     readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })).concat(sandbox ? [{ name: ".agents", type: "tree", mode: "040000", hash: "agents" }] : []), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: parentsOf.get(id) ?? [] }; },
     readTree: async (hash: string) => hash === "agents" ? [{ name: "ci.ts", type: "blob", mode: "100644", hash: "ci" }] : trees.get(hash) ?? null, readBlob: async () => new Blob(["export default 1"]),
     createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
+  /** The events a run waits for when another one is still at its check. */
+  const events = new Map<string, { readonly sent: Promise<void>; readonly send: () => void }>();
+  const eventOf = (type: string) => events.get(type) ?? events.set(type, (() => { let send = () => {}; const sent = new Promise<void>(resolve => { send = resolve; }); return { sent, send: () => send() }; })()).get(type)!;
   const branches = new Map<string, object>(), asked: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, (() => {
     const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state);
-    return Object.assign(state, { latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") for (const tell of listeners) tell({ attempt }); } });
+    return Object.assign(state, { latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
   })()).get(id)!;
   const status = new Map<string, string>(), created: Started[] = [], plans: string[] = [], keys: string[] = [];
   const workflow = {
@@ -60,11 +63,11 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
     return { needed: [], refusals: [], planned: event.name !== "push" ? planned(onlyOnMain) : event.ref === main ? planned({}) : JSON.stringify({ plan: sandbox(JSON.parse(planned(onlyOnMain)).plan) }) };
   } }) }) } });
   const live: string[] = [], name = crypto.randomUUID();
-  /** What `ship` of a commit waits for before it ends. */
-  const holds = new Map<string, { readonly reached: () => void; readonly until: Promise<void> }>();
+  /** What a step of a commit waits for before it ends, and whether it then fails. */
+  const holds = new Map<string, { readonly reached: () => void; readonly until: Promise<boolean> }>();
   const platform = (ran: string[] = [], skipped = {}): Platform => ({
     plan: () => planned(skipped), environment, store: { ...index, get: (workflow as any).get, forRepository: async () => [] },
-    tracesPlan: true, object: (name, id) => name === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
+    tracesPlan: true, object: (name, id) => name === "Branch" ? branch(id) : undefined, onApproval: () => "approved", onWait: type => eventOf(type).sent,
     onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
       if (!supersede) return;
       const files = commits.get(supersede.commit)!, plan = stepId === "project workflow", reads = [`${root}/${plan ? ".agents/ci.ts" : stepId === "smoke" || stepId === "lint" && two === "smoke.txt" ? "smoke.txt" : "app.txt"}`];
@@ -72,8 +75,9 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
       const { listeners } = options.coordinator as unknown as { readonly listeners: Set<(event: BranchEvent) => void> };
       return runSuperseded({ ...options, subscribe: async listener => { listeners.add(listener); return async () => { listeners.delete(listener); }; } }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
         execute: async () => {
-          const hold = stepId === "ship" && !asking ? holds.get(supersede.commit) : undefined;
-          hold?.reached(); await hold?.until;
+          const hold = asking ? undefined : holds.get(`${stepId} ${supersede.commit}`);
+          hold?.reached();
+          if (await hold?.until) return { exitCode: CIInternal.checkExit.own, stdout: "", stderr: "" };
           if (plan) return { exitCode: 0, stdout: "", stderr: `planned ${createHash("sha256").update(planned(skipped)).digest("hex")}\n` };
           if (!asking) ran.push(stepId);
           if (stepId === "ship" && !asking) live.push(files["app.txt"]!);
@@ -105,7 +109,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
     push: async (revision: string) => { const checked = await queue(revision), made = await land(revision); return [checked, made ? await execute(made) : "answered"]; },
     branch: async (revision: string, name = "feature") => { const made = await started(startArtifactsBranchRun(environment, workflow, index, "app", `refs/heads/${name}`, revision, answered)); return made ? execute(made) : "answered"; },
     byHand: async (revision: string, more: object = { force: true }) => execute({ id: `by-hand-${count++}`, params: { trigger: "remote", repository: url, ref: main, revision, ...more } as never }),
-    hold: (revision: string) => { let reached = () => {}, release = () => {}; const at = new Promise<void>(resolve => { reached = resolve; }); holds.set(revision, { reached, until: new Promise(resolve => { release = resolve; }) }); return { reached: at, release }; },
+    hold: (revision: string, step = "ship") => { let reached = () => {}, release = (_fails = false) => {}; const at = new Promise<void>(resolve => { reached = resolve; }); holds.set(`${step} ${revision}`, { reached, until: new Promise(resolve => { release = (fails = false) => resolve(fails); }) }); return { reached: at, release }; },
     landRaw: async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision)); } };
 };
 const all = [["test"], ["ship", "smoke"]], none = ["answered", "answered"];
@@ -633,4 +637,40 @@ test("a new branch's first push gets a run when its own plan holds more than che
     assert.deepEqual(await branch(commit({ "app.txt": "2" })), ["test"]);
     assert.equal(plans.length, 1, "the push didn't plan it: the run starts as soon as ever");
   });
+});
+
+for (const [how, ends, ran] of [["passes", "pass", []], ["fails", "fail", ["test"]], ["is stopped", "stop", ["test"]]] as const) test(`a check that an earlier push's run is still at waits with no slot and no Container, and that one ${how}`, async () => {
+  const at = host({ shared: true }), { commit, push, hold, execute } = at, own = commit({ "app.txt": "v2" });
+  await push(commit());
+  const { made: first } = await pushAhead(at, own), test = hold(own, "test"), going = execute(first);
+  await test.reached;
+  const { made, calls } = await pushAhead(at, commit({ "app.txt": "v2", "README.md": "2" }));
+  assert.deepEqual([made.params.mustRun, calls], [undefined, []], "the push starts nothing for it");
+  const slots: string[] = [], base = at.platform();
+  let waits = () => {};
+  const waiting = new Promise<void>(resolve => { waits = resolve; }), records = base.object!("Branch", JSON.stringify(["branch", url, "feature"])) as BranchState;
+  const second = runAhead(at, made, { onWait: async type => { waits(); await base.onWait!(type); }, onSlot: async () => {}, store: { ...base.store, acquire: async (_: string, stepId: string) => { slots.push(stepId); return true; } } });
+  await waiting;
+  assert.deepEqual(await records.waiting(made.id), [`test: waiting for the result of run ${first.id}. If someone stopped that run, start this step again: both go on`]);
+  assert.deepEqual(slots, []);
+  if (ends === "stop") await records.ended(first.id); else test.release(ends === "fail");
+  const { ran: did, calls: own2 } = await second;
+  assert.deepEqual(did, ran);
+  assert.deepEqual(slots, ran);
+  if (!ran.length) assert.deepEqual(own2, [], "its Object was never called");
+  assert.deepEqual(await records.waiting(made.id), []);
+  test.release();
+  await going;
+});
+
+test("a check that an earlier push's run is still at runs at once when this push changed what it read", async () => {
+  const at = host({ shared: true }), { commit, push, hold, execute } = at, own = commit({ "app.txt": "v2" });
+  await push(commit());
+  const { made: first } = await pushAhead(at, own), test = hold(own, "test"), going = execute(first);
+  await test.reached;
+  const { made } = await pushAhead(at, commit({ "app.txt": "v3" }));
+  assert.deepEqual(made.params.mustRun?.ahead, ["test"]);
+  assert.deepEqual((await runAhead(at, made)).ran, ["test"]);
+  test.release();
+  await going;
 });

@@ -8,6 +8,7 @@ import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
 import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
+import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
 import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
@@ -566,6 +567,13 @@ const besideTheEnd = async (parameters: object, work: Promise<unknown>): Promise
 };
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
+/** Each attempt's Workflow steps, by the attempt's own parameters. */
+const attemptSteps = new WeakMap<object, WorkflowStep>();
+/** Waits, by event, until another run's `attempt` of a check ended. */
+const otherRunsCheck = async (parameters: object, stepId: string, attempt: Cloudflare.CheckAttempt, ends: (event: Parameters<typeof Cloudflare.attemptEnds>[3]) => Promise<void>) => {
+  const step = attemptSteps.get(parameters), type = `ended-${createHash("sha256").update(attempt.id).digest("hex")}`;
+  if (step) await ends({ type, wait: () => step.waitForEvent(`waits:${JSON.stringify(stepId)}:${attempt.run}`, { type, timeout: "1 hour" }) });
+};
 /** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
 const checksRan = new WeakMap<object, Map<string, Cloudflare.CommandRan>>();
 
@@ -608,8 +616,11 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
   const supersede = timedSupersede(plain, calls);
   let already = false;
   return supersede && { already: () => already, changes: (from: string) => supersede.changes(from, parameters.revision),
-    ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
-      variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }, () => { already = true; }) };
+    /** `goesOn`: called with another run's attempt that still checks the same, and what waits for it. */
+    ask: async (check: AskedCommand, goesOn?: (attempt: Cloudflare.CheckAttempt, ends: (event: Parameters<typeof Cloudflare.attemptEnds>[3]) => Promise<void>) => void) => {
+      const asked = { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision };
+      return await Cloudflare.reusedResult(supersede, asked, () => { already = true; }, goesOn && (attempt => goesOn(attempt, event => Cloudflare.attemptEnds(supersede, asked, attempt, event))));
+    } };
 };
 /** The checks of a pushed commit, planned for its own event and with no Container, as its run would ask about them. Undefined: a run decides. */
 const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.WorkflowParameters) => {
@@ -661,8 +672,10 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
     const answers = new Map<string, Promise<Cloudflare.ReusedCheck | undefined>>();
+    /** The checks another run is still at. This push's run waits for that one's result, so it starts nothing for them, and asks again. */
+    const goingOn = new Set<string>();
     const ask = async (check: AskedCommand) => {
-      const key = await askedKey(check), known = answers.get(key) ?? calls.time("worker", "reuse question", () => asked!.question!.ask(check));
+      const key = await askedKey(check), known = answers.get(key) ?? calls.time("worker", "reuse question", () => asked!.question!.ask(check, () => { goingOn.add(key); }));
       answers.set(key, known);
       return known;
     };
@@ -699,6 +712,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const answer = heard && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, heard) : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
+    mustRun = (await Promise.all(mustRun.map(async check => goingOn.has(await askedKey(check)) ? [] : [check]))).flat();
     const ahead = same && later ? mustRun.flatMap(check => first.get(check.stepId) ?? []) : [];
     const { imageRef, dependencies } = parameters as { readonly imageRef?: string; readonly dependencies?: DependencyChoice };
     return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
@@ -808,13 +822,21 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             .then(() => console.info("[phase] check Container stopped", { revision: parameters.revision, check: stepId, ms: Date.now() - started })));
         },
         holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
-        reuse: async check => {
+        reuse: async (check, waits) => {
           plans.get(parameters)?.asked.set(check.stepId, check);
           // The push that started this run just asked. In a CI.image it is another question, and a check that waited for
           // others asks again: an earlier commit's run may have passed it since.
           if (mustRun && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
-          const started = Date.now(), calls = new Cloudflare.SpanLog();
-          const earlier = await (await reuseQuestion(environment as unknown as Environment, exports, parameters, instanceId, calls))?.ask(check);
+          const started = Date.now(), calls = new Cloudflare.SpanLog(), waited = new Set<string>();
+          const question = await reuseQuestion(environment as unknown as Environment, exports, parameters, workspace, calls);
+          let earlier: Awaited<ReturnType<NonNullable<typeof question>["ask"]>>;
+          for (let again = true; again;) {
+            let goesOn: (() => Promise<void>) | undefined;
+            earlier = await question?.ask(check, waits && ((attempt, ends) => { if (!waited.has(attempt.id)) goesOn = async () => { waited.add(attempt.id); await otherRunsCheck(parameters, check.stepId, attempt, ends); }; }));
+            again = !earlier && goesOn !== undefined;
+            // Its result comes with no Container of this run's. Any failure here, and the check runs, as if nothing went on.
+            await goesOn?.().catch(error => { console.warn("[check] stopped waiting for another run", { check: check.stepId, error: String(error) }); });
+          }
           console.info("[phase] reuse question", { revision: parameters.revision, check: check.stepId, reused: !!earlier, ms: Date.now() - started, calls: callLines(calls.take(), started) });
           if (earlier && startedAhead.get(instanceId)?.has(check.stepId)) await releaseCheck(exports, parameters, instanceId, check.stepId);
           return earlier?.reused ?? false;
@@ -1104,6 +1126,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       checkEnds.set(payload, end => { ended.push(end); ends.push(step.do(checkEndStep(end.check), async () => ({ ...end })).catch(error => console.warn("[check] end not recorded", String(error)))); });
       const planned: { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> } = { asked: new Map() };
       plans.set(payload, planned);
+      attemptSteps.set(payload, step);
       const stopping: Array<Promise<unknown>> = [];
       releasing.set(payload, stopping);
       const result = markReused(await super.run({ ...event, payload }, step).catch((error: unknown) => {
