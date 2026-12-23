@@ -18,7 +18,7 @@ import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
-import { RunSteps } from "./run-steps.ts";
+import { RunSteps, whyRan } from "./run-steps.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
 const zero = "0".repeat(40);
@@ -553,17 +553,19 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     // The run it follows failed: let the follower print what failed (the run's error) before the
     // queue says so. A busy run's events never go quiet, so the queue often hears it first.
     if (following && status.done && "error" in status.done && status.done.runId === following.runId) await following.done;
-    status.lines.forEach(line => progress(line));
-    seen = status.seen;
-    // Stream the run that decides this push now; a rebuild behind a failed entry starts another.
-    if (status.runId && status.runId !== following?.runId || status.done) {
+    // The run that decides this push: a rebuild behind a failed entry starts another. The old one's last lines come
+    // before the queue's about the new one, or they read as the new one's.
+    const other = status.runId && status.runId !== following?.runId || status.done;
+    if (other) {
       following?.stop.abort();
       await following?.done;
       following = undefined;
-      if (status.runId && !status.done) {
-        const stop = new AbortController();
-        following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
-      }
+    }
+    status.lines.forEach(line => progress(line));
+    seen = status.seen;
+    if (other && status.runId && !status.done) {
+      const stop = new AbortController();
+      following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
     }
     if (status.done) {
       if ("landed" in status.done) {
@@ -743,15 +745,16 @@ export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
 };
 
 /** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
-export const checkEndLines = ({ check, result, optional, dependencies, why, commit, failure }: CheckEnd): ReadonlyArray<string> => {
+export const checkEndLines = ({ check, result, optional, dependencies, why, commit, failure, because }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
+  const ran = result !== "cancelled" && because ? whyRan(because) : undefined;
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
   if (result === "reused") return [one(`${mark} ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`)];
-  if (result !== "failed") return [one(`${mark} ${check}: ${result}${about ? `, ${about}` : ""}`)];
+  if (result !== "failed") return [one(`${mark} ${check}: ${[result === "passed" ? "ran" : result, ran, about].filter(Boolean).join(", ")}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
-  return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}`),
+  return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}${ran ? `, ${ran}` : ""}`),
     ...(failure ? [...(failure.lines.length ? failure.lines : ["It printed nothing."]), `Everything it prints: ci run ${failure.target}`] : []),
     ...(about ? [about] : [])].map((line, index) => index ? `  ${one(line)}` : line);
 };

@@ -4,7 +4,8 @@
 /** One check, in ms on the host's clock. */
 export interface HostStep {
   readonly id: string;
-  readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled";
+  /** `running`: its run was still going when this was read. `waiting`: for the answer to its approval. */
+  readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled" | "running" | "waiting";
   /** Absent for one that never started. */
   readonly start?: number;
   readonly end?: number;
@@ -24,33 +25,61 @@ export interface HostStep {
   readonly why?: string;
 }
 
+/** The host's own steps: they run in the run's own Container, never a check's. */
+export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
+
+/** Why a check ran, in a few words. */
+export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
+  switch (reason) {
+    case "inputs-changed": return `${files.join(", ")} changed`;
+    case "setting-changed": return from ? `${name} ${from} → ${to}` : `${name} changed`;
+    case "not-reusable": return `its earlier pass can't count: ${name}`;
+    case "failed-before": return "it didn't pass before";
+    case "first-run": return "its first run";
+    case "forced": return "asked to run everything";
+    case "always": return `it always runs${name ? `: ${name}` : ""}`;
+    case "no-earlier-pass": return "no earlier pass it may reuse";
+  }
+};
+
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 
-type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number };
+type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number; run?: string; approval?: boolean };
 
 /** A Workflow step's check: `start:"test"-1`, `command:["test",3]:result-1`, after `<image>:` in a project's own image. */
 const named = /^(?:[^:["]+:)?(check|slot|start|pause|command|file):\[?"((?:[^"\\]|\\.)*)"(?:,(\d+))?/;
+
+/** What a Workflow's step returned: an object, or its text. */
+const outputOf = (output: unknown): unknown => { if (typeof output !== "string") return output; try { return JSON.parse(output); } catch { return undefined; } };
 
 /** Reads the runs of one push, event by event. */
 export class RunSteps {
   readonly #steps = new Map<string, Seen>();
   readonly #containers = new Set<string>();
   readonly #runs: string[] = [];
+  readonly #ended = new Set<string>();
 
   follow(run: string): void { if (!this.#runs.includes(run)) this.#runs.push(run); }
 
   saw(run: string, { type, timestamp, stepName, output }: StepsEvent): void {
     this.follow(run);
+    if (/^workflow_(completed|errored|terminated)$/.test(type ?? "")) this.#ended.add(run);
+    if (type === "step_completed" && typeof stepName === "string" && stepName.includes("approval:request:")) {
+      const { stepId } = (outputOf(output) as { readonly approval?: { readonly stepId?: string } } | undefined)?.approval ?? {};
+      if (!stepId || typeof timestamp !== "number") return;
+      const key = `${run} ${stepId}`, step = this.#steps.get(key) ?? { id: stepId, run, start: timestamp };
+      this.#steps.set(key, step);
+      step.approval = true;
+      return;
+    }
     const [, kind, quoted] = typeof stepName === "string" && named.exec(stepName) || [];
     if (!kind || typeof timestamp !== "number") return;
     const id = JSON.parse(`"${quoted}"`) as string, key = `${run} ${id}`;
     if (id === "project workflow") return;
-    const step = this.#steps.get(key) ?? { id };
+    const step = this.#steps.get(key) ?? { id, run };
     this.#steps.set(key, step);
     if (kind === "check") {
-      let value = output;
-      if (typeof value === "string") { try { value = JSON.parse(value); } catch { return; } }
-      const { result, why, because, after, commit } = (value ?? {}) as { readonly result?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
+      const { result, why, because, after, commit } = (outputOf(output) ?? {}) as { readonly result?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
       const [, needed] = result === "cancelled" && /^(.+) (?:failed|was cancelled)$/.exec(why ?? "") || [];
@@ -64,6 +93,8 @@ export class RunSteps {
     }
     step.start = Math.min(step.start ?? timestamp, timestamp);
     const name = stepName as string;
+    // Answered: it goes on.
+    if (kind === "start" || kind === "command") step.approval = false;
     if (kind === "start" && type === "step_started") this.#containers.add(`${run} ${name}`);
     // The last command is the check's own (standalone-program.ts).
     if (kind === "command" && type === "wait_started") step.own = timestamp;
@@ -76,7 +107,8 @@ export class RunSteps {
   /** In the order they started. A check that ran in one of the runs isn't one that another run reused. */
   take(): { readonly runs: ReadonlyArray<string>; readonly containers: number; readonly steps: ReadonlyArray<HostStep> } {
     const steps = new Map<string, HostStep>();
-    for (const { asked: _, ...step } of this.#steps.values()) {
+    for (const { asked: _, run, approval, ...step } of this.#steps.values()) {
+      if (!step.status && step.start !== undefined && !this.#ended.has(run!) && !hostSteps.has(step.id!)) step.status = approval ? "waiting" : "running";
       if (!step.id || !step.status) continue;
       const { start, end, own, waitMs, ...what } = step as HostStep, known = steps.get(step.id);
       if (known && known.status !== "reused" && what.status !== "ran" && what.status !== "failed") continue;

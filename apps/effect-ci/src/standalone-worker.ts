@@ -752,7 +752,9 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => {
-          const { calls: spans, because } = checksRan.get(parameters)?.get(end.check) ?? {};
+          const { calls: spans, because: known } = checksRan.get(parameters)?.get(end.check) ?? {};
+          // Where the host doesn't know what differs, this much is true of every check that ran.
+          const because = known ?? (end.result === "passed" || end.result === "failed" ? { reason: "no-earlier-pass" } : undefined);
           checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
         },
         versions: () => versions,
