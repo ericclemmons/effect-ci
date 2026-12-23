@@ -469,11 +469,18 @@ a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
-Scripts send the same event, or `POST {"decision":"approved"}` or
-`{"decision":"rejected"}` to the host's address that `ci push --format=json` prints:
+Without a terminal, as when an agent pushes, the push says how to pass on a person's yes.
+`cf` needs their Cloudflare sign-in:
 
-```sh
-cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+```console
+$ git push
+…
+remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
+remote: effect-ci:   🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:
+remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+remote: effect-ci:      Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,

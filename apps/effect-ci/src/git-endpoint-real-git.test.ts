@@ -231,10 +231,13 @@ test("real git: a run that waits for approval says where to answer it, and the p
     },
   });
   assert.equal(result.status, 0, result.output);
-  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci: ::effect-ci-push-approval::/, result.output);
+  assert.match(result.output, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci:   Lint and build passed\.\s*\nremote: effect-ci:   Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\s*\nremote: effect-ci:   🤖 A person decides: ask them/, result.output);
+  assert.match(result.output, answersIt, "an agent can pass on a person's yes");
   assert.match(result.output, /remote: effect-ci: ✓ release \w{7}: checks passed/, result.output);
   assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }]);
 });
+/** The command that answers the run, once in the output. */
+const answersIt = /^(?![^]*events send[^]*events send)[^]* cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-app-[\w-]+\s*\n/;
 
 /** `effect-ci push` from this checkout's CLI, signed in to the host with an API token. */
 const cli = (setup: { dir: string; port: number }) => ({
@@ -268,6 +271,7 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
   assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
+  assert.doesNotMatch(shown, /events send/, "a person at a terminal is asked there");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
   assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-[\w-]+\/approvals\/deploy-request$/);
 });
@@ -326,29 +330,33 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 
-test("effect-ci push --format=json: says where to answer on stderr, keeps following, and fails when the run is rejected", async t => {
-  const context = await setup();
-  const { work, port, commit, run, close } = context;
-  t.after(close);
-  commit("first");
-  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
-  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
-  git(work, "switch", "--quiet", "-c", "release");
-  commit("ship it");
-  const { bin, env } = cli(context);
-  let asked = false;
-  const result = await run(work, [bin, "push", "--format=json"], { command: process.execPath, env, onOutput: output => {
-    const url = output.match(/POST \{"decision":"approved"\} or \{"decision":"rejected"\} to (\S+)/)?.[1];
-    if (!url || asked) return;
-    asked = true;
-    void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
-  } });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}POST /m);
-  const failure = JSON.parse(result.output.slice(result.output.indexOf("\n{\n") + 1));
-  assert.match(failure.error.message, /^✗ release \w{7}: checks failed$/);
-  assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
-  assert.doesNotMatch(result.output, /::effect-ci-push-approval::/);
+test("effect-ci push without a terminal, as text and as JSON: says that a person decides and how to pass on their answer, keeps following, and fails when the run is rejected", async t => {
+  for (const format of ["text", "json"]) {
+    const context = await setup();
+    const { work, port, commit, run, close } = context;
+    commit("first");
+    assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+    git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+    git(work, "switch", "--quiet", "-c", "release");
+    commit("ship it");
+    const { bin, env } = cli(context);
+    let asked = false;
+    const result = await run(work, [bin, "push", `--format=${format}`], { command: process.execPath, env, onOutput: output => {
+      const id = output.match(/events send .* --instance-id (\S+)\s*\n/)?.[1];
+      if (!id || asked) return;
+      asked = true;
+      void fetch(`http://127.0.0.1:${port}/runs/${id}/approvals/deploy-request`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
+    } });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, answersIt, result.output);
+    assert.doesNotMatch(result.output, /::effect-ci-push-approval::/);
+    if (format === "text") { assert.match(result.output, /✗ release \w{7}: checks failed/); await close(); continue; }
+    assert.match(result.output, /^⏸ Approval requested: Ship it\?\n {2}Lint and build passed\.\n {2}Run: http:\/\/127\.0\.0\.1:\d+\/runs\/\S+\n {2}🤖 A person decides: ask them/m);
+    const failure = JSON.parse(result.output.slice(result.output.indexOf("\n{\n") + 1));
+    assert.match(failure.error.message, /^✗ release \w{7}: checks failed$/);
+    assert.deepEqual(failure.error.details.approvals.map(({ stepId, title }: { stepId: string; title: string }) => ({ stepId, title })), [{ stepId: "deploy", title: "Ship it?" }]);
+    await close();
+  }
 });
 
 test("ci push ends with what its checks did, from the run's own events: the waterfall for a person, the same as JSON for an agent", async t => {
