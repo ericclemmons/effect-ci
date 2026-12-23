@@ -167,7 +167,8 @@ Environment: development
 
 `CI.all([...])` starts every action at once and returns their results in the
 same order. A record works too: `CI.all({ test: test(), build: build() })`
-returns `{ test, build }`. Whatever you yield next waits for all of them, so
+returns `{ test, build }`. Whole workflows work as well: `CI.all([checks, release])`
+runs a step both ask for once. Whatever you yield next waits for all of them, so
 the result can gate a deploy:
 
 [`.agents/ci.ts`](../../examples/workers-deploy/.agents/ci.ts#symbol=release "source {2}")
