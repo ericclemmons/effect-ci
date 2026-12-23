@@ -188,7 +188,7 @@ conditions: see
 
 ## Plan without running
 
-`ci plan` resolves the same graph and runs nothing:
+`ci plan` resolves the same graph. It runs no command and makes no [`fetch` of a step](../ci/STEP.md#runtime-context):
 
 ```console
 $ ci plan lint build

@@ -326,6 +326,7 @@ interface PlanNodeShape {
   readonly kind?: string;
   readonly approvals?: ReadonlyArray<Pick<CI.PlanApproval, "key" | "guessed">>;
   readonly unsure?: boolean;
+  readonly answered?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
@@ -568,16 +569,18 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     const [only, ...more] = runs.flatMap(node => (byId.get(node)?.approvals ?? []).map(({ key, guessed }) => ({ stepId: node, key, guessed })));
     return only && !more.length && !only.guessed ? { question: { stepId: only.stepId, key: only.key } } : {};
   };
+  // What it does with an answer from the network, only a run sees: it may ask for an approval, or do a step that always runs or can't be traced.
+  const blind = (runs: ReadonlyArray<string>) => runs.some(node => byId.get(node)?.answered);
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
     target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
-    ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
+    ...(blind(runs) || runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
-    ...(runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
+    ...(blind(runs) || runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
     ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
-  const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
+  const asking = new Set(next.filter(({ runs }) => blind(runs) || runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
   for (let count = -1; count !== asking.size;) { count = asking.size; for (const check of checks) if (check.after.some(id => asking.has(id))) asking.add(check.stepId); }
   return { passes, asked: asked.map(hostStep), checks: checks.map(check => ({ ...check, ...(checks.some(other => other.after.includes(check.stepId) || (other !== check && other.recovers)) ? { followed: true as const } : {}), ...(asking.has(check.stepId) ? { approval: true as const } : {}) })) };
 };
