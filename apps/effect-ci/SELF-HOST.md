@@ -506,10 +506,12 @@ branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
 the CLI that reports it, so a branch could forge it. The queue therefore runs every
 check again, unless an earlier commit that landed passed it there with the same inputs, or
-the very commit it tests passed it when its branch was pushed: that run ran the same code.
-The branch's pass doesn't count for a check that uses the event, is granted a secret, asks
-for an approval or waits for one. Nor does it count for a rebased or squashed commit, which
-is a new one.
+the check ran and passed on exactly the same files when a branch was pushed: that run ran the
+same code. So a squash of a branch counts when its files are the ones the check ran on. It
+doesn't when main moved meanwhile, or when the check ran on an earlier commit and any file
+changed since, even one it never read: code in that earlier commit could have forged the pass.
+The branch's pass doesn't count for a check that uses the event, reads the commit's message
+or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
@@ -518,8 +520,9 @@ leave B live.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
-commit the branch ran since then. A check that reads which commit it is, such as a
-build that reports it, runs on every commit.
+commit the branch ran since then. A check that asks Git only for its commit's name is
+reused too, and its output keeps the earlier name. It runs on every commit if it reads the
+commit's message or history, is granted a secret, asks for an approval or waits for one.
 
 ### Variables
 
