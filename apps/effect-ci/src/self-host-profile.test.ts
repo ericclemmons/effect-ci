@@ -394,9 +394,10 @@ test("standalone selects authored goals in root and nested workspaces without ru
     mkdirSync(join(project, ".agents"), { recursive: true });
     writeFileSync(join(project, "package.json"), JSON.stringify({ type: "module", packageManager: "pnpm@12.8.1" }));
     // Exercise the real frozen CI install, not an ambient local-mode install.
-    // Reuse the tracked no-dependency fixture's locked package-manager identity.
+    // Reuse node-pnpm's locked package-manager identity, without its own dependencies.
     writeFileSync(join(project, "pnpm-lock.yaml"),
-      readFileSync(new URL("../../../examples/node-pnpm/pnpm-lock.yaml", import.meta.url), "utf8"));
+      readFileSync(new URL("../../../examples/node-pnpm/pnpm-lock.yaml", import.meta.url), "utf8")
+        .replace(/\nimporters:\n[\s\S]*$/, "\nimporters:\n\n  .: {}\n"));
     writeFileSync(join(project, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
       const setup = CI.step("shared setup", function* () {
