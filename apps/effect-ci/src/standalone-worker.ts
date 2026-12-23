@@ -26,7 +26,7 @@ import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { handedSecrets, hostSecrets } from "./host-secrets.ts";
-import { storedSecrets } from "./secret-proxy.ts";
+import { storedSecrets } from "./stored-secrets.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, requiredImage, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";

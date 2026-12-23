@@ -8,6 +8,8 @@ import { packageBuild } from "./machine-slots.ts"
 
 const tasks: ReadonlyArray<readonly [name: string, command: string]> = [
   ["types and lint", "pnpm run prepare && node scripts/lint.ts && node --test scripts/lint.test.ts"],
+  // The publish runs these too. The CLI's compiles host files that lint.ts checks with the host's own types only.
+  ["published packages' types", "pnpm --filter @effect-ci/cli --filter @effect-ci/ci --filter @effect-ci/cloudflare-dynamic-worker check && node node_modules/typescript/bin/tsc -p packages/effect-ci/tsconfig.json --noEmit"],
   ["docs", "pnpm --filter @effect-ci/docs check"],
   ["effect-ci package", "cd packages/effect-ci && node build.ts && node --test package.test.ts"],
   ["repo browser", "node node_modules/typescript/bin/tsc -p apps/effect-ci/repo-browser/tsconfig.json"],

@@ -33,7 +33,7 @@ import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, me
 import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
-import { secretForm, secretPrefix } from "./src/secret-proxy.ts"
+import { secretForm, secretPrefix } from "./src/stored-secrets.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder, runsInProgress } from "./live-settings.ts"
 import { confirmOperators, keepOperators, prepareLogins, wantedPeople, type Ask, type SignIn } from "./sign-in.ts"

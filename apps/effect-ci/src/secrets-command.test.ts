@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { runSecrets } from "../../../packages/cli/src/secrets.ts";
-import { storedSecrets } from "./secret-proxy.ts";
+import { storedSecrets } from "./stored-secrets.ts";
 
 const account = "0".repeat(32), origin = "https://my-host.example.invalid";
 
