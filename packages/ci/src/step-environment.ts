@@ -9,7 +9,7 @@ import { projectNodeHome } from "./project-node.ts"
 
 /** Passed on as this process got them. None can change a result: the image and the host's own command set PATH and HOME, the
  * task cache belongs to this run alone, the certificate is the host's proxy's, and without the tracer's own, reads are missed. */
-const passed = ["PATH", "HOME", "VP_REMOTE_CACHE", "VP_REMOTE_CACHE_URL", "NODE_EXTRA_CA_CERTS",
+export const passed = ["PATH", "HOME", "VP_REMOTE_CACHE", "VP_REMOTE_CACHE_URL", "NODE_EXTRA_CA_CERTS",
   "FSPY", "FSPY_PAYLOAD", "FSPY_LAUNCH", "LD_PRELOAD", "EFFECT_CI_TRACED"] as const
 
 /** What this process was given and hides from ci.ts (event-inputs.ts). Shared by every loaded copy of the SDK. */

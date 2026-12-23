@@ -1539,7 +1539,7 @@ export const runCli = async (
     }
     if (!explicit && !findWorkflow(cwd)) {
       const invocation = parseInvocation(args, value => { format = value })
-      if (invocation.command === "run") restoreEnvironment = CIInternal.hideVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
+      if (invocation.command === "run" || CIInternal.onHost()) restoreEnvironment = CIInternal.hideVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
       let program: Program
       try { program = inferJavaScriptProgram(resolve(cwd), invocation.command === "run" ? invocation.targets : []) }
       catch (error) {
