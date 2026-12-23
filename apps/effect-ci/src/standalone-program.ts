@@ -502,7 +502,8 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   "fi",
   chooseNode(folder),
   `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
-  "[ -z \"$k\" ] || d=\"${r:-the project's image didn't start}\"",
+  // An image's install is taken once, by a Container's first checkout.
+  `[ -z "$k" ] || { d="the install in the project's image was used by an earlier checkout here"; [ ! -e ${CIInternal.otherImageFile} ] || d="the project's image didn't start"; d="\${r:-$d}"; }`,
   ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${d:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
