@@ -106,7 +106,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
 // A platform fault (the Object reset, its Container gone) loses a launch, never the check: the run
 // launches it again in a fresh Container, the step's earlier commands first, and completes with the
 // command's own result (models/events.tla.ts faultFree).
-test("event-driven checks: a check lost to the Object's reset launches again in a fresh Container and passes", { timeout: 90_000 }, async () => {
+test("event-driven checks: a check lost to the Object's reset launches again in a fresh Container and passes", { timeout: 180_000 }, async () => {
   const require = createRequire(import.meta.url)
   const plugin = realpathSync(new URL("../../../apps/effect-ci/node_modules/@cloudflare/vite-plugin", import.meta.url))
   const { build } = require(require.resolve("esbuild", { paths: [plugin] }))
@@ -130,13 +130,20 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
       async startFork(){}
       async checkoutFork(id){await this.ctx.storage.put('forkCheckout',id);await this.ctx.storage.put('running',true);await push(this.ctx.storage,'log','checkout');}
       async notifyRun(instance,type,payload){await(await this.ctx.exports.Native.get(instance)).sendEvent({type,payload});}
-      async execute(text){
+      async execute(...args){const[text]=args;
+        if(args[7]?.granted!==undefined)await push(this.ctx.storage,'granted',text+': '+args[7].granted);
+        // The install that comes with its check, in the same launch: it isn't the check's command.
+        if(text.endsWith('install first')){
+          if(this.checkCapture)throw Error('taken for the check');
+          await push(this.ctx.storage,'log',text);
+          if(text.startsWith('hangs')&&!await this.ctx.storage.get('started')){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+          return text.startsWith('fails')?{exitCode:96,stdout:'',stderr:'no such version'}:{exitCode:0,stdout:'',stderr:'installed'};}
         // 'early': its Object is reset before the command starts, as while it waits for its turn.
         if(text.includes('early')&&!await this.ctx.storage.get('started')){await push(this.ctx.storage,'log','waits');await this.ctx.storage.put('started',true);await new Promise(()=>{});}
         await this.checkCapture?.begins();
         await push(this.ctx.storage,'log',text);
         const hangs=(await this.ctx.storage.get('log')).filter(line=>line===text).length===1;
-        if(text.endsWith('test')&&hangs){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
+        if(text.endsWith('test')&&hangs&&!await this.ctx.storage.get('started')){await this.ctx.storage.put('started',true);await new Promise(()=>{});}
         return{exitCode:0,stdout:text+' ok',stderr:''};}
       async interrupt(reason){await this.ctx.storage.put('running',false);await push(this.ctx.storage,'log','interrupt');}
       async reset(){this.ctx.abort('deploy');}
@@ -144,15 +151,20 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     }
     export class Native extends WorkflowEntrypoint {
       async run(event,step){const runner=makeRunner({workspaceId:event.instanceId,repository:'https://github.com/acme/project',revision:'a'.repeat(40),
-        binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId}});
+        binding:this.ctx.exports.WorkspaceContainer,step,cache:false,checkEvents:{instanceId:event.instanceId},
+          ...(event.payload.first?{commandEnvironment:async(_step,secrets)=>({granted:secrets.join()})}:{})});
         const workspace=CI.Workspace.remote(event.instanceId,'/workspace',{provider:'cloudflare-container',value:{id:'live:checkout',size:0,checkout:true}});
         const out=[];
+        if(event.payload.first){const said=[];
+          const {stdout}=await Effect.runPromise(runner.executor.execute({command:'test',commandIndex:2,stepId:'test',options:{timeout:'45 seconds'},workspace,onOutput(){},secrets:event.payload.secrets,
+            before:{command:event.payload.first,workspace,printed:({stderr})=>said.push(stderr)}}));
+          return [stdout,...said];}
         for(const [commandIndex,command] of (event.instanceId==='early'?['EFFECT_CI_ALWAYS_CHECK=1 early']:['install',event.instanceId==='deploy'?'EFFECT_CI_ALWAYS_CHECK=1 test':'test']).entries())
           out.push((await Effect.runPromise(runner.executor.execute({command,commandIndex,stepId:'test',options:{timeout:'45 seconds'},workspace,onOutput(){}}))).stdout);
         return out;}
     }
     export default{async fetch(request,env,ctx){const p=await request.json();const object=ctx.exports.WorkspaceContainer.getByName(p.name??'lost');
-      if(p.op==='start'){await ctx.exports.Native.create({id:p.name??'lost',params:{}});return Response.json({ok:true});}
+      if(p.op==='start'){await ctx.exports.Native.create({id:p.name??'lost',params:p.params??{}});return Response.json({ok:true});}
       if(p.op==='status')return Response.json(await(await ctx.exports.Native.get(p.name??'lost')).status());
       if(p.op==='reset'){await object.reset().catch(()=>undefined);return Response.json({ok:true});}
       return Response.json(await object.inspect());}}
@@ -162,8 +174,8 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
     exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Native: { type: "workflow", name: "check-events-lost" } },
   } }] })
-  const call = async (op: string, name?: string): Promise<any> =>
-    (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op, name }) })).json()
+  const call = async (op: string, name?: string, params?: object): Promise<any> =>
+    (await runtime.dispatchFetch("https://fixture.invalid", { method: "POST", body: JSON.stringify({ op, name, params }) })).json()
   const fork = "lost:step=test"
   try {
     await call("start")
@@ -207,6 +219,33 @@ test("event-driven checks: a check lost to the Object's reset launches again in 
     }
     assert.equal(status.status, "complete", JSON.stringify(status))
     assert.deepEqual((await call("inspect", early)).log, ["checkout", "waits", "interrupt", "checkout", "EFFECT_CI_ALWAYS_CHECK=1 early"])
+
+    // An install in the check's own launch: every new launch has it again, and it is no start of the check, whose secrets it never gets.
+    for (const [name, first, secrets, log] of [
+      ["check-lost", "install first", [], ["checkout", "install first", "test", "interrupt", "checkout", "install first", "test"]],
+      ["install-lost", "hangs install first", ["TOKEN"], ["checkout", "hangs install first", "interrupt", "checkout", "hangs install first", "test"]],
+      ["secret-lost", "install first", ["TOKEN"], ["checkout", "install first", "test"]],
+      ["install-fails", "fails install first", [], ["checkout", "fails install first"]],
+    ] as const) {
+      await call("start", name, { first, secrets })
+      const object = `${name}:step=test`
+      if (name !== "install-fails") {
+        for (let poll = 0; poll < 1000 && !(await call("inspect", object)).started; poll++) await new Promise(resolve => setTimeout(resolve, 20))
+        await call("reset", object)
+      }
+      for (let poll = 0; poll < 2000; poll++) {
+        status = await call("status", name)
+        if (["complete", "errored"].includes(status.status)) break
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      const { log: ran, granted } = await call("inspect", object)
+      assert.deepEqual(ran, log, name)
+      assert.ok(granted.every((line: string) => line === (line.startsWith("test") ? `test: ${secrets.join()}` : `${first}: `)), granted.join("\n"))
+      if (name === "secret-lost") assert.match(status.error.message, /it wasn't run again: it may have done some of its work/)
+      else if (name === "install-fails") {
+        for (const part of ["fails install first", "no such version", '"exitCode":96']) assert.ok(status.error.message.includes(part), status.error.message)
+      } else assert.deepEqual(status.output, ["test ok", "installed"], JSON.stringify(status))
+    }
   } finally { await runtime.dispose() }
 })
 

@@ -68,7 +68,7 @@ export interface Platform {
   readonly later?: (work: Promise<unknown>) => void;
   /** Every call to Container `name`. */
   readonly onContainer?: (name: string, method: string, args: ReadonlyArray<unknown>) => void;
-  /** Every command, and the Container it runs in. */
+  /** Every command, and the Container it runs in: the install that goes with a check's own command, then that. */
   readonly onCommand?: (name: string, command: string) => void;
 }
 
@@ -86,6 +86,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
       const options = args.find(arg => arg && typeof arg === "object" && "instance" in arg && typeof arg.instance === "object" || arg?.setupCommand);
       if (options) images.set(name, options.image);
       const command = method === "launchCheck" ? args[0].command : method === "execute" ? args[0] : undefined;
+      if (method === "launchCheck" && args[0].before) onCommand?.(name, args[0].before.command);
       if (command) onCommand?.(name, command);
       if (method === "launchCheck") { const result = !tracesPlan && args[0].stepId === "project workflow" ? undefined : await onLaunch?.(args[0], args[0].supersede && await WorkspaceContainer.supersedeWith({ ...env, ...objectEnvironment }, { exports, parameters: args[0].supersede.context }), name); if (result) results.set(`check-${args[0].id}`, result); }
     }

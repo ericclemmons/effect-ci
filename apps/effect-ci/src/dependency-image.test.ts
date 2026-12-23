@@ -480,7 +480,7 @@ test("another Node.js drops what was installed, never what the project committed
   const root = mkdtempSync(join(tmpdir(), "effect-ci-committed-modules-"));
   try {
     const repository = join(root, "workspace/repository"), bin = join(root, "bin");
-    write(root, { "bin/effect-ci": "", "workspace/.effect-ci-kept-install": "node --version > installed", "bin/project-node-main.js": `const fs = require("node:fs"), home = process.argv[4]
+    write(root, { "bin/effect-ci": "", "bin/project-node-main.js": `const fs = require("node:fs"), home = process.argv[4]
       fs.mkdirSync(home + "/99.1.0/bin", { recursive: true }); fs.writeFileSync(home + "/99.1.0/bin/node", "#!/bin/sh\\necho v99.1.0\\n", { mode: 0o755 })
       fs.rmSync(home + "/current", { force: true }); fs.symlinkSync("99.1.0", home + "/current")` });
     chmodSync(join(bin, "effect-ci"), 0o755);
@@ -502,7 +502,6 @@ test("another Node.js drops what was installed, never what the project committed
       assert.deepEqual([...installed, "node_modules/from-git"].filter(path => existsSync(join(repository, path))), []);
       assert.equal(git("status", "--porcelain"), "?? installed\n");
       rmSync(join(root, "workspace/.effect-ci-installed-node")); rmSync(join(repository, "installed"));
-      write(root, { "workspace/.effect-ci-kept-install": "node --version > installed" });
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

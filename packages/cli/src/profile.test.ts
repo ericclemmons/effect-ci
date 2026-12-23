@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { RunSteps } from "@effect-ci/app/run-steps"
 import { parseEvents, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } from "./profile.ts"
 
 // A host run's shape: checkout, the plan's two commands, then a check whose first
@@ -78,15 +79,21 @@ test("a timeline shows the real calls of a push's runs, the Container's own in p
 
 test("an install that wasn't started, as the image had everything, is no install", () => {
   const events = (dependencies: string) => [
-    { type: "step_completed", timestamp: at(1), stepName: 'command:["test",1]:launch-1', output: { exec: "pnpm install --frozen-lockfile", install: true, spans: [] } },
-    { type: "wait_started", timestamp: at(1), stepName: 'command:["test",1]:result-1' }, { type: "wait_completed", timestamp: at(2), stepName: 'command:["test",1]:result-1' },
-    { type: "step_completed", timestamp: at(3), stepName: 'command:["test",2]:launch-1', output: { exec: "ci run test", spans: [] } },
-    { type: "wait_started", timestamp: at(3), stepName: 'command:["test",2]:result-1' }, { type: "wait_completed", timestamp: at(4), stepName: 'command:["test",2]:result-1' },
-    { type: "step_completed", timestamp: at(4), stepName: 'check:"test"-1', output: { check: "test", result: "passed", dependencies } },
+    { type: "step_completed", timestamp: at(1), stepName: 'command:["test",1]:launch-1', output: { exec: "ci run test", spans: [] } },
+    { type: "wait_started", timestamp: at(1), stepName: 'command:["test",1]:result-1' }, { type: "wait_completed", timestamp: at(9), stepName: 'command:["test",1]:result-1' },
+    { type: "step_completed", timestamp: at(9), stepName: 'check:"test"-1', output: { check: "test", result: "passed", dependencies,
+      spans: [{ name: "pnpm install --frozen-lockfile", where: "exec", start: at(2), end: at(5), install: true }, { name: "container.exec", where: "exec", start: at(5), end: at(6) }] } },
   ]
   const names = (dependencies: string) => timelineOf([{ id: "x", events: events(dependencies) }]).rows.filter(row => row.where === "exec").map(row => row.name)
-  assert.deepEqual(names("ready"), ["dependencies ready", "ci run test"])
-  assert.deepEqual(names("installed"), ["pnpm install --frozen-lockfile", "ci run test"])
+  assert.deepEqual(names("ready"), ["dependencies ready", "ci run test", "container.exec"])
+  assert.deepEqual(names("installed"), ["pnpm install --frozen-lockfile", "ci run test", "container.exec"])
+  // The check's own command is what came after it, in the same launch.
+  const rows = timelineOf([{ id: "x", events: events("installed") }]).rows, row = (name: string) => rows.find(row => row.name === name)!
+  assert.equal(row("ci run test").startMs, row("pnpm install --frozen-lockfile").endMs)
+  assert.deepEqual(profileOf("x", events("installed")).phases.map(({ prepareS, runS }) => [prepareS, runS]), [[4, 4]])
+  const seen = new RunSteps()
+  for (const event of events("installed")) seen.saw("x", event)
+  assert.deepEqual(seen.take().steps.map(({ start, own, end }) => [start, own, end]), [[at(1), at(5), at(9)]])
 })
 
 test("with the push's own times, 0 is the stored code: PUSH before it, CI after it, two totals; and a question that wasn't clear is its check's step", () => {

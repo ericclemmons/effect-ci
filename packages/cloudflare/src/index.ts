@@ -36,7 +36,7 @@ import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
 import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
-import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
+import { checkEventType, checkLaunchId, beforeOutput, checkOutcome, type BeforeRan, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
 export type { CommandRan } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
@@ -284,6 +284,8 @@ interface LaunchRecord {
   readonly capture?: string
   /** Whether its command ever started: written just before it does. Undefined: from before this was recorded. */
   readonly begun?: boolean
+  /** What ran before its command, once that passed. */
+  readonly before?: BeforeRan
   /** Its check on the branch, whose record has no result yet (recordStoredResult), and the host's description of the run.
    * `ships`: an older commit's may run after it, and must see that it passed. */
   readonly attempt?: { readonly id: string; readonly context: unknown; readonly ships: boolean }
@@ -454,6 +456,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
       outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr) })
         : { ...withoutResult(record, container.running ? hostFailed : containerStopped), ...await ranOutOfMemory(() => this.container()) }
+      if ("exitCode" in outcome && record.before) outcome = { ...outcome, before: record.before }
     } catch (error) {
       console.warn("[check-launch] reattach failed", { key, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : typeof error })
       outcome = { ...withoutResult(record, containerStopped), ...await ranOutOfMemory(() => this.container()) }
@@ -511,7 +514,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // A launch reported as never started never starts: its command may be on its way when something else fails.
     let begun = false, over = false
     /** What ran inside its command, once that ended. */
-    let calls: ReadonlyArray<TimedSpan> = [], because: Because | undefined
+    let calls: ReadonlyArray<TimedSpan> = [], because: Because | undefined, before: BeforeRan | undefined
     /** What this Object did around that command. */
     const around = new SpanLog()
     around.attributes = { ...this.spans.attributes, "ci.run": launch.instance, "ci.step": stepId }
@@ -522,7 +525,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         begun = true
         const record = await this.ctx.storage.get<LaunchRecord>(key)
         if (!record) return
-        await this.ctx.storage.put(key, { ...record, begun: true, ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
+        await this.ctx.storage.put(key, { ...record, begun: true, ...(before ? { before } : {}), ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
         await this.ctx.storage.sync()
       } }
       return span(`exec: ${execLine(launch.command) ?? "a command of the project"}`, { ...this.spans.attributes, "ci.where": "exec", "ci.run": launch.instance, "ci.step": stepId }, () =>
@@ -531,18 +534,31 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         .then(async result => {
           const record = await this.ctx.storage.get<LaunchRecord>(key)
           if (record && !record.outcome) {
-            await this.ctx.storage.put(key, { ...record, result: checkOutcome(result) } satisfies LaunchRecord)
+            await this.ctx.storage.put(key, { ...record, result: { ...checkOutcome(result), ...(before ? { before } : {}) } } satisfies LaunchRecord)
             await this.ctx.storage.sync()
           }
           return result
         })
         .finally(() => { this.checkCapture = undefined })
     }
+    /** Its result, when the command may not start after it. */
+    const runBefore = async ({ command, cwd, environment }: NonNullable<CheckLaunch["before"]>): Promise<CheckOutcome | undefined> => {
+      if (this.stopped) throw new Error(this.stopped)
+      const name = execLine(command) ?? "a command of the host", start = Date.now()
+      const result = await span(`exec: ${name}`, { ...around.attributes, "ci.where": "exec" }, () =>
+        this.execute(command, cwd, stepId, revision, cachePaths, root, options, environment))
+      const ran: TimedSpan = { name, where: "exec", start, end: Date.now(), ...(hostInstall(command) ? { install: true as const } : {}) }
+      if (result.exitCode !== 0) return { ...checkOutcome(result), before: { stdout: "", stderr: "", span: ran, failed: true } }
+      before = { stdout: beforeOutput(result.stdout), stderr: beforeOutput(result.stderr), span: ran }
+      return undefined
+    }
     /** Set once the branch's record has this check's result. */
     let recorded = false
     const work = (async (): Promise<CheckOutcome> => {
       try {
-        const branch = launch.supersede && await around.time("worker", "checkSupersede", () => this.checkSupersede(launch.supersede!.context, around))
+        const [failed, branch] = await Promise.all([launch.before && runBefore(launch.before),
+          launch.supersede && around.time("worker", "checkSupersede", () => this.checkSupersede(launch.supersede!.context, around))])
+        if (failed) return failed
         // Push-driven: the branch's coordinator sends this Object its events (branchEvent).
         const supersede = branch && { ...branch, subscribe: async (listener: (event: BranchEvent) => void) => {
           const watcher = this.ctx.id.toString()
@@ -562,7 +578,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         }) : await execute(command))
         recorded = true
         const did = [...around.take(), ...calls].sort((a, b) => a.start - b.start)
-        return "exitCode" in result ? { ...result, ...(did.length ? { calls: did } : {}), ...(because ? { because } : {}) } : result
+        return "exitCode" in result ? { ...result, ...(did.length ? { calls: did } : {}), ...(because ? { because } : {}), ...(before ? { before } : {}) } : result
       } catch (error) {
         // Never forward the cause: it may name host details. The run reports the command's identity.
         // The operator's log gets the message (the run never does): a lost result must say why.
@@ -2058,7 +2074,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const recordedCommands = new Set<string>()
   const launchSequences = new Map<string, number>()
   /** Each step's commands that ran by event, in order: a relaunch in a fresh Container runs them again first. */
-  const launched = new Map<string, Array<{ readonly command: string; readonly bound?: Record<string, string> }>>()
+  const launched = new Map<string, Array<{ readonly command: string; readonly bound?: Record<string, string>; readonly before?: CI.CommandBefore }>>()
   const bodyOperation = <A>(stepId: string, name: string, operation: () => Promise<A>): Promise<A> =>
     activeBodies.has(stepId) ? operation() : options.step.do(name, operation as () => Promise<any>) as Promise<A>
   const fileOperation = <A>(stepId: string, kind: "read" | "exists", operation: () => Promise<A>): Promise<A> => {
@@ -2330,12 +2346,13 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     executor: {
       handlesStepOptions: true,
       supportsEnv: true,
+      runsBefore: stepId => !!options.checkEvents && !activeBodies.has(stepId),
       prepareStep: (stepId, stepOptions) => {
         const memory = CIInternal.memoryMib(stepOptions.memory)
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
+      execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2386,24 +2403,27 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             launchSequences.set(stepId, sequence)
             const name = `command:${JSON.stringify([stepId, sequence])}`
             /** One launch, by event: its outcome, or why there is none. */
-            const launch = async (at: string, text: string, sup: typeof supersede, env?: Record<string, string>): Promise<CheckOutcome> => {
+            const launch = async (at: string, text: string, sup: typeof supersede, env: Record<string, string> | undefined, first: CI.CommandBefore | undefined): Promise<CheckOutcome> => {
               // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
               const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
               await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
                 const environment = await options.commandEnvironment?.(stepId, secrets)
+                // It never gets the command's secrets or bindings.
+                const own = first && secrets.length ? await options.commandEnvironment?.(stepId, []) : environment
                 // Sealed here, from the same host environment as the command's own.
                 const variables = sup && await sealedVariables(sup, secrets)
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
+                  ...(first ? { before: { command: first.command, cwd: first.workspace.cwd, environment: own } } : {}),
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
-                return { exec: execLine(command) ?? shownLine(shown ?? command, CI.scrubSecrets), ...(hostInstall(command) ? { install: true } : {}), spans: spans ?? [] }
+                return { exec: execLine(command) ?? shownLine(shown ?? command, CI.scrubSecrets), spans: spans ?? [] }
               })
               try {
                 const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
                   { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })
-                if ("exitCode" in payload && (payload.calls || payload.because)) events.ran?.(stepId, payload)
+                if ("exitCode" in payload && (payload.calls || payload.because || payload.before)) events.ran?.(stepId, payload.before ? { ...payload, calls: [payload.before.span, ...(payload.calls ?? [])] } : payload)
                 return payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
@@ -2418,7 +2438,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             const earlier = launched.get(stepId) ?? []
             // It may have shipped something before its result was lost: an operator or the next push decides, never a second run.
             const once = secrets.length > 0 || !!bound || [...earlier.map(before => before.command), given].some(text => text.includes(CIInternal.alwaysCheckMarker) || text.includes(CIInternal.approvedRequestPrefix))
-            let outcome = await launch(name, given, supersede, bound)
+            let outcome = await launch(name, given, supersede, bound, before)
             // Only a forked check's Container can start fresh: the run's own primary holds its state.
             const route = "error" in outcome ? await routes.get(stepId) : undefined
             const fork = route !== undefined && route !== primaryName
@@ -2427,20 +2447,27 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               onOutput("stderr", `effect-ci: ${outcome.reason ?? lostResult}. Running it again in a new Container (${attempt} of ${platformAttempts})\n`)
               await options.step.do(`${at}:fresh`, () => containerFor(stepId, workspace).then(c => c.interrupt("Lost to a platform fault: launching again")).catch(() => undefined))
               let replayed: CheckOutcome | undefined
-              for (const [index, before] of earlier.entries()) {
-                replayed = await launch(`${at}:before:${index}`, before.command, undefined, before.bound)
+              for (const [index, command] of earlier.entries()) {
+                replayed = await launch(`${at}:before:${index}`, command.command, undefined, command.bound, command.before)
                 if ("error" in replayed || replayed.exitCode !== 0) break
                 replayed = undefined
               }
               outcome = replayed && "exitCode" in replayed
                 // An earlier command that passed before fails now: that is its own result, not a fault.
-                ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr }
-                : replayed ?? await launch(at, given, supersede, bound)
+                ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr, ...(replayed.before ? { before: replayed.before } : {}) }
+                : replayed ?? await launch(at, given, supersede, bound, before)
             }
-            launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}) }])
+            launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}), ...(before ? { before } : {}) }])
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd,
               outcome.outOfMemory ? memoryHint(stepId) : `${outcome.reason ?? lostResult}${once && !outcome.neverStarted ? ". It has secrets, or runs whatever changed, so it wasn't run again: it may have done some of its work" : fork && !(once && earlier.length) ? `, ${platformAttempts} times in a row` : ""}`)
             const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr, ...(outcome.outOfMemory ? { outOfMemory: true as const } : {}) })
+            const ran = outcome.before
+            if (before && ran?.failed) throw nativeCommandError(commandFailure({ stepId, ...before }, result))
+            if (before && ran) {
+              if (ran.stdout) onOutput("stdout", ran.stdout)
+              if (ran.stderr) onOutput("stderr", ran.stderr)
+              before.printed?.(ran)
+            }
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
             if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)
