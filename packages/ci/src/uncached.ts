@@ -9,3 +9,16 @@ export const before: unique symbol = Symbol("effect-ci/before")
 
 /** What a command a host program runs printed, once it passed: a host reads its own commands' words there. */
 export const commandPrinted: unique symbol = Symbol("effect-ci/commandPrinted")
+
+/** On an approval request: the machine that asked is kept for a while, so a quick answer goes on in it. */
+export const heldApproval: unique symbol = Symbol("effect-ci/heldApproval")
+export interface HeldApproval {
+  /** How long it is kept for an answer. */
+  readonly ms: number
+  /** Whether it is still there, as it was. The handler keeps the answer: a replay doesn't ask again. */
+  readonly here: () => Promise<boolean>
+  /** It is gone: no answer counts any more, and the request fails. */
+  readonly lost: () => void
+  /** Nobody answered in time: save it and let it go, before the long wait. */
+  readonly save: () => Promise<void>
+}

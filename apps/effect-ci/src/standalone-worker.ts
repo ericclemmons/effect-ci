@@ -767,6 +767,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         releasePlan: () => releaseContainer(exports, workspace, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
         releaseCheck: stepId => releaseCheck(exports, parameters, instanceId, stepId),
+        holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async check => {
           plans.get(parameters)?.asked.set(check.stepId, check);
           // The push that started this run just asked. In a CI.image it is another question, and a check that waited for

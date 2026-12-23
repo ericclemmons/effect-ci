@@ -130,7 +130,7 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
       store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
         dependencyImage: async () => image && { image: { key: image.key, ref: "registry/app@sha256:1", name: "dependencies-1" } } },
       object: (name, id) => name === "Branch" ? branch(id) : undefined,
-      onApproval: () => { asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
+      onApproval: name => { if (!name.includes("(wait ")) asked++; if (answer === "timeout") throw Error("Timed out waiting for the event"); return answer; },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
         if (!supersede) return;
         if (behind.includes(stepId)) return runSuperseded({ ...options, subscribe: async () => async () => {} }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},

@@ -12,6 +12,7 @@ import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
+import { approvalHoldMs } from "../../../packages/cloudflare/src/approval-hold.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
@@ -677,6 +678,8 @@ export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string
 
 /** Where the host checks a run's commit out (the runner's default target directory). */
 export const checkoutDirectory = "/workspace/repository";
+/** How often a step starts over because its Container was lost while it waited for an answer. */
+const maxLost = 2;
 /** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
 const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
 
@@ -755,6 +758,9 @@ export interface StandaloneOptions {
    * after its last command, and it is billed until it stops. Undefined: it stops on its own once
    * its Object goes idle (~26 s). Never throws. */
   readonly releaseCheck?: (stepId: string) => Promise<void>;
+  /** Whether the check's Container is still the one its last command ran in. Undefined: a check that asks for an approval is
+   * saved before it asks, not only when nobody answers soon. */
+  readonly holds?: (stepId: string) => Promise<boolean>;
   /** The commit as each check checks it out, in its own Container: the run needs no checkout of its
    * own unless its plan falls back to a Container. Undefined: checks share the run's checkout. */
   readonly checkout?: CI.Workspace;
@@ -979,9 +985,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // answer. The host asks its own approval (the run's event stream, so
     // `effect-ci push` can prompt; the approval route; Slack), like a GitHub
     // environment gate. The workspace is checkpointed so no container is held
-    // while it waits, and restored to run again with that one step approved.
+    // while it waits long, and restored to run again with that one step approved.
+    // The first question is asked before that: a quick yes goes on in the same container.
     // Rejection fails the run.
-    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, first?: CI.CommandBefore): Effect.Effect<CI.Workspace, unknown, any> =>
+    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, first?: CI.CommandBefore, lost = 0): Effect.Effect<CI.Workspace, unknown, any> =>
       target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.catchIf(
         (error): error is CI.CommandError => error instanceof CI.CommandError && !ofInstall(error) && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
@@ -997,28 +1004,42 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             return target;
           }
           // The container may stop while the run waits; keep the installed checkout.
-          const saved = yield* target.checkpoint(`awaiting approval ${approved.length + 1}`);
-          held.push(saved.handle);
+          let saved: CI.WorkspaceCheckpoint | undefined;
+          const save = target.checkpoint(`awaiting approval ${approved.length + 1}`).pipe(Effect.map(checkpoint => { saved = checkpoint; held.push(checkpoint.handle); }));
+          // Its container may be lost while it is kept: then the step starts over and asks again. Not one that did
+          // something it can undo, or what an earlier yes allowed: saved first, that never runs again.
+          const keeps = check && marks.stepId && options.holds && !approved.length && !undoOf(error).length;
+          if (!keeps) yield* save;
+          const services = yield* Effect.context<any>();
+          let gone = false;
+          const kept: CIInternal.HeldApproval | undefined = keeps ? { ms: approvalHoldMs, here: () => options.holds!(marks.stepId!), lost: () => { gone = true; },
+            save: () => Effect.runPromiseWith(services)(save) } : undefined;
           const approval = yield* CI.Approval;
-          yield* Effect.tapError(approval.request({
-            // Asked again with another request: another approval, never the first one's answer replayed.
-            id: approved.some(entry => entry.stepId === request.stepId) ? `${request.stepId} ${request.key}` : request.stepId,
+          const answered = Effect.tapError(approval.request({
+            ...(kept ? { [CIInternal.heldApproval]: kept } : {}),
+            // Asked again with another request, or by a step that started over: another approval, never the first one's answer replayed.
+            id: approved.some(entry => entry.stepId === request.stepId) ? `${request.stepId} ${request.key}` : lost ? `${request.stepId} again ${lost}` : request.stepId,
             title: request.title,
             summary: request.summary,
             ...(request.approveLabel ? { approveLabel: request.approveLabel } : {}),
             ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
-          }), () => Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
+          }), () => gone ? Effect.void : Effect.sync(() => { if (marks.stepId === hostStep(request.stepId)) ownFailures.add(marks.stepId); else if (marks.stepId && !marks.needs?.includes(request.stepId)) prerequisiteFailures.add(marks.stepId); }).pipe(Effect.andThen(Effect.gen(function* () {
             const undo = undoOf(error);
             if (!undo.length) return;
             // The answer may come hours later: what is live by then is the newer commit's.
             const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
             if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
-            const restored = yield* saved.restore();
+            const restored = yield* saved!.restore();
             yield* restored.exec(clearTaskCache, { diagnostic: true });
             for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
               Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
           }))));
-          const restored = yield* saved.restore();
+          yield* Effect.catchIf(answered, () => gone && lost < maxLost, () => Effect.void);
+          if (gone) {
+            yield* Effect.logWarning(`${request.stepId}: its Container was lost while it waited for an answer. It starts over and asks again`);
+            return yield* attempt(target, approved, start?.first, lost + 1);
+          }
+          const restored = saved ? yield* saved.restore() : target;
           // The steps before the question run again. Vite+ would replay them and bring back what they deleted.
           yield* restored.exec(clearTaskCache, { diagnostic: true });
           yield* writeEvidence(restored);
