@@ -267,10 +267,10 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
     ...(value.event ? { event: value.event as CIInternal.ApprovalEvent } : {}), ...(value.left === true ? { left: true } : {}) }
 }
 
-/** A pushed run's request and the one link that answers it, as the host's Git output shows them. */
+/** A pushed run's request and where to see and answer it, as the host's Git output shows them. */
 export const pushApprovalText = (approval: PushApproval): string =>
   `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}` +
-  (approval.detailsUrl ? `  Answer: ${approval.detailsUrl}\n` : `  Run: ${approval.runUrl}\n`)
+  (approval.detailsUrl ? `  View on Cloudflare: ${approval.detailsUrl}\n` : `  Run: ${approval.runUrl}\n`)
 
 /** The pushed run waits on the host, not on this process. An interactive terminal
  * may answer it with the push's own host sign-in; Enter leaves it waiting. Without a

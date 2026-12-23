@@ -870,12 +870,12 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
     ...(detailsUrl ? { detailsUrl } : {}), ...(approval.event ? { event: approval.event as CIInternal.ApprovalEvent } : {}) };
 };
 
-/** What the pusher reads: the request and the one link that answers it, then the line `effect-ci push` answers it from.
+/** What the pusher reads: the request and where to see and answer it, then the line `effect-ci push` answers it from.
  * `effect-ci push` asks in a terminal and says itself how else to answer (`asks`); a plain `git push` can't ask. */
 export const approvalLines = (approval: PushApproval, asks = false): string[] => [
   `⏸ Approval requested: ${approval.title}`,
   ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
-  approval.detailsUrl ? `  Answer: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
+  approval.detailsUrl ? `  View on Cloudflare: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
   ...(asks ? [`${CIInternal.pushApprovalMarker}${JSON.stringify(approval)}`] : CIInternal.approvalEventLines(approval.event).map(line => `  ${line}`)),
 ];
 

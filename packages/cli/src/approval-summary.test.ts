@@ -60,7 +60,7 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
   assert.equal(pushApprovalText(approval), "⏸ Approval requested: Ship it?\n  Run: https://host.example/runs/1\n")
   // A host that knows its dashboard page: that one link, and nothing else to read.
   const detailsUrl = "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/1"
-  assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  Answer: ${detailsUrl}\n`)
+  assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  View on Cloudflare: ${detailsUrl}\n`)
 })
 
 test("the command that answers a run is only made of plain names", () => {
