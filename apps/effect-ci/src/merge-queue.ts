@@ -236,7 +236,7 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, later, this.#dependencies.calls);
+      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls);
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
@@ -333,11 +333,9 @@ export class BranchQueue implements MergeQueue {
     if (rebased.objects.size === 0 || rebased.head === onto) return { built: rebased.head };
     const { remote } = await artifacts.info();
     const write = await artifacts.createToken("write", 120);
-    try {
-      const pushed = await updateRef(remote, write.plaintext, queueRef(this.#dependencies.branch, rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
-      // Already parked by an earlier pass of the same rebase.
-      if (pushed !== "ok" && !/stale|exists/.test(pushed)) return { error: `could not store its rebase: ${pushed}` };
-    } finally { await artifacts.revokeToken(write.plaintext).catch(() => false); }
+    const pushed = await updateRef(remote, write.plaintext, queueRef(this.#dependencies.branch, rebased.head), zero, rebased.head, fetch, await writePack(rebased.objects.values()));
+    // Already parked by an earlier pass of the same rebase.
+    if (pushed !== "ok" && !/stale|exists/.test(pushed)) return { error: `could not store its rebase: ${pushed}` };
     return { built: rebased.head };
   }
 }

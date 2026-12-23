@@ -45,7 +45,6 @@ const host = () => {
       log: async ({ ref }: { ref: string }) => { const h = refs.get(ref.startsWith("refs/") ? ref : `refs/heads/${ref}`); return h ? [{ hash: h }] : []; },
       readCommit: async (hash: string) => (hash in parents ? { hash, parents: parents[hash], treeHash: hash } : null),
       createToken: async () => ({ plaintext: "local-only" }),
-      revokeToken: async () => true,
       [Symbol.dispose]() {},
     }),
   } as unknown as Artifacts;

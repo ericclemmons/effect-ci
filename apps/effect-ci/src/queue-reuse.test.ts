@@ -38,7 +38,7 @@ const repository = () => {
     artifacts: { get: async () => ({ info: async () => ({ defaultBranch: "main" }), log: async () => [],
       readCommit: async (id: string) => commits.has(id) ? { treeHash: commits.get(id) } : null, readTree: async (hash: string) => trees.get(hash) ?? null,
       readBlob: async (hash: string) => blobs.has(hash) ? new Response(blobs.get(hash)) : null,
-      createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts,
+      createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } as unknown as Artifacts,
   };
 };
 

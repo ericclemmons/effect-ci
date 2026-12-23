@@ -255,7 +255,6 @@ async function route(request: Request, environment: Environment, context: Execut
           return made;
         } },
         environment: { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
-        later: work => context.waitUntil(work),
         workflow: timedCalls(calls, "workflow", effectCIWorkflow(context), { get: "workflow" }),
         index: runIndex(context.exports),
         runUrl: id => `${origin}/runs/${id}`,

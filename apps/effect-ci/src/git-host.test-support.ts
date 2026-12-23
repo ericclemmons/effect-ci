@@ -171,7 +171,6 @@ export const setup = async (options: StorageOptions = {}) => {
         log: async ({ ref }: { ref: string }) => { try { return [{ hash: git(path, "rev-parse", "--verify", `${ref}^{commit}`) }]; } catch { return []; } },
         ...gitReader(path),
         createToken: async () => ({ plaintext: "token" }),
-        revokeToken: async () => true,
         [Symbol.dispose]() {},
       };
     },
