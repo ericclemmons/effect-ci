@@ -143,3 +143,21 @@ jobs:
           done
           echo "::error title=npm's latest is $latest, not $VERSION::Its download answers $download, 20 minutes after npm publish. If it is 200, the next release moves latest, or an owner of the package runs: npm dist-tag add effect-ci@$VERSION latest"
           exit 1
+      # A trial, for publishing under `next` first and moving `latest` once the download works: may this workflow move a tag?
+      # npm needs "Allow npm dist-tag" for it in the package's settings. Never fails the release, which is done by now.
+      - name: "Trial: npm lets this workflow move a tag"
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          VERSION: ${{ steps.version.outputs.next }}
+        run: |
+          if ! npm dist-tag add "effect-ci@$VERSION" next; then
+            echo "::warning title=npm refused to move a tag::npm refused to move next to $VERSION; its answer is above. The release itself is fine."
+            exit 0
+          fi
+          for attempt in $(seq 12); do
+            next=$(curl -fsS "https://registry.npmjs.org/-/package/effect-ci/dist-tags?t=$(date +%s)" | jq -r .next) || next=unknown
+            if [ "$next" = "$VERSION" ]; then echo "::notice title=npm let this workflow move a tag::npm let this workflow move a tag: next is $VERSION"; exit 0; fi
+            sleep 15
+          done
+          echo "::warning title=npm did not move the tag::npm accepted the move, but after three minutes next is ${next:-unknown} and not $VERSION. The release itself is fine."
