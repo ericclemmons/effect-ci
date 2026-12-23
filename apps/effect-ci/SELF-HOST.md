@@ -506,10 +506,12 @@ branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
 the CLI that reports it, so a branch could forge it. The queue therefore runs every
 check again, unless an earlier commit that landed passed it there with the same inputs, or
-the check ran and passed on exactly the same files when a branch was pushed: that run ran the
-same code. So a squash of a branch counts when its files are the ones the check ran on. It
-doesn't when main moved meanwhile, or when the check ran on an earlier commit and any file
-changed since, even one it never read: code in that earlier commit could have forged the pass.
+a branch with exactly the same files already passed it. So while main hasn't moved, a squash, a
+rebase or a merge takes the branch's passes. The branch's last commits may have changed files the check
+doesn't read, such as a README: its pass still counts, as long as every file of the commit it
+ran on is landing now or is in the last commit that landed. A commit with any other file could
+have forged the pass, so the check runs. When main moved, the files differ, and the check runs
+if anything it reads changed since it last passed on main.
 The branch's pass doesn't count for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.
