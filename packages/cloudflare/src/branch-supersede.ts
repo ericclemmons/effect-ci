@@ -20,7 +20,7 @@
 import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
-import type { RawTrace } from "@effect-ci/ci/trace"
+import { rawTrace } from "@effect-ci/ci/trace"
 import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, sayTooMany, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
 import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
 import { followTrace } from "./trace-links.ts"
@@ -754,9 +754,9 @@ export const supersededExitCode = 130
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
-  // "reads-13": left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
+  // "reads-14": every name as the program wrote it, left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag, and one behind an approval in its mark: it answers for the same check.
-  JSON.stringify(["reads-13", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, ""), check.cwd])
+  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, ""), check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -1260,7 +1260,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   let summary = summarized ? summaryOf(summarized) ?? { unknown: "what it read couldn't be read back" } : undefined
   if (!summary) try {
     const text = await check.readFile(tracePath)
-    const trace = text ? JSON.parse(text) as RawTrace : undefined
+    const trace = text ? rawTrace(text) : undefined
     const before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }

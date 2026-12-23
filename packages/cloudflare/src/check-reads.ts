@@ -5,7 +5,7 @@
  */
 import { dockerFiles, type GitAnswers } from "@effect-ci/ci/supersede"
 import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
-import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
+import { packagesFolder, rawTrace, tracedInputs, unreadableName, type RawTrace } from "@effect-ci/ci/trace"
 import { packedLimit, packReads, type PackedReads } from "./packed-reads.ts"
 
 /** What a check read, by path. Cloudflare keeps paths only: changes come from commits, not digests. */
@@ -55,7 +55,7 @@ export const checkoutBefore = async (text: string | undefined, readFile: (path: 
   const trace = JSON.parse(install!) as InstallTrace | null
   const earlier = await Promise.all(lines.filter(line => line.startsWith("//")).map(async line => {
     const text = await readFile(line.slice(2))
-    return text ? JSON.parse(text) as RawTrace : { incomplete: "what an earlier check did in this checkout isn't known", exitCode: 1, reads: [], readDirs: [], writes: [] }
+    return text ? rawTrace(text) : { incomplete: "what an earlier check did in this checkout isn't known", exitCode: 1, reads: [], readDirs: [], writes: [] }
   }))
   const paths = lines.filter(line => !line.startsWith("//"))
   return { ...(earlier.length ? { earlier } : {}), untracked: paths.map(path => path.startsWith('"') ? JSON.parse(path) as string : path), ...(trace ? { install: trace } : {}) }
@@ -117,6 +117,9 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   })]
   const inputs = { files: all.flatMap(({ files }) => files), dirs: all.flatMap(({ dirs }) => dirs), lockfiles: all.flatMap(({ lockfiles }) => lockfiles),
     writes: all.flatMap(({ writes }) => [...writes]), packages: all.flatMap(({ packages }) => packages) }
+  // Such as what an install read: in no trace here.
+  const odd = [...inputs.files, ...inputs.dirs, ...inputs.writes, ...inputs.packages].find(unreadableName)
+  if (odd !== undefined) return `it used ${odd}, a name that can't be read back`
   // Git may track files in a node_modules folder (a fixture). A commit only changes tracked files, so any
   // change below one the check read or wrote in is an input. What was installed there is in no commit:
   // what the install read stands for it.

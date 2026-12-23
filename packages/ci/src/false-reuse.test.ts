@@ -15,8 +15,9 @@ const cli = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url)
 const skip = !traceBinary() && "no effect-ci-trace for this platform"
 
 /** A Git checkout whose one step runs `commands`; `js` stands for someone's edit between two of them. */
-const project = (commands: ReadonlyArray<string | { readonly js: string }>, files: Readonly<Record<string, string>>) => {
-  const root = mkdtempSync(join(tmpdir(), "effect-ci-false-reuse-"))
+const project = (commands: ReadonlyArray<string | { readonly js: string }>, files: Readonly<Record<string, string>>, folder = "") => {
+  const temporary = mkdtempSync(join(tmpdir(), "effect-ci-false-reuse-")), root = join(temporary, folder)
+  mkdirSync(root, { recursive: true })
   const write = (path: string, text: string) => writeFileSync(join(root, path), text)
   mkdirSync(join(root, ".agents"))
   write("package.json", '{"name":"false-reuse","type":"module"}')
@@ -50,7 +51,7 @@ export default CI.on({ Push: () => step })
       assert.equal(result.status, 0, output)
       return { reused: /^⚡ step {2}reused$/m.test(output), output }
     },
-    [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
+    [Symbol.dispose]: () => rmSync(temporary, { recursive: true, force: true }),
   }
 }
 
@@ -73,6 +74,40 @@ test("a file the step rewrites is its input: an edit runs the step again and is 
   at.write("own.txt", "two\n")
   assert.equal(at.run().reused, false)
   assert.equal(at.read("own.txt"), "TWO\n", "the edit was formatted, not replaced by the old output")
+})
+
+// A letter JSON has no short form for, one of Rust's own escapes, and what a line or a quote ends elsewhere.
+const oddNames = ["it's.txt", "it's here/plain.txt", "cafe\u0301.txt", "caf\u00e9.txt", "a\nb.txt", "a\u0001b.txt", "a\u200bb.txt", 'say "hi".txt', "a\\'b.txt", "$(x) `y`.txt"]
+for (const [index, name] of oddNames.entries()) test(`a file named ${JSON.stringify(name)} is an input, and an output that comes back`, { skip }, () => {
+  using at = project(["node step.mjs"], { [name]: "one", "step.mjs": `import fs from "node:fs"
+fs.mkdirSync("dist", { recursive: true })
+fs.writeFileSync("dist/" + ${JSON.stringify(name.split("/").at(-1))}, fs.readFileSync(${JSON.stringify(name)}))\n` })
+  const output = `dist/${name.split("/").at(-1)}`
+  assert.equal(at.run().reused, false)
+  at.remove("dist")
+  assert.equal(at.run().reused, true)
+  assert.equal(at.read(output), "one", "a reused step brings its output back")
+  at.write(name, "two")
+  const { reused, output: said } = at.run()
+  assert.equal(reused, false, `${index}: ${said}`)
+  assert.equal(at.read(output), "two")
+})
+
+test("in a folder with an apostrophe in its name, a changed file runs the step again", { skip }, () => {
+  using at = project(["cat plain.txt"], { "plain.txt": "one" }, "it's mine")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.run().reused, true)
+  at.write("plain.txt", "two")
+  assert.equal(at.run().reused, false)
+})
+
+test("a step that reads a file whose name isn't UTF-8 runs every time, and says why", { skip: skip || (process.platform !== "linux" && "macOS has no such names") }, () => {
+  using at = project(["cat caf*.txt"], { "plain.txt": "one" })
+  writeFileSync(Buffer.concat([Buffer.from(`${at.root}/caf`), Buffer.from([0xe9]), Buffer.from(".txt")]), "one")
+  assert.equal(at.run().reused, false)
+  const { reused, output } = at.run()
+  assert.equal(reused, false)
+  assert.match(output, /not cached: it used a file whose name isn't UTF-8/)
 })
 
 test("a file the step appends to is its input", { skip }, () => {

@@ -428,7 +428,7 @@ const link = file => { try {
   const real = path.relative(root, fs.realpathSync(file))
   if (real && !real.startsWith("..") && !real.split("/").includes("node_modules")) links[path.relative(root, file)] = real
 } catch {} }
-for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--directory"], { encoding: "utf8", maxBuffer: 2 ** 28 }).split("\\n")) if (/(^|\\/)node_modules\\/$/.test(entry))
+for (const entry of execFileSync("git", ["-C", root, "ls-files", "--others", "--directory", "-z"], { encoding: "utf8", maxBuffer: 2 ** 28 }).split("\\0")) if (/(^|\\/)node_modules\\/$/.test(entry))
   for (const name of fs.readdirSync(path.join(root, entry))) {
     const file = path.join(root, entry, name)
     if (name.startsWith("@") && fs.statSync(file).isDirectory()) for (const inner of fs.readdirSync(file)) link(path.join(file, inner))

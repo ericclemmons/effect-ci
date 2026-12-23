@@ -5,6 +5,7 @@
  * it, or there is no record at all.
  */
 import * as Supersede from "@effect-ci/ci/supersede"
+import { unreadableName } from "@effect-ci/ci/trace"
 import { gunzipSync, gzipSync } from "node:zlib"
 import type { CheckReads } from "./check-reads.ts"
 
@@ -23,12 +24,12 @@ export const packReads = ({ files, dirs, answers }: CheckReads): PackedReads | u
   return packed.length > packedLimit ? undefined : packed
 }
 
-/** Undefined, as if nothing were known of what the check read, for anything `packReads` didn't write whole. */
+/** Undefined, as if nothing were known of what the check read, for anything `packReads` didn't write whole, and a name an older tracer spoiled. */
 export const unpackReads = (packed: unknown): CheckReads | undefined => {
   if (!(packed instanceof Uint8Array) || packed.length > packedLimit) return undefined
   try {
     const value: unknown = JSON.parse(new TextDecoder().decode(gunzipSync(packed, { maxOutputLength: readsLimit })))
-    const paths = (list: unknown): list is ReadonlyArray<string> => Array.isArray(list) && list.every(path => typeof path === "string")
+    const paths = (list: unknown): list is ReadonlyArray<string> => Array.isArray(list) && list.every(path => typeof path === "string" && !unreadableName(path))
     if (!Array.isArray(value) || value.length < 2 || value.length > 3 || !paths(value[0]) || !paths(value[1])) return undefined
     const answers: unknown = value[2] ?? {}
     if (typeof answers !== "object" || !Object.values(answers!).every(answer => typeof answer === "string")) return undefined

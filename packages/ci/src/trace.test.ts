@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { cannotStart, insideTrace, tracedEnvironment } from "./trace.ts"
+import { cannotStart, insideTrace, rawTrace, tracedEnvironment } from "./trace.ts"
 
 const fakeTracer = (directory: string, name: string, script: string) => {
   const path = join(directory, name)
@@ -46,4 +46,14 @@ test("with a cleared environment, the tracer's refusal of an outer session means
   } finally {
     rmSync(directory, { force: true, recursive: true })
   }
+})
+
+test("what a tracer wrote and nobody can read back is unknown, never nothing", () => {
+  const whole = { exitCode: 0, incomplete: null, reads: ["/a/it's.txt"], readDirs: [], writes: [], folders: [], links: [], moves: [] }
+  assert.deepEqual(rawTrace(JSON.stringify(whole)), whole)
+  for (const text of ["", "null", "{}", '{"reads":["/a"],"readDirs":[]', JSON.stringify({ ...whole, reads: undefined }), JSON.stringify({ ...whole, reads: [1] }),
+    // As older tracers wrote them.
+    JSON.stringify({ ...whole, reads: [`"/a/it\\'s.txt"`] }), JSON.stringify({ ...whole, writes: [`"/a/cafe\\u{301}.txt"`] }), JSON.stringify({ ...whole, links: [["/a/b", `"it\\'s"`]] }),
+    JSON.stringify({ ...whole, reads: ["/a/caf\uFFFD.txt"] })])
+    assert.ok(rawTrace(text).incomplete, text)
 })
