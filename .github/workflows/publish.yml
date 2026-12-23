@@ -27,7 +27,7 @@ permissions:
   id-token: write
   # Starts the release-time workflows (docs, the Actions baseline, recipe checks) below.
   actions: write
-# One release at a time, until npm serves it (the last step): see there.
+# One release at a time, until it is npm's latest (the last step): see there.
 concurrency:
   group: publish
   cancel-in-progress: false
@@ -41,7 +41,7 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      # Trusted publishing needs npm 11.5.1 or later.
+      # Trusted publishing needs npm 11.5.1 or later, and 12.2.0 or later to move a tag (the last step).
       - run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
       # The packages bundled into effect-ci; `effect-ci check` builds dist and the host bundle, and verifies the package layout.
@@ -78,7 +78,8 @@ jobs:
       # A package that can't start in a check's Container stops every push to every host that has it.
       - name: The package starts the way a check's Container installs it
         run: sh packages/effect-ci/starts-from-npm.sh "$(echo "$RUNNER_TEMP"/effect-ci-*.tgz)"
-      - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public
+      # Not as `latest` yet: npm lists a release minutes before its download works. The last step moves it.
+      - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public --tag next
       # The tag is the commit this package was built from plus its version, even when main has moved on:
       # deploying the tag runs the same code on the host as in the CLI.
       - name: Tag and release what was published
@@ -127,19 +128,8 @@ jobs:
           done
           # A release never runs the recipes on the live host; only a dispatch by hand does.
           gh workflow run docs.yml --ref main -f skip_recipes=true
-      # npm serves a release 3 to 10 minutes after `npm publish`, and moves `latest` to it only when no
-      # other release is waiting by then: 18 overlapping releases left `latest` on 0.1.190 (2026-12-21).
-      # So the next release waits for this one. The query is fresh each time: npm's CDN keeps a 404 for five minutes.
-      - name: npm serves it as latest
+      # Needs "Allow npm dist-tag" for this workflow in the package's settings on npmjs.com.
+      - name: Make it npm's latest once its download works
         env:
           VERSION: ${{ steps.version.outputs.next }}
-        run: |
-          registry=https://registry.npmjs.org
-          for attempt in $(seq 80); do
-            latest=$(curl -fsS "$registry/-/package/effect-ci/dist-tags?t=$(date +%s)" | jq -r .latest) || latest=unknown
-            download=$(curl -sSL -o /dev/null -w '%{http_code}' "$registry/effect-ci/-/effect-ci-$VERSION.tgz?t=$(date +%s)") || true
-            if [ "$latest" = "$VERSION" ] && [ "$download" = 200 ]; then echo "npm serves $VERSION as latest"; exit 0; fi
-            sleep 15
-          done
-          echo "::error title=npm's latest is $latest, not $VERSION::Its download answers $download, 20 minutes after npm publish. If it is 200, the next release moves latest, or an owner of the package runs: npm dist-tag add effect-ci@$VERSION latest"
-          exit 1
+        run: sh packages/effect-ci/move-latest.sh "$VERSION"
