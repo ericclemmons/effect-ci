@@ -15,6 +15,7 @@ import { committedImage } from "./image-source.ts";
 import { run } from "./standalone-run.test-support.ts";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { commitChecks } from "./commit-checks.ts";
+import { setupDone, standaloneSetup } from "./standalone-program.ts";
 import { buildCommand } from "./host-images.ts";
 import { buildContext, deployedContent } from "../workflow-images.ts";
 
@@ -336,6 +337,19 @@ test("a landing's dependency image is built by the run the host creates for it, 
     const next = await push("app", commit({ ...project, "app.txt": `${label} 2` }), label);
     assert.ok(next.image?.endsWith(digest(name)), String(next.image));
   }
+});
+
+// Just after a deploy, Cloudflare may run a new build with the previous version's code: 0.1.295's first image had the setup of 0.1.288.
+test("a dependency image gets the setup of the host's version that named it, also when another version's code builds it", async t => {
+  const { repo, push, created, runCreated } = host(t), { commit } = repo("app");
+  await push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) }), undefined);
+  const { id, params } = created[0]!, { dependencyBuild } = params, asked = "echo the setup of another version";
+  assert.equal(dependencyBuild.setup, standaloneSetup(dependencyBuild.cliVersion));
+  const { failure, commands } = await runCreated({ id, params: { ...params, dependencyBuild: { ...dependencyBuild, setup: asked } } });
+  assert.equal(failure, undefined, String(failure));
+  const build = commands.find(command => /^docker build /m.test(command))!;
+  assert.ok(build.includes(`\n${asked}\n`), "what it was asked for");
+  assert.ok(!build.includes(setupDone), "nothing of its own");
 });
 
 test("a host with dependency images off installs in every check, also when it has an image", async t => {
