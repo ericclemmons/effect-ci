@@ -110,7 +110,7 @@ test("only a landed commit builds an image, and every run of its repository star
   assert.equal(branch.key, key, "known without an image: what passes here counts in one with the same dependencies");
   const landed = await choose(undefined, true);
   assert.equal(landed.build?.name, name);
-  assert.match(landed.reason!, /this run started its build/);
+  assert.match(landed.reason!, /it is being built since \d\d:\d\d UTC \(dependencies-/);
   const foundation = imageFoundation();
   assert.deepEqual(await choose({ image: { name, ref: "ref-a", key, foundation } }, false), { key, made, imageRef: "ref-a" });
   assert.deepEqual(await choose({ image: { name, ref: "ref-a", key, foundation } }, true), { key, made, imageRef: "ref-a" });

@@ -246,7 +246,11 @@ export function buildAndPush(image: string, command: string | ((install: string)
   });
   const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    const text = typeof command === "string" ? command : command(CI.lockedInstall[yield* CI.packageManagerOf(repository)]);
+    // Planned before there is a checkout to read. A step that fails there leaves the run without a plan, and then
+    // each step's machine is saved whole: nothing reads those saves.
+    const text = typeof command === "string" ? command : yield* CI.packageManagerOf(repository).pipe(Effect.match({
+      onSuccess: manager => command(CI.lockedInstall[manager]),
+      onFailure: error => `printf '%s\\n' ${shellQuote(error instanceof Error ? error.message : String(error))} >&2; exit 1` }));
     return yield* repository.exec(text, { [CIInternal.uncached]: true });
   });
   const push = CI.step(`push ${image}`, function* () {

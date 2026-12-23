@@ -965,6 +965,7 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
   const id = `${dependencyRunId(build.name, Date.now())}-setup-${Date.now().toString(36)}`;
   await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision: build.revision,
     build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters });
+  await imageStore(exports).buildingDependencyImage(repo, { name: build.name, run: id, at: Date.now() });
   console.info("[dependencies] setup build started", { id, repo });
   return { message, instanceId: id };
 };
@@ -999,7 +1000,10 @@ const startDependencies = async (environment: Environment, exports: unknown, par
       // Already created today (a concurrent landing, or a failed attempt): that one stands.
       await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: parameters.repository, ref: parameters.ref,
         revision: parameters.revision, build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters })
-        .then(() => console.info("[dependencies] build started", { id, repo }), error => console.info("[dependencies] build not started", { id, error: String(error) }));
+        .then(async () => {
+          await store.buildingDependencyImage(slot, { name: build.name, run: id, at: Date.now() });
+          console.info("[dependencies] build started", { id, repo });
+        }).catch(error => console.info("[dependencies] build not started", { id, error: String(error) }));
     }
     console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, image: choice.imageRef, reason: choice.reason });
     return choice;
@@ -1023,7 +1027,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const target = hostRegistry(environment);
       const token = await imageToken(environment, exports, instanceId);
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
-      return prepareImage(target, pushed, token, { attempts: 150 });
+      return prepareImage(target, pushed, token, { minutes: 12 });
     });
     await step.do("use the dependency image", () => store.setDependencyImage(slot, { name, ref, key: dependencyBuild(parameters)!.key, foundation: imageFoundation(dependencyBuild(parameters)!.base) }, Date.now()));
     console.info("[dependencies] image ready", { repo, name, ref });
