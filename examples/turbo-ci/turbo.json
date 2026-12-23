@@ -12,6 +12,10 @@
     },
     "test": {
       "dependsOn": ["build"]
+    },
+    "deploy": {
+      "dependsOn": ["build"],
+      "cache": false
     }
   }
 }

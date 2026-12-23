@@ -30,6 +30,14 @@ Each task is a step: `@turbo-ci/web#build` waits for `@turbo-ci/core#build`, and
 nothing is built twice. The second run reuses all eight from Turborepo's cache.
 When a test fails, tasks that don't need it still finish.
 
+```sh
+effect-ci run deploy
+```
+
+Both apps deploy, and their builds are reused. `cf deploy` gets `--dry-run` here, so
+nothing is sent: leave it out in your own project. A push without an `.agents/ci.ts`
+doesn't run `deploy`.
+
 - `effect-ci run --force` passes `--force` to Turborepo.
 - A root script that does something else than `turbo run` wins over the task of
   the same name.
