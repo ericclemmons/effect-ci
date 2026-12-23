@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
@@ -605,6 +605,12 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
       variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }, () => { already = true; }) };
 };
+/** The checks of a pushed commit, planned for its own event and with no Container, as its run would ask about them. Undefined: a run decides. */
+const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.WorkflowParameters) => {
+  const { event } = projectEvent(pushed), planned = projectRoot(environment) === "." ? await isolatePlanner(environment, pushed)?.([], ".agents/ci.ts") : undefined;
+  const own = planned && !("refused" in planned) ? answerableChecks(planned.planned, event) : undefined;
+  return own && { checks: own.checks.map(checkCommands({ root: ".", reports: true, trusted: true, event }).askedCheck), skipped: own.skipped };
+};
 /** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
 const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit }: AnsweredBy): Promise<AnsweredBy> => {
   const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
@@ -648,13 +654,19 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // `later`: other requests may wait for the same read, so this push doesn't end before it does.
     if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
+    const answers = new Map<string, Promise<{ readonly stderr: string } | undefined>>();
+    const ask = async (check: AskedCommand) => {
+      const key = await askedKey(check), known = answers.get(key) ?? calls.time("worker", "reuse question", () => asked!.question!.ask(check));
+      answers.set(key, known);
+      return known;
+    };
     const asking = async () => {
       const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
       const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
       const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
       const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
       asked = { parameters, question };
-      return question && { changes: question.changes, ask: (check: AskedCommand) => calls.time("worker", "reuse question", () => question.ask(check)) };
+      return question && { changes: question.changes, ask: (check: AskedCommand) => ask(check) };
     };
     // Only the newest landing gets here (`nothingSince`). The queue's own candidates and other branches have no part in main's list.
     const landing = at.main ? { commit: revision, coordinator: timedCalls(calls, "coordinator",
@@ -662,8 +674,17 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // Of main's, only the checks this branch's run starts with too, whatever its event.
     const told = await askKept(kept, asking(), landing, own ? kept.checks : kept.checks.filter(check => first.has(check.stepId)));
     if (!told || !asked) return undefined;
-    const { same, mustRun } = told, { parameters, question } = asked;
-    const by = own && same && !mustRun.length ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question!.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
+    const { same } = told, { parameters, question } = asked;
+    let { mustRun } = told, by: AnsweredBy | undefined;
+    // Its own first push, which may need nothing: main's plan was made for another event, so this commit is planned for its own.
+    if (!own && same && !mustRun.length && first.size) {
+      const planned = await calls.time("worker", "plan", () => plannedByPush(timed, pushed)).catch(error => { console.warn("[answer] not planned", String(error)); return undefined; });
+      if (planned) {
+        const passed = await Promise.all(planned.checks.map(async check => !!await ask(check)));
+        mustRun = planned.checks.filter((_, index) => !passed[index]);
+        if (!mustRun.length) by = { run: kept.run, commit: kept.commit, checks: planned.checks.map(check => check.stepId), why: ["checks passed on main, nothing they read changed", ...planned.skipped].join("; ") };
+      }
+    } else by = own && same && !mustRun.length ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question!.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     const answer = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { run: by.run, commit: by.commit, why: passedInQueue } : by;

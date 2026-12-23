@@ -818,6 +818,61 @@ export interface SandboxPlan {
   readonly goals: ReadonlyArray<string>;
 }
 
+/** The commands a run gives its checks, and the reuse question of each. A push that plans its commit itself asks the very same. */
+export const checkCommands = ({ root, targets = [], workflow, verbose, force, reports, trusted, event }: { readonly root: string; readonly targets?: ReadonlyArray<string>; readonly workflow?: string | undefined;
+  readonly verbose?: 1 | 2 | undefined; readonly force?: true | undefined; readonly reports: boolean; readonly trusted: boolean; readonly event?: CI.Event | undefined }) => {
+  // Explicit local execution cannot recurse into the host's remote endpoint.
+  // Images built from Dockerfile.standalone carry the runtime; others have the
+  // published CLI from the self-host's setup command. The host's own CLI runs,
+  // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
+  const cli = ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
+    // A host deployed with EFFECT_CI_CLI_PACKAGE (testing an unreleased CLI) runs that build.
+    "[ -z \"${EFFECT_CI_CLI_PACKAGE:-}\" ] || r=\"env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci\";"];
+  const flags = [...(workflow ? [`--workflow=${workflow}`] : []),
+    // Its stderr logs return in this step's output, in order, on the remote event stream.
+    ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []), ...(force ? ["--force"] : [])];
+  // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
+  // A monorepo project's run reports into the repository's own `.git`, above its directory.
+  const reporting = reports && !targets.length;
+  const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
+
+  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
+  // A check's first line names it: the branch coordinator labels its decisions with it.
+  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
+    marks: CheckMarks = {}) =>
+    // A step without an export runs by its id, out of what this run was asked for.
+    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
+      // In another image than the host chose, nothing is reused and nothing it proves is recorded.
+      `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
+      // An approval of a scheduled run never counts for a push: the step may do something else there.
+      ...(approved.length && event && event._tag !== "Push" ? [`: ${event._tag};`] : []),
+      // Steps that passed before a question keep their receipts: they don't run again after the yes.
+      ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
+      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
+      ...(check ? [checkRunMarker] : []),
+      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
+      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
+      ...approvalVariables(approved),
+      ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
+      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
+      "--format=text"].join(" ");
+  /** The folder a check's command runs in. */
+  const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
+  /** A check as the host's reuse question names it. */
+  const askedCheck = (check: PlannedCheck): AskedCommand =>
+    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted, [], check), cwd: checkDirectory, secrets: check.secrets });
+  return { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory };
+};
+
+/** The checks of a plan that a push may answer by itself, and what this event skips. Undefined when a run has to decide: the workflow
+ * goes on after them or could, one asks a person or always runs, or the plan isn't the whole of it. */
+export const answerableChecks = (planned: unknown, event?: CI.Event): { readonly checks: ReadonlyArray<PlannedCheck>; readonly skipped: ReadonlyArray<string> } | undefined => {
+  const next = splitPlan(planned, event);
+  if (!next || !("checks" in next) || !next.passes || !next.checks.length) return undefined;
+  if (next.checks.some(({ always, approval, question, recovers, looks, needs }) => always || approval || question || recovers || looks || needs)) return undefined;
+  return { checks: next.checks, skipped: skippedSteps(planned, event) };
+};
+
 /** Host chooses checkout/root; authored workflow discovery and execution happen
  * only in unprivileged workspaces through the same CLI used locally.
  *
@@ -888,49 +943,12 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
     return ["check", "lint", "test", "build"].filter(name => typeof scripts[name] === "string");
   });
-  // Explicit local execution cannot recurse into the host's remote endpoint.
-  // Images built from Dockerfile.standalone carry the runtime; others have the
-  // published CLI from the self-host's setup command. The host's own CLI runs,
-  // not a project-installed effect-ci (EFFECT_CI_NO_LOCAL, see local-cli.ts).
-  const cli = ["r='node /opt/effect-ci/src/hosted.ts'; [ -f /opt/effect-ci/src/hosted.ts ] || r='env HOME=/home/node EFFECT_CI_NO_LOCAL=1 effect-ci';",
-    // A host deployed with EFFECT_CI_CLI_PACKAGE (testing an unreleased CLI) runs that build.
-    "[ -z \"${EFFECT_CI_CLI_PACKAGE:-}\" ] || r=\"env HOME=/home/node EFFECT_CI_NO_LOCAL=1 npx --yes --package=$EFFECT_CI_CLI_PACKAGE effect-ci\";"];
-  const flags = [...(workflow ? [`--workflow=${workflow}`] : []),
-    // Its stderr logs return in this step's output, in order, on the remote event stream.
-    ...(verbose === 2 ? ["-vv"] : verbose === 1 ? ["-v"] : []), ...(force ? ["--force"] : [])];
-  // Whole-project runs report their passing checks for the host to sign (issueHostReceipts).
-  // A monorepo project's run reports into the repository's own `.git`, above its directory.
-  const reporting = report !== undefined && !targets.length;
-  const evidenceFile = root === "." ? hostEvidenceFile : `${root.split("/").map(() => "..").join("/")}/${hostEvidenceFile}`;
-
-  // Approved gates answer only their own step (EFFECT_CI_APPROVAL_<STEP>=true), bound to its request.
-  // A check's first line names it: the branch coordinator labels its decisions with it.
-  const goalsCommand = (goals: ReadonlyArray<string>, check: boolean, named: boolean, approved: ReadonlyArray<HostApproval>,
-    marks: CheckMarks = {}) =>
-    // A step without an export runs by its id, out of what this run was asked for.
-    [...(check ? [`# effect-ci run ${marks.byId ? `--step ${JSON.stringify(goals[0])}` : goals.join(" ")}\n`] : []), ...cli,
-      // In another image than the host chose, nothing is reused and nothing it proves is recorded.
-      `[ ! -e ${CIInternal.otherImageFile} ] || unset VP_REMOTE_CACHE_URL VP_REMOTE_CACHE;`,
-      // An approval of a scheduled run never counts for a push: the step may do something else there.
-      ...(approved.length && options.event && options.event._tag !== "Push" ? [`: ${options.event._tag};`] : []),
-      // Steps that passed before a question keep their receipts: they don't run again after the yes.
-      ...(reporting ? [...(approved.length ? [] : [`rm -f ${evidenceFile};`]), `EFFECT_CI_HOST_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo "$PWD/${evidenceFile}")"`] : []),
-      ...(named ? [`EFFECT_CI_TRUSTED_EVIDENCE="$([ -e ${CIInternal.otherImageFile} ] || echo ${trustedEvidencePath})"`] : []),
-      ...(check ? [checkRunMarker] : []),
-      ...(marks.untraced ? [CIInternal.untracedCheckMarker] : []), ...(marks.always ? [CIInternal.alwaysCheckMarker] : []), ...(marks.approval ? [CIInternal.approvalCheckMarker] : []),
-      "EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json",
-      ...approvalVariables(approved),
-      ...(marks.byId && marks.failed?.length ? [`EFFECT_CI_FAILED_CHECKS=${shellQuote(JSON.stringify([...marks.failed].sort((a, b) => a.id < b.id ? -1 : 1)))}`] : []),
-      "$r run", ...(marks.byId ? [...targets, `--step=${shellQuote(goals[0]!)}`] : goals), ...(marks.needs ?? []).map(id => `--needs=${shellQuote(id)}`), ...flags,
-      "--format=text"].join(" ");
+  const { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory } = checkCommands({ root, targets, workflow, verbose, force, reports: report !== undefined, trusted: trusted !== undefined, event: options.event });
 
   /** After a no: undoes a step that passed before the question. No check, and nothing it proves is recorded. */
   const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
     "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
 
-  /** A check as the host's reuse question names it. */
-  const askedCheck = (check: PlannedCheck): AskedCommand =>
-    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted !== undefined, [], check), cwd: checkDirectory, secrets: check.secrets });
   const allReused = async (checks: ReadonlyArray<PlannedCheck> | undefined) => {
     if (!checks || !options.reuse) return false;
     for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
@@ -964,8 +982,6 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     return { write: `cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF` };
   });
 
-  /** The folder a check's command runs in. */
-  const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
   const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}, start?: CheckStart) => {
