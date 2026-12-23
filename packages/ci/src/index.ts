@@ -1,8 +1,8 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants as fsConstants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs"
+import { constants as fsConstants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { isAbsolute, join, relative } from "node:path"
+import { dirname, isAbsolute, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isDeepStrictEqual, promisify } from "node:util"
 import * as Cache from "effect/Cache"
@@ -33,7 +33,7 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
@@ -120,10 +120,13 @@ export interface ExecOptions {
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
   readonly [vitePlusTasks]?: true
+  readonly [hostRan]?: true
 }
 
 const displayedCommand: unique symbol = Symbol("effect-ci/displayedCommand")
 const vitePlusTasks: unique symbol = Symbol("effect-ci/vitePlusTasks")
+/** The host ran this very command before the check started: it counts as reused. */
+const hostRan: unique symbol = Symbol("effect-ci/hostRan")
 const boundEnv: unique symbol = Symbol("effect-ci/boundEnv")
 /** What started the run, for a command whose step declares it: plain text. */
 const declaredEnv: unique symbol = Symbol("effect-ci/declaredEnv")
@@ -1053,6 +1056,11 @@ export class Workspace {
       // A CI.always step's commands run every time: no Vite+ cache, trace or replay.
       const always = runtime.definitions.get(stepId)?.always === true
       if (always && own?.replay) own.replay.uncached = true
+      // The host's own install, asked for again: it can't be reused elsewhere, as if it ran here.
+      if (runtime.mode === "execute" && workspace.kind === "local" && !always && !bindings && !declared && !options && installStands(workspace, command) && !(yield* forced)) {
+        if (own?.replay) own.replay.uncached = true
+        return yield* runtime.execute(stepId, workspace, command, { [hostRan]: true })
+      }
       const cacheable = !always && !options?.[uncached] && !options?.diagnostic && trace === undefined &&
         workspace.kind === "local"
       if (trace === false && workspace.kind === "local") {
@@ -2631,6 +2639,8 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
   execute: ({ bindings, command, declared, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
+    const installed = hostInstalled()
+    if (installed) rmSync(installed, { force: true })
     // This descriptor belongs to the current runtime/reporter process pair.
     // Business commands have only stdin/stdout/stderr, not that event pipe.
     // Nested SDK/CLI processes must not write into a stale descriptor or
@@ -3584,7 +3594,7 @@ const makeRuntime = (
             ...(bindings ? { envNames: [...bindings.keys()].sort() } : {}),
             ...(execOptions?.trace ? { trace: execOptions.trace } : {}) }
           : undefined
-        const verified = checkCache && checkCacheRequest && !force
+        const verified = execOptions?.[hostRan] ? Effect.succeed(true) : checkCache && checkCacheRequest && !force
           ? cacheOrElse(() => checkCache.lookup(checkCacheRequest), false)
           : Effect.succeed(false)
 
@@ -4235,7 +4245,7 @@ export const runPromise = <A>(workflowDefinition: Workflow<A>, options?: RunOpti
  * `packageManager` field, else by a lockfile. An authored workflow names its own.
  */
 export const packageManagerOf = (
-  workspace: Workspace,
+  workspace: Pick<Workspace, "readFile" | "exists">,
 ): Effect.Effect<keyof typeof lockedInstall, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as {
     readonly packageManager?: string
@@ -4248,10 +4258,25 @@ export const packageManagerOf = (
   return yield* Effect.fail(new WorkflowOperationError("Could not detect a JavaScript package manager from packageManager or a lockfile"))
 }).pipe(Effect.provideService(OwnLookup, true))
 
-/** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again;
- * every other manager's install finds them there. */
-const npmInstalled = (manager: keyof typeof lockedInstall): boolean =>
-  manager === "npm" && !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE)
+/** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again. */
+const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInstall): boolean =>
+  manager === "npm" ? !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE) : installStands(workspace, lockedInstall[manager])
+
+/** This very install is the one the host ran, or kept from the image, in this folder: no command ran since, and no code
+ * of a step wrote to its files. So it isn't started. */
+const installStands = (workspace: Workspace, command: string): boolean => {
+  const mark = hostInstalled()
+  const manager = lockfileManagers.find(name => lockedInstall[name] === command)
+  if (!mark || !manager) return false
+  try {
+    const { ctimeMs } = statSync(mark)
+    return readFileSync(mark, "utf8") === `${command}\n${workspace.cwd}\n`
+      && ["package.json", "node_modules", ...lockfileNames[manager]].map(file => statSync(join(workspace.cwd, file), { throwIfNoEntry: false }))
+        .every(file => !file || file.ctimeMs <= ctimeMs)
+  } catch { return false }
+}
+const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const
+const hostInstalled = () => process.env.EFFECT_CI_INSTALL_TRACE && join(dirname(process.env.EFFECT_CI_INSTALL_TRACE), hostInstallName)
 
 /** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
 const runInstall = (workspace: Workspace, install: string) => Effect.gen(function* () {
@@ -4268,7 +4293,7 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
   Effect.gen(function* () {
     if (!(yield* workspace.exists("package.json"))) return undefined
     const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
-    if (npmInstalled(manager)) return undefined
+    if (installedByHost(workspace, manager)) return undefined
     for (const file of lockfileNames[manager]) {
       if (yield* workspace.exists(file)) return lockedInstall[manager]
     }
@@ -4347,7 +4372,7 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const workspace = yield* checkout
     if (yield* installsNothing(workspace)) return workspace
     const manager = yield* packageManagerOf(workspace)
-    return npmInstalled(manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
+    return installedByHost(workspace, manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
   })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.

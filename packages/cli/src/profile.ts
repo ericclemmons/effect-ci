@@ -166,9 +166,12 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
   for (const { id: runId, events, from, to } of runs) {
     const started = new Map<string, number>(), lines = new Map<string, string>()
     const steps: TimelineRow[] = [], parts: TimelineRow[] = [], insides: TimelineRow[] = []
+    // The check's end says whether its install started, or the image had everything.
+    const ready = new Set(events.flatMap(({ stepName, output }) =>
+      stepName?.includes("check:") && field(output, "dependencies") === "ready" ? [stepOf(stepName, lines).lane] : []))
     for (const { stepName, output } of events) {
       const line = field(output, "exec"), at = /^(.+):launch-\d+$/.exec(stepName ?? "")?.[1]
-      if (at && typeof line === "string") lines.set(at, line)
+      if (at && typeof line === "string") lines.set(at, field(output, "install") === true && ready.has(stepOf(stepName!, lines).lane) ? "dependencies ready" : line)
     }
     const at = (type: string) => events.find(event => event.type === type)?.timestamp
     const queued = at("workflow_queued"), begun = at("workflow_running") ?? at("workflow_started")
