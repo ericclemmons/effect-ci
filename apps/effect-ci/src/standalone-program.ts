@@ -688,8 +688,10 @@ export interface CheckEnd {
   readonly optional?: true;
   /** Its Container had the project's dependencies, or installed them. */
   readonly dependencies?: "ready" | "installed";
-  /** Why it was cancelled, or why it installed. */
+  /** Why it was cancelled, reused, or why it installed. */
   readonly why?: string;
+  /** The commit whose run a reused check's pass is. */
+  readonly commit?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
   /** The checks it waited for. */
@@ -719,7 +721,7 @@ export interface StandaloneOptions {
   readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
-  readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly commit: string; readonly why: string }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
    * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
@@ -1136,9 +1138,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        if (yield* Effect.promise(() => options.reuse!(askedCheck(check)).catch(() => false))) {
-          yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
-          saw(check, { result: "reused" });
+        const reused = yield* Effect.promise(() => options.reuse!(askedCheck(check)).catch(() => false as const));
+        if (reused) {
+          yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
+          saw(check, { result: "reused", ...(reused === true ? {} : reused) });
           return { check: check.target };
         }
       }

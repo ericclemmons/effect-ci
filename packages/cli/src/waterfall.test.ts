@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { hostSteps, type StepTime } from "./run-record.ts"
+import { hostSteps, runJson, type StepTime } from "./run-record.ts"
 import { renderWaterfall } from "./waterfall.ts"
 
 test("ci run ends with its waterfall: what ran and why, what failed and what waits for it, one line when nothing changed; ci profile shows the run's calls", { timeout: 120_000 }, t => {
@@ -86,6 +86,23 @@ test("a waterfall of many steps keeps the longest and the failed ones, says how 
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
   assert.ok(lines.slice(2, -2).length <= 12)
   assert.match(lines.join("\n"), /30\.0 s .*← longest/); assert.match(lines.join("\n"), /broken .*× failed/); assert.match(lines.join("\n"), /^ {2}20 others {2}under 0\.4 s each$/m)
+})
+
+test("checks reused because only the commit id changed: from which commit, in the text and the JSON", () => {
+  const commit = "7ffcb8d1".repeat(5), reused = { status: "reused", commit, because: { reason: "commit-id-only" } } as const
+  const steps = hostSteps([{ id: "lint", status: "reused", commit: "a".repeat(40) }, { id: "build", ...reused }, { id: "a check with a long name, so that it has to be cut", ...reused }, { id: "test", status: "ran", start: 700, own: 3700, end: 9700 }], 0)
+  const run = { ok: true, totalMs: 10_000, steps, calls: [], host: { url: "https://host.example/runs/1" } }, lines = renderWaterfall(run).split("\n")
+  assert.match(lines[2]!, /^ {2}⚡ build, a check with.*… {2}reused from 7ffcb8d: only the commit id changed$/)
+  assert.equal(lines[3], "  ⚡ 1 reused  lint")
+  assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
+  const json = runJson(run)
+  assert.deepEqual(json.steps?.[0], { id: "build", status: "reused", commit, why: { reason: "commit-id-only" } })
+  assert.deepEqual([json.steps?.length, json.reused?.length], [3, 3], "an ordinary reused one is only named")
+
+  assert.match(renderWaterfall({ ...run, steps: steps.slice(1, 3) }), /^✓ reused from 7ffcb8d: only the commit id changed · CI 10\.0 s/)
+  const answered = { ...run, steps: [], host: { earlier: true, commit, why: "only the commit id changed" } } as const
+  assert.match(renderWaterfall(answered), /^✓ reused from 7ffcb8d: only the commit id changed · /)
+  assert.deepEqual(runJson(answered).run, { where: "host", earlier: true, commit, why: "only the commit id changed" })
 })
 
 test("a push's waterfall: two totals, each check lighter until its own command began, and why it ran", () => {
