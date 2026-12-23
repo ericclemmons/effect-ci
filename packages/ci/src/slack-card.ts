@@ -10,7 +10,7 @@ export type CardStatus =
   | "waiting" | "approved" | "rejected"
 
 export const symbols: Record<CardStatus, string> = {
-  planned: "⏳", queued: "⏳", running: "▶️", complete: "✅",
+  planned: "○", queued: "⏳", running: "▶️", complete: "✅",
   reused: "♻️", verified: "✅", warning: "⚠️", failed: "❌", skipped: "➖",
   waiting: "⏳", approved: "✅", rejected: "❌",
 }
@@ -61,7 +61,7 @@ export const statusTitle = (options: {
   readonly restored?: boolean
 }): string => {
   const { workflowId, phase, current, done, total, restored } = options
-  const count = total ? `${"▰".repeat(done)}${"▱".repeat(total - done)} ${done}/${total}` :
+  const count = total ? `${total > 20 ? "" : `${"▰".repeat(done)}${"▱".repeat(total - done)} `}${done}/${total}` :
     done ? `${done} step${done === 1 ? "" : "s"} done` : undefined
   const symbol = { running: "►", waiting: "∗", success: "✓", failure: "✗" }[phase]
   return `${symbol} ${workflowId.slice(0, 70)}${current ? ` · ${current.slice(0, 100)}` : " · Preparing"}${phase === "waiting" ? " · Awaiting review" : ""}${restored ? " · Restored" : ""}${count ? ` · ${count}` : ""}`.replace(/[\r\n]/g, " ")
@@ -90,9 +90,9 @@ export const checklistBlocks = (lines: ReadonlyArray<string>, empty = "Preparing
   return blocks
 }
 
-/** A step-list line: `2. ✅ build`, `3. ⏳ deploy — waiting`. */
-export const checklistLine = (index: number, status: CardStatus, label: string): string =>
-  `${index + 1}. ${symbols[status]} ${label}${status === "complete" ? "" : ` — ${status}`}`
+/** A step-list line: `2. ✅ build`, `3. ⏳ *Ship it?* — waiting` (the current one is bold), `4. ○ deploy` (still to come). */
+export const checklistLine = (index: number, status: CardStatus, label: string, current = false): string =>
+  `${index + 1}. ${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
 
 /** The question a run waits on, and its buttons. */
 export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [

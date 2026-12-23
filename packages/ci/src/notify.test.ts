@@ -119,14 +119,14 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   // One summary message, posted once and then updated.
   const root = calls.filter(({ body }) => !body.thread_ts && body.ts !== "1765900000.000200")
   assert.deepEqual({ method: root[0]?.method, channel: root[0]?.body.channel, text: root[0]?.body.text },
-    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing" })
+    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing · ▱▱▱▱ 0/4" })
   assert.ok(root.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
   assert.deepEqual(root.at(-1)?.body.blocks, [
-    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · 4 steps done*", verbatim: true } },
+    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · ▰▰▰▰ 4/4*", verbatim: true } },
     { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
       `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] },
   ])
-  assert.ok(root.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · 2 steps done"))
+  assert.ok(root.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · ▰▰▱▱ 2/4"))
   // One thread reply under it, also updated in place.
   const thread = calls.filter(({ body }) => body.thread_ts || body.ts === "1765900000.000200")
   assert.equal(thread.filter(({ method }) => method === "chat.postMessage").length, 1)
@@ -134,9 +134,10 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   // While it waits: the step list, the question and its buttons.
   assert.equal(updates.length, 1)
   const shown = updates[0]!.split("\n")
-  for (const line of ["3. ⏳ Ship it? — waiting", "Ship it?", "Lint and build passed.", "Approve Reject"])
+  for (const line of ["1. ✅ build", "2. ✅ lint", "3. ⏳ *Ship it?* — waiting", "4. ○ deploy", "Ship it?", "Lint and build passed.", "Approve Reject"])
     assert.ok(shown.includes(line), `${line} in\n${updates[0]}`)
-  assert.ok(shown.some(line => line.endsWith("✅ lint")) && shown.some(line => line.endsWith("✅ build")))
+  // The first reply already has every step, in the plan's order.
+  assert.deepEqual(thread[0]?.body.blocks[0].text.text.split("\n").filter(Boolean), ["1. ○ build", "2. ○ lint", "3. ○ Ship it?", "4. ○ deploy"])
   const waiting = calls.find(({ body }) => body.blocks?.some((block: any) => block.type === "actions"))!
   assert.deepEqual(waiting.body.blocks.find((block: any) => block.type === "actions"), {
     type: "actions", block_id: "approval:deploy", elements: [
@@ -146,9 +147,63 @@ test("Slack gets the run card: a summary with progress and source, and a threade
   const last = thread.at(-1)!.body
   assert.deepEqual(lines(last.text), lines(final.replace("effect-ci-notifications-fixture:", "ci:").replace("✓ Ship it? approved", "✓ Ship it? approved by eric")))
   assert.deepEqual(last.blocks.map((block: any) => block.type), ["section"])
-  // Lint and build finish in either order.
-  assert.deepEqual(last.blocks[0].text.text.split("\n").filter(Boolean).map((line: string) => line.slice(3)).sort(),
-    ["✅ Ship it? by eric — approved", "✅ build", "✅ deploy", "✅ lint"])
+  assert.deepEqual(last.blocks[0].text.text.split("\n").filter(Boolean),
+    ["1. ✅ build", "2. ✅ lint", "3. ✅ Ship it? by eric — approved", "4. ✅ deploy"])
+})
+
+test("the Slack step list shows what is still to come, two questions of a run, what this event skips and what a failure left out", async () => {
+  const work = (id: string, command = "true") => CI.step(id, function* () {
+    const source = yield* CI.Source
+    yield* (yield* source.checkout()).exec(command)
+  })
+  const lists = async (smoke: string, twice = false) => {
+    const seen: Array<string> = [], sent = new Map<string, string>(), original = globalThis.fetch
+    globalThis.fetch = async (_, init) => {
+      const { blocks, ts, text } = JSON.parse(String(init?.body)), content = JSON.stringify([ts, text, blocks])
+      assert.notEqual(content, sent.get(ts), "the same message is not sent again")
+      sent.set(ts, content)
+      const [list] = blocks as ReadonlyArray<{ readonly text: { readonly text: string } }>
+      if (/^1\. /.test(list!.text.text)) seen.push(list!.text.text.trim())
+      return Response.json({ ok: true, channel: "C1", ts: ts ?? String(sent.size) })
+    }
+    const deploy = CI.step("deploy", function* () {
+      yield* CI.approval({ title: "Ship it?" })
+      if (twice) yield* CI.approval({ title: "Really?" })
+    })
+    try {
+      await Effect.runPromise(Effect.exit(CI.run(CI.workflow("ci", function* () {
+        yield* work("test")
+        yield* deploy
+        yield* work("smoke", smoke)
+        yield* CI.approval({ title: "Announce it?" })
+        yield* work("announce")
+        yield* work("tag").pipe(CI.when(CI.Condition.ref("refs/tags/v1")))
+      }).pipe(CI.provide(Slack.layer({ channel: "#deploys" }))), {
+        output: "silent", force: true, event: CI.Event.Push({ ref: "refs/heads/main", raw: { provider: "github" } }),
+        source: { checkout: Effect.sync(() => CI.Workspace.local(example)) },
+        approval: { request: () => Effect.succeed({ decision: "approved" as const }) },
+        secrets: { resolve: () => Effect.succeed(Redacted.make("xoxb-test")) },
+      })))
+    } finally { globalThis.fetch = original }
+    return seen
+  }
+  const green = await lists("true")
+  assert.equal(green[0], "1. ○ test\n2. ○ Ship it?\n3. ○ deploy\n4. ○ smoke\n5. ○ Announce it?\n6. ○ announce\n7. ➖ tag — skipped")
+  assert.ok(green.includes("1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ▶️ *smoke* — running\n5. ○ Announce it?\n6. ○ announce\n7. ➖ tag — skipped"), green.join("\n\n"))
+  assert.equal(green.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ✅ smoke\n5. ✅ Announce it? — approved\n6. ✅ announce\n7. ➖ tag — skipped")
+  const red = await lists("false")
+  assert.equal(red.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ❌ smoke — failed\n5. ➖ Announce it? — skipped\n6. ➖ announce — skipped\n7. ➖ tag — skipped")
+  assert.match((await lists("true", true)).at(-1)!, /2\. ✅ Ship it\? — approved\n3\. ✅ Really\? — approved\n4\. ✅ deploy\n/)
+})
+
+test("a workflow that can't be planned still runs and posts, step by step", async () => {
+  const seen: Array<CI.RunEvent> = []
+  await CI.runPromise(CI.workflow("ci", function* () {
+    if ((yield* CI.executionMode) === "plan") yield* Effect.fail("no plan")
+    yield* CI.step("work", Effect.void)
+  }).pipe(CI.provide(CI.notifier("seen", event => { seen.push(event) }))), { output: "silent" })
+  assert.deepEqual(seen.map(({ _tag }) => _tag), ["Started", "StepStarted", "StepFinished", "Finished"])
+  assert.ok(!("steps" in seen[0]!))
 })
 
 test("a failing notifier warns once, gets no more events, and never fails the run", async () => {
@@ -173,7 +228,7 @@ test("a failing notifier warns once, gets no more events, and never fails the ru
   }
 
   assert.deepEqual(seen, ["Started"])
-  assert.deepEqual(healthy, ["Started", "StepFinished", "Finished"])
+  assert.deepEqual(healthy, ["Started", "StepStarted", "StepFinished", "Finished"])
   assert.deepEqual(errors, ["⚠ broken: notification failed, so it gets no more events this run"])
 })
 

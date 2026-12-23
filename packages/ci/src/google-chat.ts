@@ -25,13 +25,14 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
     notify: (event) => Effect.tryPromise(async () => {
       const message = RunEvent.$match(event, {
         Started: () => undefined,
+        StepStarted: () => undefined,
         StepFinished: () => undefined,
         ApprovalRequested: (request) => {
-          titles.set(request.step, request.title)
+          titles.set(request.request, request.title)
           return approvalCard(request)
         },
-        ApprovalResolved: ({ step, decision, actor }) => ({
-          text: `${decision === "approved" ? "✓" : "✗"} ${titles.get(step) ?? step} ${decision}${actor ? ` by ${actor}` : ""}`,
+        ApprovalResolved: ({ step, request, decision, actor }) => ({
+          text: `${decision === "approved" ? "✓" : "✗"} ${titles.get(request) ?? step} ${decision}${actor ? ` by ${actor}` : ""}`,
         }),
         Finished: ({ workflow, conclusion }) => ({ text: `${workflow}: ${conclusion === "success" ? "✓ passed" : "✗ failed"}` }),
       })

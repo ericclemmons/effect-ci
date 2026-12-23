@@ -19,16 +19,17 @@ notifications: ✓ passed
 `ci run deploy` notifies wherever the default workflow does. `ci plan` never
 notifies.
 
-Slack gets the same run card as the hosted GitHub app, a summary and its thread:
+Slack gets a summary and its thread. The thread lists every step from the start,
+also those still to come, with the current one in bold:
 
 ```text
-✓ notifications · deploy · 4 steps done
+∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
 └ thread
-  1. ✅ lint
-  2. ✅ build
-  3. ✅ Ship it? by eric — approved
-  4. ✅ deploy
+  1. ✅ build
+  2. ✅ lint
+  3. ⏳ *Ship it?* — waiting
+  4. ○ deploy
 ```
 
 ## provide
@@ -72,10 +73,11 @@ fails when one is missing:
 
 | Event | When | Fields |
 | --- | --- | --- |
-| `Started` | The run starts | `workflow`, and when the run has them `repository`, `revision`, `url` (its page, such as the GitHub Actions run) |
+| `Started` | The run starts | `workflow`, and when the run has them `repository`, `revision`, `url` (its page, such as the GitHub Actions run), `steps` (what it will do and ask, in order) |
+| `StepStarted` | A step starts to work | `workflow`, `step` |
 | `StepFinished` | A step passes, fails, replays from cache, or is skipped | `workflow`, `step`, `status` |
-| `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `title`, `summary`, `links` |
-| `ApprovalResolved` | Someone answers | `workflow`, `step`, `decision`, `actor` |
+| `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `request` (names the question), `title`, `summary`, `links` |
+| `ApprovalResolved` | Someone answers | `workflow`, `step`, `request`, `decision`, `actor` |
 | `Finished` | The run ends | `workflow`, `conclusion` |
 
 `links` is `{ approve, reject }`: signed one-tap answer links, when the run

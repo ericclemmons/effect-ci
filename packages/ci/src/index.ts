@@ -15,6 +15,7 @@ import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoo
 export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
+import { MinimumLogLevel } from "effect/References"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
@@ -28,7 +29,7 @@ import { onCodeUse } from "./workflow-code.ts"
 import { setsOutside } from "./sets-outside.ts"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
-import { makeNotifiers, type NotifierLayer } from "./notify.ts"
+import { makeNotifiers, type NotifierLayer, type PlannedStep } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
@@ -4098,6 +4099,18 @@ const toPlan = (
 }
 
 const planAgain: (workflow: Workflow<any>, options: RunOptions) => Effect.Effect<{ readonly plan: WorkflowPlan }, unknown> = (workflow, options) => interpret(workflow, "plan", options)
+/** What the run will do, for its notifiers. It runs no command. A workflow that can't be planned just runs. */
+const stepsAhead = (workflow: Workflow<any>, { rerun: _, observers: _observers, ...options }: RunOptions, event: Event): Effect.Effect<ReadonlyArray<PlannedStep> | undefined> =>
+  planAgain(workflow, { ...options, event, output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
+    Effect.map(({ plan }) => plan.nodes.filter((node) => !node.rollbackFor).map((node): PlannedStep => {
+      const skipped = node.unused || !!node.condition && !matchesCondition(node.condition, event)
+      return { step: node.id, approvals: skipped ? [] : (node.approvals ?? []).map(({ id, title }) => ({ request: id, title })),
+        ...(node.kind === "approval" ? { onlyAsks: true as const } : {}), ...(skipped ? { skipped: true as const } : {}) }
+    })),
+    Effect.provideService(MinimumLogLevel, "None"),
+    Effect.timeout("10 seconds"),
+    Effect.catchCause(() => Effect.undefined),
+  )
 const interpret = <A>(
   workflowDefinition: Workflow<A>,
   mode: WorkflowPlan["mode"],
@@ -4129,7 +4142,7 @@ const interpret = <A>(
         ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
         ...(event.sha ? { revision: event.sha } : {}),
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),
-      })
+      }, stepsAhead(workflowDefinition, options, event))
       : undefined
     const timings = makeStepTimings()
     // Inherited output reads as headers, prefixed lines and footers (step-render.ts).

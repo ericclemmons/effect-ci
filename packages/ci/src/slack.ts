@@ -36,26 +36,37 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
     return result
   }
 
+  // What each message shows, by its `ts`: nothing is sent when it stays the same.
+  const shown = new Map<string, string>()
+  const update = async (message: { readonly channel: string; readonly ts: string }, content: Record<string, unknown>) => {
+    if (shown.get(message.ts) === JSON.stringify(content)) return
+    await call("chat.update", { ...message, ...content })
+    shown.set(message.ts, JSON.stringify(content))
+  }
+  const answer = async (message: { readonly channel: string; readonly ts: string }, steps: Record<string, unknown>) => {
+    const posted = await call("chat.postMessage", { channel: message.channel, thread_ts: message.ts, reply_broadcast: false, ...steps,
+      unfurl_links: false, unfurl_media: false })
+    if (!posted.ts) throw new Error("Slack chat.postMessage returned no reply")
+    reply = posted.ts
+    shown.set(reply, JSON.stringify(steps))
+  }
+
   return {
     id: "slack",
     notify: (event) => Effect.tryPromise(async () => {
       card.add(event)
-      const summary = card.summary()
-      if (root) await call("chat.update", { ...root, ...summary })
-      else {
-        const posted = await call("chat.postMessage", { channel: options.channel, ...summary, unfurl_links: false, unfurl_media: false })
-        if (!posted.channel || !posted.ts) throw new Error("Slack chat.postMessage returned no message")
-        root = { channel: posted.channel, ts: posted.ts }
-      }
-      const steps = card.steps()
-      if (!steps) return
-      if (reply) await call("chat.update", { channel: root.channel, ts: reply, ...steps })
-      else {
-        const posted = await call("chat.postMessage", { channel: root.channel, thread_ts: root.ts, reply_broadcast: false, ...steps,
-          unfurl_links: false, unfurl_media: false })
-        if (!posted.ts) throw new Error("Slack chat.postMessage returned no reply")
-        reply = posted.ts
-      }
+      const summary = card.summary(), steps = card.steps()
+      const known = root
+      // Both at once: the run waits for this.
+      if (known) return void await Promise.all([
+        update(known, summary),
+        ...(steps ? [reply ? update({ channel: known.channel, ts: reply }, steps) : answer(known, steps)] : []),
+      ])
+      const posted = await call("chat.postMessage", { channel: options.channel, ...summary, unfurl_links: false, unfurl_media: false })
+      if (!posted.channel || !posted.ts) throw new Error("Slack chat.postMessage returned no message")
+      root = { channel: posted.channel, ts: posted.ts }
+      shown.set(root.ts, JSON.stringify(summary))
+      if (steps) await answer(root, steps)
     }),
   }
 }))
@@ -67,11 +78,14 @@ const runCard = () => {
   let workflow = "Effect CI"
   let phase: SlackCard.CardPhase = "running"
   let source: SlackCard.CardSource = {}
-  // In the order they finish; an approval is its own line, keyed by its step.
-  const lines = new Map<string, { label: string; status: SlackCard.CardStatus }>()
+  // The plan's steps in its order, then what only the run knew. A question is its own line, before the step that asks it.
+  const lines = new Map<string, { readonly label: string; status: SlackCard.CardStatus }>()
   let last: string | undefined
+  let planned = false
+  /** Steps that only ask: their question is the line. */
+  const gates = new Set<string>()
   // Link buttons for each approval that waits; Slack opens them in the browser.
-  const waiting = new Map<string, { readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
+  const waiting = new Map<string, { readonly step: string; readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
 
   return {
     add: (event: RunEvent): void => {
@@ -81,26 +95,38 @@ const runCard = () => {
           workflow = started.workflow
           source = { ...(started.repository ? { repository: started.repository } : {}),
             ...(started.revision ? { revision: started.revision } : {}), ...(started.url ? { detailsUrl: started.url } : {}) }
+          planned = !!started.steps?.length
+          for (const { step, approvals, onlyAsks, skipped } of started.steps ?? []) {
+            for (const { request, title } of approvals) lines.set(`approval:${request}`, { label: title, status: "planned" })
+            if (onlyAsks) gates.add(step)
+            else lines.set(step, { label: step, status: skipped ? "skipped" : "planned" })
+          }
+        },
+        StepStarted: ({ step }) => {
+          if (!gates.has(step)) lines.set(step, { label: step, status: "running" })
         },
         StepFinished: ({ step, status }) => {
+          if (gates.has(step)) return
           lines.set(step, { label: step, status: status === "passed" ? "complete" : status === "replayed" ? "reused" : status })
           last = step
         },
-        ApprovalRequested: ({ step, title, summary, approveLabel, rejectLabel, links }) => {
+        ApprovalRequested: ({ step, request, title, summary, approveLabel, rejectLabel, links }) => {
           phase = "waiting"
-          lines.set(`approval:${step}`, { label: title, status: "waiting" })
-          waiting.set(step, { title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
+          lines.set(`approval:${request}`, { label: title, status: "waiting" })
+          waiting.set(request, { step, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
         },
-        ApprovalResolved: ({ step, decision, actor }) => {
+        ApprovalResolved: ({ step, request, decision, actor }) => {
           phase = decision === "approved" ? waiting.size > 1 ? "waiting" : "running" : "failure"
-          const line = lines.get(`approval:${step}`)
-          lines.set(`approval:${step}`, { label: `${line?.label ?? step}${actor ? ` by ${actor}` : ""}`, status: decision })
-          last = `approval:${step}`
-          waiting.delete(step)
+          const line = lines.get(`approval:${request}`)
+          lines.set(`approval:${request}`, { label: `${line?.label ?? step}${actor ? ` by ${actor}` : ""}`, status: decision })
+          last = `approval:${request}`
+          waiting.delete(request)
         },
         Finished: ({ conclusion }) => {
           phase = conclusion
           waiting.clear()
+          // What the run never came to.
+          for (const line of lines.values()) if (line.status === "planned") line.status = "skipped"
         },
       })
     },
@@ -109,20 +135,22 @@ const runCard = () => {
       const entries = [...lines.values()]
       const current = [...waiting.values()][0]?.title ??
         entries.find(line => line.status === "failed" || line.status === "rejected")?.label ??
+        entries.find(line => line.status === "running")?.label ??
         (last ? lines.get(last)?.label : undefined)
       const title = SlackCard.statusTitle({ workflowId: workflow, phase, ...(current ? { current } : {}),
-        done: entries.filter(line => SlackCard.finished.has(line.status)).length })
+        done: entries.filter(line => SlackCard.finished.has(line.status)).length, ...(planned ? { total: lines.size } : {}) })
       return { text: title, blocks: SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)) }
     },
-    /** The thread reply: the step list and the questions still waiting. None before the first step. */
+    /** The thread reply: the step list and the questions still waiting. None before the first step, when there is no plan. */
     steps: () => {
       if (!lines.size) return undefined
       const blocks = [
-        ...SlackCard.checklistBlocks([...lines.values()].map(({ label, status }, index) => SlackCard.checklistLine(index, status, label))),
-        ...[...waiting].flatMap(([step, request]) => SlackCard.approvalBlocks(request, request.links ? [
+        ...SlackCard.checklistBlocks([...lines.values()].map(({ label, status }, index) =>
+          SlackCard.checklistLine(index, status, label, status === "waiting" || status === "running" && !waiting.size))),
+        ...[...waiting.values()].flatMap(request => SlackCard.approvalBlocks(request, request.links ? [
           { type: "button", text: { type: "plain_text", text: (request.approveLabel ?? "Approve").slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },
           { type: "button", text: { type: "plain_text", text: (request.rejectLabel ?? "Reject").slice(0, 75) }, style: "danger", url: `${request.links.reject}?via=slack` },
-        ] : [], `approval:${step}`)),
+        ] : [], `approval:${request.step}`)),
       ]
       return { text: latest, blocks }
     },
