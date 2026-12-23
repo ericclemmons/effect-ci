@@ -44,7 +44,7 @@ export interface InstalledFrom { readonly key: string; readonly made: Readonly<R
 export interface Because {
   /** `first-run`: no run of it before, on its branch or the default branch. `not-reusable`: a pass exists, and `name` says why it
    * doesn't count. */
-  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "forced" | "not-reusable"
+  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
   /** At most three, the one that decided first. A folder ends in `/`. */
   readonly files?: ReadonlyArray<string>
   /** What changed or stands in the way, by name: never a value. */
@@ -818,7 +818,7 @@ const becauseText = ({ reason, files, name, from, to }: Because): string =>
     : reason === "first-run" ? "its first run" : reason === "forced" ? "asked to run everything" : "it always runs"
 
 /** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
-const asksFirst: Because = { reason: "always", name: "asks for an approval" }
+const asksFirst: Because = { reason: "asks-approval" }
 /** An attempt that ended without a pass. One that stopped to ask for an approval didn't fail. */
 const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
 /** What a newer commit changed, for people. */
@@ -829,9 +829,14 @@ const changedText = (input: string): string =>
 /** What differs from the check's last run, when it had another key: for people, never a decision. */
 const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Because | undefined> => {
   const step = checkStep(check), found = [await options.coordinator.previous(step, check.run)]
-  if (!found[0]) found.push(await options.fallback?.previous(step, check.run))
-  // A queued commit's own coordinator is new: its branch may have run the check.
-  if (!found.some(Boolean)) found.push(await (await options.pushed?.())?.coordinator.previous(step, check.run))
+  if (!found[0]) {
+    // Where a pass to reuse is looked for: its branch's run of the same files, then what landed, newest first. The queue keeps
+    // what it ran with each commit, so the default branch's own record of the check can be much older.
+    const [pushed, landed, main] = await Promise.all([options.pushed?.().then(from => from?.coordinator.previous(step, check.run)),
+      (options.landings ?? options.mainLandings)?.().then(all => Promise.all(all.map(({ coordinator }) => coordinator.previous(step, check.run)))), options.fallback?.previous(step, check.run)])
+    const changes = pushed && await options.changes(pushed.commit, check.commit), same = changes && !changes.unknown && !changes.files.size && !changes.dirs.size
+    found.push(...same ? [pushed] : [], ...landed ?? [], main, pushed)
+  }
   const before = found.find(Boolean)
   // Null: it ran, too long ago to say more.
   if (!before) return found.includes(null) ? undefined : { reason: "first-run" }

@@ -154,3 +154,12 @@ test("the longest check says why it ran too, cut where there is no room for all 
   const long = row("a-check-with-a-very-long-name", "packages/web/src/components/App.tsx")
   assert.match(long, /█{10,} {2}← longest {2}packages.*…$/); assert.ok(long.length <= 80, long)
 })
+
+test("a deploy that got a no is rejected, in the push's waterfall and its JSON, and says why it started", () => {
+  const seen = new RunSteps(), step = (type: string, stepName: string, timestamp: number, output?: object) => seen.saw("main", { type, stepName, timestamp, output })
+  step("step_started", `start:"lint"-1`, 0); step("step_completed", `check:"lint"-1`, 5000, { result: "passed" })
+  step("step_started", `start:"deploy"-1`, 5000); step("step_completed", `check:"deploy"-1`, 57_700, { result: "failed", rejected: "rejected by eric", because: { reason: "asks-approval" } })
+  const run = { ok: false, totalMs: 87_000, steps: hostSteps(seen.take().steps, 0), calls: [], host: {} }, shown = renderWaterfall(run)
+  assert.match(shown, /^× deploy rejected · /); assert.match(shown, /× rejected {2}asks for approval$/m)
+  assert.deepEqual(runJson(run).steps?.[1], { id: "deploy", status: "failed", rejected: true, durationMs: 52_700, why: { reason: "asks-approval" }, timeMs: { exec: 52_700 } })
+})

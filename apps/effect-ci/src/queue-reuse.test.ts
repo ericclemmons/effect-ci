@@ -1,5 +1,6 @@
 // A changed push reruns only what changed, in the merge queue too: the host's real run
 // (EffectCIWorkflow) of each candidate, with each check's real supersession in its Container.
+import { checkEndLines } from "./git-endpoint.ts";
 import { plannedSteps } from "./plan.test-support.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
@@ -497,6 +498,8 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
     commit, landed, artifacts,
     /** What the last run's ends say of why its checks ran. */
     said: () => Object.fromEntries(said.map(({ check, because }) => [check, because])),
+    /** What a push prints of them. */
+    lines: () => said.flatMap(end => checkEndLines(end as never)),
     /** The checks that asked for one of the host's Containers since the last time. */
     slots: () => slots.splice(0).sort(),
     /** Why the checks of `revision` ran that say so, in any of the host's runs. */
@@ -521,8 +524,34 @@ test("a check given a secret that passed on its branch says why the queue runs i
   assert.deepEqual(said()["check-b"], { reason: "not-reusable", name: "it is given a secret" });
 });
 
-test("a step with an approval says it always runs, to ask: never that it failed before", async () => {
-  const { commit, queue, land, said } = landing(), asks = { reason: "always", name: "asks for an approval" }
+test("after an update, a check says what changed since its newest pass, wherever that one is kept", async () => {
+  const { commit, push, queue, land, landed, said } = landing(), change = { reason: "inputs-changed", files: ["app.txt"] };
+  const source = (n: number, readme = "1") => commit({ "app.txt": `${n}`, "readme.txt": readme }), secrets: ReadonlyArray<string> = [];
+  // Main itself has a record of the checks only from before the update: since then the queue ran them all.
+  const lands = async (revision: string, ran: ReadonlyArray<string>) => { assert.deepEqual(await queue(revision, { version: "1.2.4", secrets }), ran); landed.unshift(revision); };
+  const before = source(1);
+  await queue(before, { secrets });
+  await land(before, { secrets });
+  await lands(source(2), both);
+  assert.deepEqual(said()["check-a"], { reason: "setting-changed", name: "effect-ci", from: "1.2.3", to: "1.2.4" });
+  await lands(source(3), both);
+  assert.deepEqual(said(), { "check-a": change, "check-b": change });
+  await lands(source(3, "2"), []);
+  await lands(source(4), both);
+  assert.deepEqual(said(), { "check-a": change, "check-b": change });
+  // And on a new branch.
+  assert.deepEqual(await push("feature", source(5), { version: "1.2.4", secrets }), both);
+  assert.deepEqual(said(), { "check-a": change, "check-b": change });
+});
+
+test("a check whose approval got a no says who said it, and nothing about how to run it again", async () => {
+  const { commit, queue, lines } = landing(), revision = commit(tree), plan = () => JSON.stringify({ plan: plannedSteps([{ id: "ship", target: "ship", dependencies: [], after: [] }]) });
+  await queue(revision, { plan, asks: true, no: () => {} });
+  assert.match(lines().join("\n"), /^× ship: rejected[^\n]*$/);
+});
+
+test("a step with an approval says it asks for one: never that it failed before", async () => {
+  const { commit, queue, land, said } = landing(), asks = { reason: "asks-approval" }
   for (const [files, says] of [[tree, asks], [{ ...tree, "app.txt": "2" }, asks], [{ ...tree, "app.txt": "2" }, asks]] as const) {
     const revision = commit(files)
     await queue(revision, { asks: true })

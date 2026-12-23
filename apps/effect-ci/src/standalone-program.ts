@@ -695,6 +695,8 @@ export interface CheckEnd {
   readonly why?: string;
   /** The commit whose run a reused check's pass is. */
   readonly commit?: string;
+  /** Failed as the answer to its approval was no: `rejected by <who>`. */
+  readonly rejected?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
   /** The checks it waited for. */
@@ -1180,7 +1182,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }).pipe(Effect.tapError(error => Effect.sync(() => {
-        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
+        const no = error instanceof CI.ApprovalError && error.decision === "rejected" ? / was (rejected.*)$/s.exec(error.message)?.[1] ?? "rejected" : undefined;
+        if (no) saw(check, { rejected: no });
+        else if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
       }))), release);
     }, check.memory ? { memory: check.memory } : {});
     checks.set(check.stepId, action = step);
