@@ -358,6 +358,10 @@ export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { 
  * runs may be reused as if it ran there. */
 export const otherImageFile = "/tmp/effect-ci-other-image"
 
+/** Beside the install's trace on a host (`EFFECT_CI_INSTALL_TRACE`): the install its Container has, and the folder it is
+ * for, while no command has run since. */
+export const hostInstallName = ".effect-ci-installed"
+
 /** What a run says, once, when the tracer can't start: on an older glibc than it was built for, or on
  * musl. Every command runs without it, and nothing that ran so is reused. */
 export const tracerCannotStart = "the tracer can't start in this image"
@@ -613,7 +617,7 @@ export const lockfileNames = {
 
 /** A package.json that names no dependency, workspace or install script, without a lockfile: there is nothing to install, so nothing
  * has to say which package manager would. */
-export const installsNothing = (workspace: Workspace): ReturnType<Workspace["exists"]> => Effect.gen(function* () {
+export const installsNothing = (workspace: Pick<Workspace, "readFile" | "exists">): ReturnType<Workspace["exists"]> => Effect.gen(function* () {
   const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as Record<string, object | undefined>
   if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "workspaces"].some(field => Object.keys(manifest[field] ?? {}).length)) return false
   if (["preinstall", "install", "postinstall", "prepare"].some(name => Object.hasOwn(manifest.scripts ?? {}, name))) return false
