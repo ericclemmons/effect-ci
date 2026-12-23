@@ -1225,7 +1225,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         }
         if (check.question && (yield* Effect.promise(() => approvedBefore(check, all).catch(() => false)))) {
           yield* Effect.logInfo(`${check.stepId}: ⚡ previously approved: same request, inputs unchanged, reused`);
-          saw(check, { result: "reused" });
+          saw(check, { result: "reused", why: "previously approved" });
           return { check: check.target };
         }
       }

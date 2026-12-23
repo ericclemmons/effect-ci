@@ -12,7 +12,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { supersededBy } from "./superseded.ts";
-import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+import { answeredLines, reusedLine, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
@@ -438,8 +438,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
-        if ("answered" in run) earlier = run.answered;
-        if ("answered" in run) return progress(`✓ ${label}: ${run.answered.why ?? nothingChanged}: ${context.runUrl(run.instanceId)}`);
+        if ("answered" in run) { earlier = run.answered; ran.reused(earlier.reused ?? []); }
+        if ("answered" in run) return answeredLines(label, run.answered, `: ${context.runUrl(run.instanceId)}`).forEach(progress);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
@@ -465,7 +465,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; }));
+      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; ran.reused(by.reused ?? []); }));
     })().catch(error => { results.set(update.ref, isNotAnswering(error) ? notAnswering : `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -770,7 +770,7 @@ export const checkEndLines = ({ check, result, optional, dependencies, why, comm
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
   const ran = result !== "cancelled" && because ? whyRan(because) : undefined;
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
-  if (result === "reused") return [one(`${mark} ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`)];
+  if (result === "reused") return [reusedLine({ check, commit, why })];
   if (rejected) return [one(`${mark} ${check}: ${rejected}`)];
   if (result !== "failed") return [one(`${mark} ${check}: ${[result === "passed" ? "ran" : result, ran, about].filter(Boolean).join(", ")}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];

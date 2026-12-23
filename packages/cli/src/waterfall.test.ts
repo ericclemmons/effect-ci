@@ -32,11 +32,11 @@ export default CI.on(["Push"], ship)\n`)
   assert.match(first, /^✓ passed in \d+\.\d s +ran \d$/m); assert.match(first, /^ {2}build +\d+\.\d s +█+ {2}← longest$/m)
   assert.ok(!first.includes("CI execution summary"))
   ci("run") // Its install is another command than the first one's.
-  assert.match(ci("run").stdout, /\n\n✓ nothing they read changed · \d+\.\d s\n(\nLooks stale\? --force runs everything again\n)?$/)
+  assert.match(ci("run").stdout, /\n\n✓ passed in \d+\.\d s +reused \d\n\n( {2}⚡ \w+ +reused: inputs unchanged\n)+\nci profile · every call\n(\nLooks stale\? --force runs everything again\n)?$/)
 
   write("src/a.txt", "a2\n")
   const changed = ending(ci("run").stdout)
-  assert.match(changed, /^ {2}⚡ \d reused {2}.*test/m); assert.match(changed, /^ {2}lint +\d\.\d s +█+ {2}src\/a\.txt changed$/m)
+  assert.match(changed, /^ {2}⚡ test +reused: inputs unchanged$/m); assert.match(changed, /^ {2}lint +\d\.\d s +█+ {2}src\/a\.txt changed$/m)
   // What `ci profile` shows is the last run's calls, and it runs nothing.
   const profile = ci("profile").stdout
   assert.match(profile, /^ci run · /); assert.match(profile, /^lint ran: src\/a\.txt changed$/m); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
@@ -88,22 +88,28 @@ test("a waterfall of many steps keeps the longest and the failed ones, says how 
     ...Array.from({ length: 30 }, (_, index): StepTime => ({ id: `kept ${index}`, status: "reused" })), { id: "ship", status: "skipped", why: { reason: "waits-for", step: "broken" } } satisfies StepTime]
   const lines = renderWaterfall({ ok: false, totalMs: 31_000, steps }).split("\n")
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
-  assert.ok(lines.slice(2, -2).length <= 12)
-  assert.match(lines.join("\n"), /30\.0 s .*← longest/); assert.match(lines.join("\n"), /broken .*× failed/); assert.match(lines.join("\n"), /^ {2}20 others {2}under 0\.4 s each$/m)
+  assert.equal(lines.filter(line => line.startsWith("  ⚡ kept ")).length, 30, "each reused step has its line")
+  assert.ok(lines.slice(2, -2).length <= 12 + 30)
+  assert.match(lines.join("\n"), /30\.0 s .*← longest/); assert.match(lines.join("\n"), /broken .*× failed/); assert.match(lines.join("\n"), /^ {2}19 others {2}under 0\.4 s each$/m)
 })
 
 test("checks reused because only the commit id changed: from which commit, in the text and the JSON", () => {
   const commit = "7ffcb8d1".repeat(5), reused = { status: "reused", commit, because: { reason: "commit-id-only" } } as const
-  const steps = hostSteps([{ id: "lint", status: "reused", commit: "a".repeat(40) }, { id: "build", ...reused }, { id: "a check with a long name, so that it has to be cut", ...reused }, { id: "test", status: "ran", start: 700, own: 3700, end: 9700 }], 0)
+  const steps = hostSteps([{ id: "lint", status: "reused", commit: "a".repeat(40), because: { reason: "same-code", name: "retitle" } }, { id: "build", ...reused }, { id: "a check with a long name, so that it has to be cut", ...reused }, { id: "test", status: "ran", start: 700, own: 3700, end: 9700 }], 0)
   const run = { ok: true, totalMs: 10_000, steps, calls: [], host: { url: "https://host.example/runs/1" } }, lines = renderWaterfall(run).split("\n")
-  assert.match(lines[2]!, /^ {2}⚡ build, a check with.*… {2}reused from 7ffcb8d: only the commit id changed$/)
-  assert.equal(lines[3], "  ⚡ 1 reused  lint")
+  assert.deepEqual(lines.slice(2, 5).map(line => line.replace(/ {2,}/g, "  ")), ["  ⚡ lint  reused from aaaaaaa: same code as on retitle", "  ⚡ build  reused from 7ffcb8d: only the commit id changed", "  ⚡ a check with a long nam…  reused from 7ffcb8d: only the commit id changed"])
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
   const json = runJson(run)
-  assert.deepEqual(json.steps?.[0], { id: "build", status: "reused", commit, why: { reason: "commit-id-only" } })
-  assert.deepEqual([json.steps?.length, json.reused?.length], [3, 3], "an ordinary reused one is only named")
+  assert.deepEqual(json.steps?.[0], { id: "lint", status: "reused", commit: "a".repeat(40), why: { reason: "same-code", name: "retitle" } })
+  assert.deepEqual(json.steps?.[1], { id: "build", status: "reused", commit, why: { reason: "commit-id-only" } })
+  assert.deepEqual([json.steps?.length, json.reused?.length], [4, 3])
+  assert.ok(!JSON.stringify(json).includes("⚡"))
 
-  assert.match(renderWaterfall({ ...run, steps: steps.slice(1, 3) }), /^✓ reused from 7ffcb8d: only the commit id changed · CI 10\.0 s/)
+  assert.match(renderWaterfall({ ...run, steps: steps.slice(1, 3) }), /^✓ passed · CI 10\.0 s +reused 2\n\n {2}⚡ build +reused from 7ffcb8d: only the commit id changed\n/)
+  // An earlier run answered the push: each check is there, though none has a run.
+  const seen = new RunSteps()
+  seen.reused([{ check: "lint", commit, why: "same commit" }, { check: "build", commit, why: "inputs unchanged" }])
+  assert.deepEqual([seen.take().runs, runJson({ ...run, steps: hostSteps(seen.take().steps, 0) }).steps?.map(({ id, why }) => [id, why])], [[], [["lint", { reason: "same-commit" }], ["build", { reason: "inputs-unchanged" }]]])
   const answered = { ...run, steps: [], host: { earlier: true, commit, why: "only the commit id changed" } } as const
   assert.match(renderWaterfall(answered), /^✓ reused from 7ffcb8d: only the commit id changed · /)
   assert.deepEqual(runJson(answered).run, { where: "host", earlier: true, commit, why: "only the commit id changed" })

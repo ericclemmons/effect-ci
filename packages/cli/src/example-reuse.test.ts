@@ -27,7 +27,7 @@ test("examples/node-npm runs once; a step whose body is an Effect says why it is
     })
     const output = result.stdout + result.stderr
     assert.equal(result.status, 0, output)
-    return { reused: ["lint", "test", "build"].filter(step => output.includes(`↺ ${step}  reused\n`)), output }
+    return { reused: ["lint", "test", "build"].filter(step => output.includes(`⚡ ${step}  reused\n`)), output }
   }
   assert.deepEqual(run().reused, [])
   // `node --test` lists the project's folder, where the first build may have made dist/ after it.

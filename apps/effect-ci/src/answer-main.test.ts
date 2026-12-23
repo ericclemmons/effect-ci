@@ -309,8 +309,8 @@ for (const how of ["squash", "rebase", "merge"] as const) for (const readmeFirst
   assert.equal(await branch(readme), "answered");
   const rebased = how === "rebase" ? commit({ "app.txt": "v2" }, base) : undefined, runs = created.length;
   const landing = commit(files, ...rebased ? [rebased] : how === "merge" ? [base, readme] : [base]);
-  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { why?: string; run: string } };
-  assert.deepEqual([start.answered?.why, start.answered?.run], [`reused from ${change.slice(0, 7)}: same code as on feature`, artifactsRunId("app", change)]);
+  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { reused?: ReadonlyArray<object>; run: string } };
+  assert.deepEqual([start.answered?.reused, start.answered?.run], [[{ check: "test", commit: change, why: "same code as on feature" }], artifactsRunId("app", change)]);
   assert.equal(created.length, runs);
 });
 test("the queue takes what an earlier commit of the same branch passed", async t => {
@@ -569,11 +569,14 @@ test("while a check's Container gets ready its host reads what the commit change
 });
 
 test("a new branch's first push that needs nothing starts no run: planned for its own event, and every check of that plan has a pass", async () => {
-  const { commit, push, branch, created, plans, keys, execute, workflow, index } = host({ sandbox: plan => plan }), first = commit(), empty = commit(), readme = commit({ "README.md": "2" });
+  const { commit, push, branch, created, plans, keys, execute, workflow, index, answered } = host({ sandbox: plan => plan }), first = commit(), empty = commit(), readme = commit({ "README.md": "2" });
   await push(first);
   const runs = created.length;
   plans.length = 0;
   assert.equal(await branch(empty), "answered");
+  const heard = await answered({ repository: url, ref: "refs/heads/feature", revision: readme }) as { reused?: ReadonlyArray<object>; skipped?: ReadonlyArray<string> };
+  assert.deepEqual([heard.reused, heard.skipped], [[{ check: "test", commit: first, why: "inputs unchanged" }], ["ship: skipped, only on main", "smoke: skipped, only on main"]]);
+  plans.length = 1;
   assert.equal(await branch(readme), "answered", "its next push too: the branch still has no run");
   assert.equal(created.length, runs);
   assert.deepEqual(plans, ["push refs/heads/feature", "push refs/heads/feature"]);

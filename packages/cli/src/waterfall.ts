@@ -15,6 +15,10 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "asks-approval": return "asks for approval"
     case "no-earlier-pass": return "no earlier pass it may reuse"
     case "failed-before": return "failed before"
+    case "same-commit": return "same commit"
+    case "inputs-unchanged": return "inputs unchanged"
+    case "previously-approved": return "previously approved"
+    case "same-code": return `same code as on ${why.name}`
     case "commit-id-only": return "only the commit id changed"
     case "forced": return "--force"
     case "always": return `always runs${why.name ? `: ${why.name}` : ""}`
@@ -52,21 +56,17 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   // Two totals, never one sum: CI's begins when the host has the code.
   const { host } = run, took = host ? `${host.pushMs === undefined ? "" : `push ${seconds(host.pushMs)}, then `}CI ${seconds(run.totalMs)}` : seconds(run.totalMs)
   const about = host ? `\n${[host.url, grey("ci profile · every call")].filter(Boolean).join("\n")}` : ""
-  // Only the commit id changed: from which commit, a row for each, the last ones together.
-  const sources = [...new Set([...host?.commit ? [host.commit] : [], ...reused.flatMap(step => step.why?.reason === "commit-id-only" && step.commit ? [step.commit] : [])])].slice(0, 3)
-  const from = (commit: string) => `reused from ${commit.slice(0, 7)}: ${whyText({ reason: "commit-id-only" })}`
-  const sameId = (step: StepTime) => step.why?.reason === "commit-id-only" && step.commit !== undefined && sources.includes(step.commit), other = reused.filter(step => !sameId(step))
-  const sameFiles = sources.length === 1 && !other.length ? from(sources[0]!) : undefined
-  if (run.ok && !timed.length) return `✓ ${sameFiles ? sameFiles : host?.why ? host.why : reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
+  const from = (commit: string | undefined, why: StepWhy | undefined) => [`reused${commit ? ` from ${commit.slice(0, 7)}` : ""}`, ...[whyText(why) ?? []].flat()].join(": ")
+  // Nothing ran, and no step to name: in the host's words.
+  if (run.ok && !timed.length && !reused.length) return `✓ ${host?.commit ? from(host.commit, { reason: "commit-id-only" }) : host?.why ? host.why : host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
   const over = timed.filter(step => step.status !== "running" && step.status !== "waiting"), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0]!)
   const counts = [["ran", over.length], ["still running", running.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
   const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : host?.superseded && !failed.length ? `↷ superseded · ${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
-  // Room for the reused row, the idle one and the folded one.
-  const sourced = sources.filter(commit => reused.some(step => sameId(step) && step.commit === commit))
-  const room = most - sourced.length - (other.length ? 1 : 0) - (idle.length ? 1 : 0)
+  // Room for the idle row and the folded one. Each reused step has its own, however many.
+  const room = most - (idle.length ? 1 : 0)
   const kept = timed.length <= room ? timed : [...timed].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed") || (b.durationMs ?? 0) - (a.durationMs ?? 0)).slice(0, room - 1)
   const folded = timed.filter(step => !kept.includes(step)), rows = timed.filter(step => kept.includes(step)).sort((a, b) => a.startMs! - b.startMs!)
   const names = Math.min(24, Math.max(6, ...rows.map(step => nameOf(step).length))), times = Math.max(5, ...rows.map(step => seconds(step.durationMs ?? 0).length))
@@ -76,19 +76,16 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
-  if (!rows.length) return `${lines[0]}${about}`
+  const marked = Math.min(24, Math.max(0, ...reused.map(step => nameOf(step).length)))
+  for (const step of reused) {
+    const text = `  ⚡ ${cut(nameOf(step), marked).padEnd(marked)}  `
+    lines.push(`${text}${grey(cut(from(step.commit, step.why), width - text.length))}`)
+  }
+  if (!rows.length) return reused.length ? [...lines, "", host?.url, grey("ci profile · every call")].filter(line => line !== undefined).join("\n") : `${lines[0]}${about}`
   // The longest, or the only one, always has its reason too: cut where a bar of 20 leaves no room.
   const main = rows.length === 1 ? rows[0]! : longest, note = main ? behind(noteOf(main)) : 0
   const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), main ? note + Math.max(0, Math.min(42, behind(why(main)), width - left - note - 20)) : 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
-  for (const commit of sourced) {
-    const says = `  ${from(commit)}`
-    lines.push(`  ⚡ ${cut(reused.filter(step => sameId(step) && step.commit === commit).map(nameOf).join(", "), width - 4 - says.length)}${grey(says)}`)
-  }
-  if (other.length) {
-    const text = `  ⚡ ${other.length} reused  `
-    lines.push(`${text}${grey(cut(other.map(nameOf).join(", "), width - text.length))}`)
-  }
   for (const step of rows) {
     const start = Math.min(scale(step.startMs!), bars - 1), length = Math.max(1, Math.min(bars, scale(step.startMs! + (step.durationMs ?? 0))) - start)
     // On a host, lighter until its own command began.

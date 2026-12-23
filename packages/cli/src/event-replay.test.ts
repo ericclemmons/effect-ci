@@ -31,7 +31,7 @@ const project = (t: test.TestContext, workflow: string) => {
       env: { PATH: process.env.PATH!, HOME: join(root, "home"), CI: "1", EFFECT_CI_EVENT: event, GITHUB_REF: `refs/heads/${branch}`, GITHUB_SHA: sha.repeat(40), ...extra } as unknown as NodeJS.ProcessEnv })
     const output = stdout + stderr
     assert.equal(status === 0, !fails, output)
-    return { output, reused: /↺ verify/.test(output) }
+    return { output, reused: /⚡ verify/.test(output) }
   }
 }
 const step = (body: string) => `export const verify = CI.step("verify", function* () { const w = yield* CI.workspace; ${body} })

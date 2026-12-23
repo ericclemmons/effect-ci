@@ -149,7 +149,7 @@ vp run: 2/2 cache hit (100%), 2/2 successful.
 
 ✓ passed in <…> s                                               ran 1 · reused 1
 
-  ⚡ 1 reused  build
+  ⚡ build  reused: inputs unchanged
   install  0.1 s                                ███
 ```
 
@@ -313,8 +313,8 @@ remote: effect-ci: ✓ build: ran, its first run
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
 remote: effect-ci: <commit> on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-<commit>
-remote: effect-ci: ✓ lint: reused from <commit>: same commit
-remote: effect-ci: ✓ build: reused from <commit>: same commit
+remote: effect-ci: ⚡ lint: reused from <commit>: same commit
+remote: effect-ci: ⚡ build: reused from <commit>: same commit
 remote: effect-ci: ✓ <commit> on main: checks passed
  * [new branch]      main -> main
 ```
@@ -328,18 +328,22 @@ $ git commit --allow-empty -m "chore: Change nothing"
 $ git push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 8431eb0 on main (1de112c)
-remote: effect-ci: ✓ 8431eb0: reused from 1de112c: only the commit id changed (0.2 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1de112c…
+remote: effect-ci: ⚡ lint: reused from 1de112c: only the commit id changed
+remote: effect-ci: ⚡ build: reused from 1de112c: only the commit id changed
+remote: effect-ci: ✓ 8431eb0: checks passed (0.2 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1de112c…
 remote: effect-ci: ✓ main → 8431eb0 (0.2 s)
-remote: effect-ci: ✓ 8431eb0 on main: checks passed, nothing they read changed (0.1 s)
+remote: effect-ci: ✓ 8431eb0 on main: checks passed (0.1 s)
 remote: effect-ci: CI 0.8 s · ci profile artifacts-queue-walkthrough-1de112c…
    1de112c..8431eb0  main -> main
 $ echo "Deployed with Effect CI." >> README.md
 $ git commit -am "docs: Say how it deploys"
 $ git push
 …
-remote: effect-ci: ✓ 95e9bf7: checks passed, nothing they read changed (0.3 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1de112c…
+remote: effect-ci: ⚡ lint: reused from 1de112c: inputs unchanged
+remote: effect-ci: ⚡ build: reused from 1de112c: inputs unchanged
+remote: effect-ci: ✓ 95e9bf7: checks passed (0.3 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1de112c…
 remote: effect-ci: ✓ main → 95e9bf7 (0.2 s)
-remote: effect-ci: ✓ 95e9bf7 on main: checks passed, nothing they read changed (0.1 s)
+remote: effect-ci: ✓ 95e9bf7 on main: checks passed (0.1 s)
 remote: effect-ci: CI 0.8 s · ci profile artifacts-queue-walkthrough-1de112c…
    8431eb0..95e9bf7  main -> main
 ```
@@ -531,7 +535,7 @@ git switch -c retitle
 $ git commit -am "feat: Retitle the page"
 $ git push cloudflare retitle
 remote: effect-ci: retitle 07ef611: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-07ef611…
-remote: effect-ci: ✓ lint: reused from 54d58de: inputs unchanged
+remote: effect-ci: ⚡ lint: reused from 54d58de: inputs unchanged
 …
 remote: effect-ci: ✓ retitle 07ef611: checks passed
 ```
@@ -545,6 +549,8 @@ $ git merge --ff-only retitle
 $ ci push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 07ef611 on main (54d58de)
+remote: effect-ci: ⚡ lint: reused from 07ef611: same commit
+remote: effect-ci: ⚡ build: reused from 07ef611: same commit
 remote: effect-ci: ✓ 07ef611: already passed on retitle (0.3 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-07ef611…
 remote: effect-ci: ✓ main → 07ef611 (0.2 s)
 remote: effect-ci: ⏸ Approval requested: Ship it?
