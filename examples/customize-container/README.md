@@ -34,15 +34,19 @@ Error [CI_WORKFLOW_FAILED]: CI.image: no Dockerfile at …/.agents/ci/Dockerfil.
 ```console
 $ cd examples/customize-container
 $ EFFECT_CI_EVENT=workflow_dispatch effect-ci run
-1.4.5
-Hello from Bun 1.4.5
+▸ bun version  $ bun --version
+  bun version │ 1.5.0
+✓ bun version  0.4s
+▸ run with bun  $ bun hello.ts
+  run with bun │ Hello from Bun 1.5.0
+✓ run with bun  0.2s
 
-CI execution summary: effect-ci-customize-container-fixture
-Environment: development
+✓ passed in 2.2 s                                                          ran 2
 
-✓ checkout
-✓ bun version depends on checkout
-✓ run with bun depends on bun version
+  bun version   0.4 s                                █████████  ← longest
+  run with bun  0.2 s                                            ████
+
+ci profile · every call
 ```
 
 Locally, `CI.image` only checks the Dockerfile exists; the actions use your

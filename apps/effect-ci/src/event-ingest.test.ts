@@ -106,8 +106,8 @@ test("an event run deploys only when its landed handler is granted the token; it
   const fixed = { CLOUDFLARE_DEPLOY_TOKEN: "deploy-token", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32), EFFECT_CI_DEPLOY_REFS: "refs/heads/main" };
   const event = { type: "flag_changed", payload: { flag: "x", enabled: true } };
   const payload = { EFFECT_CI_EVENT: "flag_changed", EFFECT_CI_EVENT_PAYLOAD: '{"flag":"x","enabled":true}' };
-  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: false, event }), payload);
-  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: true, event }),
+  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: false, event }, async () => {}), payload);
+  assert.deepEqual(await runEnvironment(fixed as never, { instanceId: "event-app-1", landed: true, event }, async () => {}),
     { ...payload, CLOUDFLARE_API_TOKEN: "deploy-token", CLOUDFLARE_ACCOUNT_ID: "a".repeat(32) });
   assert.deepEqual(reuseNamespacesOf({ trigger: "remote", revision: head }, "refs/heads/main", false), { reads: [] });
 });

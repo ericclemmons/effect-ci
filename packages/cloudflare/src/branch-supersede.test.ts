@@ -133,6 +133,15 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
   assert.equal(again.executed(), 0)
 })
 
+test("a check cancelled before any run of it is on record says that, not that a file changed", async () => {
+  const state = newState(), options = branch(state, "feature")
+  await state.push("c1")
+  const first = check(options, "run1", "c1", "a", 0.3)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await state.push("c2")
+  assert.match((await first.result).stderr, /superseded by c2: nothing earlier to compare with on this version, cancelled; the run for c2 reruns it/)
+})
+
 test("a check's pass counts only in the image it ran in", async () => {
   const state = newState()
   await state.push("c0")
@@ -328,6 +337,14 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   }
 })
 
+test("a check that read Git's list and a file names the file that changed, and the list only when no file it read did", () => {
+  const record = { files: { ".git/index": true, ".git/refs/heads/main": true, "src/a.ts": true }, dirs: {}, answers: { "its files": "" } }
+  const after = (path: string) => Supersede.changedInput(record, Supersede.changesOf("c0", "c1", [["M", path]]))
+  assert.equal(after("src/a.ts"), "src/a.ts")
+  assert.equal(after("README.md"), ".git, asked for its files")
+  assert.equal(Supersede.changedInput({ ...record, answers: {} }, Supersede.changesOf("c0", "c1", [["M", "README.md"]])), ".git/index")
+})
+
 test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
   const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, followed: true, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
   const after = (trace: object, path: string, status = "M") => Supersede.changedInput(of(trace)!, Supersede.changesOf("c0", "c1", [[status, path]]))
@@ -359,7 +376,7 @@ test("a check that read tens of thousands of files is reused, and each one still
       stepId: "big", command: "vp test", root, cwd: root, run: name, commit, interrupt: async () => {},
       execute: async () => (executed++, { exitCode: 0, stdout: "", stderr: "" }), readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace })
     assert.equal(exitCode, 0)
-    assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, more than a record holds: it runs again on every push\n")
+    assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, most in packages/app-3/src, more than a record holds: it runs again on every push\n")
     return executed
   }
   assert.equal(await run("run0", "c0", []), 1)
@@ -371,7 +388,7 @@ test("a check that read tens of thousands of files is reused, and each one still
   const many = Array.from({ length: 200_000 }, (_, i) => `packages/app-${i % 40}/src/features/module-${i}/component-${i}.tsx`)
   assert.equal(await run("run5", "c5", [["M", read[0]!]], many), 1)
   assert.equal(await run("run6", "c0", [["M", "README.md"]], many), 1)
-  assert.match((await main.timeline()).join("\n"), /passed untraced: it read 200001 files, more than a record holds/)
+  assert.match((await main.timeline()).join("\n"), /passed untraced: it read 200001 files, most in packages\/app-\d+\/src, more than a record holds/)
 })
 
 test("a stored record that can't be read whole says nothing of what a check read", () => {

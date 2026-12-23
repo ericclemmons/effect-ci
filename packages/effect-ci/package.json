@@ -1,6 +1,6 @@
 {
   "name": "effect-ci",
-  "version": "0.1.272",
+  "version": "0.1.303",
   "description": "Effect CI: typed CI workflows you run locally, in agents, or on your own Cloudflare host",
   "license": "MIT",
   "type": "module",
@@ -33,6 +33,10 @@
     "./source-changes": {
       "types": "./dist/types/source-changes.d.ts",
       "default": "./dist/source-changes.js"
+    },
+    "./source-schemas": {
+      "types": "./dist/types/source-schemas.d.ts",
+      "default": "./dist/source-schemas.js"
     },
     "./task-cache": {
       "types": "./dist/types/task-cache.d.ts",
@@ -84,22 +88,15 @@
   "scripts": {
     "build": "node build.ts",
     "check": "tsc --noEmit && node build.ts && node --test package.test.ts",
-    "prepack": "node build.ts"
+    "prepack": "node build.ts",
+    "test:setup": "SETUP_CODE=\"$PWD/dist/host-setup.js\" node --test ../../apps/effect-ci/src/host-ownership.test.ts ../../apps/effect-ci/src/host-project.test.ts ../../apps/effect-ci/src/host-proof.test.ts ../../apps/effect-ci/src/host-record.test.ts ../../apps/effect-ci/src/host-state-store.test.ts ../../apps/effect-ci/src/host-stopped.test.ts ../../apps/effect-ci/src/host-teardown.test.ts ../../apps/effect-ci/src/host-teardown-apps.test.ts ../../apps/effect-ci/src/host-updates.test.ts ../../apps/effect-ci/src/kept-settings.test.ts"
   },
   "dependencies": {
-    "@alchemy.run/cloudflare": "2.0.0-beta.88",
-    "@alchemy.run/github": "2.0.0-beta.88",
     "@babel/parser": "8.0.7",
     "@babel/traverse": "8.0.7",
-    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
-    "@effect/platform-node": "~4.2.1",
     "@vercel/detect-agent": "^1.2.5",
-    "alchemy": "2.0.0-beta.88",
     "effect": "^4.2.1",
-    "jose": "6.2.12",
-    "picomatch": "^4.0.7",
-    "undici": "7.30.2",
-    "yaml": "^2.9.1"
+    "undici": "7.30.2"
   },
   "peerDependencies": {
     "esbuild": ">=0.28",
@@ -118,13 +115,21 @@
     }
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/github": "2.0.0-beta.88",
     "@cloudflare/workers-auth": "0.19.4",
+    "@distilled.cloud/cloudflare": "1.0.0-rc.23",
     "@effect-ci/app": "workspace:*",
     "@effect-ci/ci": "workspace:*",
     "@effect-ci/cli": "workspace:*",
     "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
+    "@effect/platform-node": "~4.2.1",
     "@types/node": "^26.6.3",
+    "alchemy": "2.0.0-beta.88",
     "esbuild": "0.28.2",
-    "typescript": "catalog:"
+    "jose": "6.2.12",
+    "picomatch": "^4.0.7",
+    "typescript": "catalog:",
+    "yaml": "^2.9.1"
   }
 }

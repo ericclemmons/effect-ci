@@ -13,9 +13,9 @@
  */
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
-import { gitQuestions, namesCommit, type GitAnswers } from "./git-inputs.ts"
+import { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessVariables, nothingMore, namesCommit, type GitAnswers } from "./git-inputs.ts"
 
-export { gitQuestions, namesCommit, type GitAnswers }
+export { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessVariables, nothingMore, namesCommit, type GitAnswers }
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try {
@@ -96,16 +96,27 @@ export interface TracedPaths {
 }
 
 /**
+ * The input of a command that ran a program the tracer can't see into: everything it may have read. That is every
+ * file and folder of the checkout, also those Git ignores, the installed packages, Git's commit, branches and index, and
+ * the tools on PATH. It is recorded only when the run left all of it as it found it, so what the program wrote needs no
+ * record either: the next run is the same run again.
+ */
+export const wholeCheckout = "the checkout"
+
+/**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
  * No record (no trace yet, or an untraced check) could have read anything, the commit's message too:
  * changed for any other commit, one with the same files as well.
+ * What it read of Git comes last: that says only that something changed, a file says what.
  */
 export const changedInput = (record: TracedPaths | undefined, changes: CommitChanges): string | undefined => {
   if (changes.unknown) return "an unreadable diff"
   if (!record) return changes.from !== changes.to ? "no trace yet" : undefined
+  if (wholeCheckout in record.files && changes.from !== changes.to) return wholeCheckout
   const tree = changes.files.size > 0
+  let git: string | undefined
   for (const [question, answer] of Object.entries(record.answers ?? {}))
-    if (changes.answers?.[question as keyof GitAnswers] !== answer) return `.git, asked for ${question}`
+    if (question !== nothingMore && changes.answers?.[question as keyof GitAnswers] !== answer) git ??= `.git, asked for ${question}`
   // The path itself, or one above it that isn't just a folder: a link that came, went or leads elsewhere
   // changes everything below it, and what a check looked for there in vain may be there now.
   const changed = (path: string): boolean => {
@@ -117,15 +128,17 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
     return false
   }
   for (const path of Object.keys(record.files))
-    if (changed(path) || (path === ".git/index" && tree) || (namesCommit(path) && changes.from !== changes.to)) return path
+    if (changed(path)) return path
+    else if ((path === ".git/index" && tree) || (namesCommit(path) && changes.from !== changes.to)) git ??= path
   for (const path of Object.keys(record.outputs ?? {})) if (changed(path)) return path
   for (const path of Object.keys(record.dirs)) {
     if (path.endsWith("/**")) {
       const folder = path.slice(0, -3)
       if ([...changes.files].some(file => file.startsWith(`${folder}/`)) || changed(`${folder}/`)) return path
-    } else if (changes.dirs.has(path) || changed(`${path}/`) || (namesCommit(path) && changes.from !== changes.to)) return `${path}/`
+    } else if (changes.dirs.has(path) || changed(`${path}/`)) return `${path}/`
+    else if (namesCommit(path) && changes.from !== changes.to) git ??= `${path}/`
   }
-  return undefined
+  return git
 }
 
 export const short = (commit: string) => commit.slice(0, 7)

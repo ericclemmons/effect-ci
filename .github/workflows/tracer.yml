@@ -8,6 +8,9 @@ on:
       - .github/workflows/tracer.yml
       - packages/trace/**
       - packages/effect-ci/trace/**
+      - packages/cloudflare/src/image-install*.ts
+      - apps/effect-ci/src/dependency-image.ts
+      - apps/effect-ci/scripts/project-image.mjs
   workflow_dispatch:
 
 permissions:
@@ -34,6 +37,8 @@ jobs:
       - name: Pack the CLI
         working-directory: packages/effect-ci
         run: pnpm pack --pack-destination "$RUNNER_TEMP" && mv "$RUNNER_TEMP"/effect-ci-*.tgz "$RUNNER_TEMP/cli.tgz"
+      # As a host does it: the install inside `docker build`, then a check that uses it.
+      - run: node apps/effect-ci/scripts/project-image.mjs "$RUNNER_TEMP/cli.tgz"
       # Debian 11, 12 and 13, then Alpine.
       - name: Run one step twice in each image
         run: |

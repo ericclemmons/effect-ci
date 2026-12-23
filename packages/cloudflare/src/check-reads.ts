@@ -139,6 +139,17 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
 
 export const noTrace = "no trace"
 export const tooManyFiles = "more than a record holds"
+/** Where most of `paths` are, for people: `, most in .effect-ci/cache/pnpm`. Also runs in a Container, from its text. */
+export const mostIn = (paths: ReadonlyArray<string>): string => {
+  const counts = new Map<string, number>()
+  for (const path of paths) { const folder = path.split("/").slice(0, -1).slice(0, 3).join("/"); counts.set(folder, (counts.get(folder) ?? 0) + 1) }
+  const [folder] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? []
+  return folder ? `, most in ${folder}` : ""
+}
+/** Run in a Container that has no summary of what a check read, and more than the host reads back: says so in `trace`'s place. `$f` are the records. */
+export const sayTooMany = (root: string, trace: string): string =>
+  `cat $f 2>/dev/null | node -e ${quote(`const mostIn = ${String(mostIn)}, root = process.argv[1] + "/", files = new Set([...require("fs").readFileSync(0, "utf8").matchAll(/"([^"]+)"/g)].map(match => match[1]).filter(path => path.startsWith(root)).map(path => path.slice(root.length)))
+require("fs").writeFileSync(process.argv[2], JSON.stringify({ incomplete: "it and its install read or wrote " + files.size + " files" + mostIn([...files]) + ", ${tooManyFiles}" }))`)} ${quote(root)} ${quote(trace)}`
 
 /** What is kept of what a check read: its record, or why there is none. */
 export interface ReadsSummary {
@@ -147,6 +158,9 @@ export interface ReadsSummary {
   readonly unknown?: string
   /** The trace's own word for why it isn't whole. */
   readonly incomplete?: string
+  /** The exact versions of the tools it ran with, by name: `node`, `pnpm`, `git`. The check's own Container says them, after
+   * the project's code ran there: they are only shown, and decide nothing. */
+  readonly tools?: Readonly<Record<string, string>>
 }
 export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined, before: CheckoutBefore | undefined): ReadsSummary => {
   if (!trace) return { unknown: noTrace }
@@ -154,23 +168,24 @@ export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined
   const reads = before ? readsOf(root, cwd, trace, before) : "its checkout's untracked files aren't known"
   if (typeof reads === "string") return { unknown: reads }
   const packed = packReads(reads)
-  return packed ? { reads: packed } : { unknown: `it read ${Object.keys(reads.files).length} files, ${tooManyFiles}` }
+  return packed ? { reads: packed } : { unknown: `it read ${Object.keys(reads.files).length} files${mostIn(Object.keys(reads.files))}, ${tooManyFiles}` }
 }
 
 /** Where a Container leaves a check's `ReadsSummary`: beside its trace. */
 export const readsFile = (trace: string) => `${trace}.reads`
-/** Writes it, with the CLI's own file; without that file (an older CLI), nothing. */
-export const summarizeReads = (trace: string, root: string): string =>
-  `rm -f ${quote(readsFile(trace))}; [ ! -f ${quote(trace)} ] || { p="$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"; [ ! -f "$p" ] || node "$p" ${quote(trace)} ${quote(root)} >&2; }\n`
+/** The CLI's own file that writes it, as a shell word. Without that file (an older CLI), nothing does. */
+export const summarizer = `"$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"`
 export const summaryText = ({ reads, ...summary }: ReadsSummary): string =>
   JSON.stringify({ version: 1, ...summary, ...(reads ? { reads: Buffer.from(reads).toString("base64") } : {}) })
 /** Undefined for anything else than a whole summary. */
 export const summaryOf = (text: string | undefined): ReadsSummary | undefined => {
   if (!text || text.length > 2 * packedLimit) return undefined
   try {
-    const { version, reads, unknown, incomplete } = JSON.parse(text) as Record<string, unknown>
+    const { version, reads, unknown, incomplete, tools } = JSON.parse(text) as Record<string, unknown>
     if (version !== 1 || (typeof reads === "string") === (typeof unknown === "string")) return undefined
-    return typeof reads === "string" ? { reads: new Uint8Array(Buffer.from(reads, "base64")) }
-      : { unknown: String(unknown).slice(0, 500), ...(typeof incomplete === "string" ? { incomplete: incomplete.slice(0, 500) } : {}) }
+    const ran = Object.entries(tools ?? {}).filter((entry): entry is [string, string] => /^[a-z0-9.+-]{1,30}$/.test(entry[0]) && typeof entry[1] === "string" && /^[\w.+:~-]{1,60}$/.test(entry[1])).slice(0, 30)
+    const known = ran.length ? { tools: Object.fromEntries(ran) } : {}
+    return typeof reads === "string" ? { ...known, reads: new Uint8Array(Buffer.from(reads, "base64")) }
+      : { ...known, unknown: String(unknown).slice(0, 500), ...(typeof incomplete === "string" ? { incomplete: incomplete.slice(0, 500) } : {}) }
   } catch { return undefined }
 }

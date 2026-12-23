@@ -5,6 +5,9 @@
 //  Object:   launchCheck stores check-launch:<id> under blockConcurrencyWhile (a launch seen again never
 //            runs again), runs the command after it returns, stores it finished, then sends the outcome
 //            (notifyRun, retried with backoff).
+//  A launch first runs the check's install, in the same Container, and starts the command only once it
+//  passed. A restart of the Object meanwhile loses the launch: it surely never started its command, so
+//  the run launches it again, install and all, even one that must never run twice.
 // Faults: a launch RPC lost before or after the Object took it (the step retries), a transient
 // sendEvent failure, a duplicate event, the Object's restart (a deploy): its in-memory work is gone,
 // while its Container (scheduling policy durable_object) runs on, and the Container stopping.
@@ -30,10 +33,11 @@ const platformAttempts = 3;
 
 let wf: Wf = "launching";
 let attempts = 1;
-let faults = 0; // platform faults so far, across attempts (Containers gone)
+let faults = 0; // platform faults so far, across attempts (Containers gone, or the Object before the command started)
 let totalExecutions = 0;
 let tries = 0;
 let record: Record = "none";
+let installing = false; // the install before the command, in the Container
 let running = false; // the command, running in the Container
 let watching = false; // the Object waits on the command (its waitUntil)
 let captured = false; // the command's result, in its capture directory in the Container
@@ -52,9 +56,15 @@ let duplicates = 0;
 export const launch = (lost: "none" | "before" | "after") => {
   if (wf !== "launching" || tries >= 3) return;
   tries = tries + 1;
-  if (lost !== "before" && record === "none") { record = "started"; running = true; watching = true; }
+  if (lost !== "before" && record === "none") { record = "started"; installing = true; watching = true; }
   if (lost === "none") wf = "waiting";
   else if (tries === 3) wf = "failed"; // the step's retries ran out: the run fails, no wait
+};
+/** The install passed: the Object that waited for it starts the command. After a restart nobody does. */
+export const installed = () => {
+  if (!installing) return;
+  installing = false;
+  if (watching) running = true;
 };
 export const runCommand = () => {
   if (!running) return;
@@ -73,6 +83,7 @@ export const stopContainer = () => {
   if (containerGone || faults >= platformAttempts - 1) return;
   faults = faults + 1;
   containerGone = true;
+  installing = false;
   running = false;
   captured = false;
   if (!watching) return;
@@ -103,14 +114,20 @@ export const take = () => {
 /** The Object restarts (a deploy): its wait on the command and its notifyRun loop are gone. */
 export const restart = () => {
   if (restarts >= 1) return;
+  // It loses a launch whose command hasn't started, so it is a fault like a Container that stops.
+  if (installing && watching) {
+    if (faults >= platformAttempts - 1) return;
+    faults = faults + 1;
+  }
   restarts = restarts + 1;
   watching = false;
   notifying = false;
   if (!recover) return;
-  // The new incarnation: a launch started and never finished is awaited again while its Container
+  // The new incarnation: a launch whose command never started is lost; its Container goes with the next
+  // launch, and with it what is left of the install. A launch started and never finished is awaited again while its Container
   // runs (its result read from the capture), lost once the Container is gone; one finished and
   // never reported is reported again.
-  if (record === "started" && reattach && !containerGone) {
+  if (record === "started" && reattach && !containerGone && (running || captured)) {
     if (captured) { record = "finished"; lostResult = false; notifying = true; } else watching = true;
   } else if (record === "started") { record = "finished"; lostResult = true; notifying = true; }
   else if (record === "finished") notifying = true;
@@ -121,7 +138,7 @@ export const restart = () => {
 export const relaunchCheck = () => {
   if (!relaunch || wf !== "got" || !takenLost || attempts >= platformAttempts) return;
   attempts = attempts + 1;
-  wf = "launching"; tries = 0; record = "none"; running = false; watching = false; captured = false;
+  wf = "launching"; tries = 0; record = "none"; installing = false; running = false; watching = false; captured = false;
   containerGone = false; notifying = false; lostResult = false; executions = 0; buffered = 0;
   taken = 0; takenLost = false; duplicates = 0;
 };
@@ -132,9 +149,9 @@ export const commandRunsAtMostOnce = () => executions <= 1;
 export const oneOutcome = () => taken <= 1 && (taken === 0 || takenLost || executions === 1);
 /** No lost launch: a waiting run always has something on its way (the command, its outcome, or an
  * event kept for it). Otherwise only the step's timeout (an hour by default) ends it. */
-export const waitingRunIsAwaited = () => wf !== "waiting" || (running && watching) || notifying || buffered > 0;
-/** A run fails for a lost command only when its Container is gone: a deploy alone never fails it. */
-export const lostOnlyWithTheContainer = () => !(taken > 0 && takenLost) || containerGone;
+export const waitingRunIsAwaited = () => wf !== "waiting" || ((installing || running) && watching) || notifying || buffered > 0;
+/** A command that started is lost only with its Container: a deploy alone never loses it. */
+export const lostOnlyWithTheContainer = () => !(taken > 0 && takenLost) || containerGone || executions === 0 && !running;
 /** A platform fault never decides a check: a run that ends with an outcome took the command's own
  * result, as a fault-free run would (faults stay under the attempt budget). */
 export const faultFree = () => !(wf === "got" && takenLost && !(relaunch && attempts < platformAttempts));

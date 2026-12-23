@@ -11,7 +11,8 @@ import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
-const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, ...withoutRemoteCache } = localRunEnv()
+// Without CI, as on a person's machine: this repository's tests run on GitHub too.
+const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, CI: _ci, ...withoutRemoteCache } = localRunEnv()
 const env = { ...withoutRemoteCache, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1" }
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
 
@@ -132,18 +133,16 @@ test("a script that only starts Vite+ tasks is cached through them; one that mix
     { lint: "vpr lint:source", both: "vpr lint:source && vp run test:source", mixed: `${read("check")} && vpr lint:source` },
     { "lint:source": read("lint"), "test:source": read("test") })
   try {
-    await run(root, ["lint", "both"])
+    const first = await run(root, ["lint", "both"])
+    assert.doesNotMatch(first, /not cached|untraceable|cache disabled/, first)
+    // Nothing changed: neither step starts anything.
     const again = await run(root, ["lint", "both"])
-    assert.doesNotMatch(again, /untraceable|cache disabled/, again)
-    // Each task replays: lint once, both twice.
-    assert.equal(again.match(/│ \$ .*⚡ cached/g)?.length, 3, again)
+    assert.doesNotMatch(again, /▸/, again)
     // A script that does more: Vite+ 1.10 and later trace its nested task, so it is cached whole.
     // (Vite+ 1.9 and earlier: one-line reason, in vite-plus-nested.test.ts in @effect-ci/ci.)
     await run(root, ["mixed"])
     const mixed = await run(root, ["mixed"])
-    assert.doesNotMatch(mixed, /not cached|untraceable/, mixed)
-    // Vite+ runs it as two steps: the command, then the task. Both replay.
-    assert.equal(mixed.match(/│ \$ .*⚡ cached/g)?.length, 2, mixed)
+    assert.doesNotMatch(mixed, /not cached|untraceable|▸/, mixed)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

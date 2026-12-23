@@ -10,8 +10,8 @@ export GITHUB_REF=refs/heads/main
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 pnpm effect-ci "$@" --format=text | tee "$log"
-# The plan, or the run's summary, lists one step per line after its title.
-if ! sed -nE '/^CI (plan|execution summary):/,$p' "$log" | grep -qE '^(○|◇|⏸|✓|↻|⚡|!) '; then
+# A plan lists one step per line after its title. A run says how it ended, and "nothing to run" when it had no step.
+if ! sed -n '/^CI plan:/,$p' "$log" | grep -qE '^(○|◇|⏸|✓|↻|⚡|!) ' && ! grep -qE '^✓ (passed in|nothing they read changed)' "$log"; then
   if [ "${RECIPE_MAY_SKIP:-}" = 1 ]; then echo "No steps for this event, as this recipe intends."; exit 0; fi
   echo "::error::This recipe ran no steps for the event ${EFFECT_CI_EVENT:-push}, so it proves nothing. Handle the event, or set RECIPE_MAY_SKIP=1."
   exit 1

@@ -1,9 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
-import { PackFill } from "./git-checkout-proxy.ts"
+import { PackFill, type MainBase } from "./git-checkout-proxy.ts"
 
 // SQLite values stop at 2 MB; an effect-ci checkout pack is ~15 MB.
 const chunk = 1024 * 1024
 const keep = 60 * 60 * 1000
+/** Pushed commits remembered as coming after main's base; main's own are few (`baseRefreshAfter`), and never make way for them. */
+const pushedCommits = 200
 
 /** One per pack key (`gitPackCache`): a run's checks fetch their commit's pack from Artifacts once. */
 export class GitPackStore extends DurableObject {
@@ -56,11 +58,23 @@ export class GitPackStore extends DurableObject {
   }
   /** As a repository's main-base pointer (`${repository}:main-base`): which commit's pack is
    * pinned. Sets it to `commit`, and gives the one it replaces. */
-  async base(): Promise<string | undefined> { return await this.ctx.storage.get<string>("base") }
+  async base(): Promise<MainBase | undefined> {
+    const kept = await this.ctx.storage.get<string | Record<string, number>>(["base", "landed", "pushed"])
+    const commit = kept.get("base") as string | undefined
+    return commit === undefined ? undefined : { commit, after: { ...kept.get("pushed") as Record<string, number> | undefined, ...kept.get("landed") as Record<string, number> | undefined } }
+  }
   async swapBase(commit: string): Promise<string | undefined> {
     const previous = await this.ctx.storage.get<string>("base")
-    await this.ctx.storage.put("base", commit)
+    // What came after the old base goes with it, in one write.
+    await this.ctx.storage.put({ base: commit, landed: {}, pushed: {} })
     return previous
+  }
+  /** `commit` comes `distance` first parents after `base`: remembered while that is still the base. */
+  async after(kind: "landed" | "pushed", base: string, commit: string, distance: number): Promise<void> {
+    if (await this.ctx.storage.get("base") !== base) return
+    const { [commit]: _, ...others } = await this.ctx.storage.get<Record<string, number>>(kind) ?? {}
+    const known = Object.entries({ ...others, [commit]: distance })
+    await this.ctx.storage.put(kind, Object.fromEntries(known.slice(-pushedCommits)))
   }
   async alarm() { this.#memory = undefined; await this.ctx.storage.deleteAll() }
 }

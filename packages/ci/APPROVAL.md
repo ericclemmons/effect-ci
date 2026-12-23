@@ -15,7 +15,7 @@ Planning records the request without asking a reviewer.
 The host owns request delivery, reviewer identity, and response handling. An
 approval does not independently authorize credentials or deployment targets.
 
-[GitHub](../../examples/hitl-deploy) · [Slack](../../examples/cloudflare-hitl-release)
+[GitHub](../../examples/hitl-deploy) · [Slack](../../examples/notifications)
 
 ## approval
 
@@ -56,9 +56,17 @@ own terms.
 
 ## Replay an earlier approval
 
-A runner that provides the replay hook remembers approvals. A rerun replays
-one when everything before it replayed in this run, the question is unchanged
-and the run isn't forced:
+A yes counts again only when nothing new would ship, in a local run and on a host's main branch:
+
+| Since the yes | |
+|---|---|
+| nothing, or an empty commit | not asked |
+| a file that no step after the question reads | not asked |
+| a file that one of them reads | asked again |
+| any file, when a step after the question failed or can't be traced | asked again |
+| on a host: a secret, or the account, of the asking step or one after it | asked again |
+
+On a host, a step that asked and then failed itself always asks again.
 
 ```console
 $ ci run
@@ -70,8 +78,8 @@ $ ci run
 
 The approval keeps its own record; the rest of the step shows its own status.
 
-Any work that ran before it, a changed title, summary or label, or `--force`
-asks again. A refusal is never remembered: an unchanged retry asks again under
+Work that ran before the question, a changed title, summary or label, and `--force`
+ask again too. A refusal is never remembered: an unchanged retry asks again under
 the same request id. Asking the same question twice in one step gives each its
 own id: `<workflow>:<step>:1`, then `:2`, or the request's `id`. A workflow-body
 approval is `<workflow>:1`, `<workflow>:2`, …
@@ -107,7 +115,7 @@ title without letters or digits uses the step's name.
 Without one, a local `effect-ci run` in a terminal asks there
 ([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
 signed one-tap links, so a phone, Slack or Google Chat can answer
-([Approve from your phone](../../examples/approve-from-phone)).
+([CI.Notifier](./NOTIFIER.md)).
 
 A host that mints links implements `links` on its `ApprovalHandler`: it returns
 `{ approve, reject }` for a request before the run announces it. Each link is

@@ -11,13 +11,16 @@
 import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
-import { branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
-  type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { supersededBy } from "./superseded.ts";
+import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+  type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
+import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
-import type { Calls } from "./timed-calls.ts";
+import { RunSteps, whyRan } from "./run-steps.ts";
+import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
 const zero = "0".repeat(40);
 const sha = /^[a-f0-9]{40}$/;
@@ -143,7 +146,7 @@ const endRound = (haves: boolean) => {
 
 export interface GitHost {
   /** This request's calls, each with its time; `log` writes them down once a push heard its answer. */
-  readonly calls?: Calls & { readonly log: (request: string, more?: Readonly<Record<string, number>>) => void };
+  readonly calls?: Calls & { readonly log: (request: string, more?: Readonly<Record<string, number>>) => RequestCalls };
   readonly environment: ArtifactsEnvironment & { readonly ARTIFACTS: Artifacts };
   readonly workflow: Workflow<WorkflowParameters>;
   readonly index?: RunIndex;
@@ -157,6 +160,8 @@ export interface GitHost {
   readonly runUrl: (instanceId: string) => string;
   /** The protected branch's merge queue (merge-queue.ts). */
   readonly queue: (repo: string, branch: string) => MergeQueue;
+  /** Gets ready for a signed-in push while storage takes it: `landing`, the commit it asks the default branch to take. Reads only. */
+  readonly prepare?: (repo: string, repository: string, landing?: { readonly branch: string; readonly commit: string }) => Promise<unknown>;
   /** Starts the image `ci setup` asked for (dependency-image.ts setupDependencies): what it says, and the build's run. */
   readonly setupImage?: (repo: string) => Promise<{ readonly message: string; readonly instanceId?: string }>;
   /** Keeps the request's Worker alive for work its answer doesn't wait for. */
@@ -165,6 +170,8 @@ export interface GitHost {
   readonly pollMs?: number;
   /** How long a Container may take to start before the push says so. */
   readonly containerWaitMs?: number;
+  /** What this push's runs did, as it follows them. */
+  readonly ran?: RunSteps;
 }
 
 const untimed: Calls = { time: (_where, _name, work) => work() };
@@ -176,7 +183,7 @@ export const isGitRoute = (pathname: string) => route.test(pathname);
 /** The repository with a token for it, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
 const existing = (binding: Artifacts, repo: string, scope: "read" | "write", seconds: number) => {
   const code = (error: unknown) => (error as { readonly code?: unknown } | undefined)?.code;
-  return retryInternal(async () => {
+  const open = async () => {
     try {
       const repository = await binding.get(repo);
       // Asked for together, but only `info` says whether it exists.
@@ -188,15 +195,20 @@ const existing = (binding: Artifacts, repo: string, scope: "read" | "write", sec
         close();
         throw error;
       });
-      const minted = early.catch(() => repository.createToken(scope, seconds));
+      const token = early.catch(() => repository.createToken(scope, seconds));
+      // Waited for as long as a read, never asked for a second time: that would leave a token behind.
+      const minted = answering("token", () => token);
+      minted.catch(() => undefined);
       return { remote, defaultBranch, minted,
         /** The handle closes only after: a call on a closed one never arrives. */
-        revoke: () => minted.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
+        revoke: () => token.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
     } catch (error) {
       if (typeof code(error) === "string" && code(error) !== "NOT_FOUND") throw error;
       return undefined;
     }
-  }, 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
+  };
+  // One that opens too late is closed, and its token revoked.
+  return retryInternal(() => answering("open", open, unused => unused?.revoke()), 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
 };
 
 /** What a repository without a ref tells a push. */
@@ -215,6 +227,13 @@ const protectedBranch = (updates: ReadonlyArray<RefUpdate>, project: string | nu
 /** A branch name as `ci push` sends it, for a header holds no `größe`; as it came when that gives none. */
 const sentName = (name: string) => { try { const sent = decodeURIComponent(name); return /[\x00-\x20\x7f]/.test(sent) ? name : sent; } catch { return name; } };
 
+/** Refuses every ref of a push, in Git's own words: `! [remote rejected] main -> main (<reason>)`. */
+const refusedPush = ({ updates, capabilities }: ReturnType<typeof parseReceivePack>, error: string) => {
+  const body = report("ok", updates.map(({ ref }) => ({ ref, error })));
+  return new Response(capabilities.includes("side-band-64k") ? concat(band(1, body, 65520), flush) : body,
+    { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
+};
+
 /** Answers a push that asks nothing of a repository that doesn't exist, and creates none. */
 const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>) => {
   const headers = { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" };
@@ -231,6 +250,15 @@ interface Made { readonly branch: string; readonly guessed: boolean; readonly ot
 
 /** GET info/refs and POST git-upload-pack / git-receive-pack for /git/<repo>.git. */
 export async function gitEndpoint(request: Request, host: GitHost): Promise<Response> {
+  try { return await answer(request, host); }
+  catch (error) {
+    if (!isNotAnswering(error)) throw error;
+    // Git prints a plain-text body as the remote's words.
+    return new Response(`${notAnswering}\n`, { status: 503, headers: { "content-type": "text/plain", "cache-control": "no-cache" } });
+  }
+}
+
+async function answer(request: Request, host: GitHost): Promise<Response> {
   const url = new URL(request.url);
   const [, repo, suffix] = url.pathname.match(route) ?? [];
   if (!repo || !suffix) return new Response("Use https://<host>/git/<repo>.git as the Git remote\n", { status: 404 });
@@ -244,11 +272,17 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
   // Git probes a large push with an empty request first; receive-pack answers that with nothing.
   if (pushes && request.headers.get("content-length") === "4") return receivedNothing();
   // Beside each other: the upload, the repository and, once the upload names its refs, the budget.
-  const upload = pushes ? request.arrayBuffer().then(buffer => {
+  const upload = pushes ? (host.calls ?? untimed).time("network", "upload the pack", () => request.arrayBuffer()).then(buffer => {
     const bytes = new Uint8Array(buffer);
     return { bytes, budget: startsRuns(parseReceivePack(bytes).updates).length ? (host.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(host.index)) : undefined };
   }) : undefined;
-  let [repository] = await Promise.all([existing(binding, repo, scope, seconds), upload]);
+  const [opened] = await Promise.all([existing(binding, repo, scope, seconds).catch(async (error: unknown) => {
+    // Git shows no body of a push that fails, only what its report says.
+    if (!upload || !isNotAnswering(error)) throw error;
+    return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
+  }), upload]);
+  if (opened instanceof Response) return opened;
+  let repository = opened;
   let made: Made | undefined;
   /** The project's default branch, as `ci push` knows it: `?master` is a guess, `?main develop` one that the pusher's
    * clone doesn't share. `?`, or `? master` with what the clone says: create nothing. */
@@ -278,18 +312,18 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
       headers: { ...init.headers as Record<string, string>, authorization, "git-protocol": request.headers.get("git-protocol") ?? "" } });
     if (advertises) {
       const { response, body } = await (host.calls ?? untimed).time("worker", "fetch info/refs", async () => {
-        const response = await upstream(`/info/refs?service=${service}`, { method: "GET" });
+        const response = await answering("refs", () => upstream(`/info/refs?service=${service}`, { method: "GET" }), unused => unused.body?.cancel());
         return { response, body: await response.arrayBuffer() };
       });
       const revoked = revoke();
       // Nobody waits for it: a token whose revoke fails ends by itself after a minute.
       if (host.later) host.later(revoked); else await revoked;
-      if (scope === "write") host.calls?.log("GET info/refs");
-      return new Response(body, { status: response.status, headers: { "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
+      const said = scope === "write" ? host.calls?.log("GET info/refs") : undefined;
+      return new Response(body, { status: response.status, headers: { ...(said ? { [callsHeader]: JSON.stringify(said) } : {}), "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
     }
     if (upload) {
       const { bytes, budget } = await upload;
-      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, revoke, authorization, ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
+      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, revoke, authorization, tellCalls: request.headers.has(callsHeader), ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
     }
     const encoding = request.headers.get("content-encoding");
     const body = new Uint8Array(await request.arrayBuffer());
@@ -300,7 +334,14 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
       ?.pipeThrough(new TransformStream({ flush: () => host.later ? host.later(revoke()) : revoke().then(() => undefined) }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
-  } catch (error) { await revoke(); throw error; }
+  } catch (error) {
+    const revoked = revoke();
+    if (!isNotAnswering(error)) { await revoked; throw error; }
+    // Its token may never come; one that does is revoked then.
+    host.later?.(revoked);
+    if (upload) return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
+    throw error;
+  }
 }
 
 const receivedNothing = () => new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
@@ -332,15 +373,18 @@ async function forward(context: Pick<GitHost, "calls"> & { readonly repo: string
   return { unpack: answer.unpack, errors };
 }
 
-async function forwardPush(body: Uint8Array, context: GitHost & {
+async function forwardPush(body: Uint8Array, given: GitHost & {
   readonly repo: string; readonly remote: string; readonly defaultBranch: string;
   readonly authorization: string; readonly revoke: () => Promise<unknown>;
   readonly budget?: ReturnType<typeof refusedByBudget>;
   /** The default branch, when this push created the repository with it. */
   readonly made?: Made;
+  /** The pusher is a `ci push` that wants to know what this push did here. */
+  readonly tellCalls?: boolean;
   /** What the pusher's project calls its default branch, in a repository that exists. */
   readonly project?: string;
 }): Promise<Response> {
+  const ran = new RunSteps(), context = { ...given, ran };
   const { repo, defaultBranch } = context;
   const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
@@ -368,6 +412,8 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   if (atomic && results.size) forwarded.length = 0;
   const now = forwarded.filter(update => !held.includes(update));
   if (now.length) {
+    // Nobody waits for it, and without it the push goes on as well, only later.
+    if (running.length && !budget.refused) void context.prepare?.(repo, context.remote, gated[0] && { branch: defaultBranch, commit: gated[0].after }).catch(error => console.warn("[git] not prepared", String(error)));
     const answer = await forward(context, now, capabilities, pack, shallow);
     unpack = answer.unpack;
     for (const update of now) {
@@ -381,10 +427,13 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
   const stored = Date.now();
 
   const finish = async (progress: (line: string) => void) => {
-    budget.lines.forEach(progress);
+    // What it says about the push, not about a run: an agent that gets only the result reads it too.
+    const notes: string[] = [], note = (line: string) => { notes.push(line); progress(line); };
+    let earlier: AnsweredBy | undefined;
+    budget.lines.forEach(note);
     if (context.made) {
-      progress(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
-      if (context.made.guessed) progress(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
+      note(`${repo} is new, and ${context.made.branch} is its protected branch: only commits that pass land there`);
+      if (context.made.guessed) note(`that can't be changed later. ${context.made.refused ? `${context.made.refused} can't be protected: use letters, digits, ".", "_", "-" and "/", with a letter or digit first`
         : `If your project's main branch is ${context.made.other ? `${context.made.other}, as this clone says` : "another, such as master"}, push that one first, to a new repository name`}`);
     }
     // Beside the run's start, not before it: the pusher's checks don't wait on it.
@@ -405,7 +454,8 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
-        if ("answered" in run) return progress(`✓ ${label}: checks passed, nothing they read changed: ${context.runUrl(run.instanceId)}`);
+        if ("answered" in run) earlier = run.answered;
+        if ("answered" in run) return progress(`✓ ${label}: ${run.answered.why ?? nothingChanged}: ${context.runUrl(run.instanceId)}`);
         const signal = gated.length ? decided.signal : undefined;
         if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
@@ -418,9 +468,9 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     const theirs = context.project !== defaultBranch && branches.some(({ ref }) => ref === `refs/heads/${context.project}`);
     if (branches.length && (!gated.length || theirs) && !context.made?.guessed) tasks.push((async () => {
       if (gated.length || await branchHead(context.environment, repo, defaultBranch) !== zero)
-        return theirs ? progress(`${context.project} isn't protected, so failing commits move it too: this repository's protected branch is ${defaultBranch}, and that can't be changed later. To protect ${context.project}, push it first, to a new repository name`) : undefined;
+        return theirs ? note(`${context.project} isn't protected, so failing commits move it too: this repository's protected branch is ${defaultBranch}, and that can't be changed later. To protect ${context.project}, push it first, to a new repository name`) : undefined;
       const pushed = branches[0]!.ref.slice(11);
-      progress(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
+      note(`nothing lands from ${pushed}: this repository's protected branch is ${defaultBranch}, which has no commit yet. If ${pushed} is what you deploy: git push <remote> ${pushed}:${defaultBranch}`);
     })().catch(error => console.warn("[git] default branch not read", String(error))));
     // `ci setup`: start the build of the project's image. Nothing waits for it.
     for (const update of updates) if (context.setupImage && update.ref.startsWith(setupRefs) && update.after !== zero && !results.get(update.ref))
@@ -431,8 +481,8 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
       })().catch(error => progress(`the project's image was not built, so checks install: ${String(error).slice(0, 200)}`)));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress, queued));
-    })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
+      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; }));
+    })().catch(error => { results.set(update.ref, isNotAnswering(error) ? notAnswering : `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
     if (held.length) {
@@ -453,8 +503,12 @@ async function forwardPush(body: Uint8Array, context: GitHost & {
     }
     await Promise.all(tasks);
     // From where the code is stored: the push before it is Git's and the network's.
-    if (checked) progress(`CI ${((Date.now() - stored) / 1000).toFixed(1)} s · ci profile`);
-    context.calls?.log("POST git-receive-pack", { stored: stored - received });
+    const ended = Date.now(), took = ran.take(), run = took.runs[0] ?? earlier?.run;
+    const made = context.calls?.log("POST git-receive-pack", { stored: stored - received });
+    // First: a `ci push` that has it shows its own end.
+    if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200), ended,
+      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
+    if (checked) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 
@@ -512,11 +566,11 @@ export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, att
 }
 
 async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
-  progress: (line: string) => void, queued: () => void): Promise<string | undefined> {
+  progress: (line: string) => void, queued: () => void, answered: (by: AnsweredBy) => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
-    using artifacts = await context.environment.ARTIFACTS.get(repo);
+    using artifacts = await answering("repository", () => context.environment.ARTIFACTS.get(repo), unused => unused[Symbol.dispose]?.());
     const refused = await (context.calls ?? untimed).time("worker", "descends", () => descends(artifacts, update.after, update.before)).then(on => on ? undefined : `not a fast-forward of ${branch}`,
       error => { if (error instanceof MissingObject) return unreadable(branch, error.what); throw error; });
     if (refused) {
@@ -530,21 +584,26 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {
-    const status = await retryInternal(() => queue.poll(id, seen), context.pollMs);
+    // It waits there. A deploy restarts the Object under it, so any error is worth another call: it only reads.
+    const status = await retryInternal(() => queue.poll(id, seen, { following: following?.runId, ms: context.pollMs ?? 2000 }), context.pollMs, 5, () => true);
     // The run it follows failed: let the follower print what failed (the run's error) before the
     // queue says so. A busy run's events never go quiet, so the queue often hears it first.
     if (following && status.done && "error" in status.done && status.done.runId === following.runId) await following.done;
-    status.lines.forEach(line => progress(line));
-    seen = status.seen;
-    // Stream the run that decides this push now; a rebuild behind a failed entry starts another.
-    if (status.runId && status.runId !== following?.runId || status.done) {
+    // One that passed lands within the second: its last lines come first, if they come soon.
+    if (following && status.done && "landed" in status.done) await Promise.race([following.done, new Promise(resolve => setTimeout(resolve, Math.min(500, context.pollMs ?? 500)))]);
+    // The run that decides this push: a rebuild behind a failed entry starts another. The old one's last lines come
+    // before the queue's about the new one, or they read as the new one's.
+    const other = status.runId && status.runId !== following?.runId || status.done;
+    if (other) {
       following?.stop.abort();
       await following?.done;
       following = undefined;
-      if (status.runId && !status.done) {
-        const stop = new AbortController();
-        following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
-      }
+    }
+    status.lines.forEach(line => progress(line));
+    seen = status.seen;
+    if (other && status.runId && !status.done) {
+      const stop = new AbortController();
+      following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
     }
     if (status.done) {
       if ("landed" in status.done) {
@@ -554,19 +613,20 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         // push, and `effect-ci push` asks its approvals. The branch already moved: its outcome is reported,
         // never a rejection.
         const main = landedRunId(repo, branch, landed);
+        if (status.done.by) answered(status.done.by);
         if (!status.done.answered && await runState(context.workflow, main).catch(() => undefined))
           await follow(context, main, progress, `${short(landed)} on ${branch}`, undefined, async () => await context.waiting?.(repo, branch, main) ?? []).catch(() => undefined);
         return undefined;
       }
       return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;
     }
-    await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
   }
 }
 
 /** Stream a run's output on Git's progress channel until it ends. */
 async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal, waiting?: () => Promise<ReadonlyArray<string>>) {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
+  context.ran?.follow(instanceId);
   let cursor: number | undefined;
   const asked = new Set<string>();
   // An error's lines already shown: a check's error comes again in the run's (#839).
@@ -618,11 +678,12 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         try { event = JSON.parse(line); } catch { continue; }
         if (typeof event.eventId === "number") cursor = event.eventId;
         waits.saw(event);
+        context.ran?.saw(instanceId, event);
         if (/^workflow_(completed|errored|terminated)$/.test(event.type ?? "")) ended = event;
         const end = checkEndOf(event);
         if (end) {
           if (end.result === "failed" && !end.optional) failures.add(end.check);
-          if (end.failure) explained.add(end.check);
+          if (end.failure || end.rejected) explained.add(end.check);
           for (const text of checkEndLines(end)) progress(text);
           continue;
         }
@@ -652,19 +713,21 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       // before the push got to follow it (a busy host).
       if (!ended) await read(async () => true);
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
+      let superseded: string | undefined;
       if (outcome === "failed") {
         const status = ended?.error ? ended : await context.workflow.get(instanceId).then(instance => instance.status()).catch(() => undefined);
         const message = (status as { error?: { message?: unknown } } | undefined)?.error?.message;
+        superseded = supersededBy(message);
         const said = failures.size > 0 && [...failures].every(check => explained.has(check));
         if (typeof message === "string" && !said) for (const line of errorLines({ error: { message } })) progress(line);
       }
       const newer = outcome === "passed" ? replacedBy(ended?.output ?? await context.workflow.get(instanceId).then(instance => instance.status()).then(status => status.output, () => undefined)) : undefined;
-      progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
+      progress(newer ? `↷ ${label}: replaced by ${newer.commit.slice(0, 7)}, which landed later: ${context.runUrl(newer.run)}` : superseded ? `↷ ${label}: superseded by ${superseded}` : outcome === "passed" ? `✓ ${label}: checks passed` : `✗ ${label}: checks failed${failures.size ? `: ${[...failures].join(", ")}` : ""}`);
       return outcome;
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
     // A stream with nothing new yet: wait before asking again.
-    if (count <= 0) await new Promise(resolve => setTimeout(resolve, quietMs));
+    if (count <= 0 && !signal?.aborted) await new Promise(resolve => setTimeout(resolve, quietMs));
   }
   return "running" as const;
 }
@@ -719,14 +782,17 @@ export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
 };
 
 /** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
-export const checkEndLines = ({ check, result, optional, dependencies, why, failure }: CheckEnd): ReadonlyArray<string> => {
+export const checkEndLines = ({ check, result, optional, dependencies, why, commit, failure, because, rejected }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
+  const ran = result !== "cancelled" && because ? whyRan(because) : undefined;
   const one = (line: string) => line.replace(/[\r\n]+/g, " ");
-  if (result !== "failed") return [one(`${mark} ${check}: ${result}${about ? `, ${about}` : ""}`)];
+  if (result === "reused") return [one(`${mark} ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`)];
+  if (rejected) return [one(`${mark} ${check}: ${rejected}`)];
+  if (result !== "failed") return [one(`${mark} ${check}: ${[result === "passed" ? "ran" : result, ran, about].filter(Boolean).join(", ")}`)];
   const how = [...(optional ? ["optional"] : []), ...(failure ? [failure.exitCode === undefined ? "no exit code" : `exit ${failure.exitCode}`] : [])];
-  return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}`),
+  return [one(`${mark} ${check}: failed${how.length ? ` (${how.join(", ")})` : ""}${ran ? `, ${ran}` : ""}`),
     ...(failure ? [...(failure.lines.length ? failure.lines : ["It printed nothing."]), `Everything it prints: ci run ${failure.target}`] : []),
     ...(about ? [about] : [])].map((line, index) => index ? `  ${one(line)}` : line);
 };
@@ -775,6 +841,8 @@ export const approvalLines = (approval: PushApproval): string[] => [
 export const eventLines = (event: RunEvent): string[] => {
   // A failed step or run: its error is what the pusher needs to read.
   if (typeof event.error?.message === "string" && event.error.message.trim()) {
+    // Not a failure, and its check's own line says so.
+    if (supersededBy(event.error.message)) return [];
     // A step that stopped to report an approval request: the host asks it next, so it is no failure.
     // The run's own error (no event type) still shows, should the host fail to ask.
     if (event.type && event.error.message.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker))) return [];

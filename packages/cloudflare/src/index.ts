@@ -15,14 +15,14 @@ import {
 } from "cloudflare:workers"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
-import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, restoredBaseline } from "./source-checkout.ts"
+import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, imageInstallName, restoredBaseline, useImageInstall } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
-import { execLine, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
+import { execLine, hostInstall, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
 export { span, SpanLog, spanSteps, type SpanAttributes } from "./spans.ts"
 export type { TimedSpan, Where } from "./setup-times.ts"
-import { awaitCapturedCommand, capturedCommand, readCapturedCommand } from "./captured-command.ts"
+import { awaitCapturedCommand, callsFile, capturedCommand, readCapturedCommand } from "./captured-command.ts"
 import { makeHostAttemptHandler, type HostAttemptHandler } from "./host-attempt.ts"
 export { makeHostAttemptHandler, type HostAttemptHandler, type HostAttemptContext } from "./host-attempt.ts"
 import { makeCommandStepExecutor } from "./command-step.ts"
@@ -35,15 +35,16 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
-import { recordStoredResult, runSuperseded, sealedVariables, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
-import { checkEventType, checkLaunchId, checkOutcome, type CheckLaunch, type CheckOutcome } from "./check-launch.ts"
+import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { checkEventType, checkLaunchId, beforeOutput, checkOutcome, type BeforeRan, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
+export type { CommandRan } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
 export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, approvedResult, artifactsChanges, branchCoordinator, branchSupersede, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
-  type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
+  BranchState, approvedResult, artifactsChanges, branchCoordinator, branchSupersede, queueCoordinator, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
+  type Because, type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 
 class RunnerOperationError extends Error {
@@ -210,9 +211,13 @@ interface WorkspaceContainerStub {
   readonly claimLineage: (stepId: string, revisionId: string) => Promise<boolean>
   readonly commitLive: (name: string, commit: WorkspaceCommit) => Promise<ContainerSnapshotValue>
   readonly realizeLive: (revisionId: string) => Promise<ContainerSnapshotValue>
-  readonly hasForkCheckout: (revisionId: string) => Promise<boolean>
+  readonly hasForkCheckout: (...fork: ForkCheckout) => Promise<boolean>
   readonly checkoutFork: (...fork: ForkCheckout) => Promise<void>
+  readonly checkoutAhead: (...fork: ForkCheckout) => Promise<void>
+  readonly stopAhead: (reason: string) => Promise<void>
+  readonly wake: () => Promise<void>
   readonly startFork: (revisionId: string, repository: string, revision: string, options?: WorkspaceContainerOptions) => Promise<void>
+  readonly startAhead: (revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number) => Promise<void>
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
   readonly getCachedFingerprint: () => Promise<string | undefined>
   readonly putCachedFingerprint: (fingerprint: string) => Promise<void>
@@ -281,6 +286,8 @@ interface LaunchRecord {
   readonly capture?: string
   /** Whether its command ever started: written just before it does. Undefined: from before this was recorded. */
   readonly begun?: boolean
+  /** What ran before its command, once that passed. */
+  readonly before?: BeforeRan
   /** Its check on the branch, whose record has no result yet (recordStoredResult), and the host's description of the run.
    * `ships`: an older commit's may run after it, and must see that it passed. */
   readonly attempt?: { readonly id: string; readonly context: unknown; readonly ships: boolean }
@@ -317,7 +324,7 @@ const withoutResult = (record: LaunchRecord | undefined, reason: string) => reco
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
   /** The capture directory of the launched check whose command runs next (launchCheck). */
-  private checkCapture: { readonly directory: string; readonly begins: () => Promise<void> } | undefined
+  private checkCapture: { readonly directory: string; readonly begins: () => Promise<void>; readonly around: SpanLog; readonly calls: (calls: ReadonlyArray<TimedSpan>) => void } | undefined
 
   /** Host enrollment only. The first prototype supports trusted command-only
    * compute, without cache restoration or post-command effects. */
@@ -392,7 +399,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
   /** The branch's supersession for a check launched with `supersede` (check-launch.ts), from the
    * host's run description. Default: none, so the check runs as is. */
-  protected async checkSupersede(_context: unknown): Promise<SupersedeOptions | undefined> { return undefined }
+  protected async checkSupersede(_context: unknown, _calls?: SpanLog): Promise<SupersedeOptions | undefined> { return undefined }
 
   /** Sends a launched command's outcome to its run (`instance.sendEvent`). A host that launches
    * checks binds its Workflow here. */
@@ -451,6 +458,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const redact = (bytes: ArrayBuffer) => secrets.reduce((text, value) => text.replaceAll(value, "[REDACTED]"), decoder.decode(bytes))
       outcome = output ? checkOutcome({ exitCode: output.exitCode, stdout: redact(output.stdout), stderr: redact(output.stderr) })
         : { ...withoutResult(record, container.running ? hostFailed : containerStopped), ...await ranOutOfMemory(() => this.container()) }
+      if ("exitCode" in outcome && record.before) outcome = { ...outcome, before: record.before }
     } catch (error) {
       console.warn("[check-launch] reattach failed", { key, error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : typeof error })
       outcome = { ...withoutResult(record, containerStopped), ...await ranOutOfMemory(() => this.container()) }
@@ -507,14 +515,19 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     // Its command writes its result into `capture`, which a next incarnation reads (resumeLaunches).
     // A launch reported as never started never starts: its command may be on its way when something else fails.
     let begun = false, over = false
+    /** What ran inside its command, once that ended. */
+    let calls: ReadonlyArray<TimedSpan> = [], because: Because | undefined, before: BeforeRan | undefined
+    /** What this Object did around that command. */
+    const around = new SpanLog()
+    around.attributes = { ...this.spans.attributes, "ci.run": launch.instance, "ci.step": stepId }
     const execute = async (text: string, attempt?: string) => {
       if (this.stopped) throw new Error(this.stopped)
-      this.checkCapture = { directory: capture, begins: async () => {
+      this.checkCapture = { directory: capture, around, calls: made => { calls = made }, begins: async () => {
         if (over) throw new Error("Its launch is over")
         begun = true
         const record = await this.ctx.storage.get<LaunchRecord>(key)
         if (!record) return
-        await this.ctx.storage.put(key, { ...record, begun: true, ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
+        await this.ctx.storage.put(key, { ...record, begun: true, ...(before ? { before } : {}), ...(attempt && launch.supersede ? { attempt: { id: attempt, context: launch.supersede.context, ships: Object.keys(launch.supersede.variables ?? {}).length > 0 } } : {}) } satisfies LaunchRecord)
         await this.ctx.storage.sync()
       } }
       return span(`exec: ${execLine(launch.command) ?? "a command of the project"}`, { ...this.spans.attributes, "ci.where": "exec", "ci.run": launch.instance, "ci.step": stepId }, () =>
@@ -523,18 +536,31 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         .then(async result => {
           const record = await this.ctx.storage.get<LaunchRecord>(key)
           if (record && !record.outcome) {
-            await this.ctx.storage.put(key, { ...record, result: checkOutcome(result) } satisfies LaunchRecord)
+            await this.ctx.storage.put(key, { ...record, result: { ...checkOutcome(result), ...(before ? { before } : {}) } } satisfies LaunchRecord)
             await this.ctx.storage.sync()
           }
           return result
         })
         .finally(() => { this.checkCapture = undefined })
     }
+    /** Its result, when the command may not start after it. */
+    const runBefore = async ({ command, cwd, environment }: NonNullable<CheckLaunch["before"]>): Promise<CheckOutcome | undefined> => {
+      if (this.stopped) throw new Error(this.stopped)
+      const name = execLine(command) ?? "a command of the host", start = Date.now()
+      const result = await span(`exec: ${name}`, { ...around.attributes, "ci.where": "exec" }, () =>
+        this.execute(command, cwd, stepId, revision, cachePaths, root, options, environment))
+      const ran: TimedSpan = { name, where: "exec", start, end: Date.now(), ...(hostInstall(command) ? { install: true as const } : {}) }
+      if (result.exitCode !== 0) return { ...checkOutcome(result), before: { stdout: "", stderr: "", span: ran, failed: true } }
+      before = { stdout: beforeOutput(result.stdout), stderr: beforeOutput(result.stderr), span: ran }
+      return undefined
+    }
     /** Set once the branch's record has this check's result. */
     let recorded = false
     const work = (async (): Promise<CheckOutcome> => {
       try {
-        const branch = launch.supersede && await this.checkSupersede(launch.supersede.context)
+        const [failed, branch] = await Promise.all([launch.before && runBefore(launch.before),
+          launch.supersede && around.time("worker", "checkSupersede", () => this.checkSupersede(launch.supersede!.context, around))])
+        if (failed) return failed
         // Push-driven: the branch's coordinator sends this Object its events (branchEvent).
         const supersede = branch && { ...branch, subscribe: async (listener: (event: BranchEvent) => void) => {
           const watcher = this.ctx.id.toString()
@@ -548,10 +574,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         const result = checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
+          readFiles: paths => around.time("exec", "read back what it read", () => this.readFiles(paths, cwd, stepId, revision, options)),
           interrupt: reason => this.interrupt(reason),
+          because: why => { because = why },
         }) : await execute(command))
         recorded = true
-        return result
+        const did = [...around.take(), ...calls].sort((a, b) => a.start - b.start)
+        return "exitCode" in result ? { ...result, ...(did.length ? { calls: did } : {}), ...(because ? { because } : {}), ...(before ? { before } : {}) } : result
       } catch (error) {
         // Never forward the cause: it may name host details. The run reports the command's identity.
         // The operator's log gets the message (the run never does): a lost result must say why.
@@ -594,14 +623,17 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       },
       release: async key => { await pack(key).release() },
       has: async key => pack(key).has(),
+      base: async repository => pack(`${repository}:main-base`).base(),
     }
   }
 
-  /** `revision`'s nearest first-parent ancestors, nearest first (a host that reads commits
-   * overrides it): a stored one is a checkout's baseline. */
-  protected async checkoutAncestors(_repository: string, _revision: string): Promise<ReadonlyArray<string>> {
-    return []
-  }
+  /** `revision`'s nearest first-parent ancestors, nearest first and read as they are asked for (a host that
+   * reads commits overrides it): a stored one is a checkout's baseline. */
+  protected async *checkoutAncestors(_repository: string, _revision: string): AsyncGenerator<string> {}
+
+  /** The commit is known, and its check starts seconds later: a host may read now what the check's reuse
+   * questions compare. Reads only, and nothing waits for it. */
+  protected async prepareQuestions(_repository: string, _revision: string): Promise<void> {}
 
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
@@ -861,7 +893,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       console.info("[workspace] setup", { ms: setupMs, startMs: await up, image: imageProvisioned ? "provisioned" : "fresh" })
       // The image already had everything (a baked image): starting it beats restoring a snapshot.
       // A snapshot of an image with baked node_modules restores slower than the image starts.
-      const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker]).then(run => run.output())).exitCode === 0
+      const baked = provisioned && (await container.exec(["test", "-f", bakedNodeModulesMarker, "-o", "-f", `/workspace/${imageInstallName}`]).then(run => run.output())).exitCode === 0
       if (provisioned && (baked || setupMs < provisionedByImageMs)) {
         if (!imageProvisioned) await provisioned.decline(provisionedByImage).catch(() => undefined)
       } else if (provisioned && !this.provisioning) {
@@ -1038,7 +1070,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     providedEnvironment?: Record<string, string>,
     bindings?: Record<string, string>,
   ): Promise<ContainerExecutionResult> {
-    const processVisible = (await this.configureOutbound(providedEnvironment)) ?? providedEnvironment
+    const checkCapture = businessCommand ? this.checkCapture : undefined
+    const outbound = () => this.configureOutbound(providedEnvironment)
+    const processVisible = (await (checkCapture ? checkCapture.around.time("worker", "configureOutbound", outbound) : outbound())) ?? providedEnvironment
     const hostEnvironment = await this.processEnvironment(command, cwd)
     const environment = bindings || (processVisible && Object.keys(processVisible).length)
       ? { ...hostEnvironment, ...processVisible, ...bindings } : hostEnvironment
@@ -1049,12 +1083,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const argv = [...this.processCommand(command, cwd, options)]
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
-    const checkCapture = businessCommand ? this.checkCapture : undefined
     if (checkCapture) {
       this.checkCapture = undefined
       try { await this.container().setInactivityTimeout(containerOutlivesObjectMs) }
       catch (error) { console.warn("[check-launch] its Container may stop with this Object", String(error)) }
-      await checkCapture.begins()
+      await checkCapture.around.time("worker", "storage.sync", checkCapture.begins)
     }
     // Any failure: the kernel may kill a test runner's worker, and the runner, or `effect-ci run`, ends with 1.
     const killed = async (exitCode: number) => businessCommand && exitCode !== 0 ? await ranOutOfMemory(() => this.container()) : {}
@@ -1065,13 +1098,18 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       // Scrubbed in the Container too: a next incarnation reads the capture without these values.
       const redactEnv = [...Object.keys(bindings ?? {}), ...Object.entries(providedEnvironment ?? {})
         .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value.length >= 4 ? [name] : [])]
+      const asked = Date.now()
       const output = await capturedCommand({ argv,
         ...(redactEnv.length ? { redactEnv } : {}),
         directory: this.recording?.directory ?? checkCapture?.directory ?? `/tmp/effect-ci-command-${crypto.randomUUID()}`,
         ...(this.recording || checkCapture ? { retain: true } : {}),
         running: () => this.container().running,
-        exec: args => this.container().exec([...args], execOptions),
+        exec: args => this.container().exec([...args], execOptions && checkCapture && command.some(text => text.includes("# effect-ci run ")) ? { ...execOptions, env: { ...execOptions.env, [CIInternal.callsName]: callsFile(checkCapture.directory) } } : execOptions),
       })
+      const [first] = output.calls ?? [], last = output.calls?.at(-1)
+      if (first && last) checkCapture?.around.add({ name: "container.exec", where: "exec", start: Math.min(asked, first.start), end: first.start },
+        { name: "read its result back", where: "exec", start: last.end, end: Math.max(last.end, Date.now()) })
+      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2) })))
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
       return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)), ...await killed(output.exitCode) }
@@ -1099,6 +1137,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** `interrupt`, without waiting the 2–3 s a Container takes to go: its run has nothing left to ask it. */
   async release(reason: string): Promise<void> {
+    await this.ctx.storage.put("released", true)
     await this.stopBy(Date.now(), reason)
     this.ctx.waitUntil(this.stopDue())
   }
@@ -1123,6 +1162,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const starting = this.forking && await within(this.forking.done.catch(() => undefined), this.stopTimeout).then(() => false, () => true)
       await within(this.interrupt(stop.reason), this.stopTimeout)
       if (starting) throw new Error("It was still starting")
+      // Whoever still needs it starts it again.
+      this.forking = undefined
     } catch (error) {
       if (tries < stopTries) return console.warn("[workspace] not stopped; trying again", String(error))
       console.error(`[workspace] not stopped after ${tries} tries; Cloudflare stops it once this Object is idle`, String(error))
@@ -1253,6 +1294,32 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return this.spans.take()
   }
 
+  /** The stored ancestor a checkout of `revision` starts from: only the commits after it come from upstream (or the store:
+   * the push prefetched them). Asked for once, as soon as the commit is known; with a token, those commits are fetched too. */
+  private gitAhead(repository: string, revision: string, token?: string): Promise<string | undefined> {
+    this.questionsAhead(repository, revision)
+    const packs = this.gitPackCache()
+    if (!packs) return Promise.resolve(undefined)
+    const started = Date.now(), key = `${repository} ${revision}`
+    const ask = () => checkoutBaseline(repository, revision, this.checkoutAncestors(repository, revision), packs).catch(() => undefined)
+    if (this.ahead?.key !== key) this.ahead = { key, baseline: ask() }
+    // Asked at the push, it may have come before the commit it could start from was stored: asked again for the checkout.
+    else if (token && !this.ahead.prefetch) this.ahead.baseline = this.ahead.baseline.then(found => found ?? ask())
+    const { ahead } = this
+    if (token) ahead.prefetch ??= ahead.baseline.then(baseline => prefetchCheckout(repository, revision, token, packs, fetch, baseline))
+      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
+    return ahead.baseline
+  }
+  private ahead: { readonly key: string; baseline: Promise<string | undefined>; prefetch?: Promise<void> } | undefined
+  /** `prepareQuestions`, once for a commit. */
+  private questionsAhead(repository: string, revision: string): void {
+    const key = `${repository} ${revision}`
+    if (this.questioned === key || !this.gitPackCache()) return
+    this.questioned = key
+    this.ctx.waitUntil(this.prepareQuestions(repository, revision).catch(error => console.warn("[supersede] not prepared", String(error))))
+  }
+  private questioned: string | undefined
+
   private async checkOut(
     repository: string,
     revision: string,
@@ -1264,15 +1331,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const started = Date.now()
     this.spans.attributes = { "ci.commit": revision }
     // The commit's pack, fetched while the Container starts: the fetch below reads it.
-    const packs = token ? this.gitPackCache() : undefined
-    // A stored ancestor's pack: only the commits after it come from upstream (or the store: the
-    // push prefetched them).
-    const ancestors = this.checkoutAncestors(repository, revision).catch((): ReadonlyArray<string> => [])
-    const baselineChoice = packs ? ancestors
-      .then(ancestors => checkoutBaseline(repository, revision, ancestors, packs)).catch(() => undefined) : Promise.resolve(undefined)
-    const prefetch = packs && baselineChoice.then(baseline => prefetchCheckout(repository, revision, token!, packs, fetch, baseline))
-      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
-    void prefetch
+    const baselineChoice = token ? this.gitAhead(repository, revision, token) : Promise.resolve(undefined)
+    this.ahead = undefined
     await this.ensureRunning(options)
     const running = Date.now()
     await this.markMutation()
@@ -1329,7 +1389,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const fetchCommit = (depth: ReadonlyArray<string>, commit: string) => this.spans.time("exec", ["git fetch --no-tags", ...depth].join(" "), () => this.run(["git", ...gitPolicy, "-C", targetDirectory, "fetch", "--no-tags", ...depth, remote, commit]))
       // A restored workspace (a snapshot with a checkout) already holds an ancestor:
       // pinned as the baseline ref, the fetch below brings only the commits after it.
-      const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, await ancestors) : undefined
+      const restored = existing ? await restoredBaseline(argv => this.run([...argv]), targetDirectory, revision, this.checkoutAncestors(repository, revision)).catch(() => undefined) : undefined
       const baseline = !existing ? await this.spans.time("worker", "checkoutBaseline", () => baselineChoice) : undefined
       // From a baseline: its pack from the store, then only the commits after it (they descend
       // from it, so the shallow repository's `have` bounds the fetch). Any failure: the plain fetch.
@@ -1363,15 +1423,21 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       }
 
       lap("checkout")
-      // A cache snapshot is transport, not the next run's source workspace. Keep
-      // only the declared cache directories; stale outputs and dependencies go away.
-      // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
-      // kept only when this checkout has that exact lockfile, so its install has nothing to do.
-      const baked = (await this.spans.time("exec", "sha256sum <lockfile>", () => this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker]))).exitCode === 0
-      if (baked) ms.baked = 1
-      const clean = await this.spans.time("exec", "git clean -ffdx", () => this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths)))
-      if (clean.exitCode !== 0) {
-        throw new Error(clean.stderr || clean.stdout || "git clean failed")
+      // The project's image: its install stays when this commit's would do the same (image-install.ts).
+      const image = await this.spans.time("exec", "use the image's install", () => this.run(["sh", "-c", useImageInstall, "sh", targetDirectory, ...cachePaths]))
+      if (image.exitCode === 0) console.info("[checkout]", image.stderr.trim())
+      else {
+        if (image.exitCode !== 3) console.warn("[checkout] the image's install isn't used", image.stderr.slice(-500))
+        // A cache snapshot is transport, not the next run's source workspace. Keep
+        // only the declared cache directories; stale outputs and dependencies go away.
+        // An image may carry node_modules installed from one lockfile (bakedNodeModulesMarker):
+        // kept only when this checkout has that exact lockfile, so its install has nothing to do.
+        const baked = (await this.spans.time("exec", "sha256sum <lockfile>", () => this.run(["sh", "-c", bakedNodeModulesCheck, "sh", targetDirectory, bakedNodeModulesMarker]))).exitCode === 0
+        if (baked) ms.baked = 1
+        const clean = await this.spans.time("exec", "git clean -ffdx", () => this.run(cleanCheckoutCommand(targetDirectory, baked ? [...cachePaths, "node_modules"] : cachePaths)))
+        if (clean.exitCode !== 0) {
+          throw new Error(clean.stderr || clean.stdout || "git clean failed")
+        }
       }
       lap("clean")
     } finally {
@@ -1436,16 +1502,58 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return snapshot
   }
 
-  /** Whether this fork Container holds its own checkout of the run's checkout revision. */
-  async hasForkCheckout(revisionId: string): Promise<boolean> {
-    return this.container().running && await this.ctx.storage.get<string>("forkCheckout") === revisionId
+  /** Whether this fork Container holds its own checkout of the run's checkout revision. One that a push began counts
+   * only when it finished, in this very Container and from the same things: anything less, and the Container goes. */
+  async hasForkCheckout(...given: ForkCheckout): Promise<boolean> {
+    if (this.container().running && await this.ctx.storage.get<string>("forkCheckout") === given[0]) return true
+    if (!this.checkingOut && !await this.ctx.storage.get("early")) return false
+    if (this.checkingOut) await within(this.checkingOut.catch(() => undefined), this.earlyTimeout).catch(() => undefined)
+    const early = await this.ctx.storage.get<{ readonly from: string; readonly done?: true }>("early")
+    if (early?.done && early.from === checkedOutFrom(given) && this.container().running) {
+      await this.ctx.storage.put("forkCheckout", given[0])
+      await this.ctx.storage.delete("early")
+      this.workingCheckpointId = given[0]
+      return true
+    }
+    // Its Object restarted, it failed or it takes too long: its git may still write there, or left its work half done.
+    await this.stopStarting("Its early checkout didn't finish")
+    await this.ctx.storage.delete(["early", "workingMutation", "forkCheckout"])
+    return false
   }
+  private earlyTimeout = 30_000
+
+  /** `checkoutFork` before the run asks: from the push that made the run, in the Container `startAhead` started. Files
+   * only: nothing of the project runs, and the token stays with the host. It starts no Container. */
+  async checkoutAhead(...given: ForkCheckout): Promise<void> {
+    const [, repository, revision, targetDirectory, options, token] = given
+    // `ahead` last, with nothing awaited after it: once a run took the Container, the checkout is the run's.
+    if (await this.ctx.storage.get("released") || await this.ctx.storage.get("ahead") !== startedFrom(options ?? {}) || this.checkingOut) return
+    if (token) void this.gitAhead(repository, revision, token)
+    const checkOut = async () => {
+      // Before anything else: from here on, a run finds it finished or throws it away.
+      const early = { from: checkedOutFrom(given) }
+      await this.ctx.storage.put("early", early)
+      await this.forking?.done
+      // Last, with nothing awaited after it: `checkOut` starts a Container that isn't there.
+      if (await this.ctx.storage.get("released") || !this.container().running) throw new Error("Its Container is gone")
+      await this.checkOut(repository, revision, targetDirectory, options, token)
+      // Not when it was stopped meanwhile: another Container may be there by now.
+      if (this.checkingOut !== checkingOut || await this.ctx.storage.get("released") || !this.container().running) throw new Error("Its Container is gone")
+      await this.ctx.storage.delete("workingMutation")
+      this.dirty = false
+      await this.ctx.storage.put("early", { ...early, done: true })
+    }
+    const checkingOut = this.checkingOut = this.spans.time("worker", "checkout, begun by the push", checkOut)
+    try { await checkingOut } finally { if (this.checkingOut === checkingOut) this.checkingOut = undefined }
+  }
+  private checkingOut: Promise<void> | undefined
 
   /** A fork of the run's unchanged checkout: start a fresh Container from the
    * run's image and check the commit out, instead of restoring a snapshot. The
    * image provides the environment (tools, a prefetched dependency store); the
    * fork's own commands install from it. A lost fork checks out again. */
   async checkoutFork(...[revisionId, repository, revision, targetDirectory = defaultTargetDirectory, options = {}, token]: ForkCheckout): Promise<void> {
+    if (token) void this.gitAhead(repository, revision, token)
     // Started by startFork, its setup maybe still running: wait for it. A failed start is tried again.
     const { forking } = this
     this.forking = undefined
@@ -1463,17 +1571,71 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * steps time the start and the checkout apart. What the host sets up in it (nothing, in a baked
    * image) goes on meanwhile, and counts as the checkout's. */
   async startFork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions = {}): Promise<void> {
+    const early = await this.ctx.storage.get<string>("ahead")
+    if (early !== undefined) {
+      // Its run takes the Container, unless it would start another one: that one it starts itself.
+      if (early !== startedFrom(options)) await this.stopStarting("Its run starts from something else")
+      await this.ctx.storage.delete(["ahead", "stopBy"])
+    }
+    await this.fork(revisionId, repository, revision, options)
+  }
+
+  /** Called while a push still asks whether its checks must run: this Object's first start (~0.4 s) is over by the time
+   * they must. It does nothing else, and starts no Container. */
+  async wake(): Promise<void> {}
+
+  /** `startFork` before the run asks: from the push that makes the run. No secret is in it, and of the project
+   * at most its files (`checkoutAhead`). It stops after `keepMs` unless its run took it, and never starts for a check
+   * that already started or ended. */
+  async startAhead(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number): Promise<void> {
+    if (await this.ctx.storage.get("ahead") !== undefined || await this.ctx.storage.get("released") || this.forking || this.container().running) return
+    await this.ctx.storage.put("ahead", startedFrom(options))
+    await this.stopBy(Date.now() + keepMs, "Its run never used it")
+    await this.fork(revisionId, repository, revision, options, true)
+  }
+
+  /** The run that `startAhead` was for never came to be: its Container stops now, not after `keepMs`. One that a run took stays. */
+  async stopAhead(reason: string): Promise<void> {
+    if (await this.ctx.storage.get("ahead") === undefined) return
+    await this.stopBy(Date.now(), reason)
+    this.ctx.waitUntil(this.stopDue())
+  }
+
+  private async fork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, byPush = false): Promise<void> {
     this.spans.attributes = { "ci.commit": revision }
     if (this.forking?.revisionId !== revisionId) {
       if (this.container().running) return
-      await this.ctx.storage.delete(["workingMutation", "forkCheckout", "stopBy"])
+      await this.earlyOver()
+      await this.ctx.storage.delete(["workingMutation", "forkCheckout", "early", ...(byPush ? [] : ["stopBy"])])
+      // Needs no Container: what a checkout asks first is answered by the time it has one. A push looks for the
+      // commit it starts from itself (`checkoutAhead` comes after that): asked here too, both would read it from Artifacts.
+      if (byPush) this.questionsAhead(repository, revision)
+      else void this.gitAhead(repository, revision)
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
       const done = this.ensureRunning(options).finally(() => { this.onStarted = undefined })
-      this.ctx.waitUntil(done.catch(() => undefined))
-      this.forking = { revisionId, started, done }
+      const forking = this.forking = { revisionId, started, done }
+      // A failed start is no start: whoever asks next starts it again.
+      this.ctx.waitUntil(done.catch(() => { if (this.forking === forking) this.forking = undefined }))
     }
     const { started, done } = this.forking
     await Promise.race([started, done])
+  }
+
+  /** Stops this fork's Container, or the start still on its way, so another can start. */
+  private async stopStarting(reason: string): Promise<void> {
+    if (this.forking) await within(this.forking.done.catch(() => undefined), this.stopTimeout)
+    await within(this.interrupt(reason), this.stopTimeout)
+    if (this.container().running) throw new Error("Its Container still runs")
+    await this.earlyOver()
+    this.forking = undefined
+  }
+  /** A checkout that a push began ends with its Container, before another one starts: its next command would run there. */
+  private async earlyOver(): Promise<void> {
+    const { checkingOut } = this
+    if (!checkingOut) return
+    this.checkingOut = undefined
+    try { await within(checkingOut.catch(() => undefined), this.stopTimeout) }
+    catch (error) { this.checkingOut = checkingOut; throw error }
   }
   private forking: { readonly revisionId: string; readonly started: Promise<void>; readonly done: Promise<void> } | undefined
 
@@ -1605,6 +1767,21 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     return response.stdout
+  }
+
+  /** `readFile` for several, in one command of the Container. */
+  private async readFiles(paths: ReadonlyArray<string>, cwd: string, stepId: string, revision?: ContainerSnapshotValue,
+    options: WorkspaceContainerOptions = {}): Promise<ReadonlyArray<string | undefined>> {
+    const wrong = paths.find(path => path.startsWith("/") || path.split("/").includes(".."))
+    if (wrong !== undefined) throw new Error(`Workspace path must be relative: ${wrong}`)
+    await this.materialize(stepId, revision, options)
+    // No file knows the mark, so none can pass for two.
+    const mark = crypto.randomUUID()
+    const { exitCode, stdout, stderr } = await this.run(["/bin/sh", "-euc",
+      'm=$1; shift; for p; do if [ -e "$p" ]; then printf "%s+" "$m"; cat -- "$p"; else printf "%s-" "$m"; fi; done', "sh", mark, ...paths], cwd)
+    const read = stdout.split(mark).slice(1)
+    if (exitCode !== 0 || read.length !== paths.length) throw new Error(stderr || `Could not read ${paths.join(", ")}`)
+    return read.map(text => text.startsWith("+") ? text.slice(1) : undefined)
   }
 
   async exists(
@@ -1764,7 +1941,9 @@ export interface RunnerOptions {
    * check's) is launched in its Container's Durable Object, which sends the result to this Workflow
    * instance; the run waits on `step.waitForEvent` instead of holding an RPC or polling. `context`
    * describes the run to the Object's `checkSupersede`. */
-  readonly checkEvents?: { readonly instanceId: string; readonly context?: unknown }
+  readonly checkEvents?: { readonly instanceId: string; readonly context?: unknown
+    /** What ran inside a step's command and why it ran, for people only: the event's own payload isn't in the run's events. */
+    readonly ran?: (stepId: string, what: CommandRan) => void }
   /** A host-wide cap on Containers (COST-GUARD): before a step's first event-driven launch, its
    * run asks for a slot. Refused, the run waits on `eventType(stepId)`, which the host sends when
    * a slot frees: no poll, no failure. The host frees the slot when the step ends; a step that
@@ -1854,6 +2033,8 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
   /** Event-driven commands (`RunnerOptions.checkEvents`): the run's parameters are the context
    * its Container's Durable Object builds the check's supersession from. */
   readonly checkEvents?: boolean
+  /** What ran inside a step's command, and why it ran (`RunnerOptions.checkEvents.ran`). */
+  readonly commandRan?: (parameters: Parameters, stepId: string, what: CommandRan) => void
   /** A host-wide Container cap (`RunnerOptions.containerSlots`), for this run. */
   readonly containerSlots?: (environment: Environment, context: {
     readonly exports: unknown; readonly instanceId: string; readonly parameters: Parameters
@@ -1889,6 +2070,33 @@ export interface WorkflowEntrypointOptions<Environment extends WorkflowEnvironme
 /** The Container Object an action forked from the run's workspace runs in: one per action. */
 export const forkedWorkspaceName = (workspaceId: string, stepId: string) => `${workspaceId}:step=${stepId}`
 
+/** A step's own Container: the run's, with the memory the step asked for. */
+const containerWithMemory = <O extends WorkspaceContainerOptions | undefined>(container: O, memory: number | undefined): O | WorkspaceContainerOptions =>
+  memory === undefined ? container : { ...container, instance: withMemory(container?.instance ?? defaultInstance, memory) }
+
+/** The options a Container started from, to tell whether another start would be the same. */
+const startedFrom = (options: WorkspaceContainerOptions) => JSON.stringify(options)
+/** What a checkout was made from: all but its token. */
+const checkedOutFrom = ([revisionId, repository, revision, targetDirectory = defaultTargetDirectory, options = {}]: ForkCheckout) =>
+  JSON.stringify([revisionId, repository, revision, targetDirectory, startedFrom(options)])
+
+/** The Container of a run's check before the run asks for it, as the run would start it. */
+export const checkAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs }: {
+  readonly workspaceId: string; readonly repository: string; readonly revision: string; readonly stepId: string
+  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number }) => {
+  const object = binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub
+  const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, CIInternal.memoryMib(memory))
+  return {
+    start: () => object.startAhead(id, repository, revision, options, keepMs),
+    checkout: (token: string | undefined) => object.checkoutAhead(id, repository, revision, undefined, options, token),
+    stop: (reason: string) => object.stopAhead(reason),
+  }
+}
+
+/** Wakes the Object of a run's check, with no Container (`wake`). */
+export const wakeCheck = (binding: { getByName(name: string): unknown }, workspaceId: string, stepId: string): Promise<void> =>
+  (binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub).wake()
+
 export const makeRunner = (options: RunnerOptions): Runner => {
   if (options.commandEnvironment && options.durableCommands) throw new Error("Ephemeral workload credentials cannot be recorded in durable commands")
   // A check supersedes in its Container's Object, which hears its branch's events: nothing polls.
@@ -1901,7 +2109,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const recordedCommands = new Set<string>()
   const launchSequences = new Map<string, number>()
   /** Each step's commands that ran by event, in order: a relaunch in a fresh Container runs them again first. */
-  const launched = new Map<string, Array<{ readonly command: string; readonly bound?: Record<string, string> }>>()
+  const launched = new Map<string, Array<{ readonly command: string; readonly bound?: Record<string, string>; readonly before?: CI.CommandBefore }>>()
   const bodyOperation = <A>(stepId: string, name: string, operation: () => Promise<A>): Promise<A> =>
     activeBodies.has(stepId) ? operation() : options.step.do(name, operation as () => Promise<any>) as Promise<A>
   const fileOperation = <A>(stepId: string, kind: "read" | "exists", operation: () => Promise<A>): Promise<A> => {
@@ -1923,11 +2131,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   /** A command killed for want of memory says how to give its step more. No retry: it would be killed again. */
   const killed = <R extends CI.CommandExecutionResult & { readonly outOfMemory?: true }>(stepId: string, result: R): R =>
     result.outOfMemory ? { ...result, stderr: `${result.stderr}\n${memoryHint(stepId)}\n` } : result
-  const stepContainer = (stepId: string): WorkspaceContainerOptions | undefined => {
-    const memory = stepMemory.get(stepId)
-    return memory === undefined ? options.container
-      : { ...options.container, instance: withMemory(options.container?.instance ?? defaultInstance, memory) }
-  }
+  const stepContainer = (stepId: string) => containerWithMemory(options.container, stepMemory.get(stepId))
   const primaryName = options.workspaceId
   const primary = options.binding.getByName(primaryName) as unknown as WorkspaceContainerStub
   let fanout: ReadonlyArray<string> | null | undefined
@@ -1984,7 +2188,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   /** Before a fork of the plain checkout runs anything: its own fresh checkout,
    * in the run's image. Called inside the journaled operation that needs it. */
   const forkFrom = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
-    if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id)) return
+    if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId))) return
     await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
   /** A host-wide Container cap: the step waits for a slot before its Container first starts. */
@@ -2177,12 +2381,13 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     executor: {
       handlesStepOptions: true,
       supportsEnv: true,
+      runsBefore: stepId => !!options.checkEvents && !activeBodies.has(stepId),
       prepareStep: (stepId, stepOptions) => {
         const memory = CIInternal.memoryMib(stepOptions.memory)
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
+      execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2233,23 +2438,28 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             launchSequences.set(stepId, sequence)
             const name = `command:${JSON.stringify([stepId, sequence])}`
             /** One launch, by event: its outcome, or why there is none. */
-            const launch = async (at: string, text: string, sup: typeof supersede, env?: Record<string, string>): Promise<CheckOutcome> => {
+            const launch = async (at: string, text: string, sup: typeof supersede, env: Record<string, string> | undefined, first: CI.CommandBefore | undefined): Promise<CheckOutcome> => {
               // The id is journaled first, so a retried launch (a lost acknowledgement) is the same launch.
               const id = await options.step.do(`${at}:id`, async () => checkLaunchId())
               await options.step.do(`${at}:launch`, { retries: { limit: 2, delay: "1 second" } }, async () => {
                 const environment = await options.commandEnvironment?.(stepId, secrets)
+                // It never gets the command's secrets or bindings.
+                const own = first && secrets.length ? await options.commandEnvironment?.(stepId, []) : environment
                 // Sealed here, from the same host environment as the command's own.
                 const variables = sup && await sealedVariables(sup, secrets)
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
+                  ...(first ? { before: { command: first.command, cwd: first.workspace.cwd, environment: own } } : {}),
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
                 return { exec: execLine(command) ?? shownLine(shown ?? command, CI.scrubSecrets), spans: spans ?? [] }
               })
               try {
-                return (await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
-                  { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })).payload
+                const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
+                  { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })
+                if ("exitCode" in payload && (payload.calls || payload.because || payload.before)) events.ran?.(stepId, payload.before ? { ...payload, calls: [payload.before.span, ...(payload.calls ?? [])] } : payload)
+                return payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))
                 throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
@@ -2263,7 +2473,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
             const earlier = launched.get(stepId) ?? []
             // It may have shipped something before its result was lost: an operator or the next push decides, never a second run.
             const once = secrets.length > 0 || !!bound || [...earlier.map(before => before.command), given].some(text => text.includes(CIInternal.alwaysCheckMarker) || text.includes(CIInternal.approvedRequestPrefix))
-            let outcome = await launch(name, given, supersede, bound)
+            let outcome = await launch(name, given, supersede, bound, before)
             // Only a forked check's Container can start fresh: the run's own primary holds its state.
             const route = "error" in outcome ? await routes.get(stepId) : undefined
             const fork = route !== undefined && route !== primaryName
@@ -2272,20 +2482,27 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               onOutput("stderr", `effect-ci: ${outcome.reason ?? lostResult}. Running it again in a new Container (${attempt} of ${platformAttempts})\n`)
               await options.step.do(`${at}:fresh`, () => containerFor(stepId, workspace).then(c => c.interrupt("Lost to a platform fault: launching again")).catch(() => undefined))
               let replayed: CheckOutcome | undefined
-              for (const [index, before] of earlier.entries()) {
-                replayed = await launch(`${at}:before:${index}`, before.command, undefined, before.bound)
+              for (const [index, command] of earlier.entries()) {
+                replayed = await launch(`${at}:before:${index}`, command.command, undefined, command.bound, command.before)
                 if ("error" in replayed || replayed.exitCode !== 0) break
                 replayed = undefined
               }
               outcome = replayed && "exitCode" in replayed
                 // An earlier command that passed before fails now: that is its own result, not a fault.
-                ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr }
-                : replayed ?? await launch(at, given, supersede, bound)
+                ? { exitCode: replayed.exitCode, stdout: replayed.stdout, stderr: replayed.stderr, ...(replayed.before ? { before: replayed.before } : {}) }
+                : replayed ?? await launch(at, given, supersede, bound, before)
             }
-            launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}) }])
+            launched.set(stepId, [...earlier, { command: given, ...(bound ? { bound } : {}), ...(before ? { before } : {}) }])
             if ("error" in outcome) throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd,
               outcome.outOfMemory ? memoryHint(stepId) : `${outcome.reason ?? lostResult}${once && !outcome.neverStarted ? ". It has secrets, or runs whatever changed, so it wasn't run again: it may have done some of its work" : fork && !(once && earlier.length) ? `, ${platformAttempts} times in a row` : ""}`)
             const result = killed(stepId, { exitCode: outcome.exitCode, stdout: outcome.stdout, stderr: outcome.stderr, ...(outcome.outOfMemory ? { outOfMemory: true as const } : {}) })
+            const ran = outcome.before
+            if (before && ran?.failed) throw nativeCommandError(commandFailure({ stepId, ...before }, result))
+            if (before && ran) {
+              if (ran.stdout) onOutput("stdout", ran.stdout)
+              if (ran.stderr) onOutput("stderr", ran.stderr)
+              before.printed?.(ran)
+            }
             // Its output in the error: the run's error and `git push` show what failed, not only the exit code.
             if (result.exitCode !== 0) throw nativeCommandError(commandFailure({ stepId, command, workspace }, result))
             if (result.stdout) onOutput("stdout", result.stdout)

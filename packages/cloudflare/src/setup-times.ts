@@ -12,6 +12,8 @@ export interface TimedSpan {
   readonly end: number
   /** Once for each machine, on the span that measured it. */
   readonly machine?: MachineFacts
+  /** The host's install, in its check's launch: only after it the check's own command began. */
+  readonly install?: true
 }
 
 /** Between the items of a setup script: says which one starts now. An image without GNU `date` says nothing. */
@@ -29,17 +31,33 @@ export const setupSpans = (stdout: string, end: number): ReadonlyArray<TimedSpan
   return marks.slice(0, -1).map((mark, index) => ({ where: "exec" as const, name: mark.item, start: end - (last.at - mark.at), end: end - (last.at - marks[index + 1]!.at) }))
 }
 
+/** What a command wrote down about itself, its lines whole and not redacted yet, after the time its machine had when the host's clock said `now`. */
+export const insideSpans = ([clock, ...lines]: ReadonlyArray<string>, now: number): ReadonlyArray<TimedSpan> => {
+  // An image without GNU `date`: its clock is taken for the host's.
+  const behind = /^\d{13}$/.test(clock ?? "") ? now - Number(clock) : 0
+  return lines.slice(0, 200).flatMap(line => {
+    try {
+      const [name, start, end] = JSON.parse(line) as ReadonlyArray<unknown>
+      return typeof name === "string" && typeof start === "number" && typeof end === "number" && start <= end
+        ? [{ name, where: "exec" as const, start: start + behind, end: end + behind }] : []
+    } catch { return [] }
+  })
+}
+
 /** The line of a project's own command, as the run's output shows it (`$ pnpm run build`): `redact` takes out secrets. */
 export const shownLine = (shown: string, redact: (text: string) => string): string => {
   const [first = "", ...more] = redact(shown).trim().split("\n")
   return `$ ${first.slice(0, 200)}${more.length || first.length > 200 ? " …" : ""}`
 }
 
+/** Whether the command is the host's install. Only its check's end says whether it installed, or the image had it all. */
+export const hostInstall = (command: string): boolean => command.startsWith("# effect-ci install\n")
+
 /** The real line of a command the host itself wrote, without what it puts around it. */
 export const execLine = (command: string): string | undefined => {
   const own = /^# effect-ci ((?:run|plan)\b[^\n]*)\n/.exec(command)
   if (own) return `ci ${own[1]}`
   // The host's install: its first command, without what the host puts around it (standalone-program.ts projectInstall).
-  if (command.startsWith("# effect-ci install\n")) return /\|\| \{ (.+?)(?: && .*)?; exit \$\?; \}/.exec(command)?.[1]
+  if (hostInstall(command)) return /\|\| \{ (.+?)(?: && .*)?; exit \$\?; \}/.exec(command)?.[1]
   return /^cat > \/tmp\/effect-ci-trusted-evidence\.json(?= )/.exec(command)?.[0]
 }

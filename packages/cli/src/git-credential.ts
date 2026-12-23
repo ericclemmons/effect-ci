@@ -109,26 +109,34 @@ export const runGitCredential = async (action: string | undefined, input: string
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 
-/** How Git runs this CLI's helper: the same node and script, so an older effect-ci on PATH can't answer. */
+/** How Git runs this CLI's helper: the same node and script, so an older effect-ci on PATH can't answer.
+ * Git also asks it to `store` what it just gave: the shell answers that, without starting node. */
 export const helperCommand = (node = process.execPath, script = process.argv[1] ?? "effect-ci") => {
   let resolved = script
   try { resolved = realpathSync(script) } catch { /* keep as given */ }
-  return `!${quote(node)} ${quote(resolved)} git-credential`
+  return `!f() { test "$1" = store || ${quote(node)} ${quote(resolved)} git-credential "$1"; }; f`
 }
+
+const proactiveKey = (origin: string) => `http.${origin}.proactiveAuth`
 
 /** Point Git at the helper for `origin` (global config). The empty entry first
  * drops other helpers (a keychain) for this host, so a stale token is never replayed.
+ * Git (2.46+; an older one ignores the key) then signs in on its first request to that origin, instead of asking
+ * without and being refused. Not on plain http: a local host may want no sign-in, and Git would prompt for one.
  * Returns whether the config changed. */
 export const installGitCredentialHelper = (origin: string, command = helperCommand(),
   git: (args: ReadonlyArray<string>) => string = args => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })): boolean => {
-  const key = `credential.${new URL(origin).origin}.helper`
-  let current: string[] = []
-  try { current = git(["config", "--global", "--get-all", key]).split("\n").slice(0, -1) } catch { /* unset */ }
-  if (current.length === 2 && current[0] === "" && current[1] === command) return false
-  try { git(["config", "--global", "--unset-all", key]) } catch { /* unset */ }
-  git(["config", "--global", "--add", key, ""])
-  git(["config", "--global", "--add", key, command])
-  return true
+  const host = new URL(origin)
+  const set = (key: string, values: ReadonlyArray<string>) => {
+    let current: string[] = []
+    try { current = git(["config", "--global", "--get-all", key]).split("\n").slice(0, -1) } catch { /* unset */ }
+    if (current.length === values.length && current.every((value, index) => value === values[index])) return false
+    try { git(["config", "--global", "--unset-all", key]) } catch { /* unset */ }
+    for (const value of values) git(["config", "--global", "--add", key, value])
+    return true
+  }
+  const signsInFirst = host.protocol === "https:" && set(proactiveKey(host.origin), ["basic"])
+  return set(`credential.${host.origin}.helper`, ["", command]) || signsInFirst
 }
 
 /** Remove the helpers `ci login` / `ci push` installed for a torn-down host's workers.dev origin.
@@ -141,8 +149,10 @@ export const removeGitCredentialHelpers = (host: string,
   try { keys = git(["config", "--global", "--name-only", "--get-regexp", `^credential\\.https://${host}\\.[a-z0-9-]+\\.workers\\.dev\\.helper$`]).split("\n").filter(Boolean) } catch { /* none */ }
   const unique = [...new Set(keys)]
   for (const key of unique) {
+    const origin = key.slice("credential.".length, -".helper".length)
     git(["config", "--global", "--unset-all", key])
-    forget(key.slice("credential.".length, -".helper".length))
+    try { git(["config", "--global", "--unset-all", proactiveKey(origin)]) } catch { /* unset */ }
+    forget(origin)
   }
   return unique
 }

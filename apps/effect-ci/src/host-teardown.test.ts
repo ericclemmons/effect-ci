@@ -13,7 +13,9 @@ for (const [how, stop] of [["R2 refused to delete the bucket", { fail: "DELETE /
     const { done } = run("teardown", stop);
     if (done) {
       assert.deepEqual([done.removed, done.again], [false, true]);
-      assert.ok(names(done.left).includes(things.bucket) && done.stopped.includes("not empty"), JSON.stringify(done));
+      assert.equal(done.stopped, "R2 didn't delete the bucket shop-cache: an upload that never finished holds it, and R2 drops that within two days. Run teardown again then, for the bucket and what is left with it.");
+      // The rest goes, except what Alchemy deletes only after the bucket.
+      assert.deepEqual(names(done.left).sort(), [things.app, things.token, things.bucket].sort());
     }
     // Setup doesn't build on half a host.
     const { error = "", changes } = run("setup");

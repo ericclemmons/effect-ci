@@ -147,9 +147,10 @@ $ vp build ⚡ cached
 …
 vp run: 2/2 cache hit (100%), 2/2 successful.
 
-✓ checkout
-✓ install depends on checkout
-✓ build depends on install
+✓ passed in <…> s                                               ran 1 · reused 1
+
+  ⚡ 1 reused  build
+  install  0.1 s                                ███
 ```
 
 Vite+ traces the files a command reads, so there are no cache keys to write.
@@ -300,13 +301,13 @@ remote: effect-ci: checking <commit> on main (nothing yet)
 remote: effect-ci: main <commit>: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: still running (40s)
 …
-remote: effect-ci: ✓ lint: passed
-remote: effect-ci: ✓ build: passed
+remote: effect-ci: ✓ lint: ran, its first run
+remote: effect-ci: ✓ build: ran, its first run
 remote: effect-ci: ✓ main <commit>: checks passed
 remote: effect-ci: ✓ main → <commit>
 remote: effect-ci: <commit> on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-<commit>
-remote: effect-ci: ✓ lint: reused
-remote: effect-ci: ✓ build: reused
+remote: effect-ci: ✓ lint: reused from <commit>: same commit
+remote: effect-ci: ✓ build: reused from <commit>: same commit
 remote: effect-ci: ✓ <commit> on main: checks passed
  * [new branch]      main -> main
 ```
@@ -320,9 +321,9 @@ $ git commit --allow-empty -m "chore: Change nothing"
 $ git push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking <commit> on main (<commit>)
-remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.1 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
+remote: effect-ci: ✓ <commit>: reused from <commit>: only the commit id changed (1.1 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
 remote: effect-ci: ✓ main → <commit> (0.8 s)
-remote: effect-ci: ✓ <commit> on main: checks passed, nothing they read changed (0.5 s)
+remote: effect-ci: ✓ <commit> on main: reused from <commit>: only the commit id changed (0.5 s)
 $ echo "Deployed with Effect CI." >> README.md
 $ git commit -am "docs: Say how it deploys"
 $ git push
@@ -489,8 +490,8 @@ $ git commit -am "feat: Retitle the page"
 $ git push cloudflare retitle
 remote: effect-ci: retitle 275f16d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
 …
-remote: effect-ci: ✓ lint: passed
-remote: effect-ci: ✓ build: passed
+remote: effect-ci: ✓ lint: ran, index.html changed
+remote: effect-ci: ✓ build: ran, index.html changed
 remote: effect-ci: ✓ retitle 275f16d: checks passed
 ```
 
@@ -503,8 +504,8 @@ $ git merge --ff-only retitle
 $ ci push
 remote: effect-ci: queued for main: first in line
 remote: effect-ci: checking 275f16d on main (543ab1d)
-remote: effect-ci: ✓ lint: reused
-remote: effect-ci: ✓ build: reused
+remote: effect-ci: ✓ lint: reused from <commit>: same commit
+remote: effect-ci: ✓ build: reused from <commit>: same commit
 remote: effect-ci: ✓ main → 275f16d
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.

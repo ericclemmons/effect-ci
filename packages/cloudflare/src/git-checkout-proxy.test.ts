@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { promisify } from "node:util"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -214,6 +214,22 @@ test("a checkout's baseline is its nearest stored ancestor, only when its own pa
   assert.equal(await checkoutBaseline(repository, revision!, [parent!, grandparent!], cache), undefined, "its own pack: no delta")
 })
 
+test("a checkout reads no commit further back than its nearest stored ancestor", async () => {
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const parents = Array.from({ length: 20 }, (_, back) => (back + 1).toString(16).padStart(40, "0")), stored = new Set([await checkoutPackKey(repository, parents[4]!)])
+  const cache = { take: async () => undefined, put: async () => {}, release: async () => {}, has: async (key: string) => stored.has(key) }
+  let read = 0
+  const ancestors = async function* () { for (const parent of parents) { read++; yield parent } }
+  assert.equal(await checkoutBaseline(repository, "f".repeat(40), ancestors(), cache), parents[4])
+  assert.equal(read, 5)
+  stored.add(await checkoutPackKey(repository, "f".repeat(40)))
+  assert.equal(await checkoutBaseline(repository, "f".repeat(40), ancestors(), cache), undefined)
+  assert.equal(read, 5, "its own pack is stored: none is read")
+  stored.clear()
+  assert.equal(await checkoutBaseline(repository, "f".repeat(40), ancestors(), cache), undefined, "none stored: the whole commit is fetched")
+  assert.equal(read, 25)
+})
+
 test("a prefetch of a stored pack reads nothing: each check pulls the pack once, through its own fetch", async () => {
   const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
   const sha = "f".repeat(40)
@@ -307,6 +323,11 @@ test("a push's prefetch from main's pinned base is what a real checkout's Git fe
       git(work, "checkout", "-q", pushed)
       assert.equal(git(work, "rev-parse", "HEAD"), pushed)
       git(work, "fsck", "--no-progress")
+      const whole = join(dir, "whole")
+      git(dir, "clone", "-q", join(dir, "src"), whole)
+      for (const listed of ["HEAD^{tree}", "HEAD:big", "HEAD:small"]) assert.equal(git(work, "rev-parse", listed), git(whole, "rev-parse", listed))
+      assert.equal(git(work, "status", "--porcelain"), "")
+      for (const file of ["big", "small"]) assert.deepEqual(readFileSync(join(work, file)), readFileSync(join(whole, file)), `${file} is the same, byte for byte`)
       assert.deepEqual(upstreamAsks.slice(asked), [], "the checkout's fetches never reach upstream")
     } finally { server.close() }
     // Main moves to the pushed commit: it is pinned, the old base unpinned.
@@ -317,6 +338,71 @@ test("a push's prefetch from main's pinned base is what a real checkout's Git fe
     await pinMainBase(repository, "9".repeat(40), token, cache, basePins, failing)
     assert.equal(pins.length, 3, "nothing pinned without its pack")
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+/** Main's base and a line of commits after it, as the host keeps them, with what a checkout reads counted. */
+const baseLine = async () => {
+  const { baseRefreshAfter } = await import("./git-checkout-proxy.ts")
+  const repository = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/demo.git"
+  const hash = (n: number) => n.toString(16).padStart(40, "0"), main = (n: number) => hash(100 + n)
+  const stored = new Set([await checkoutPackKey(repository, main(0))]), list: { base: string | undefined; landed: Record<string, number>; pushed: Record<string, number> } = { base: main(0), landed: {}, pushed: {} }
+  let read = 0, unreadable = false
+  const line = async () => { if (unreadable) throw Error("storage"); return list.base === undefined ? undefined : { commit: list.base, after: { ...list.pushed, ...list.landed } } }
+  const cache: GitPackCache = { take: async () => undefined, put: async key => { stored.add(key) }, release: async () => {}, has: async key => stored.has(key), base: line,
+    pushed: async (_repository, base, commit, distance) => { if (base === list.base) list.pushed[commit] = distance } }
+  const pins = { pin: async () => {}, unpin: async () => {}, current: line, landed: async (_repository: string, base: string, commit: string, distance: number) => { if (base === list.base) list.landed[commit] = distance },
+    swap: async (_repository: string, next: string) => { const previous = list.base; Object.assign(list, { base: next, landed: {}, pushed: {} }); return previous } }
+  const upstream = async () => new Response("unavailable", { status: 503 })
+  const from = async function* (parents: ReadonlyArray<string>) { for (const parent of parents.slice(0, 20)) { read++; yield parent } }
+  const reads = async <A>(work: Promise<A>): Promise<readonly [A, number]> => { const before = read; return [await work, read - before] }
+  return { repository, hash, main, stored, list, baseRefreshAfter, unreadable: () => { unreadable = true },
+    /** Main's first parents before its nth commit, down to `oldest`. */
+    before: (n: number, oldest = 0) => Array.from({ length: n - oldest }, (_, i) => main(n - 1 - i)),
+    baseline: (commit: string, parents: ReadonlyArray<string>) => reads(checkoutBaseline(repository, commit, from(parents), cache)),
+    lands: (commit: string, parents: ReadonlyArray<string>) => reads(pinMainBase(repository, commit, token, cache, pins, upstream, from(parents))) }
+}
+
+test("a push finds main's base in one read however many landings after it main is, and a branch's next push reads only its new commits", async () => {
+  const { main, hash, before, baseline, lands, baseRefreshAfter } = await baseLine()
+  for (let n = 1; n < baseRefreshAfter; n++) assert.deepEqual(await lands(main(n), before(n)), ["kept", 1], "a landing goes back to the one before it")
+  assert.deepEqual(await baseline(main(9 + 1), before(10)), [main(0), 1], "ten after the base: one parent, not ten")
+  assert.deepEqual(await baseline(main(10), before(10)), [main(0), 0], "the check asks after the push did: none")
+  // A branch from main's ninth: its first push reads its own two commits and main's; its next one only what is new.
+  assert.deepEqual(await baseline(hash(2), [hash(1), ...[main(9)], ...before(9)]), [main(0), 2])
+  assert.deepEqual(await baseline(hash(3), [hash(2), hash(1), main(9), ...before(9)]), [main(0), 1])
+  assert.deepEqual(await baseline(hash(11), Array.from({ length: 20 }, (_, i) => hash(i < 8 ? 10 - i : 200 + i))), [main(0), 8], "never pushed before: back to the last pushed one")
+})
+
+test("what came after a base is forgotten with it, and a list that is missing or can't be read is the walk it was", async () => {
+  const { repository, main, hash, stored, list, before, baseline, lands, unreadable } = await baseLine()
+  for (let n = 1; n < 6; n++) await lands(main(n), before(n))
+  await baseline(hash(1), [main(5), ...before(5)])
+  assert.equal(list.pushed[hash(1)], 6)
+  // The base moves to a commit that hash(1) doesn't come after.
+  stored.add(await checkoutPackKey(repository, main(20)))
+  assert.equal((await lands(main(20), before(20, 9)))[0], "pinned")
+  assert.deepEqual([list.landed, list.pushed], [{}, {}])
+  stored.delete(await checkoutPackKey(repository, main(0)))
+  assert.deepEqual(await baseline(hash(2), [hash(1), main(5), ...before(5)]), [undefined, 7], "from before the base: never the base, every parent is asked for")
+  // A main rewritten since: what descends from the base still does, and the new commits are walked.
+  assert.deepEqual(await baseline(hash(4), [hash(3), main(20)]), [main(20), 2])
+  unreadable()
+  assert.deepEqual(await baseline(hash(6), [hash(5), hash(4), hash(3), main(20)]), [main(20), 4], "no list: as far as a stored commit")
+})
+
+test("only a walk that reached main's base is remembered, and a base whose pack is gone ends no walk", async () => {
+  const { repository, main, hash, stored, list, before, baseline, lands } = await baseLine()
+  for (let n = 1; n < 6; n++) await lands(main(n), before(n))
+  stored.add(await checkoutPackKey(repository, hash(1)))
+  assert.deepEqual(await baseline(hash(2), [hash(1), main(5), ...before(5)]), [hash(1), 1], "another stored commit comes first")
+  assert.deepEqual(list.pushed, {}, "and says nothing about main's base")
+  // Twenty after the base starts from it, twenty-one doesn't.
+  list.pushed[hash(30)] = 19
+  assert.deepEqual(await baseline(hash(31), [hash(30)]), [main(0), 1])
+  assert.deepEqual(await baseline(hash(32), [hash(31), hash(30)]), [undefined, 2])
+  stored.delete(await checkoutPackKey(repository, main(0)))
+  stored.add(await checkoutPackKey(repository, main(3)))
+  assert.deepEqual(await baseline(hash(3), [main(5), ...before(5)]), [main(3), 3], "the walk goes on to the next stored commit")
 })
 
 test("main moving fast keeps a recent pinned base: no 16 MB read per landing; a stale base is replaced, the new one pinned before the old goes", async () => {
@@ -330,7 +416,7 @@ test("main moving fast keeps a recent pinned base: no 16 MB read per landing; a 
   stored.add(await checkoutPackKey(repository, base))
   const pins = { pin: async (key: string) => { events.push(`pin ${key}`) }, unpin: async (key: string) => { events.push(`unpin ${key}`) },
     swap: async (_repository: string, next: string) => { const previous = base; base = next; events.push(`swap ${next}`); return previous },
-    current: async () => base }
+    current: async () => base === undefined ? undefined : { commit: base, after: {} } }
   let upstreamAsks = 0
   const upstream = async () => { upstreamAsks++; return new Response("unavailable", { status: 503 }) }
   // Main is `baseRefreshAfter` landings past the base: it keeps serving, nothing is read.
