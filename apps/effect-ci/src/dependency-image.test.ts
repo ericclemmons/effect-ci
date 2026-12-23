@@ -126,11 +126,10 @@ test("only a landed commit builds an image, and every run of its repository star
   // A failed build says which run failed; the image in use stays.
   assert.match((await choose({ image: { name: "x", ref: "old", key: "other", foundation: "other" }, failed: { name, run: "dependencies-x", why: "no disk" } }, false)).reason!, /^the image build failed: no disk \(run dependencies-x\)$/);
   assert.equal((await choose({ image: { name, ref: "ref-a", key, foundation }, failed: { name: "y", run: "r", why: "no" } }, false)).imageRef, "ref-a");
-  // A release that changes only the CLI's own files needs no new image. One with other dependencies does: a landed
-  // run builds it, and every run uses the one there is until then.
-  assert.equal(await dependencyImageName("app", { ...dependencies, cliVersion: "2.0.0" } as Dependencies), name);
-  const older = await dependencyImageName("app", dependencies, { effect: "0.0.1" });
+  // After a release the first landing builds it again, once, and every run uses the one there is until then.
+  const older = await dependencyImageName("app", { ...dependencies, cliVersion: "0.9.0" });
   assert.notEqual(older, name);
+  assert.equal(await dependencyImageName("app", { ...dependencies }), name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, false), { key, made, imageRef: "ref-a" });
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, true), { key, made, imageRef: "ref-a", build: { name, dependencies } });
 });
@@ -383,6 +382,11 @@ test("setup builds only the commit the host landed as main", async () => {
   assert.equal((await plan({ revision: "unchecked", landed: false })).build, undefined);
   assert.deepEqual(keyed, ["landed"]);
   assert.equal((await plan({ revision: "landed", landed: true }, { image: { name, ref: "r", key: dependencies.key, foundation: imageFoundation() } })).build, undefined);
+  // Of an older release: setup says so, and leaves it to a push.
+  const older = await plan({ revision: "landed", landed: true }, { image: { name: "older", ref: "r", key: dependencies.key, foundation: imageFoundation() } });
+  assert.equal(older.build, undefined);
+  assert.match(older.message, /The next commit that lands builds it again/);
+  assert.ok((await plan({ revision: "landed", landed: true }, { image: { name: "older", ref: "r", key: "other lockfile", foundation: imageFoundation() } })).build);
   assert.match((await setupDependencies({ repo: "app", head: async () => ({ revision: "a", landed: true }), key: async () => ({ reason: "no lockfile" }), current: async () => undefined })).message,
     /each check installs: no lockfile/);
 });

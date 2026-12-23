@@ -211,8 +211,9 @@ interface WorkspaceContainerStub {
   readonly claimLineage: (stepId: string, revisionId: string) => Promise<boolean>
   readonly commitLive: (name: string, commit: WorkspaceCommit) => Promise<ContainerSnapshotValue>
   readonly realizeLive: (revisionId: string) => Promise<ContainerSnapshotValue>
-  readonly hasForkCheckout: (revisionId: string) => Promise<boolean>
+  readonly hasForkCheckout: (...fork: ForkCheckout) => Promise<boolean>
   readonly checkoutFork: (...fork: ForkCheckout) => Promise<void>
+  readonly checkoutAhead: (...fork: ForkCheckout) => Promise<void>
   readonly startFork: (revisionId: string, repository: string, revision: string, options?: WorkspaceContainerOptions) => Promise<void>
   readonly startAhead: (revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number) => Promise<void>
   readonly environmentFingerprint: (cwd: string, options?: WorkspaceContainerOptions) => Promise<string>
@@ -1469,10 +1470,51 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return snapshot
   }
 
-  /** Whether this fork Container holds its own checkout of the run's checkout revision. */
-  async hasForkCheckout(revisionId: string): Promise<boolean> {
-    return this.container().running && await this.ctx.storage.get<string>("forkCheckout") === revisionId
+  /** Whether this fork Container holds its own checkout of the run's checkout revision. One that a push began counts
+   * only when it finished, in this very Container and from the same things: anything less, and the Container goes. */
+  async hasForkCheckout(...given: ForkCheckout): Promise<boolean> {
+    if (this.container().running && await this.ctx.storage.get<string>("forkCheckout") === given[0]) return true
+    if (!this.checkingOut && !await this.ctx.storage.get("early")) return false
+    if (this.checkingOut) await within(this.checkingOut.catch(() => undefined), this.earlyTimeout).catch(() => undefined)
+    const early = await this.ctx.storage.get<{ readonly from: string; readonly done?: true }>("early")
+    if (early?.done && early.from === checkedOutFrom(given) && this.container().running) {
+      await this.ctx.storage.put("forkCheckout", given[0])
+      await this.ctx.storage.delete("early")
+      this.workingCheckpointId = given[0]
+      return true
+    }
+    // Its Object restarted, it failed or it takes too long: its git may still write there, or left its work half done.
+    await this.stopStarting("Its early checkout didn't finish")
+    await this.ctx.storage.delete(["early", "workingMutation", "forkCheckout"])
+    return false
   }
+  private earlyTimeout = 30_000
+
+  /** `checkoutFork` before the run asks: from the push that made the run, in the Container `startAhead` started. Files
+   * only: nothing of the project runs, and the token stays with the host. It starts no Container. */
+  async checkoutAhead(...given: ForkCheckout): Promise<void> {
+    const [, repository, revision, targetDirectory, options, token] = given
+    // `ahead` last, with nothing awaited after it: once a run took the Container, the checkout is the run's.
+    if (await this.ctx.storage.get("released") || await this.ctx.storage.get("ahead") !== startedFrom(options ?? {}) || this.checkingOut) return
+    if (token) void this.gitAhead(repository, revision, token)
+    const checkOut = async () => {
+      // Before anything else: from here on, a run finds it finished or throws it away.
+      const early = { from: checkedOutFrom(given) }
+      await this.ctx.storage.put("early", early)
+      await this.forking?.done
+      // Last, with nothing awaited after it: `checkOut` starts a Container that isn't there.
+      if (await this.ctx.storage.get("released") || !this.container().running) throw new Error("Its Container is gone")
+      await this.checkOut(repository, revision, targetDirectory, options, token)
+      // Not when it was stopped meanwhile: another Container may be there by now.
+      if (this.checkingOut !== checkingOut || await this.ctx.storage.get("released") || !this.container().running) throw new Error("Its Container is gone")
+      await this.ctx.storage.delete("workingMutation")
+      this.dirty = false
+      await this.ctx.storage.put("early", { ...early, done: true })
+    }
+    const checkingOut = this.checkingOut = this.spans.time("worker", "checkout, begun by the push", checkOut)
+    try { await checkingOut } finally { if (this.checkingOut === checkingOut) this.checkingOut = undefined }
+  }
+  private checkingOut: Promise<void> | undefined
 
   /** A fork of the run's unchanged checkout: start a fresh Container from the
    * run's image and check the commit out, instead of restoring a snapshot. The
@@ -1506,8 +1548,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     await this.fork(revisionId, repository, revision, options)
   }
 
-  /** `startFork` before the run asks: from the push that made the run. Nothing of the project is in it, no
-   * checkout, token or secret. It stops after `keepMs` unless its run took it, and never starts for a check
+  /** `startFork` before the run asks: from the push that made the run. No secret is in it, and of the project
+   * at most its files (`checkoutAhead`). It stops after `keepMs` unless its run took it, and never starts for a check
    * that already started or ended. */
   async startAhead(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, keepMs: number): Promise<void> {
     if (await this.ctx.storage.get("ahead") !== undefined || await this.ctx.storage.get("released") || this.forking || this.container().running) return
@@ -1520,7 +1562,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.spans.attributes = { "ci.commit": revision }
     if (this.forking?.revisionId !== revisionId) {
       if (this.container().running) return
-      await this.ctx.storage.delete(stale)
+      await this.earlyOver()
+      await this.ctx.storage.delete([...stale, "early"])
       // Needs no Container: what a checkout asks first is answered by the time it has one.
       void this.gitAhead(repository, revision)
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
@@ -1538,7 +1581,16 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (this.forking) await within(this.forking.done.catch(() => undefined), this.stopTimeout)
     await within(this.interrupt(reason), this.stopTimeout)
     if (this.container().running) throw new Error("Its Container still runs")
+    await this.earlyOver()
     this.forking = undefined
+  }
+  /** A checkout that a push began ends with its Container, before another one starts: its next command would run there. */
+  private async earlyOver(): Promise<void> {
+    const { checkingOut } = this
+    if (!checkingOut) return
+    this.checkingOut = undefined
+    try { await within(checkingOut.catch(() => undefined), this.stopTimeout) }
+    catch (error) { this.checkingOut = checkingOut; throw error }
   }
   private forking: { readonly revisionId: string; readonly started: Promise<void>; readonly done: Promise<void> } | undefined
 
@@ -1979,13 +2031,20 @@ const containerWithMemory = <O extends WorkspaceContainerOptions | undefined>(co
 
 /** The options a Container started from, to tell whether another start would be the same. */
 const startedFrom = (options: WorkspaceContainerOptions) => JSON.stringify(options)
+/** What a checkout was made from: all but its token. */
+const checkedOutFrom = ([revisionId, repository, revision, targetDirectory = defaultTargetDirectory, options = {}]: ForkCheckout) =>
+  JSON.stringify([revisionId, repository, revision, targetDirectory, startedFrom(options)])
 
-/** Starts the Container of a run's check before the run asks for it (`startAhead`), as the run would. */
-export const startCheckAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs }: {
+/** Starts the Container of a run's check before the run asks for it (`startAhead`), as the run would, and checks the commit out there. */
+export const startCheckAhead = async (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs, withCheckoutToken }: {
   readonly workspaceId: string; readonly repository: string; readonly revision: string; readonly stepId: string
-  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number }): Promise<void> =>
-  (binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub)
-    .startAhead(`${runCheckoutId}${revision}`, repository, revision, containerWithMemory(container, CIInternal.memoryMib(memory)), keepMs)
+  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number
+  readonly withCheckoutToken?: RunnerOptions["withCheckoutToken"] }): Promise<void> => {
+  const object = binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub
+  const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, CIInternal.memoryMib(memory))
+  await object.startAhead(id, repository, revision, options, keepMs)
+  await withCheckoutToken?.(token => object.checkoutAhead(id, repository, revision, undefined, options, token))
+}
 
 export const makeRunner = (options: RunnerOptions): Runner => {
   if (options.commandEnvironment && options.durableCommands) throw new Error("Ephemeral workload credentials cannot be recorded in durable commands")
@@ -2078,7 +2137,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   /** Before a fork of the plain checkout runs anything: its own fresh checkout,
    * in the run's image. Called inside the journaled operation that needs it. */
   const forkFrom = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
-    if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id)) return
+    if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId))) return
     await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
   /** A host-wide Container cap: the step waits for a slot before its Container first starts. */

@@ -637,7 +637,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
     const ahead = same && later ? mustRun.flatMap(check => first.get(check.stepId) ?? []) : [];
-    return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
+    const { imageRef, dependencies } = parameters as { readonly imageRef?: string; readonly dependencies?: DependencyChoice };
+    return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
       ...(ahead.length ? { startAhead: (run: string) => later!(startAhead(environment, exports, parameters, run, ahead)) } : {}) };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
 };
@@ -649,7 +650,7 @@ const startAhead = async (environment: Environment, exports: unknown, parameters
     try {
       const slot = await containerBudget(exports).acquireAhead(instanceId, stepId, aheadMs);
       if (slot) await Cloudflare.startCheckAhead(binding, { workspaceId: GitHubCloudflare.runWorkspaceId(parameters, instanceId), repository: parameters.repository, revision: parameters.revision,
-        stepId, container, keepMs: aheadMs, ...(memory ? { memory } : {}) });
+        stepId, container, keepMs: aheadMs, withCheckoutToken: artifactsCheckout(environment, parameters), ...(memory ? { memory } : {}) });
       console.info("[phase] started ahead", { run: instanceId, check: stepId, slot, ms: Date.now() - started });
     } catch (error) { console.warn("[ahead] the run starts it", { run: instanceId, check: stepId, error: String(error) }); }
   }));
@@ -1064,7 +1065,9 @@ export class EffectCIWorkflow extends RunWorkflow {
           const { key, made, imageRef, reason } = await startDependencies(environment, this.ctx.exports, event.payload, root, base);
           return { ...(key ? { key, made } : {}), ...(imageRef ? { imageRef } : {}), ...(reason ? { reason } : {}) };
         }).catch((): DependencyChoice => { console.warn("[dependencies]", { revision: event.payload.revision, reason: tooSlow }); return { reason: tooSlow }; });
-      const dependencies = await choose("dependencies");
+      // The push chose already, for the Containers it started. With no image it's asked again: one may be ready by now.
+      const chosen = event.payload.trigger === "remote" ? event.payload.mustRun?.dependencies as DependencyChoice | undefined : undefined;
+      const dependencies = chosen ?? await choose("dependencies");
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, checked: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,

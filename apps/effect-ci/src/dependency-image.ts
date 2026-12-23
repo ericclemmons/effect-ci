@@ -5,11 +5,11 @@
  * - The host built it from a commit it landed on the default branch: install scripts run a branch's code. Only runs of
  *   that repository start from it.
  * - The build is a run of its own (`dependencies-<name>`): no push or landing waits for it. It gets no credential.
- * - A landing whose lockfile or tool files changed starts the next build. Until then the old image serves.
+ * - A landing whose lockfile or tool files changed starts the next build, and so does the first one after a host update:
+ *   in an image with an older CLI, each check would download the new one. Until then the old image serves.
  * - A run without an image, or whose image doesn't start, installs, and says why. */
 import type { IdentifiedImage } from "./host-images.ts";
 import { MissingObject, readEntries } from "./read-object.ts";
-import cli from "../../../packages/effect-ci/package.json" with { type: "json" };
 import { hostImageName, constantEnvironment } from "@effect-ci/ci/internal";
 import { nodeFiles } from "@effect-ci/ci/project-node";
 import { beforeImageInstall, recordImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
@@ -84,11 +84,11 @@ export const contentsOf = (parts: ReadonlyArray<string | null>, instance: unknow
  * built on another isn't used. */
 export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage} ${JSON.stringify(constantEnvironment)}`;
 
-/** The image's name and registry tag, one per repository, key, base image, setup and set of CLI dependencies: repositories never share an image.
- * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
+/** The image's name and registry tag, one per repository, key, base image and setup with its CLI's version: repositories never share an image.
+ * No pass depends on it: built again after a release, it reruns nothing.
  * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
-export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, imageFoundation(base), dependencyBase, standaloneSetup("any"), cliDependencies, ...(base ? [base.path] : [])])));
+export const dependencyImageName = async (repo: string, { key, cliVersion, base }: Pick<Dependencies, "key" | "cliVersion" | "base">) =>
+  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, imageFoundation(base), dependencyBase, standaloneSetup(cliVersion), ...(base ? [base.path] : [])])));
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */
@@ -205,5 +205,8 @@ export const setupDependencies = async (options: {
   if ("reason" in dependencies) return { message: `no project image, each check installs: ${dependencies.reason}` };
   const [name, current] = await Promise.all([dependencyImageName(options.repo, dependencies), options.current()]);
   if (current?.image?.name === name) return { message: "the project's image is ready: checks install nothing" };
+  // Only the host's own part is another: not for a project that may get no push for weeks.
+  if (current?.image?.key === dependencies.key && current.image.foundation === imageFoundation(dependencies.base))
+    return { message: "the project's image is ready: checks install nothing. The next commit that lands builds it again for this version of the host, in the background" };
   return { message: `building the project's image from ${head.revision.slice(0, 7)}, the last commit that landed. It goes on in the background: until it is ready, checks install`, build: { name, dependencies, revision: head.revision } };
 };
