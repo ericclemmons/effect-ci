@@ -55,20 +55,26 @@ test("real git: push to main through the host lands only green commits, with the
 
 test("real git: Ctrl-C while a branch's checks print: the commit is stored, and its checks run to their end", async t => {
   const ended: string[] = [];
+  // The branch's checks end only after git has: nothing here depends on how fast either is.
+  let gitEnded = () => {};
+  const untilGitEnded = new Promise<void>(resolve => { gitEnded = resolve; });
   const { remote, work, commit, push, run, storageHead, close } = await setup({ told: () => [{ eventId: 1, type: "step_completed", stepName: "lint", output: { stdout: "lint is running" } }],
-    checks: async ({ params }) => { await new Promise(resolve => setTimeout(resolve, params.ref === "refs/heads/feature" ? 1500 : 0)); ended.push(params.revision); return true; } });
-  t.after(close);
+    checks: async ({ params }) => { if (params.ref === "refs/heads/feature") await untilGitEnded; ended.push(params.revision); return true; } });
+  t.after(() => { gitEnded(); return close(); });
   commit("first");
   assert.equal((await push("main")).status, 0);
   const feature = commit("feature work");
   let stopped = false;
-  const result = await run(work, ["push", remote, "HEAD:refs/heads/feature"], { onOutput: (output, child) => {
-    if (!stopped && output.includes("lint is running")) { stopped = true; child.kill("SIGINT"); }
+  // Ctrl-C in a terminal reaches git and the git-remote-http it started: the whole group.
+  const result = await run(work, ["push", remote, "HEAD:refs/heads/feature"], { timeout: 20_000, onOutput: (output, child) => {
+    if (!stopped && output.includes("lint is running")) { stopped = true; process.kill(-child.pid!, "SIGINT"); }
   } });
   assert.ok(stopped, result.output);
+  assert.doesNotMatch(result.output, /timed out/);
   assert.notEqual(result.status, 0);
   assert.ok(!ended.includes(feature), "its checks still ran");
   assert.equal(storageHead("refs/heads/feature"), feature);
+  gitEnded();
   for (let tries = 0; tries < 50 && !ended.includes(feature); tries++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(ended.includes(feature));
 });
