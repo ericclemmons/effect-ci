@@ -736,6 +736,8 @@ export interface StandaloneOptions {
   readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** The host signs no receipt for what this run proves, so nobody reads what its checks report. */
+  readonly unsigned?: boolean;
   /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
    * platform's 30-day snapshot TTL removes it. Never throws. */
   readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
@@ -1047,7 +1049,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         }),
       ));
     const passed = yield* attempt(workspace, [], start?.first);
-    if (reporting) {
+    // Reading it is a step of the run (~80 ms).
+    if (reporting && !options.unsigned) {
       // A workspace reads only below itself: read from the repository root.
       const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
       const repository = root === "." ? passed : passed.kind === "remote"

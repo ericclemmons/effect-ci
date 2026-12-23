@@ -668,15 +668,19 @@ test("a pass never holds a step's result from an earlier commit that didn't land
   await t.test("the clean commit's checks run: they get no result of a step from an earlier run", async () => {
     // Even receipts this host signed: the one of the forged commit's own run in the queue, and the same as its branch's.
     const environment = { EFFECT_CI_RECEIPT_KEY: receiptKey, TASK_CACHE: {} }, receipts: CheckReceipt[] = [], calls: Array<readonly [string, string]> = [];
+    let asked = 0;
     const { commit, push, queue, land } = landing(undefined, { environment, onContainer: (name, method, args) => { calls.push([name, `${method} ${JSON.stringify(args)}`]); },
-      store: { forRepository: async () => receipts, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } } });
+      store: { forRepository: async () => { asked++; return receipts; }, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } } });
     const bad = commit(forged), clean = { ...tree, "app.txt": "2" }, given = () => {
       const all = calls.splice(0), names = new Set(all.map(([name]) => name)), text = all.map(([, call]) => call).join("\n");
       return { names, text, evidence: [...new Set([...text.matchAll(/<<'EFFECT_CI_EOF'\\n(.*?)\\nEFFECT_CI_EOF/g)].map(match => match[1]))] };
     };
     assert.deepEqual(await push("feature", bad, { report }), both);
     assert.equal(receipts.length, 0, "the host signs nothing a branch's run reports");
+    assert.doesNotMatch(calls.map(([, call]) => call).join("\n"), /^readFile .*host-evidence/m, "so its run doesn't read it");
     await queue(bad, { report });
+    assert.match(calls.map(([, call]) => call).join("\n"), /^readFile .*host-evidence/m);
+    assert.equal(asked, 0, "no receipt counts for either, so neither looks them up");
     const first = given(), { subject } = receipts[0]!.claim;
     assert.equal(subject.namespace, queueNamespace(bad));
     for (const namespace of ["refs/heads/feature", "feature"]) receipts.push(await signReceipt(environment, { ...subject, namespace }, evidence, "host-run:forged"));
