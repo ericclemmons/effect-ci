@@ -2,7 +2,7 @@
 // the Turborepo it names, installed from npm.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -10,7 +10,7 @@ import test from "node:test"
 import { turboGoals } from "@effect-ci/ci/internal"
 import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 import { insideSpans } from "../../cloudflare/src/setup-times.ts"
-import { readTurboPlan, turboLines } from "../../ci/src/turbo-graph.ts"
+import { readTurboPlan, turboLines, turboRunsFor } from "../../ci/src/turbo-graph.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), example = fileURLToPath(new URL("../../../examples/turbo-ci/", import.meta.url))
 
@@ -20,14 +20,29 @@ test("a name in turbo.json is Turborepo's, unless the root script does something
   "tasks": { "build": { "outputs": ["dist//**"], }, "test": {}, "lint": {}, /* one package's */ "web#deploy": {}, },
 }`
   const of = (scripts: Record<string, string>, single = false) => turboGoals(config, scripts, single)
-  const all = { build: ["build"], test: ["test"], lint: ["lint"] }
+  const all = { build: [["build"]], test: [["test"]], lint: [["lint"]] }
   assert.deepEqual(of({}), all)
   assert.deepEqual(of({ build: "turbo run build", test: "turbo test" }), all)
-  assert.deepEqual(of({ check: "turbo run lint test", dev: "turbo watch build", ship: "turbo run build && cf deploy" }), { ...all, check: ["lint", "test"] })
+  assert.deepEqual(of({ check: "turbo run lint test", dev: "turbo watch build", ship: "turbo run build && cf deploy" }), { ...all, check: [["lint", "test"]] })
+  // Scripts of nothing but Turborepo runs are those, in their order.
+  const own = { lint: "turbo run lint", test: "turbo run test", build: "turbo run build" }
+  assert.deepEqual(of({ ...own, ci: "npm run lint && pnpm run test && turbo run build web#deploy", all: "npm run ci" }), { ...all, ci: [["lint"], ["test"], ["build", "web#deploy"]], all: [["lint"], ["test"], ["build", "web#deploy"]] })
+  for (const ci of ["npm run lint && eslint .", "npm run lint; npm run test", "npm run lint & npm run test", "npm run lint -- --force && npm run test", "npm run lint && npm run ci", "npm run lint && npm run no"])
+    assert.equal(of({ ...own, ci }).ci, undefined, ci)
   for (const lint of ["eslint .", "turbo run lint --filter=web", "FIX=1 turbo run lint", "turbo run $TASKS"]) assert.equal(of({ lint }).lint, undefined, lint)
   assert.equal(of({ build: "turbo run build", prebuild: "echo" }).build, undefined)
   // There the scripts are the tasks.
   assert.deepEqual(of({ build: "tsc", deploy: "cf deploy" }, true), all)
+})
+
+test("several names are as few `turbo run`s as their scripts' order allows", () => {
+  const goals = { lint: [["lint"]], test: [["test"]], build: [["build"]], ci: [["lint"], ["test"]], ship: [["build"], ["lint"]] }
+  const of = (...asked: string[]) => turboRunsFor(goals, asked)
+  assert.deepEqual(of("lint", "test", "build"), [["lint", "test", "build"]])
+  assert.deepEqual(of("ci", "build"), [["lint", "build"], ["test"]])
+  assert.deepEqual(of("test", "ci"), [["lint"], ["test"]])
+  assert.deepEqual(of("ci", "ship"), [["lint", "build"], ["test", "lint"]])
+  assert.deepEqual(of(), [])
 })
 
 test("a package without the script isn't a step, and what waits for it waits for what it needs", () => {
@@ -110,6 +125,21 @@ test("examples/turbo-ci: Turborepo's plan is the plan, and one run does it", () 
   assert.deepEqual(stopped.failed, ["core#build"], stopped.output)
   assert.match(stopped.output, /not run 4/)
 
+  // The script's order: the tests start once every lint passed, though turbo.json doesn't say so.
+  execFileSync("git", ["checkout", "-q", "."], { cwd: at.root })
+  at.edit("package.json", text => text.replace(`"scripts": {`, `"scripts": {\n    "ci": "npm run lint && npm run test",`))
+  const ordered = at.ci("plan", "ci", "build").output
+  assert.match(ordered, /○ web#lint depends on install\n/)
+  assert.match(ordered, /○ core#build depends on install\n/)
+  assert.match(ordered, /○ core#test depends on admin#build, admin#lint, core#lint, web#build, web#lint\n/, ordered)
+  const ci = at.ci("run", "ci", "build", "--force")
+  assert.deepEqual([ci.status, ci.started, ci.passed], [0, all, all], ci.output)
+  assert.ok(ci.output.indexOf("▸ core#test") > Math.max(...["admin", "core", "web"].map(name => ci.output.indexOf(`✓ ${name}#lint`))), ci.output)
+  at.edit("packages/core/package.json", text => text.replace("oxlint src", "node no-such-file.js"))
+  const unlinted = at.ci("run", "ci", "build")
+  assert.deepEqual([unlinted.status, unlinted.failed, unlinted.passed], [1, ["core#lint"], ["admin#build", "core#build", "web#build"]], unlinted.output)
+  assert.match(unlinted.output, /not run 2/)
+
   // A script that does something else, beside Turborepo's tasks.
   execFileSync("git", ["checkout", "-q", "."], { cwd: at.root })
   at.edit("package.json", text => text.replace(`"turbo run lint"`, `"echo own lint"`))
@@ -147,4 +177,21 @@ test("a project of one package runs its tasks by their own names", () => {
   assert.match(output, /▸ ship +\$ npm run ship/)
   assert.match(at.ci("run", "test").output, /⚡ build +reused[^]*test .* always runs: cache: false in turbo\.json/)
   assert.match(at.ci("plan", "test").output, /○ build depends on install\n +\$ echo built\n○ test depends on build\n/)
+})
+
+test("without a node_modules, as with Yarn's Plug'n'Play, the root scripts run as they are", () => {
+  using at = project()
+  rmSync(join(at.root, "packages"), { recursive: true })
+  rmSync(join(at.root, "package-lock.json"))
+  // Here it is a Turborepo that no install puts there.
+  mkdirSync(join(at.root, "none"))
+  writeFileSync(join(at.root, "none/package.json"), JSON.stringify({ name: "turbo", version: "2.0.0" }))
+  writeFileSync(join(at.root, "package.json"), JSON.stringify({ name: "plug", private: true, packageManager: "npm@11.19.0", workspaces: ["packages/*"], scripts: { build: "turbo run build", ci: "npm run build && npm run build" }, devDependencies: { turbo: "file:./none" } }))
+  execFileSync("npm", ["install", "--package-lock-only"], { cwd: at.root, stdio: "ignore" })
+  const { status, output } = at.ci("run", "build")
+  assert.equal(status, 1, output)
+  assert.match(output, /▸ build +\$ npm run build\n/)
+  assert.match(at.ci("run", "lint").output, /The install made no node_modules\/\.bin\/turbo, which `turbo run lint` needs/)
+  writeFileSync(join(at.root, ".pnp.cjs"), "")
+  assert.match(at.ci("plan", "ci").output, /○ ci depends on install\n +\$ npm run ci\n/)
 })

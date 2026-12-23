@@ -48,7 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
+import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
@@ -4629,89 +4629,110 @@ const turboWithoutGit = (cwd: string): string => {
 
 const turboRuns = new WeakMap<RuntimeShape, Deferred.Deferred<Workspace, unknown>>()
 /**
- * `names` as Turborepo runs them: a step for each task of its own plan, and one `turbo run` for all of them. Steps start,
- * print and end as it says; reused is what its own cache had.
+ * What Turborepo is asked for, as it runs it: a step for each task of its own plan, and one `turbo run` for each of `asked`,
+ * one after the other. Steps start, print and end as it says; reused is what its own cache had.
+ * `scripts` runs the same as the package manager's scripts, for a project without a node_modules, such as Yarn's Plug'n'Play.
  */
-const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>, names: ReadonlyArray<string>): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
-  const runtime = yield* Runtime, workspace = yield* prepared, plans = runtime.mode === "plan", shown = turboCommand(names)
+const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>, asked: ReadonlyArray<ReadonlyArray<string>>, scripts: Effect.Effect<void, unknown, Runtime | CurrentStep>): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+  const runtime = yield* Runtime, workspace = yield* prepared, plans = runtime.mode === "plan"
   if (!existsSync(join(workspace.cwd, "node_modules/.bin/turbo"))) {
-    if (!plans) return yield* Effect.fail(new WorkflowOperationError(`The install made no node_modules/.bin/turbo, which \`${shown}\` needs`))
+    if (!plans || existsSync(join(workspace.cwd, ".pnp.cjs"))) return yield* Effect.as(scripts, workspace)
+    const shown = turboCommand(asked)
     // Only Turborepo knows its tasks: until then, the one command it is.
     yield* Effect.logWarning("Turborepo isn't installed here, so its tasks aren't in this plan. Install the project's dependencies to see them")
     yield* runStep<void>({ id: shown, options: {}, body: Effect.asVoid(Effect.flatMap(prepared, ready => ready.exec(shown, { [uncached]: true }))) })
     return workspace
   }
-  const turbo = `${onHost() ? turboWithoutGit(workspace.cwd) : `PATH="$PWD/node_modules/.bin:$PATH" TURBO_TELEMETRY_DISABLED=1 turbo`}${shown.slice("turbo".length)}`
-  const planned = async (flags: string) => (await promisify(execFile)("sh", ["-c", `${turbo} --dry=json${flags}`],
+  const program = onHost() ? turboWithoutGit(workspace.cwd) : `PATH="$PWD/node_modules/.bin:$PATH" TURBO_TELEMETRY_DISABLED=1 turbo`
+  const planned = async (turbo: string, flags: string) => (await promisify(execFile)("sh", ["-c", `${turbo} --dry=json${flags}`],
     { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: inheritedEnvironment() })).stdout
   const said = (error: unknown) => scrubSecrets(stripVTControlCharacters(String((error as { readonly stderr?: string }).stderr ?? error)).trim())
-  const asked = Date.now()
-  const { plan, goesOn } = yield* Effect.tryPromise({
-    try: async () => {
-      let goesOn = turboGoesOn
-      const text = await planned(goesOn).catch((error: unknown) => { if (!said(error).includes("--continue")) throw error; return planned(goesOn = "") })
-      return { plan: readTurboPlan(text), goesOn }
-    },
-    catch: error => new WorkflowPlanError(`Turborepo can't plan \`${shown}\`:\n${said(error)}`),
-  })
-  recordCall("ask Turborepo for its plan", asked)
-  if (!plan.length) return yield* Effect.fail(new WorkflowPlanError(`No package has a script for \`${shown}\``))
+  const began = Date.now()
+  const runs = yield* Effect.forEach(asked, names => {
+    const shown = turboCommand([names]), turbo = `${program}${shown.slice("turbo".length)}`
+    return Effect.tryPromise({
+      try: async () => {
+        let goesOn = turboGoesOn
+        const text = await planned(turbo, goesOn).catch((error: unknown) => { if (!said(error).includes("--continue")) throw error; return planned(turbo, goesOn = "") })
+        return { plan: readTurboPlan(text), goesOn, shown, turbo }
+      },
+      catch: error => new WorkflowPlanError(`Turborepo can't plan \`${shown}\`:\n${said(error)}`),
+    }).pipe(Effect.tap(({ plan }) => plan.length ? Effect.void : Effect.fail(new WorkflowPlanError(`No package has a script for \`${shown}\``))))
+  }, { concurrency: "unbounded" })
+  recordCall("ask Turborepo for its plan", began)
+  // One that an earlier run has too is a step there: Turborepo finds what that made in its cache.
+  const known = new Set<string>(), fresh = runs.map(({ plan }) => plan.filter(({ id }) => !known.has(id) && !!known.add(id))), count = known.size
 
-  const started = new Map(plan.map(({ id }) => [id, Deferred.makeUnsafe<number>()])), output = new Map<string, string>()
-  const ended = yield* Deferred.make<{ readonly tasks: ReadonlyMap<string, TurboRan>; readonly failure?: Error }>()
-  const steps: ReadonlyMap<string, Effect.Effect<void, unknown, Runtime | CurrentStep>> = new Map(plan.map(task => [task.id, runStep<void>({ id: task.id, options: {}, body: Effect.gen(function* () {
-    const { id, command, always } = task, needs = task.dependencies.length ? task.dependencies.map(other => steps.get(other)!) : [prepared]
-    const node = runtime.nodes.get(id)!, cwd = join(workspace.cwd, task.directory)
-    node.shared = {}
-    node.commands.push({ command, cwd })
-    if (plans) return void (yield* Effect.forEach(needs, need => need, { concurrency: "unbounded", discard: true }))
-    if (always) recordWhy(id, { reason: "always", name: "cache: false in turbo.json" })
-    const began = yield* Effect.raceFirst(Deferred.await(started.get(id)!), Effect.as(Deferred.await(ended), undefined))
-    if (began !== undefined) yield* runtime.shared.started(id, command, began)
-    const { tasks, failure } = yield* Deferred.await(ended), ran = tasks.get(id)
-    // They are over too: this only says what it needed.
-    yield* Effect.forEach(needs, need => ran ? Effect.exit(need) : need, { concurrency: "unbounded", discard: true })
-    const told = (result: CallTask["result"], from: number, to: number) => recordCall(`$ ${scrubSecrets(command)}`, from, to, id, undefined, { id, result, of: plan.length })
-    if (!ran) {
-      told("not run", began ?? Date.now(), Date.now())
-      return yield* Effect.fail(failure ?? new TaskStopped(id))
+  type Steps = ReadonlyMap<string, Effect.Effect<void, unknown, Runtime | CurrentStep>>
+  /** One `turbo run`, after the steps of the one `before`: with its error, and the steps nothing in it waits for. Not started when that one failed (`stopped`). */
+  const turboRun = (at: number, before: Steps, stopped: boolean): Effect.Effect<{ readonly last: Steps; readonly error?: unknown }, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+    const { goesOn, shown, turbo } = runs[at]!, plan = fresh[at]!, inside = new Set(plan.map(({ id }) => id)), needed = new Set(plan.flatMap(({ dependencies }) => dependencies))
+    const started = new Map(plan.map(({ id }) => [id, Deferred.makeUnsafe<number>()])), output = new Map<string, string>()
+    const ended = yield* Deferred.make<{ readonly tasks: ReadonlyMap<string, TurboRan>; readonly failure?: Error }>()
+    const steps: Steps = new Map(plan.map(task => [task.id, runStep<void>({ id: task.id, options: {}, body: Effect.gen(function* () {
+      const { id, command, always } = task, own = task.dependencies.filter(other => inside.has(other)), needs = own.length ? own.map(other => steps.get(other)!) : before.size ? [...before.values()] : [prepared]
+      const node = runtime.nodes.get(id)!, cwd = join(workspace.cwd, task.directory)
+      node.shared = {}
+      node.commands.push({ command, cwd })
+      if (plans) return void (yield* Effect.forEach(needs, need => need, { concurrency: "unbounded", discard: true }))
+      if (always) recordWhy(id, { reason: "always", name: "cache: false in turbo.json" })
+      const began = yield* Effect.raceFirst(Deferred.await(started.get(id)!), Effect.as(Deferred.await(ended), undefined))
+      if (began !== undefined) yield* runtime.shared.started(id, command, began)
+      const { tasks, failure } = yield* Deferred.await(ended), ran = tasks.get(id)
+      // They are over too: this only says what it needed.
+      yield* Effect.forEach(needs, need => ran ? Effect.exit(need) : need, { concurrency: "unbounded", discard: true })
+      const told = (result: CallTask["result"], from: number, to: number) => recordCall(`$ ${scrubSecrets(command)}`, from, to, id, undefined, { id, result, of: count })
+      if (!ran) {
+        told("not run", began ?? Date.now(), Date.now())
+        return yield* Effect.fail(failure ?? new TaskStopped(id))
+      }
+      if (began === undefined && !ran.reused) yield* runtime.shared.started(id, command, ran.start)
+      const text = output.get(id) ?? ""
+      yield* runtime.shared.ended(id, { at: ran.end, reused: ran.reused, output: text })
+      told(ran.exitCode !== 0 ? "failed" : ran.reused ? "reused" : "passed", ran.start, ran.end)
+      if (ran.exitCode !== 0) {
+        const { stdout, stderr, truncated } = boundedCommandOutput(text, "")
+        return yield* Effect.fail(new CommandError(id, command, cwd, ran.exitCode, undefined, { stdout, stderr, truncated }))
+      }
+    }) })] as const))
+    const last = plan.length ? new Map([...steps].filter(([id]) => !needed.has(id))) : before
+    if (plans) {
+      yield* Effect.forEach(steps.values(), step => step, { concurrency: "unbounded", discard: true })
+      return { last }
     }
-    if (began === undefined && !ran.reused) yield* runtime.shared.started(id, command, ran.start)
-    const text = output.get(id) ?? ""
-    yield* runtime.shared.ended(id, { at: ran.end, reused: ran.reused, output: text })
-    told(ran.exitCode !== 0 ? "failed" : ran.reused ? "reused" : "passed", ran.start, ran.end)
-    if (ran.exitCode !== 0) {
-      const { stdout, stderr, truncated } = boundedCommandOutput(text, "")
-      return yield* Effect.fail(new CommandError(id, command, cwd, ran.exitCode, undefined, { stdout, stderr, truncated }))
-    }
-  }) })] as const))
-  if (plans) {
-    yield* Effect.forEach(steps.values(), step => step, { concurrency: "unbounded", discard: true })
-    return workspace
+
+    const folder = join(workspace.cwd, ".turbo/runs"), summaries = () => existsSync(folder) ? readdirSync(folder).filter(name => name.endsWith(".json")) : []
+    const lines = turboLines(plan.map(({ id }) => id), {
+      started: id => Deferred.doneUnsafe(started.get(id)!, Effect.succeed(Date.now())),
+      line: (id, text) => { output.set(id, `${output.get(id) ?? ""}${text}\n`); runtime.shared.output(id, text) },
+    })
+    const run = Effect.gen(function* () {
+      if (stopped) return void (yield* Deferred.succeed(ended, { tasks: new Map<string, TurboRan>() }))
+      const older = new Set(summaries())
+      const exit = yield* Effect.exit(runtime.shared.run(workspace, `${turbo}${turboRunFlags}${goesOn}${runtime.force ? " --force" : ""}`, `${shown}${runtime.force ? " --force" : ""}`, lines.text))
+      const rest = lines.rest(), made = summaries().filter(name => !older.has(name)), own = made.length > 1 ? made.filter(name => rest.includes(name)) : made
+      const tasks = own.length === 1 ? quietly(() => readTurboSummary(readFileSync(join(folder, own[0]!), "utf8"))) : undefined
+      // We asked for it, so it isn't left in the project.
+      if (own.length === 1) rmSync(join(folder, own[0]!), { force: true })
+      const failed = Exit.isFailure(exit), why = failed ? `\`${shown}\` failed` : "Turborepo wrote no summary of its run"
+      const known = tasks && (!failed || [...tasks].some(([id, { exitCode }]) => inside.has(id) && exitCode !== 0))
+      yield* Deferred.succeed(ended, { tasks: tasks ?? new Map<string, TurboRan>(), ...(known ? {} : { failure: new WorkflowOperationError(`${why}\n${scrubSecrets(stripVTControlCharacters(rest)).split("\n").slice(-20).join("\n")}`) }) })
+    })
+    const [, results] = yield* Effect.all([run, Effect.forEach(steps.values(), Effect.exit, { concurrency: "unbounded" })], { concurrency: "unbounded" })
+    // What failed itself says it. One that was stopped, or that waited for that one, has nothing to add.
+    const errors = [...steps.keys()].flatMap((id, at) => { const result = results[at]!; return Exit.isFailure(result) ? [{ error: Cause.squash(result.cause), own: runtime.nodes.get(id)?.status === "failed" }] : [] })
+    if (errors.length) return { last, error: failedTogether((errors.some(({ own }) => own) ? errors.filter(({ own }) => own) : errors).map(({ error }) => error)) }
+    const { failure } = yield* Deferred.await(ended)
+    return { last, ...(failure ? { error: failure } : {}) }
+  })
+
+  let before: Steps = new Map(), failure: { readonly error: unknown } | undefined
+  for (const at of runs.keys()) {
+    const { last, error } = yield* turboRun(at, before, failure !== undefined)
+    before = last
+    if (error !== undefined) failure ??= { error }
   }
-
-  const folder = join(workspace.cwd, ".turbo/runs"), summaries = () => existsSync(folder) ? readdirSync(folder).filter(name => name.endsWith(".json")) : []
-  const lines = turboLines(plan.map(({ id }) => id), {
-    started: id => Deferred.doneUnsafe(started.get(id)!, Effect.succeed(Date.now())),
-    line: (id, text) => { output.set(id, `${output.get(id) ?? ""}${text}\n`); runtime.shared.output(id, text) },
-  })
-  const run = Effect.gen(function* () {
-    const before = new Set(summaries())
-    const exit = yield* Effect.exit(runtime.shared.run(workspace, `${turbo}${turboRunFlags}${goesOn}${runtime.force ? " --force" : ""}`, `${shown}${runtime.force ? " --force" : ""}`, lines.text))
-    const rest = lines.rest(), made = summaries().filter(name => !before.has(name)), own = made.length > 1 ? made.filter(name => rest.includes(name)) : made
-    const tasks = own.length === 1 ? quietly(() => readTurboSummary(readFileSync(join(folder, own[0]!), "utf8"))) : undefined
-    // We asked for it, so it isn't left in the project.
-    if (own.length === 1) rmSync(join(folder, own[0]!), { force: true })
-    const failed = Exit.isFailure(exit), why = failed ? `\`${shown}\` failed` : "Turborepo wrote no summary of its run"
-    const known = tasks && (!failed || [...tasks.values()].some(({ exitCode }) => exitCode !== 0))
-    yield* Deferred.succeed(ended, { tasks: tasks ?? new Map<string, TurboRan>(), ...(known ? {} : { failure: new WorkflowOperationError(`${why}\n${scrubSecrets(stripVTControlCharacters(rest)).split("\n").slice(-20).join("\n")}`) }) })
-  })
-  const [, results] = yield* Effect.all([run, Effect.forEach(steps.values(), Effect.exit, { concurrency: "unbounded" })], { concurrency: "unbounded" })
-  // What failed itself says it. One that was stopped, or that waited for that one, has nothing to add.
-  const errors = [...steps.keys()].flatMap((id, at) => { const result = results[at]!; return Exit.isFailure(result) ? [{ error: Cause.squash(result.cause), own: runtime.nodes.get(id)?.status === "failed" }] : [] })
-  if (errors.length) return yield* Effect.fail(failedTogether((errors.some(({ own }) => own) ? errors.filter(({ own }) => own) : errors).map(({ error }) => error)))
-  const { failure } = yield* Deferred.await(ended)
-  return failure ? yield* Effect.fail(failure) : workspace
+  return failure ? yield* Effect.fail(failure.error) : workspace
 })
 
 /** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
@@ -4766,8 +4787,9 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const manager = yield* packageManagerOf(workspace)
     return installedByHost(workspace, manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
   })
-  const wanted = (options.turbo?.asked ?? []).filter(name => Object.hasOwn(goals, name)), words = [...new Set(wanted.flatMap(name => goals[name]!))]
-  const graph = turboGraph(install, words)
+  const wanted = (options.turbo?.asked ?? []).filter(name => Object.hasOwn(goals, name)), runs = turboRunsFor(goals, wanted)
+  const graph = turboGraph(install, runs, Effect.suspend(() => Effect.forEach(wanted, name => asScripts.get(name) ??
+    Effect.fail(new WorkflowOperationError(`The install made no node_modules/.bin/turbo, which \`${turboCommand(goals[name]!)}\` needs`)), { concurrency: "unbounded", discard: true })))
   // Several of these names are one run: whoever comes first starts it.
   const together = Effect.gen(function* () {
     const runtime = yield* Runtime, running = turboRuns.get(runtime)
@@ -4776,44 +4798,45 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     turboRuns.set(runtime, done)
     return yield* graph.pipe(Effect.onExit(exit => Deferred.done(done, exit)))
   })
-  const whole = options.turbo?.whole && words.length ? step(turboCommand(words), function* () {
-    return yield* (yield* install).exec(turboCommand(words), { [uncached]: true })
+  const whole = options.turbo?.whole && runs.length ? step(turboCommand(runs), function* () {
+    return yield* (yield* install).exec(turboCommand(runs), { [uncached]: true })
   }) : undefined
   // What `ci run` is asked for to run it.
   if (whole) exportNames.set(stepDefinitions.get(whole)!.definition, wanted.join(" "))
   const turbo = whole ?? together
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.
-  const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
-    Object.hasOwn(goals, name) ? turbo : step(name, function* () {
-      const dependencies = options.taskDependencies?.[name] ?? [], dependenciesRun = dependencies.length > 0 && !!options.dependencySteps?.includes(name)
-      if (dependenciesRun || (yield* currentMode) === "plan") {
-        yield* Effect.forEach(dependencies, (dependency) => steps[dependency]!,
-          { concurrency: "unbounded", discard: true })
+  const ownStep = (name: string) => step(name, function* () {
+    const dependencies = options.taskDependencies?.[name] ?? [], dependenciesRun = dependencies.length > 0 && !!options.dependencySteps?.includes(name)
+    if (dependenciesRun || (yield* currentMode) === "plan") {
+      yield* Effect.forEach(dependencies, (dependency) => steps[dependency]!,
+        { concurrency: "unbounded", discard: true })
+    }
+    const workspace = yield* install, chain = options.chains?.[name]
+    if (chain && workspace.kind === "local" && chain.manager === (yield* managerOf(workspace))) {
+      // Reused only when the whole script would do the same, so before any of it starts: what the first ones read and
+      // made is this step's too.
+      const replay = yield* ownReplay
+      if (replay) replay.whole = true
+      yield* gateReplay
+      for (const first of chain.first) yield* steps[first]!
+      if (!chain.rest) return workspace
+      if ((yield* currentMode) === "plan") return yield* workspace.exec(chain.rest)
+      const root = Trace.cacheRoot(workspace.cwd), { command, file, text } = restCommand(Trace.recordsDirectory(root), name, chain)
+      if (!existsSync(file)) {
+        Trace.ensureStateDirectory(root)
+        writeFileSync(`${file}.${process.pid}`, text, { mode: 0o755 })
+        renameSync(`${file}.${process.pid}`, file)
       }
-      const workspace = yield* install, chain = options.chains?.[name]
-      if (chain && workspace.kind === "local" && chain.manager === (yield* managerOf(workspace))) {
-        // Reused only when the whole script would do the same, so before any of it starts: what the first ones read and
-        // made is this step's too.
-        const replay = yield* ownReplay
-        if (replay) replay.whole = true
-        yield* gateReplay
-        for (const first of chain.first) yield* steps[first]!
-        if (!chain.rest) return workspace
-        if ((yield* currentMode) === "plan") return yield* workspace.exec(chain.rest)
-        const root = Trace.cacheRoot(workspace.cwd), { command, file, text } = restCommand(Trace.recordsDirectory(root), name, chain)
-        if (!existsSync(file)) {
-          Trace.ensureStateDirectory(root)
-          writeFileSync(`${file}.${process.pid}`, text, { mode: 0o755 })
-          renameSync(`${file}.${process.pid}`, file)
-        }
-        return yield* workspace.exec(command, { [displayedCommand]: chain.rest })
-      }
-      // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
-      return yield* tasks.has(name) ? vitePlusRun(workspace, name, true, undefined, dependenciesRun)
-        : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
-    }),
-  ]))
+      return yield* workspace.exec(command, { [displayedCommand]: chain.rest })
+    }
+    // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
+    return yield* tasks.has(name) ? vitePlusRun(workspace, name, true, undefined, dependenciesRun)
+      : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
+  })
+  const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map(name => [name, Object.hasOwn(goals, name) ? turbo : ownStep(name)]))
+  /** Those that are scripts, for a project whose Turborepo can't be asked. */
+  const asScripts = new Map(wanted.filter(name => scripts.includes(name)).map(name => [name, ownStep(name)]))
 
   return {
     requiresTarget: true,

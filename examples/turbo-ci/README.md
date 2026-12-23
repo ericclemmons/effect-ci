@@ -33,7 +33,10 @@ When a test fails, tasks that don't need it still finish.
 - `effect-ci run --force` passes `--force` to Turborepo.
 - A root script that does something else than `turbo run` wins over the task of
   the same name.
+- A root script like `"ci": "npm run lint && npm run test"`, where each part is a
+  `turbo run`, shows the tasks too. The tests start once every lint passed.
 - Before the dependencies are installed, a plan shows the one `turbo run`.
+- With Yarn's Plug'n'Play each root script is one step.
 
 Add an `.agents/ci.ts` when you need more, such as an approval before a deploy.
 

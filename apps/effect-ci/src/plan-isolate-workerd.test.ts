@@ -220,6 +220,10 @@ test("a Turborepo is one check, planned without its dependencies", async () => {
       [["check", "check", undefined], ["turbo run lint test build", "lint test build", undefined]]);
     assert.ok(sandboxed.reads.includes("turbo.json"), "a changed turbo.json plans again");
     assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(cliPlan(root, sandboxed.goals).stdout).plan);
+    // A script of nothing but those is that check too, in its own order.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "shop", packageManager: "npm@11.19.0", workspaces: ["packages/*"], devDependencies: { turbo: "2.11.10" }, scripts: { lint: "turbo run lint", test: "turbo run test", ci: "npm run lint && npm run test" } }));
+    const ordered = await plan(root, { event: push, cwd: root, goals: ["ci", "build"] });
+    assert.deepEqual(plannedChecks(ordered.planned, event)!.map(({ stepId, target }) => [stepId, target]), [["turbo run lint build && turbo run test", "ci build"]]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

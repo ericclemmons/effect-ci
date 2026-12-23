@@ -8,8 +8,8 @@ const jsonWithComments = (text: string): unknown =>
   JSON.parse(text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[^]*?\*\//g, (_, string?: string) => string ?? " ")
     .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, (_, string?: string) => string ?? ""))
 
-/** The names Turborepo runs, each with what it is asked for: `check` of the script `turbo run lint test` is `lint test`. */
-export type TurboGoals = Readonly<Record<string, ReadonlyArray<string>>>
+/** The names Turborepo runs, each with its `turbo run`s, one after the other: `ci` of the script `turbo run lint && turbo run build test` is `[["lint"], ["build", "test"]]`. */
+export type TurboGoals = Readonly<Record<string, ReadonlyArray<ReadonlyArray<string>>>>
 
 /**
  * A name in turbo.json runs through Turborepo, unless a root script of that name does something else than `turbo run`: then
@@ -17,16 +17,33 @@ export type TurboGoals = Readonly<Record<string, ReadonlyArray<string>>>
  */
 export const turboGoals = (config: string, scripts: Readonly<Record<string, string>>, single: boolean): TurboGoals => {
   const { tasks = {} } = jsonWithComments(config) as { readonly tasks?: Readonly<Record<string, unknown>> }
-  const goals: Record<string, ReadonlyArray<string>> = {}
-  for (const name of Object.keys(tasks)) if (!name.includes("#") && (single || !Object.hasOwn(scripts, name))) goals[name] = [name]
-  for (const [name, script] of Object.entries(scripts)) {
-    if (Object.hasOwn(scripts, `pre${name}`) || Object.hasOwn(scripts, `post${name}`)) continue
-    // With an option it is another run than ours: it stays a script.
-    const [, run, words] = /^turbo( run)?((?: [\w@/:#.][\w@/:#.-]*)+)$/.exec(script.trim()) ?? []
-    const asked = words?.trim().split(" ")
-    if (asked && (run || asked.every(task => Object.hasOwn(tasks, task)))) goals[name] = asked
+  const goals: Record<string, ReadonlyArray<ReadonlyArray<string>>> = {}
+  for (const name of Object.keys(tasks)) if (!name.includes("#") && (single || !Object.hasOwn(scripts, name))) goals[name] = [[name]]
+  /** What a script asks of Turborepo, when that is all it does: undefined with anything else in it. */
+  const runs = (name: string, inside: ReadonlyArray<string> = []): ReadonlyArray<ReadonlyArray<string>> | undefined => {
+    if (inside.includes(name) || !Object.hasOwn(scripts, name) || Object.hasOwn(scripts, `pre${name}`) || Object.hasOwn(scripts, `post${name}`)) return undefined
+    const found = scripts[name]!.split("&&").map(part => {
+      const [, other] = /^(?:npm|pnpm|yarn|bun) run ([\w:.-]+)$/.exec(part.trim()) ?? []
+      if (other) return runs(other, [...inside, name])
+      // With an option it is another run than ours: it stays a script.
+      const [, run, words] = /^turbo( run)?((?: [\w@/:#.][\w@/:#.-]*)+)$/.exec(part.trim()) ?? []
+      const asked = words?.trim().split(" ")
+      return asked && (run || asked.every(task => Object.hasOwn(tasks, task))) ? [asked] : undefined
+    })
+    return found.every(each => each !== undefined) ? found.flat() : undefined
   }
+  for (const name of Object.keys(scripts)) { const found = runs(name); if (found) goals[name] = found }
   return goals
+}
+/**
+ * The `turbo run`s for all names of `asked`: the first ones of each together, then the second ones. A name asked for by
+ * itself waits for the script that has it later.
+ */
+export const turboRunsFor = (goals: TurboGoals, asked: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => {
+  const all = asked.map(name => goals[name]!), ordered = all.filter(runs => runs.length > 1), later = new Set(ordered.flatMap(runs => runs.slice(1).flat()))
+  const runs: Array<Set<string>> = []
+  for (const each of all) each.forEach((words, at) => { for (const word of words) if (each.length > 1 || !later.has(word)) (runs[at] ??= new Set()).add(word) })
+  return runs.map(words => [...words])
 }
 export interface TurboManifest { readonly scripts?: Readonly<Record<string, string>>; readonly workspaces?: unknown; readonly dependencies?: object; readonly devDependencies?: object }
 /** The names Turborepo runs in the project of `manifest`: none unless it names `turbo`. `config` is its turbo.json, `pnpm` its pnpm-workspace.yaml. */
@@ -105,5 +122,5 @@ export const turboLines = (ids: ReadonlyArray<string>, on: { readonly started: (
 const quoted = (text: string) => /^[\w@/:#.-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`
 /** A failed task stops only what needs it, as with any other steps. Versions without this option stop everything. */
 export const turboGoesOn = " --continue=dependencies-successful"
-export const turboCommand = (names: ReadonlyArray<string>) => `turbo run ${names.map(quoted).join(" ")}`
+export const turboCommand = (runs: ReadonlyArray<ReadonlyArray<string>>) => runs.map(names => `turbo run ${names.map(quoted).join(" ")}`).join(" && ")
 export const turboRunFlags = " --summarize --log-order=stream --log-prefix=task"
