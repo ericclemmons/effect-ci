@@ -82,15 +82,16 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
     <LandingBanner />
     <LandingHero />
     <LandingRace />
-    <div class="inner"><LandingBody /><LandingEnd /></div>
+    <div class="inner"><LandingBody /></div>
+    <LandingEnd />
   </div>}
   {entry.id !== "index" && <Content components={components} />}
   {entry.id === "examples/features" && <ReadinessMatrix />}
 </DocsLayout>
 
 <style is:global>
-  /* The banner and the race go edge to edge; the rest keeps its column. */
-  .landing { padding-bottom: 4rem; }
+  /* The banner, the race and the footer go edge to edge; the rest keeps its column. */
+  .landing { padding-bottom: 0; }
   .landing > .hero, .landing > .inner { max-width: 1180px; margin-inline: auto; padding-inline: 24px; }
   .landing > .docs-content { margin-top: 2.5rem; }
   .landing table { display: block; max-width: 100%; overflow-x: auto; }

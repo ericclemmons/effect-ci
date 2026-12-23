@@ -78,8 +78,8 @@ test("every replay button works, also after coming back from another page", { ti
     assert.equal(await race.locator("[data-scrub]").first().inputValue(), "0", "the race waits until it is seen")
     await clickAll(page, "first load")
     // The site swaps pages without a reload: this is what left the buttons dead.
-    await page.locator('a[href="/install/"]').last().click()
-    await page.waitForURL("**/install/")
+    await page.locator('.end a[href="/examples/features/"]').click()
+    await page.waitForURL("**/examples/features/")
     await page.goBack()
     await page.locator("#race").waitFor()
     await clickAll(page, "after coming back")

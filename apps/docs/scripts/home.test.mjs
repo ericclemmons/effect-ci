@@ -14,7 +14,7 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   let rest = homepage.slice(homepage.indexOf('class="landing"'))
   // The race draws measured files only (src/components/landing/race.ts refuses samples), each with
   // its release, date and condition; a preview build (DOCS_PREVIEW=1) may show samples, marked.
-  for (const [race] of homepage.matchAll(/<section class="wow"[^]*?(?=<nav class="different"|<section class="end")/g)) {
+  for (const [race] of homepage.matchAll(/<section class="wow"[^]*?(?=<nav class="different"|<footer class="end")/g)) {
   rest = rest.replace(race, "")
   if (process.env.DOCS_PREVIEW !== "1" && time.test(race.replace(/<[^>]+>/g, ""))) {
     assert.match(race, /effect-ci \d+\.\d+\.\d+, 20\d\d-\d\d-\d\d, one real run each, dependencies unchanged/, "the race names its release, date and condition")
@@ -92,7 +92,6 @@ test("About is separate from Getting started and Install keeps the setup instruc
   assert.match(install, /id="run-ci-on-your-own-cloudflare-host"/)
   assert.doesNotMatch(install, /data-replay/)
   assert.doesNotMatch(homepage, /id="try-it-locally"/)
-  assert.match(homepage, /href="\/install\/"/)
 })
 
 test("the hero leads straight into the features; the walkthrough stays on Effect CI", () => {
@@ -118,7 +117,10 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // H1, then a heading per theme, then its features: nothing else is an h2 between the table and the end.
   assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.search(/id="(projects|try-it)"/)).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), chapters, "one h2 per chapter")
   for (const id of ["on-github", "trusted-checks"]) assert.match(landing.slice(landing.indexOf(`id="${id}"`)), /^[^]{0,1500}?A check that passed on your branch counts on <code[^>]*>main<\/code>, as long as nothing it read has changed there\./, `${id}: a branch's pass counts on main`)
-  assert.match(landing, /id="try-it"[^]*?no server[^]*?npm i -g cf[^]*?npm i -g effect-ci[^]*?ci list[^]*?ci run build/i, "try it locally")
+  const footer = landing.match(/<footer class="end" id="try-it"[^]*?<\/footer>/)?.[0] ?? ""
+  assert.match(footer, /npm i -g cf[^]*?npm i -g effect-ci/, "the footer has the install lines")
+  assert.deepEqual([...footer.matchAll(/<a [^>]*href="([^"]+)"/g)].map(([, href]) => href), ["/examples/features/", "https://github.com/ericclemmons/effect-ci"], "and two links: Docs, GitHub")
+  assert.doesNotMatch(landing, /you and your agents|apps like yours/i, "the table's groups have Eric's titles")
   // The row of what's different: each links to its chapter, in the order of the chapters.
   const row = [...landing.match(/<nav class="different"[^]*?<\/nav>/)[0].matchAll(/href="#([^"]+)"/g)].map(([, id]) => id)
   assert.deepEqual(row, chapters.filter(id => id !== "secrets" && id !== "github"))
@@ -129,7 +131,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.doesNotMatch(landing, /--delete-branch|--set-upstream|Prototype\.<\/strong> CI experiments/, "examples show intent only")
   assert.doesNotMatch(landing, /effect-ci-bench|0db135ec/, "no real account or namespace")
   // Every section names one differentiator and shows it running: a terminal, a graph or code.
-  const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<section class="case|<section class="projects"|<h2 class="chapter")/g)]
+  const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<footer class="end"|<section class="case|<section class="projects"|<h2 class="chapter")/g)]
   assert.ok(sections.length >= 12, `${sections.length} sections`)
   // One window per demo: an editor over its terminal, or two panes split down the middle.
   const split = /class="panes[^"]*\btwo\b|class="window[^"]*\bide\b/
