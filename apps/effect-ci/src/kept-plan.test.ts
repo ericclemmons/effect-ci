@@ -105,6 +105,8 @@ const pushes = (t: TestContext, example: string, lock: string) => {
       machines.set(`${revision} ${name}`, workspace); t.after(() => rmSync(workspace, { recursive: true, force: true }));
       execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory });
       mkdirSync(join(workspace, "bin")); writeFileSync(join(workspace, "bin/effect-ci"), `#!/bin/sh\nexec node ${cli} "$@"\n`, { mode: 0o755 });
+      // The CLI's own program that sums up what a check read, as each Container has it: a pnpm install reads thousands of files.
+      writeFileSync(join(workspace, "bin/check-reads-main.js"), `import ${JSON.stringify(new URL("../../../packages/cloudflare/src/check-reads-main.ts", import.meta.url).href)}\n`);
     }
     return {
       // The Container's paths and Linux's tools, in this folder.
