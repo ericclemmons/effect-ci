@@ -8,6 +8,7 @@ import { BranchState, runSuperseded, type BranchEvent } from "../../../packages/
 import * as CIInternal from "@effect-ci/ci/internal";
 import { artifactsRunId, landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type RunIndex } from "./artifacts-push.ts";
 import { commitsChecks } from "./commit-checks.ts";
+import { imageFoundation } from "./dependency-image.ts";
 import { plannedSteps } from "./plan.test-support.ts";
 import { answer, run, type Platform } from "./standalone-run.test-support.ts";
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
@@ -364,12 +365,12 @@ test("a run asks no check again that its push just asked, and runs what the push
 /** Pushes a commit to `feature`: its run, and what the push called before that run started. */
 const pushAhead = async ({ platform, environment, workflow, index, created }: ReturnType<typeof host>, revision: string, free = true) => {
   const calls: unknown[][] = [], work: Promise<unknown>[] = [], base = platform();
-  const object = (name: string, id: string) => name === "WorkspaceContainer" ? { startAhead: async (...args: unknown[]) => { calls.push(["start", id, ...args]); } }
+  const object = (name: string, id: string) => name === "WorkspaceContainer" ? { startAhead: async (...args: unknown[]) => { calls.push(["start", id, ...args]); }, checkoutAhead: async (...args: unknown[]) => { calls.push(["checkout", id, ...args]); } }
     : name === "Host" ? { ...base.store, acquireAhead: async (...args: unknown[]) => { calls.push(["slot", ...args]); return free; } } : base.object?.(name, id);
   assert.ok(await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision,
     pushed => answer(pushed, { ...base, object, later: made => { assert.equal(created.at(-1)?.params.revision, revision, "its run exists"); work.push(made); } })));
   await Promise.all(work);
-  return { made: created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string> } } }, calls };
+  return { made: created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string>; readonly dependencies?: { readonly key?: string; readonly imageRef?: string } } } }, calls };
 };
 /** That run: what it did with the Container of `test`. */
 const runAhead = async ({ platform }: ReturnType<typeof host>, { id, params }: Started, more: Platform = {}) => {
@@ -379,23 +380,46 @@ const runAhead = async ({ platform }: ReturnType<typeof host>, { id, params }: S
   return { ran, calls, freed, released };
 };
 
-test("a push starts the Container of a check that must run, its slot first, and its run finds that very one", async () => {
+test("a push starts the Container of a check that must run, its slot first, and checks its commit out there; its run finds that very one", async () => {
   const at = host(), { commit, push, branch } = at;
   await push(commit());
   for (const [app, why] of [["v2", "a branch's first push, by what main planned"], ["v3", "its next, by its own"]] as const) {
     const { made, calls } = await pushAhead(at, commit({ "app.txt": app })), name = `${made.id}:step=test`;
     assert.deepEqual(made.params.mustRun?.ahead, ["test"], `${why}: not what waits for it`);
-    assert.deepEqual(calls.map(([call, on]) => [call, on]), [["slot", made.id], ["start", name]], why);
+    assert.deepEqual(calls.map(([call, on]) => [call, on]), [["slot", made.id], ["start", name], ["checkout", name]], why);
     const { ran, calls: own, freed } = await runAhead(at, made);
     assert.deepEqual(ran, ["test", "ship"]);
-    // The same image, size, setup and commit, or the run would throw it away. No token or secret in it.
-    const asked = own.find(([method]) => method === "startFork")!;
-    assert.deepEqual(JSON.parse(JSON.stringify(calls[1]!.slice(2, -1))), JSON.parse(JSON.stringify(asked.slice(1))));
-    assert.ok(!/TOKEN|"one"|"read"/.test(JSON.stringify(calls)));
+    // The same image, size, setup and commit, or the run would throw it away. No secret in it, and the read token only for its checkout.
+    const plain = (value: unknown) => JSON.parse(JSON.stringify(value)), asked = (named: string) => plain(own.find(([method]) => method === named)!.slice(1));
+    assert.deepEqual(plain(calls[1]!.slice(2, -1)), asked("startFork"));
+    const [id, repository, revision, folder, options] = asked("hasForkCheckout");
+    assert.equal(folder, "/workspace/repository", "where a checkout goes that names no folder");
+    assert.deepEqual(plain(calls[2]!.slice(2)), [id, repository, revision, null, options, "read"]);
+    assert.ok(!/TOKEN|"one"/.test(JSON.stringify(calls)) && !JSON.stringify([calls.slice(0, 2), made]).includes('"read"'));
     assert.equal(own.filter(([method]) => method === "release").length, 1);
     assert.equal(freed.filter(step => step === "test").length, 1);
     assert.notEqual(await branch(commit({ "app.txt": app })), undefined);
   }
+});
+
+test("the project's image that a push chose, with what it chose it by, is the one its run starts from, without asking again", async () => {
+  const at = host(), { commit, push, platform } = at, files = { "package.json": "{}", "pnpm-lock.yaml": "1" }, ref = `registry.cloudflare.com/${"a".repeat(32)}/app-images@sha256:${"0".repeat(64)}`;
+  await push(commit(files as never));
+  let asked = 0;
+  const imaged = { ...at, platform: (ran?: string[]) => { const base = platform(ran); return { ...base, environment: { ...base.environment, CLOUDFLARE_CONTAINERS_TOKEN: "c", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32) },
+    store: { ...base.store, usesDependencyImage: async () => {}, dependencyImage: async () => { asked++; return { image: { name: "one", ref, key: "another lockfile's", foundation: imageFoundation() } }; } } }; } } as typeof at;
+  // The first in that image, so it's planned again.
+  await runAhead(imaged, (await pushAhead(imaged, commit({ ...files, "app.txt": "v2" } as never))).made);
+  asked = 0;
+  const { made, calls } = await pushAhead(imaged, commit({ ...files, "app.txt": "v3" } as never)), { dependencies } = made.params.mustRun!;
+  assert.equal(dependencies?.imageRef, ref);
+  assert.match(dependencies!.key!, /^[0-9a-f]+$/);
+  assert.equal(asked, 1);
+  const { calls: own, ran } = await runAhead(imaged, made);
+  assert.equal(asked, 1);
+  assert.deepEqual(ran, ["test", "ship"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(own.find(([method]) => method === "startFork")!.slice(1))), JSON.parse(JSON.stringify(calls[1]!.slice(2, -1))));
+  assert.ok(JSON.stringify(calls[1]).includes(ref));
 });
 
 test("a push starts nothing for a check that may ask or wait, that main's event decides, or that finds no free slot", async t => {
@@ -403,7 +427,7 @@ test("a push starts nothing for a check that may ask or wait, that main's event 
     const at = host({ first, shared: true }), { commit, push } = at;
     await push(commit());
     const { made, calls } = await pushAhead(at, commit({ "app.txt": "v2" }));
-    assert.deepEqual([made.params.mustRun?.ahead, calls.length], [ahead, ahead ? 2 : 0]);
+    assert.deepEqual([made.params.mustRun?.ahead, calls.length], [ahead, ahead ? 3 : 0]);
   });
   await t.test("no free slot", async () => {
     const at = host(), { commit, push } = at;
