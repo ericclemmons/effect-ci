@@ -2563,21 +2563,29 @@ export interface AllOptions {
   readonly failFast?: boolean
 }
 
+type Goal<Action> = Effect.Effect<Action, any, any> | Workflow<Action>
+type Effects = Iterable<Effect.Effect<any, any, any>> | Record<PropertyKey, Effect.Effect<any, any, any>>
+/** What `CI.all` runs for `Arg`: a workflow's own effect, anything else as it is. */
+type EffectsOf<Arg> = Arg extends ReadonlyArray<unknown> | Record<PropertyKey, Goal<any>>
+  ? { readonly [K in keyof Arg]: Arg[K] extends Workflow<any> ? Arg[K]["effect"] : Arg[K] }
+  : Arg extends Iterable<infer Each> ? Iterable<Each extends Workflow<any> ? Each["effect"] : Each> : never
+
 /**
- * Runs actions in parallel: siblings in the plan. Whatever the workflow yields
+ * Runs actions in parallel, steps or whole workflows: siblings in the plan. Whatever the workflow yields
  * next runs after all of them. Every action finishes and the result fails with
  * every failure, unless `failFast` is set. The result has the input's shape.
  */
-export const all = <const Arg extends Iterable<Effect.Effect<any, any, any>> | Record<PropertyKey, Effect.Effect<any, any, any>>>(
+export const all = <const Arg extends Iterable<Goal<any>> | Record<PropertyKey, Goal<any>>>(
   actions: Arg,
   options: AllOptions = {},
-): Effect.All.Return<Arg, { readonly concurrency: "unbounded" }> => {
+): EffectsOf<Arg> extends infer Each extends Effects ? Effect.All.Return<Each, { readonly concurrency: "unbounded" }> : never => {
+  const effects = Effect.sync(() => mapActions(actions, action => workflowDefinitions.has(action) ? (action as unknown as Workflow<unknown>).effect : action))
   // A bounded CI.all still forks every branch, so the plan shows siblings; a semaphore limits how many run.
   const limited = typeof options.concurrency === "number"
-    ? Effect.map(Semaphore.make(options.concurrency), (semaphore) => mapActions(actions, semaphore.withPermits(1)))
-    : Effect.succeed(actions)
+    ? Effect.zipWith(Semaphore.make(options.concurrency), effects, (semaphore, each) => mapActions(each, semaphore.withPermits(1)))
+    : effects
   const run = Effect.flatMap(limited, (actions) => options.failFast
-    ? Effect.all(actions, { concurrency: "unbounded" })
+    ? Effect.all(actions as Iterable<Effect.Effect<unknown, unknown, unknown>>, { concurrency: "unbounded" })
     : settle(actions))
   const together = Effect.flatMap(Effect.serviceOption(Runtime), (found) => {
     const runtime = found._tag === "Some" ? found.value : undefined, ids = runtime?.mode !== "plan" ? []
