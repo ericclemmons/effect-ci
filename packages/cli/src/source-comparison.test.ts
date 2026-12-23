@@ -70,7 +70,9 @@ test("local plans and runs see the selected checkout without an event file", () 
       })`)
     for (const command of ["plan", "run"]) {
       const result = spawnSync(process.execPath, [bin, command, "--workflow", workflow, "--format=json"], {
-        cwd: directory, encoding: "utf8", env: { PATH: process.env.PATH, HOME: directory },
+        cwd: directory, encoding: "utf8", env: { PATH: process.env.PATH, HOME: directory,
+          // Told of no branch, a plan is of every event.
+          ...(command === "plan" ? { GITHUB_REF: "refs/heads/topic" } : {}) },
       })
       assert.equal(result.status, 0, result.stderr || result.stdout)
       const { plan, steps } = JSON.parse(result.stdout)
