@@ -172,7 +172,7 @@ export default CI.on(["Push"], build)\n`);
       { type: "step_completed", timestamp: Date.now(), stepName: 'check:"build"-1', output: { check: "build", result: "passed", spans: outcome.calls } }] }]);
     t.diagnostic(renderTimeline(timeline, { leastMs: 10 }));
     const inside = timeline.rows.filter(row => row.inside);
-    for (const name of ["git ls-files --others", "node: load ci", "import ci.ts", "$ sleep 0.5; echo [$EFFECT_CI_CALLS] [REDACTED] >&2", "node: what it read"])
+    for (const name of ["git ls-files --others", "node: load ci", "import ci.ts", "$ sleep 0.5; echo [$EFFECT_CI_CALLS] [REDACTED] >&2", "node: what it read", "container.exec", "read its result back"])
       assert.equal(inside.filter(row => row.name === name).length, 1, `${name} in ${JSON.stringify(inside.map(row => row.name))}`);
     const own = inside.find(row => row.name.startsWith("$ sleep"))!;
     assert.ok(own.endMs - own.startMs >= 500 && timeline.rows.find(row => row.name === "ci run build")?.split);

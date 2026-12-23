@@ -452,6 +452,12 @@ const landedLater = async (host: Environment, exports: unknown, parameters: GitH
   return newest === parameters.revision ? undefined : newest;
 };
 
+/** With what it asks each coordinator and Artifacts timed, for `ci profile`. */
+const timedSupersede = (plain: Awaited<ReturnType<typeof runSupersede>>, calls: Calls | undefined) => plain && calls ? { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
+  ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
+  ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}),
+  changes: (from: string, to: string) => calls.time("worker", "changes between commits", () => plain.changes(from, to)),
+  ...(plain.variables ? { variables: { ...plain.variables, ...(plain.variables.plain ? { plain: () => calls.time("worker", "givenPlain", async () => plain.variables!.plain!()) } : {}) } } : {}) } : plain;
 /** Supersede per check, by inputs, on the pushed branch (the Branch Object). */
 const runSupersede = async (environment: unknown, { exports, parameters }: { readonly exports: unknown; readonly parameters: GitHubCloudflare.WorkflowParameters }) => {
   const host = environment as Environment;
@@ -478,7 +484,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
   });
 };
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).
-HostContainer.supersedeWith = runSupersede as typeof HostContainer.supersedeWith;
+HostContainer.supersedeWith = (async (environment, context, calls) => timedSupersede(await runSupersede(environment, context), calls)) as typeof HostContainer.supersedeWith;
 
 /** The landed head's workflow manifest: which events its CI.on workflows handle (event-ingest.ts). */
 const eventRoutes = (environment: Environment): EventRoutes => async (repo, revision) => {
@@ -572,9 +578,7 @@ const projectRoot = (environment: Environment) => environment.EFFECT_CI_PROJECT_
 /** The reuse questions of one commit, over one supersession. */
 const reuseQuestion = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, run: string, calls: Calls = new Cloudflare.SpanLog()) => {
   const plain = await calls.time("worker", "runSupersede", () => runSupersede(environment, { exports, parameters }));
-  const supersede = plain && { ...plain, coordinator: timedCalls(calls, "coordinator", plain.coordinator),
-    ...(plain.fallback ? { fallback: timedCalls(calls, "main's coordinator", plain.fallback) } : {}),
-    ...(plain.landedFrom ? { landedFrom: timedCalls(calls, "queue's coordinator", plain.landedFrom) } : {}) };
+  const supersede = timedSupersede(plain, calls);
   let already = false;
   return supersede && { already: () => already, changes: (from: string) => supersede.changes(from, parameters.revision),
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
