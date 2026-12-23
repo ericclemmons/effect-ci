@@ -909,13 +909,14 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run: reused`)
 }
 
-/** Then the last candidate that landed with an attempt at it.
+/** Then the last candidate that landed with an attempt at it. `ranThere`: with one that ran there, not a pass it took over from an earlier one.
  * Its pass counts when neither this commit nor any that landed since changed what it read, as on a branch
  * (`changedSince`). */
-const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
+const queuedResult = async (options: SupersedeOptions, check: AskedCheck, ranThere = false): Promise<ReusedCheck | undefined> => {
   const since = [check.commit]
   for (const { commit, coordinator } of await options.landings?.() ?? []) {
     const proven = await coordinator.latest(checkKey(options, check), check.run)
+    if (ranThere && proven?.reused) { since.push(commit); continue }
     if (!proven) {
       // The step ran there in another image or with another command.
       if (await coordinator.ran(checkStep(check))) return undefined
@@ -931,11 +932,11 @@ const queuedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 }
 
 /** What landed after the default branch's own last run of `check`, newest first: all of it when it never ran it. A result it
- * has for the same commit is the newer one. Nothing where the order isn't certain: its last one is gone, or isn't its own push run's. */
+ * has for the same commit is the newer one. Nothing where the order isn't certain: its last one is gone, isn't its own push run's, or ran while another did. */
 const landedSince = async (options: SupersedeOptions, check: AskedCheck): ReturnType<NonNullable<SupersedeOptions["landings"]>> => {
   // Its own first: what lands meanwhile is in the list then.
   const own = await options.fallback!.previous(checkStep(check), check.run)
-  if (own === null || own && !await options.mainRun!(ownRun(own.run), own.commit)) return []
+  if (own === null || own?.overlapped || own && !await options.mainRun!(ownRun(own.run), own.commit)) return []
   const landings = await options.mainLandings?.() ?? [], at = own ? landings.findIndex(({ commit }) => commit === own.commit) : -1
   // Not among them: it landed before them all.
   return at < 0 ? landings : landings.slice(0, at)
@@ -945,11 +946,13 @@ const landedSince = async (options: SupersedeOptions, check: AskedCheck): Return
  * it is a push run's of a landed commit, this commit changed nothing it read and this run is given the same variables. The default branch's records
  * are only read. Never a check that is granted a secret: it can ship something, here to somewhere else.
  * The newest result on the default branch's line decides, whoever recorded it: the queue keeps its own with each commit it landed,
- * so one that landed after the default branch last ran the check itself comes first (`landedSince`). */
+ * so one that landed after the default branch last ran the check itself comes first (`landedSince`). A pass the queue only took over
+ * is as old as the run it came from: it says nothing about a failure on the default branch since. */
 const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.mainRun || !options.fallback || Object.keys(check.variables ?? {}).length) return undefined
-  const landings = await landedSince(options, check)
-  for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check))) return queuedResult({ ...options, landings: async () => landings }, check)
+  const landings = await landedSince(options, check), own = landings.length > 0 && await options.fallback.ran(checkStep(check))
+  for (const { coordinator } of landings) if (await coordinator.ran(checkStep(check)) && !(own && (await coordinator.latest(checkKey(options, check), check.run))?.reused))
+    return queuedResult({ ...options, landings: async () => landings }, check, own)
   const proven = await options.fallback.latest(checkKey(options, check), check.run)
   if (proven?.state !== "passed" || !proven.result || Object.values(proven.variables ?? {}).some(({ secret }) => secret)) return undefined
   if (!await options.mainRun(ownRun(proven.run), proven.commit) || await changedVariable(options, proven, check) !== undefined) return undefined

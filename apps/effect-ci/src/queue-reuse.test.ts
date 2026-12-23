@@ -662,6 +662,10 @@ test("a new branch goes by the newest result on main's line, main's own or the q
     assert.deepEqual(await push("source", commit(app(5)), now), both);
     assert.deepEqual(await push("older", commit(app(3)), now), both, "the same files as an older landing's: another ran since");
   });
+  await t.test("the run behind a pass that the last landing only took over", async () => {
+    const { commit, push } = await updated([app(2), app(2, "2")]);
+    assert.deepEqual(await push("feature", commit(app(2, "9")), now), []);
+  });
   await t.test("the queue's newer pass too, where main's own of the same version read another file since", async () => {
     const { commit, push } = await updated([app(2)], { secrets: [] });
     assert.deepEqual(await push("feature", commit(app(2, "9")), { secrets: [] }), []);
@@ -677,6 +681,14 @@ test("a new branch goes by the newest result on main's line, main's own or the q
     landed.shift();
     await land(commits[0]!, { ...now, force: true, fails: "check-a" });
     assert.deepEqual(await push("feature", commit(app(2, "9")), now), ["check-a"], "check-b passed there");
+  });
+  await t.test("not when main failed, and the queue since only took over its own older pass", async () => {
+    const { commit, push, queue, land, landed } = await updated([app(2)]), second = commit(app(2, "2")), third = commit(app(2, "3"));
+    await queue(second, { ...now, plan: () => JSON.stringify({ plan: plannedSteps([{ id: "deploy", target: "deploy", dependencies: [], after: [] }]) }) });
+    await land(second, { ...now, force: true, fails: "check-a" });
+    assert.deepEqual(await queue(third, now), [], "from the first landing's");
+    landed.unshift(third);
+    assert.deepEqual(await push("feature", commit(app(2, "9")), now), ["check-a"], "check-b passed on main");
   });
   await t.test("not when main's newest result is another version's: the queue's is older, though this version's", async () => {
     const { commit, push, queue, land } = await updated([app(2)]), next = commit(app(2, "2")), later: Options = { ...now, version: "1.2.5" };
