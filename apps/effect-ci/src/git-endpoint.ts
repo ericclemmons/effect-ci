@@ -172,6 +172,8 @@ export interface GitHost {
   readonly containerWaitMs?: number;
   /** What this push's runs did, as it follows them. */
   readonly ran?: RunSteps;
+  /** The pusher is a `ci push` that wants to know what this push did here. */
+  readonly tellCalls?: boolean;
 }
 
 const untimed: Calls = { time: (_where, _name, work) => work() };
@@ -379,8 +381,6 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
   readonly budget?: ReturnType<typeof refusedByBudget>;
   /** The default branch, when this push created the repository with it. */
   readonly made?: Made;
-  /** The pusher is a `ci push` that wants to know what this push did here. */
-  readonly tellCalls?: boolean;
   /** What the pusher's project calls its default branch, in a repository that exists. */
   readonly project?: string;
 }): Promise<Response> {
@@ -695,7 +695,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
-          for (const text of approvalLines(approval)) progress(text);
+          for (const text of approvalLines(approval, context.tellCalls)) progress(text);
         }
       }
       if (ended) cancel();
@@ -810,6 +810,8 @@ export interface PushApproval {
   readonly runUrl: string;
   /** The run's page in Cloudflare's dashboard, where a person can answer too. */
   readonly detailsUrl?: string;
+  /** What answers it with the person's own `cf`. */
+  readonly event?: CIInternal.ApprovalEvent;
 }
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
@@ -826,14 +828,16 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   const [approveLabel, rejectLabel, detailsUrl] = [approval.approveLabel, approval.rejectLabel, approval.detailsUrl].map(text);
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
     ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl,
-    ...(detailsUrl ? { detailsUrl } : {}) };
+    ...(detailsUrl ? { detailsUrl } : {}), ...(approval.event ? { event: approval.event as CIInternal.ApprovalEvent } : {}) };
 };
 
-/** What the pusher reads: the request and the one link that answers it, then the line `effect-ci push` answers it from. */
-export const approvalLines = (approval: PushApproval): string[] => [
+/** What the pusher reads: the request and the one link that answers it, then the line `effect-ci push` answers it from.
+ * `effect-ci push` asks in a terminal and says itself how else to answer (`asks`); a plain `git push` can't ask. */
+export const approvalLines = (approval: PushApproval, asks = false): string[] => [
   `⏸ Approval requested: ${approval.title}`,
   ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
   approval.detailsUrl ? `  Answer: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
+  ...(asks ? [] : CIInternal.approvalEventLines(approval.event).map(line => `  ${line}`)),
   `${CIInternal.pushApprovalMarker}${JSON.stringify(approval)}`,
 ];
 
