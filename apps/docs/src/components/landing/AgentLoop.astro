@@ -39,9 +39,9 @@ const { title, chat, lines } = Astro.props
   .dim { color: var(--nb-muted-foreground); font-style: italic; }
   .edit .dim { font-style: normal; }
   code { font: .76rem var(--nb-font-mono, ui-monospace, monospace); }
-  .tool { display: inline-block; padding: .25rem .55rem; border-radius: 6px; border: 1px solid var(--nb-border); background: var(--nb-card, var(--nb-background)); }
-  .err .tool { border-color: color-mix(in oklab, var(--nb-foreground) 30%, transparent); }
-  .ok .tool { border-color: #f38020; }
+  code.tool { display: inline-block; padding: .25rem .55rem; border-radius: 6px; border: 1px solid var(--nb-border); background: var(--nb-card, var(--nb-background)); }
+  .err code.tool { border-color: color-mix(in oklab, var(--nb-foreground) 30%, transparent); }
+  .ok code.tool { border-color: #f38020; }
   .diff { margin: .3rem 0 0; padding: .35rem .55rem; border-radius: 6px; border: 1px solid var(--nb-border); font: .74rem/1.5 var(--nb-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
   .d { display: block; }
   .add { background: color-mix(in oklab, #f38020 12%, transparent); }

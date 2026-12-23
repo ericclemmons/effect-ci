@@ -9,8 +9,11 @@ interface Props { example: string }
 const { example } = Astro.props
 const tabs = races(example)
 const nice = (span: number) => [1, 2, 5, 10, 20, 30, 60, 120, 300].find(step => span / step <= 6) ?? 600
-const notes = ({ runs, sides }: Result) => ["GitHub Actions reports whole seconds, so a short step can show no bar.", ...[...runs.skipped ?? [], ...runs.repeats ?? []].map(left => `${sides[left.side].label}: ${left.reason.replace(/^effect-ci: /, "")}`)]
-const kinds = [["wait", "waits"], ["machine", "sets up the machine"], ["install", "installs"], ["work", "your checks"]] as const
+// A run left out in every step is said once, under the race; the rest stays with its step.
+const cold = /image wasn't ready yet/
+const left = ({ runs }: Result) => [...runs.skipped ?? [], ...runs.repeats ?? []]
+const notes = (result: Result) => left(result).filter(({ reason }) => !cold.test(reason)).map(({ side, reason }) => `${result.sides[side].label}: ${reason.replace(/^effect-ci: /, "")}`)
+const kinds = [["waited", "waits", "github"], ["machine", "gets ready", "github effect"], ["install", "installs", "github"], ["work", "your checks", "github effect"], ["reused", "reused", "effect"]] as const
 const drawn = tabs.map(tab => {
   if (!tab.result) return { ...tab, sides: [], span: 0, speed: 1, ticks: [] as number[] }
   const { github, effectCi } = tab.result.sides
@@ -59,14 +62,15 @@ const drawn = tabs.map(tab => {
         </section>)}
         <div class="axis" aria-hidden="true"><span class="lane"></span><span class="track">{tab.ticks.map(tick => <i style={`left:${tick / tab.span * 100}%`}>{tick} s</i>)}</span></div>
         <div class="foot">
-          <ul class="legend">{kinds.map(([kind, label]) => <li><i class={kind === "wait" ? "waited" : kind}></i>{label}</li>)}</ul>
-          <details><summary>How it was measured</summary><ul>{notes(tab.result).map(note => <li>{note}</li>)}</ul></details>
+          <ul class="legend">{kinds.map(([kind, label, sides]) => <li>{sides.split(" ").map(side => <span class={side}><i class={kind}></i></span>)}{label}</li>)}</ul>
+          {notes(tab.result).length > 0 && <details><summary>How it was measured</summary><ul>{notes(tab.result).map(note => <li>{note}</li>)}</ul></details>}
           <p>{tab.speed > 1 && `Replayed ${tab.speed}× faster. `}{tab.result.source}, {tab.result.sample ? "" : `effect-ci ${tab.result.versions.effectCi}, `}{tab.result.date.slice(0, 10)}, {tab.result.sample ? "" : "one real run each, "}dependencies unchanged</p>
         </div>
       </>}
     </div>)}
     </div>
   </div>
+  <p class="once">{tabs.some(({ result }) => result && left(result).some(({ reason }) => cold.test(reason))) && "A new project's first runs, before its image was ready, aren't shown. "}GitHub Actions reports whole seconds, so a short step can show no bar.</p>
 </Window>}
 
 <style>
@@ -118,13 +122,14 @@ const drawn = tabs.map(tab => {
   .axis { margin-top: -.7rem; }
   .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; font-size: .76rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   .foot p { flex: 1 1 20rem; text-align: right; }
+  .once { padding: 0 1.2rem 1rem; font-size: .76rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   details { flex: 0 1 auto; }
   summary { cursor: pointer; }
   summary:focus-visible { outline: 2px solid #f38020; outline-offset: 2px; }
   details ul { max-width: 44rem; display: grid; gap: .3rem; padding-top: .4rem; }
   .legend { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; }
   .legend li { display: flex; align-items: center; gap: .4rem; }
-  .legend i { width: 1rem; height: .7rem; }
+  .legend i { display: block; box-sizing: border-box; width: 1rem; height: .7rem; }
   @media (max-width: 760px) {
     .panel { padding: 1rem .9rem; }
     .head { grid-template-columns: minmax(0, 1fr) auto; gap: .1rem 1rem; }

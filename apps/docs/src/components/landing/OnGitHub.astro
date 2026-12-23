@@ -3,13 +3,15 @@
 // with this check on it (no email, account id or private notes in it); until there is one,
 // the frame is an open gap.
 import type { ImageMetadata } from "astro"
+import { preview } from "./race"
 interface Props { picture?: { image: ImageMetadata; alt: string; href: string } }
 const { picture } = Astro.props
 ---
 <section class="on-github" id="github" aria-labelledby="github-title">
   <div>
     <h2 id="github-title">Stay on GitHub.</h2>
-    <p>Your code, pull requests, Actions and the merge button stay there. Effect CI decides whether its check passes: on the pull request, and again on <code>main</code> after the merge.</p>
+    <p>Your code, pull requests, Actions and the merge button stay there. Effect CI decides whether its check passes.</p>
+    {preview && <p class="soon">Goes live with the release: “Effect CI decides whether its check passes, on the pull request. After the merge, the same code doesn't run again.”</p>}
     <a href="/examples/github/">Add it →</a>
   </div>
   {picture
@@ -22,6 +24,7 @@ const { picture } = Astro.props
   h2 { margin: 0 0 .35rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 700; color: var(--nb-foreground); }
   p code { font-size: .9em; }
   p { margin: 0 0 .7rem; font-size: 1rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; }
+  .soon { padding: .7rem 1rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); font-size: .84rem; line-height: 1.5; }
   a { font-size: .9rem; font-weight: 500; color: var(--nb-foreground); }
   .shot { display: block; border: 1px solid var(--nb-border); border-radius: 10px; overflow: hidden; }
   .shot img { display: block; width: 100%; height: auto; }

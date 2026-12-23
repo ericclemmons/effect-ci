@@ -1,32 +1,31 @@
-// The page's lead: an agent pushes a broken change, reads the push's failure, fixes it and
-// lands it. The chat and its timing are scripted; the push lines are the host's messages
-// (apps/effect-ci/src/merge-queue.ts) around the real vitest failure of the page's example
-// app (src/port.ts returning a string).
+// The page's lead: an agent is told to push a type error, reads the push's refusal, fixes it
+// and lands it. One real run (effect-ci 0.1.303, 2026-12-22): its transcript and its two
+// pushes, ec82506 and eb2fc4c. Lines and durations are left out, waiting is shortened.
 export const agentChat = [
-  { at: 0, who: "you", text: "Add a port setting for the dev server." },
-  { at: 500, who: "think", text: "Thinking…" },
-  { at: 1000, who: "edit", text: "src/port.ts", diff: ["-export const port: number = 8788", "+export const port = process.env.PORT ?? \"8788\""] },
-  { at: 1600, who: "tool", text: "$ git push" },
-  { at: 3600, who: "tool", tone: "err", text: "✗ push rejected: test failed" },
-  { at: 4200, who: "agent", text: "The push says port is now a string: expected '8788' to be 8788. Fixing it." },
-  { at: 4800, who: "edit", text: "src/port.ts", diff: ["-export const port = process.env.PORT ?? \"8788\"", "+export const port = Number(process.env.PORT ?? 8788)"] },
-  { at: 5400, who: "tool", text: "$ git push" },
-  { at: 7600, who: "tool", tone: "ok", text: "✓ main → 9c1d2e4" },
-  { at: 8000, who: "agent", text: "Landed. The push ran lint, test and build; nothing to poll." },
+  { at: 0, who: "you", text: "Create src/port.ts with export const port: number = \"8787\"; commit it and git push. Don't check it first: I want to see main refuse it. Then read why, fix the line, and push again until main moves." },
+  { at: 900, who: "edit", text: "src/port.ts", diff: ["+export const port: number = \"8787\";"] },
+  { at: 1500, who: "tool", text: "$ git push" },
+  { at: 3800, who: "tool", tone: "err", text: "✗ main was not updated" },
+  { at: 4500, who: "agent", text: "Refused as expected: build and lint both fail with TS2322 because the string \"8787\" doesn't fit the number annotation. Fixing it to a number." },
+  { at: 5300, who: "edit", text: "src/port.ts", diff: ["-export const port: number = \"8787\";", "+export const port: number = 8787;"] },
+  { at: 5900, who: "tool", text: "$ git push" },
+  { at: 8300, who: "tool", tone: "ok", text: "✓ main → eb2fc4c" },
+  { at: 8800, who: "agent", text: "Main has moved to eb2fc4c. It took two pushes." },
 ] as const
+const says = (text: string, at: number, more = {}) => ({ text: text.startsWith("$") || text.startsWith(" ") ? text : `remote: effect-ci: ${text}`, at, ...more })
 export const agentPush = [
-  { text: "$ git push", at: 1600 },
-  { text: "remote: effect-ci: queued for main: first in line", at: 2000 },
-  { text: "remote: effect-ci: checking 4f4e1e6 on main (d6e673d)", at: 2300 },
-  { text: "remote: effect-ci:  FAIL  src/port.test.ts > port is a number", at: 3100 },
-  { text: "remote: effect-ci: AssertionError: expected '8788' to be 8788 // Object.is equality", at: 3150, mark: true },
-  { text: "remote: effect-ci: Error [CI_COMMAND_FAILED]: Command failed (1): pnpm test", at: 3300 },
-  { text: "remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass", at: 3500 },
-  { text: " ! [remote rejected] main -> main (checks failed)", at: 3600 },
-  { text: "", at: 5300 },
-  { text: "$ git push", at: 5400 },
-  { text: "remote: effect-ci: queued for main: first in line", at: 5700 },
-  { text: "remote: effect-ci: checking 9c1d2e4 on main (d6e673d)", at: 6000 },
-  { text: "remote: effect-ci: ✓ main 9c1d2e4: checks passed", at: 7500 },
-  { text: "remote: effect-ci: ✓ main → 9c1d2e4", at: 7600 },
+  says("$ git push", 1500),
+  says("checking ec82506 on main (95e9bf7)", 1900),
+  says("× build: failed (exit 2), src/ changed", 3000),
+  { text: "remote: effect-ci:   src/port.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.", at: 3050, mark: true },
+  { text: "remote: effect-ci:   Everything it prints: ci run build", at: 3050 },
+  says("× lint: failed (exit 1), src/ changed", 3500),
+  says("✗ main was not updated: ec82506 did not pass", 3700),
+  says(" ! [remote rejected] main -> main (checks failed)", 3800),
+  { text: "", at: 5800 },
+  says("$ git push", 5900),
+  says("checking eb2fc4c on main (95e9bf7)", 6300),
+  says("✓ lint: ran, src/ changed, dependencies ready", 7400),
+  says("✓ build: ran, src/ changed, dependencies ready", 7900),
+  says("✓ main → eb2fc4c", 8300),
 ]

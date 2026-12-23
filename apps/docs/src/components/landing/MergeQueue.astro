@@ -2,38 +2,37 @@
 // The merge queue on one clock: each push is a row, each bar one check of `main` with the
 // pushes ahead stacked under it. The bad push drops out; the one behind is stacked again.
 import Window from "./Window.astro"
-import { pushes, recorded, refusal, span } from "./merge-queue"
+import { pushes, refusal, span, speed } from "./merge-queue"
 const pct = (ms: number) => `${(ms / span) * 100}%`
 const landed = pushes.filter(push => push.lands !== undefined)
 const out = pushes.find(push => push.lands === undefined)!
 const word = { passed: "passed", failed: "failed", restacked: "failed because of the push ahead; checked again without it" }
 ---
-<Window title="three pushes" light source={recorded
-  ? { kind: "recorded" }
-  : { kind: "illustration", note: "Draft: the order only. Times and commits come from a recorded run" }}>
+<Window title="three pushes at the same moment, dependencies unchanged" light source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.303, commits 715bb19 and 920fa84, 2026-12-22; one run, replayed 3× faster" }}>
   <ol class="queue" aria-label="Three pushes in the merge queue">
     {pushes.map(push => <li class:list={["push", { out: push === out }]}>
       <span class="name"><code>git push</code> <b class="n">{push.name}</b></span>
       <span class="track">
-        {push.checks.map(check => <span class:list={["check", check.result]} data-at={check.start} data-start={check.start} data-end={check.end}
+        {push.checks.map(check => <span class:list={["check", check.result]} data-at={check.start / speed} data-start={check.start / speed} data-end={check.end / speed}
           style={`left:${pct(check.start)};width:${pct(check.end - check.start)}`}
           aria-label={`Checked on main${check.stack.slice(0, -1).map(n => ` + ${n}`).join("")}: ${word[check.result]}`}>
           <i class="fill"></i>
           <span class="stack"><span class="base">main</span>{check.stack.map(n => <b class:list={["n", { bad: n === out.name, own: n === push.name }]}>{n}</b>)}</span>
-          <span class="mark" data-at={check.end}>{check.result === "passed" ? "✓" : check.result === "failed" ? "✗" : "↻"}</span>
+          <span class="mark" data-at={check.end / speed}>{check.result === "passed" ? "✓" : check.result === "failed" ? "✗" : "↻"}</span>
         </span>)}
       </span>
-      <span class="says" data-at={push.checks.at(-1)!.end}>{push.says}</span>
-      {push === out && <span class="refusal" data-at={push.checks.at(-1)!.end}>{refusal}</span>}
+      <span class="says" data-at={(push.lands ?? push.checks.at(-1)!.end) / speed}>{push.says}</span>
+      {push === out && <span class="refusal" data-at={(push.lands ?? push.checks.at(-1)!.end) / speed}>{refusal}</span>}
     </li>)}
     <li class="push branch">
       <span class="name"><code>main</code></span>
       <span class="track">
-        <i class="line" data-start="0" data-end={span}></i>
-        {landed.map(push => <b class="n own dot" data-at={push.lands} style={`left:${pct(push.lands!)}`}>{push.name}</b>)}
+        <i class="line" data-start="0" data-end={span / speed}></i>
+        {landed.map(push => <b class="n own dot" data-at={push.lands! / speed} style={`left:${pct(push.lands!)}`}>{push.name}</b>)}
       </span>
-      <span class="says" data-at={landed.at(-1)!.lands}>only what passed</span>
+      <span class="says" data-at={landed.at(-1)!.lands! / speed}>only what passed</span>
     </li>
+    <li class="push axis" aria-hidden="true"><span class="track">{[0, 5, 10, 15].map(s => <i style={`left:${pct(s * 1000)}`}>{s} s</i>)}</span></li>
   </ol>
 </Window>
 
@@ -62,6 +61,8 @@ const word = { passed: "passed", failed: "failed", restacked: "failed because of
   .branch { border-top: 1px solid var(--nb-border); padding-top: .8rem; }
   .branch .says { color: var(--nb-muted-foreground); }
   .line { position: absolute; top: 50%; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--nb-foreground); opacity: .35; transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .axis .track { grid-column: 2; height: 1rem; }
+  .axis i { position: absolute; font-style: normal; font-size: .72rem; color: var(--nb-muted-foreground); }
   .dot { position: absolute; top: 50%; transform: translate(-50%, -50%); }
   [data-at] { transition: opacity .25s ease; }
   [data-pending] { opacity: 0; }
@@ -70,6 +71,7 @@ const word = { passed: "passed", failed: "failed", restacked: "failed because of
     .push { grid-template-columns: minmax(0, 1fr) max-content; }
     .track, .refusal { grid-column: 1 / -1; }
     .track { grid-row: 2; }
+    .axis .track { grid-column: 1 / -1; grid-row: 1; }
     .says { grid-row: 1; grid-column: 2; }
     .check { padding-inline: .35rem; gap: .2rem; }
     .check .base { display: none; }

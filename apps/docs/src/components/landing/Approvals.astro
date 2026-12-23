@@ -3,8 +3,8 @@
 // are the places it can be answered; the plan above and the terminal below follow the answer.
 //
 // The plan is `ci plan` of this ci.ts. The terminal is `ci push` of the walkthrough's app to
-// its host (effect-ci 0.1.288, 2026-12-22): a4411f1 answered with y, beba6e1 in the
-// dashboard, 54b8a17 rejected there. Slack and the phone are drawn after
+// its host (2026-12-22): 54d58de answered with y (effect-ci 0.1.303), beba6e1 in the
+// dashboard and 54b8a17 rejected there (0.1.288). Slack and the phone are drawn after
 // packages/ci/src/slack.ts and ntfy.ts. Pauses are shortened, whole lines left out.
 import Ide from "./Ide.astro"
 import ShipPlan from "./ShipPlan.astro"
@@ -32,27 +32,27 @@ const lines = (view: string): Line[] => {
   const here = view === "terminal"
   return [
     { text: "$ ci push", at: 0 },
-    says("✓ lint: passed, dependencies ready", 900),
-    says("✓ build: passed, dependencies ready", 1700),
-    says("✓ main → a4411f1", 2300),
+    says("✓ lint: ran, .agents/ci.ts changed, dependencies ready", 900),
+    says("✓ build: ran, .agents/ci.ts changed, dependencies ready", 1700),
+    says("✓ main → 54d58de", 2300),
     says("⏸ Approval requested: Ship it?", 3000, { kind: "ask" }),
     says("  Answer: https://dash.cloudflare.com/…", 3000),
     { text: "Approve? [y/n, Enter to answer later]", at: gate, on: "open", answers: here, mark: here },
     { text: `Approve? [y/n, Enter to answer later]${here ? " y" : ""}`, at: gate, on: "yes" },
     { text: here ? "  Approved." : "  Left waiting; answer it from the link above.", at: gate + 150, on: "yes" },
-    says("✓ deploy: passed, dependencies ready", gate + 1700, { on: "yes" }),
-    says("✓ a4411f1 on main: checks passed", gate + 2200, { on: "yes" }),
+    says("✓ deploy: ran, it asks for approval each time, dependencies ready", gate + 1700, { on: "yes" }),
+    says("✓ 54d58de on main: checks passed", gate + 2200, { on: "yes" }),
     { text: `Approve? [y/n, Enter to answer later]${here ? " n" : ""}`, at: gate, on: "no" },
     { text: here ? "  Rejected." : "  Left waiting; answer it from the link above.", at: gate + 150, on: "no" },
     says(`× deploy was rejected${view === "dashboard" ? " by Cloudflare dashboard" : ""}`, gate + 900, { on: "no" }),
-    says("✗ a4411f1 on main: checks failed: deploy", gate + 1300, { on: "no" }),
+    says("✗ 54d58de on main: checks failed: deploy", gate + 1300, { on: "no" }),
   ]
 }
 const thread = ["1. ✅ lint", "2. ✅ build"]
 ---
 <Ide title="ship to production, after a yes" gate={gate} views={views} viewsLabel="Where it asks" files={files}
   terminals={views.map(view => ({ view: view.id, lines: lines(view.id) }))}
-  source={{ kind: "illustration", note: "Lines of real ci push runs (effect-ci 0.1.288, 2026-12-22), put together and shortened; that deploy step only printed a line. Slack and phone are drawings" }}>
+  source={{ kind: "illustration", note: "Lines of real ci push runs (effect-ci 0.1.303 and 0.1.288, 2026-12-22), put together and shortened; that deploy step only printed a line. Slack and phone are drawings" }}>
   <div slot="terminal" class="place"><ShipPlan gate={gate} /></div>
   <div slot="dashboard" class="place"><ShipPlan gate={gate} />
     <div class="dialog" data-at="3000">

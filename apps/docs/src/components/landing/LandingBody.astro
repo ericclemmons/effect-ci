@@ -13,7 +13,6 @@ import Graph from "./Graph.astro"
 import Ide from "./Ide.astro"
 import Approvals from "./Approvals.astro"
 import MergeQueue from "./MergeQueue.astro"
-import RunView from "./RunView.astro"
 import AgentLoop from "./AgentLoop.astro"
 import Themes from "./Themes.astro"
 import Race from "./Race.astro"
@@ -64,18 +63,52 @@ const supersedeLanes = [
     { name: "build", bars: [{ start: 7754, end: 7949 }] },
   ] },
 ]
-// Two pushes to main on a trial host (effect-ci 0.1.288, 2026-12-22): c7f3914 changed README.md,
-// 5166c44 changed src/. Totals are the push's own "CI" line; lint and build come from `ci profile`.
+// Two pushes to main on a trial host (effect-ci 0.1.303, 2026-12-22): 95e9bf7 changed README.md,
+// eb2fc4c changed src/. Totals are the push's own "CI" line; the bars come from `ci profile`.
 const reuseLanes = [
-  { title: "README.md changed", total: "0.9 s", lanes: [
-    { name: "lint", bars: [{ start: 0, end: 400, kind: "reused" as const }], says: "reused" },
-    { name: "build", bars: [{ start: 0, end: 400, kind: "reused" as const }], says: "reused" },
-    { name: "main", bars: [{ start: 400, end: 900, kind: "other" as const }], says: "updated" },
+  { title: "README.md changed", total: "0.8 s", lanes: [
+    { name: "lint", bars: [{ start: 0, end: 300, kind: "reused" as const }], says: "reused" },
+    { name: "build", bars: [{ start: 0, end: 300, kind: "reused" as const }], says: "reused" },
+    { name: "main", bars: [{ start: 300, end: 800, kind: "other" as const }], says: "updated" },
   ] },
-  { title: "src/ changed", total: "12.8 s", lanes: [
-    { name: "lint", bars: [{ start: 0, end: 2070, kind: "other" as const, label: "start" }, { start: 2070, end: 8060, label: "lint" }] },
-    { name: "build", bars: [{ start: 0, end: 2070, kind: "other" as const, label: "start" }, { start: 2070, end: 10110, label: "build" }] },
-    { name: "main", bars: [{ start: 10110, end: 12800, kind: "other" as const }] },
+  { title: "src/ changed", total: "9.0 s", lanes: [
+    { name: "lint", bars: [{ start: 0, end: 2630, kind: "other" as const, label: "gets ready" }, { start: 2630, end: 4800, label: "lint" }] },
+    { name: "build", bars: [{ start: 0, end: 2640, kind: "other" as const, label: "gets ready" }, { start: 2640, end: 7590, label: "build" }] },
+    { name: "main", bars: [{ start: 7590, end: 9000, kind: "other" as const }] },
+  ] },
+]
+// The same src/ push from inside (`ci profile` of eb2fc4c), and the push before it that failed
+// (ec82506: its run's events; the messages are the push's).
+const profileLanes = [{ title: "eb2fc4c, passed", lanes: [
+  { name: "run", bars: [{ start: 0, end: 1610, kind: "other" as const, label: "starts" }] },
+  { name: "lint", bars: [{ start: 90, end: 1050, kind: "other" as const, label: "checkout" }, { start: 2630, end: 3320, kind: "other" as const }, { start: 3320, end: 4240, label: "pnpm lint" }, { start: 4240, end: 4800, kind: "other" as const }] },
+  { name: "build", bars: [{ start: 390, end: 1140, kind: "other" as const, label: "checkout" }, { start: 2640, end: 3440, kind: "other" as const }, { start: 3440, end: 6980, label: "pnpm build" }, { start: 6980, end: 7590, kind: "other" as const }] },
+] }]
+const failedLanes = [{ title: "ec82506, refused", lanes: [
+  { name: "run", bars: [{ start: 0, end: 1170, kind: "other" as const, label: "starts" }] },
+  { name: "lint", bars: [{ start: 1610, end: 1950, kind: "other" as const }, { start: 1950, end: 4290, kind: "cut" as const, label: "failed" }] },
+  { name: "build", bars: [{ start: 1610, end: 1940, kind: "other" as const }, { start: 1940, end: 3480, kind: "cut" as const, label: "failed" }], says: "src/port.ts(1,14)" },
+] }]
+const profileTerminals = [
+  { view: "slow", lines: [
+    { text: "$ ci profile", at: 0 },
+    { text: "commit eb2fc4c", at: 300 }, { text: "lint ran: src/ changed", at: 300 }, { text: "build ran: src/ changed", at: 300 },
+    { text: "  start    time", at: 500 },
+    { text: "   0.00    1.61  run    workflow  workflow.create → started", at: 560 },
+    { text: "   0.22    0.83  lint   worker    checkout, begun by the push", at: 700 },
+    { text: "   0.39    0.75  build  worker    checkout, begun by the push", at: 800 },
+    { text: "   3.32    0.92  lint   exec        $ pnpm lint", at: 1700 },
+    { text: "   3.44    3.54  build  exec        $ pnpm build", at: 1800, mark: true },
+    { text: "CI total: 8.07 s, not covered: 0.93 s", at: 4000 },
+  ] },
+  { view: "failed", lines: [
+    { text: "$ git push", at: 0 },
+    { text: "remote: effect-ci: × build: failed (exit 2), src/ changed", at: 1740 },
+    { text: "remote: effect-ci:   $ tsc -b && vp build", at: 1740 },
+    { text: "remote: effect-ci:   src/port.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.", at: 1740, mark: true },
+    { text: "remote: effect-ci:   Everything it prints: ci run build", at: 1740 },
+    { text: "remote: effect-ci: × lint: failed (exit 1), src/ changed", at: 2145 },
+    { text: "remote: effect-ci: ✗ main was not updated: ec82506 did not pass", at: 2300 },
   ] },
 ]
 const reuseSpeed = 3
@@ -241,7 +274,7 @@ const eventRuns = [
 <Section id="push-errors" wide title="The push answers. Your agent reads it, fixes it and lands it."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
   <AgentLoop title="your agent pushes a type error" chat={agentChat as never} lines={agentPush}
-    source={{ kind: "illustration", note: "Scripted chat and timing; the push lines are the host's real messages" }} />
+    source={{ kind: "recorded", note: "One real agent run on a trial host, effect-ci 0.1.303, 2026-12-22; lines left out, waiting shortened" }} />
 </Section>
 
 <OnGitHub />
@@ -274,7 +307,11 @@ const eventRuns = [
 
 <Section id="waterfall" wide title="See why it took that long, or why it failed."
   docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
-  <RunView />
+  <Ide title="two pushes, dependencies unchanged" across="Timeline" viewsLabel="Question" views={[{ id: "slow", label: "Why did it take that long?" }, { id: "failed", label: "Why did it fail?" }]}
+    source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.303, commits eb2fc4c and ec82506, 2026-12-22; one run each, lines left out, replayed 2× faster" }} terminals={profileTerminals}>
+    <Lanes slot="slow" groups={profileLanes} span={8000} speed={2} axis={1} />
+    <Lanes slot="failed" groups={failedLanes} span={8000} speed={2} axis={1} />
+  </Ide>
 </Section>
 
 {preview && <Section id="profile" wide title="CI got slow. Your agent finds out why, and fixes it.">
@@ -286,23 +323,23 @@ const eventRuns = [
 <Section id="nothing-changed" wide title="Nothing your checks read changed? Nothing runs."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
   <Ide title="two pushes to main, dependencies unchanged" views={[{ id: "time", label: "Timeline" }]}
-    source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.288, commits c7f3914 and 5166c44, 2026-12-22; one run each, lines left out, replayed 3× faster" }}
+    source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.303, commits 95e9bf7 and eb2fc4c, 2026-12-22; one run each, lines left out, replayed 3× faster" }}
     terminals={[
       { label: "README.md changed: no container", lines: [
-        push("$ git commit -am \"docs: Say how it deploys\" && git push", 0),
-        push("✓ c7f3914: checks passed, nothing they read changed (0.4 s)", .4),
-        push("✓ main → c7f3914 (0.2 s)", .6),
-        push("CI 0.9 s", .9),
+        push("$ git push", 0),
+        push("✓ 95e9bf7: checks passed, nothing they read changed (0.3 s)", .3),
+        push("✓ main → 95e9bf7 (0.2 s)", .5),
+        push("CI 0.8 s", .8),
       ] },
       { label: "src/ changed: the checks that read it", lines: [
-        push("$ git commit -am \"feat: Add a greeting\" && git push", 0),
-        push("✓ lint: passed, dependencies ready", 8.06),
-        push("✓ build: passed, dependencies ready", 10.11),
-        push("✓ main → 5166c44 (0.2 s)", 12.6),
-        push("CI 12.8 s", 12.8),
+        push("$ git push", 0),
+        push("✓ lint: ran, src/ changed, dependencies ready", 4.8),
+        push("✓ build: ran, src/ changed, dependencies ready", 7.59),
+        push("✓ main → eb2fc4c (0.3 s)", 8.8),
+        push("CI 9.0 s", 9),
       ] },
     ]}>
-    <Lanes slot="time" groups={reuseLanes} span={14000} speed={reuseSpeed} axis={2} />
+    <Lanes slot="time" groups={reuseLanes} span={10000} speed={reuseSpeed} axis={2} />
   </Ide>
 </Section>
 
@@ -393,6 +430,7 @@ const eventRuns = [
 <Section id="merge-queue" wide title="A merge queue, built in."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
   <p slot="pitch"><b>Didn't you just move the problem to <code>main</code>?</b> A million agents will want to merge, and that's what the queue is for. Each push is checked on top of the ones ahead, all at once. The bad one drops out, and reuse keeps the queue short.</p>
+  <p slot="pitch">Branches start to feel like trunk-based development: work just lands, in order, and you never leave Git.</p>
   <MergeQueue />
 </Section>
 
@@ -404,20 +442,21 @@ const eventRuns = [
       "▸ lint  $ pnpm lint",
       "✓ lint",
     ] },
-    { label: "The host: checks the commit that lands, and signs the pass", tone: "effect", lines: [
+    { label: "The host: runs the checks itself, and signs the pass", tone: "effect", lines: [
       "$ git push origin main",
       "remote: effect-ci: checking 4f4e1e6 on main (d6e673d)",
       "remote: effect-ci: ✓ main 4f4e1e6: checks passed",
       "remote: effect-ci: ✓ main → 4f4e1e6",
     ] },
   ]} />
+  {preview && <p class="soon">Goes live with the release: “Same code already passed on your branch? Nothing reruns on <code>main</code>.”</p>}
 </Section>
 
-<h2 class="chapter" id="secrets">Secrets <em>Kept where a bad dependency can't reach them.</em></h2>
+<h2 class="chapter" id="secrets">Secrets <em>List a secret's hosts, and its value never enters the container.</em></h2>
 
 <Section id="least-privilege" wide title="Keep secrets out of the container, or inside one step."
   docs={{ label: "Secrets on your host", href: "/apps/effect-ci/self-host/#secrets" }}>
-  <Ide title="two kinds of secret" files={secretFiles} terminals={secretTerminals} viewsLabel="Kind of secret"
+  <Ide title="two kinds of secret" across="Who sees it" files={secretFiles} terminals={secretTerminals} viewsLabel="Kind of secret"
     views={[{ id: "outside", label: "Never in the container" }, { id: "step", label: "Only in its step" }]}
     source={{ kind: "illustration", note: "The rules of the self-host guide; who sees a step's secret is asserted by self-host-profile.test.ts:433 (#741)", href: lpTest }}>
     {(["outside", "step"] as const).map(kind => <div slot={kind} class="sees">
@@ -432,11 +471,11 @@ const eventRuns = [
   </ul>
 </Section>
 
-<h2 class="chapter" id="zero-config-chapter">Zero config <em>You actually just delete the YAML.</em></h2>
+<h2 class="chapter" id="zero-config-chapter">Zero config <em>Delete the YAML.</em></h2>
 
 <Section id="zero-config" wide title="Your `package.json` is the CI config."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="no ci.ts, no YAML" views={zeroViews} viewsLabel="Project" files={zeroFiles} terminals={zeroTerminals}
+  <Ide title="no ci.ts, no YAML" across="Plan" views={zeroViews} viewsLabel="Project" files={zeroFiles} terminals={zeroTerminals}
     source={{ kind: "recorded", note: "Real local ci run output (vite-plus 1.11.1, turbo 2.11.10); lines left out" }}>
     <div slot="package" class="drawing"><Graph bare title="ci plan" rows={3} w={150} gx={70}
       nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 860 }, ...([["build", 3904], ["lint", 4268], ["test", 4042]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at }))]}
@@ -522,6 +561,7 @@ const eventRuns = [
   .row small em { font-style: normal; font-size: .74rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); }
   @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .row.head { display: none; } }
   .gap { margin: 0; padding: 3rem 1.5rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); text-align: center; font-size: .9rem; color: var(--nb-muted-foreground); }
+  .soon { margin: 0; padding: .7rem 1rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); font-size: .84rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
   .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: #f38020; font-weight: 700; }

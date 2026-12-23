@@ -8,7 +8,7 @@ const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
 
 test("the homepage states no time or cost until a current run backs it (CLAIMS)", () => {
-  // Two sections may show recorded times: the push that changes nothing, and the waterfall.
+  // Three sections may show recorded times: the push that changes nothing, the waterfall and the merge queue.
   // Each says "dependencies unchanged", and its source note names release, commit or run, and date.
   const time = /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/
   let rest = homepage.slice(homepage.indexOf('class="landing"'))
@@ -21,7 +21,7 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
     assert.doesNotMatch(race, /Sample data/, "samples stay out of a build that could be published")
   }
   }
-  for (const id of ["nothing-changed", "waterfall"]) {
+  for (const id of ["nothing-changed", "waterfall", "merge-queue"]) {
     const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
     rest = rest.replace(section, "")
     if (!time.test(section.replace(/<[^>]+>/g, ""))) continue

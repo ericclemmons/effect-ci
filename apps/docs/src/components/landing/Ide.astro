@@ -15,11 +15,13 @@ import Term from "./Term.astro"
 import type { Line } from "./lines"
 interface Props {
   title: string; source?: Source; gate?: number
+  /** The views' tabs go along the top, as they switch the whole window; this names the right pane. */
+  across?: string
   files?: ReadonlyArray<{ name: string; code: string; lang: string; view?: string }>
   views?: ReadonlyArray<{ id: string; label: string }>; viewsLabel?: string
   terminals: ReadonlyArray<{ lines: ReadonlyArray<Line>; view?: string; label?: string }>
 }
-const { title, source, gate, files = [], views = [], viewsLabel = "View", terminals } = Astro.props
+const { title, source, gate, across, files = [], views = [], viewsLabel = "View", terminals } = Astro.props
 // One column of files per view, as each view can have its own.
 const columns = (views.length ? views.map(view => view.id) : [undefined]).map(view => ({ view, files: files.filter(file => !file.view || file.view === view) }))
 const slots = await Promise.all(views.map(async view => ({ ...view, html: await Astro.slots.render(view.id) })))
@@ -33,6 +35,7 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
 ---
 <Window title={title} class="ide" light source={source} gate={gate}>
   <div class:list={["grid", { beside: !views.length, wide: !files.length }]} data-tabs>
+    {across && <div class="across"><TabBar label={viewsLabel} group="view" tabs={views} /></div>}
     {files.length > 0 && <div class="stack" data-stack>
       {columns.map(({ view, files }) => <div class="files" {...panel(view)}>
         <TabBar label="Files" group={`file-${view ?? ""}`} tabs={files.map(file => ({ id: file.name, label: file.name }))} />
@@ -42,7 +45,7 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
       </div>)}
     </div>}
     {views.length > 0 && <div class="views">
-      <TabBar label={viewsLabel} group="view" tabs={views} />
+      {across ? files.length > 0 && <TabBar label={across} tabs={[{ id: across, label: across }]} /> : <TabBar label={viewsLabel} group="view" tabs={views} />}
       <div class="stack stage" data-stack>{slots.map(view => <div {...panel(view.id)} set:html={view.html} />)}</div>
     </div>}
     <div class:list={["terminal", terminals.length > 1 && !terminals[0]!.view ? "side" : "stack"]} data-stack>
@@ -57,6 +60,10 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
   .views { background: color-mix(in oklab, var(--nb-foreground) 2.5%, var(--nb-background)); }
   .terminal { grid-column: 1 / -1; background: #0d1015; }
   .beside .terminal { grid-column: auto; }
+  /* The window's own tabs: underlined on its frame, so they don't read as one more file. */
+  .across { grid-column: 1 / -1; min-width: 0; }
+  .across :global(.tabbar) { background: var(--nb-background); }
+  .across :global([aria-selected="true"]) { box-shadow: inset 0 -2px 0 #f38020; font-weight: 700; }
   .wide .views { grid-column: 1 / -1; }
   /* Tabs change what is seen, never the window's size: every panel takes the same place. */
   .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
