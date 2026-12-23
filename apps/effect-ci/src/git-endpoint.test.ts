@@ -3,7 +3,7 @@ import test from "node:test";
 import { artifactsRunId, landedRunId, queueRef, queueRunId, dispatchArtifactsPush, landPendingMerge, updateRef, type PendingMerge, type RunIndex, type Answered } from "./artifacts-push.ts";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
-import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
+import { approvalLines, checkEndStep, eventLines, gitEndpoint, keepalive, pkt, readPkts, offerQuiet, pushApprovalOf, type GitHost } from "./git-endpoint.ts";
 import { BranchQueue, memoryQueues, settleRun, type QueueState } from "./merge-queue.ts";
 import { budgetNotice } from "./spend.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
@@ -1086,4 +1086,14 @@ test("a request to storage waits only for what it needs, and its handle closes o
   assert.deepEqual(await ask("/git-upload-pack", { method: "POST", body: "0000" }), { status: 200, answered: ["createToken read 600", "info", "fetch POST"] });
   // Git's empty request before a large push asks storage nothing.
   assert.deepEqual(await ask("/git-receive-pack", { method: "POST", body: "0000", headers: { "content-length": "4" } }), { status: 200, answered: [] });
+});
+
+test("the host offers `quiet`, which Artifacts doesn't, so that Git says when nobody watches a push", () => {
+  // Artifacts' own answer (2026-12-23), with another commit id.
+  const id = "a".repeat(40), able = "agent=gitty/1.0 object-format=sha1 report-status report-status-v2 delete-refs atomic ofs-delta side-band side-band-64k symref=HEAD:refs/heads/main";
+  const answer = (able: string) => Buffer.concat([pkt("# service=git-receive-pack\n"), Buffer.from("0000"), pkt(`${id} HEAD\0${able}\n`), pkt(`${id} refs/heads/main\n`), Buffer.from("0000")]).toString();
+  const offered = (text: string) => Buffer.from(offerQuiet(Buffer.from(text))).toString();
+  assert.equal(offered(answer(able)), answer(`${able} quiet`));
+  assert.equal(offered(answer(`${able} quiet`)), answer(`${able} quiet`), "never twice");
+  assert.equal(offered("0000"), "0000");
 });
