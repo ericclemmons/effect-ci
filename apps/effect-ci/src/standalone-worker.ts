@@ -1022,7 +1022,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const target = hostRegistry(environment);
       const token = await imageToken(environment, exports, instanceId);
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
-      return prepareImage(target, pushed, token, { attempts: 150 });
+      return prepareImage(target, pushed, token, { minutes: 12 });
     });
     await step.do("use the dependency image", () => store.setDependencyImage(slot, { name, ref, key: dependencyBuild(parameters)!.key, foundation: imageFoundation(dependencyBuild(parameters)!.base) }, Date.now()));
     console.info("[dependencies] image ready", { repo, name, ref });
