@@ -308,6 +308,17 @@ To .*
   assert.equal(unknown.status, 1);
   assert.match(unknown.output, /no run of that commit on that branch/);
 });
+test("real git: following a run that has just ended says what each step did, however late its events come", async t => {
+  const end = (check: string, more: object) => ({ type: "step_completed", stepName: `check:"${check}"-1`, output: { check, dependencies: "ready", ...more } });
+  // Later than the host waits on a quiet run that still goes (20 ms here).
+  const { work, remote, commit, run, close } = await setup({ eventsAfter: 50, told: () => [end("test", { result: "passed" }), end("thanks", { result: "failed", rejected: "rejected by Sam" })] });
+  t.after(close);
+  const sha = commit("broken");
+  await run(work, ["push", remote, "HEAD:refs/heads/topic"]);
+  const { status, output } = await run(work, ["push", remote, `HEAD:refs/effect-ci/follow/topic/${sha}`]);
+  assert.equal(status, 1, output);
+  assert.match(output, /✓ test: ran, dependencies ready\s*\nremote: effect-ci: × thanks: rejected by Sam\s*\nremote: effect-ci: ✗ \w{7} on topic: checks failed: thanks/, output);
+});
 /** The command that answers the run, once in the output. */
 const answersIt = /^(?![^]*events send[^]*events send)[^]* cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-app-[\w-]+ --body '\{"decision":"yes"\}'\s*\n/;
 

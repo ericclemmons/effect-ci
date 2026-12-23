@@ -669,8 +669,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   /** How the run ended, once its events say so. */
   let ended: RunEvent | undefined;
   /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the run does: its last
-   * event ends the reading, and whenever it is quiet `stop` decides whether to go on. Returns how many it read. */
-  const read = async (stop: () => Promise<boolean>): Promise<number> => {
+   * event ends the reading, and whenever it is quiet for `ms` `stop` decides whether to go on. Returns how many it read. */
+  const read = async (stop: () => Promise<boolean>, ms = quietMs): Promise<number> => {
     const response = await context.events(instanceId, cursor).catch(() => undefined);
     if (!response?.ok || !response.body) return -1;
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -683,7 +683,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     for (;;) {
       const quiet = Symbol("quiet");
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const result = await Promise.race([next, new Promise<typeof quiet>(resolve => { timer = setTimeout(() => resolve(quiet), quietMs); })]);
+      const result = await Promise.race([next, new Promise<typeof quiet>(resolve => { timer = setTimeout(() => resolve(quiet), ms); })]);
       clearTimeout(timer);
       if (result === quiet) {
         if (left().length || await stop()) { cancel(); count++; break; }
@@ -739,7 +739,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       waits.stop();
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
-      if (!ended) await read(async () => true);
+      // Right after a run's end, its first event can take more than 2 s.
+      if (!ended) await read(async () => true, 5 * quietMs);
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
       let superseded: string | undefined;
       if (outcome === "failed") {
