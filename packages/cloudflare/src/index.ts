@@ -18,7 +18,7 @@ import * as Redacted from "effect/Redacted"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, imageInstallName, restoredBaseline, useImageInstall } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
-import { execLine, hostInstall, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
+import { execLine, hostInstall, setupSpans, shownLine, shownScript, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
 export { span, SpanLog, spanSteps, type SpanAttributes } from "./spans.ts"
 export type { TimedSpan, Where } from "./setup-times.ts"
@@ -1109,7 +1109,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       const [first] = output.calls ?? [], last = output.calls?.at(-1)
       if (first && last) checkCapture?.around.add({ name: "container.exec", where: "exec", start: Math.min(asked, first.start), end: first.start },
         { name: "read its result back", where: "exec", start: last.end, end: Math.max(last.end, Date.now()) })
-      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2) })))
+      checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2), ...(call.script ? { script: shownScript(call.script, redact) } : {}) })))
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
       return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)), ...await killed(output.exitCode) }

@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, recordCall, recordNotKept, recordWhy, type Why,
+  memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -48,6 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
+import { scriptOf } from "./script-parts.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -1439,7 +1440,9 @@ const vitePlusRun = (
     if (!executing || !replay || !adHoc?.tracer || flags !== " --cache" || !Trace.bestEffort()) return yield* once(flags, trace)
     const secretWrites = yield* SecretWrites, before = Trace.beforeRun(root), held = Trace.heldBefore(secretWrites, root, before)
     const result = yield* once(flags, trace)
+    const ended = Date.now()
     const record = yield* vitePlusRecord({ root, workspace, name, shown, tracer: adHoc.tracer, before, held, secretWrites })
+    recordCall("keep what it read", ended, Date.now(), yield* CurrentStep)
     if (typeof record === "string") yield* Effect.logInfo(`${shown}: not cached: ${record}`)
     else {
       replay.uncached = uncachedBefore
@@ -1657,7 +1660,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       if (replay) replay.uncached = true
       return { result: outcome.result, record: undefined }
     }
-    const result = outcome.result
+    const result = outcome.result, ended = Date.now()
     const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
     const reads = Trace.recordRun(root, cwd, command, trace, before, secretWrites, !!bindings, held)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
@@ -1668,6 +1671,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const captured = (stream: string) => existsSync(`${run}.${stream}`) ? redact(readFileSync(`${run}.${stream}`, "utf8")) : ""
     replay?.commands.push(ran({ root, record: next, stdout: captured("stdout"), stderr: captured("stderr") }))
     for (const stream of ["stdout", "stderr"]) rmSync(`${run}.${stream}`, { force: true })
+    recordCall("keep what it read", ended, Date.now(), stepId)
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
@@ -1965,6 +1969,8 @@ export interface CommandExecutionRequest {
   readonly shown?: string
   /** Position in the action, including commands reused by a check-cache layer. */
   readonly commandIndex?: number
+  /** Its process here, once it runs: a local executor says so, for `ci profile`. */
+  readonly onStart?: (pid: number) => void
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void
   readonly options: WorkflowStepConfig
   readonly stepId: string
@@ -2040,10 +2046,16 @@ export interface StepResultCache {
 }
 
 /** `work`'s time under `name`, for `ci profile` (internal.ts `recordCall`). */
-const recorded = <A, E, R>(name: string | undefined, stepId: string, work: Effect.Effect<A, E, R>) => name === undefined ? work : Effect.suspend(() => {
+const recorded = <A, E, R>(name: string | undefined, stepId: string, work: Effect.Effect<A, E, R>, script?: (passed: boolean) => Promise<CallScript | undefined>) => name === undefined ? work : Effect.suspend(() => {
   const began = Date.now()
-  return Effect.ensuring(work, Effect.sync(() => recordCall(name, began, Date.now(), stepId)))
+  return Effect.onExit(work, exit => {
+    const ended = Date.now()
+    return script === undefined ? Effect.sync(() => recordCall(name, began, ended, stepId))
+      : Effect.promise(() => script(Exit.isSuccess(exit)).catch(() => undefined).then(found => recordCall(name, began, ended, stepId, found)))
+  })
 })
+const quietly = <A>(work: () => A) => { try { return work() } catch { return undefined } }
+const shortScript = (text: string) => text.length > 1000 ? `${text.slice(0, 1000)} …` : text
 // Optional cache availability must not become a business failure or a false hit.
 // Suspend the callback too: adapters can throw before returning an Effect.
 // Cancellation, unlike an outage, must still stop the caller.
@@ -2753,7 +2765,7 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
   supportsEnv: true,
-  execute: ({ bindings, command, declared, onOutput, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  execute: ({ bindings, command, declared, onOutput, onStart, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     const installed = hostInstalled()
@@ -2785,6 +2797,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
       shell: true,
       stdio: ["inherit", "pipe", "pipe"],
     })
+    if (child.pid !== undefined) onStart?.(child.pid)
 
     const forward = (stream: "stdout" | "stderr", chunk: string) => {
       const text = bindings ? chunk : scrubSecrets(chunk)
@@ -3740,7 +3753,12 @@ const makeRuntime = (
             }
             const definition = definitions.get(stepId)
             const definitionOptions = definition?.options
-            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(execOptions?.[displayedCommand] ?? command)}`, stepId, commandExecutor.execute({
+            const redact = redactBound(bindings), written = execOptions?.[displayedCommand] ?? command
+            // Only a profile reads it, so nothing here may stop the command.
+            const script = execOptions?.diagnostic || !callsRead() ? undefined : quietly(() => scriptOf(Trace.cacheRoot(workspace.cwd), workspace.cwd, written))
+            let inside: ReturnType<NonNullable<typeof script>["follow"]> | undefined
+            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(written)}`, stepId, commandExecutor.execute({
+              ...(script ? { onStart: (pid: number) => { inside = quietly(() => script.follow(pid)) } } : {}),
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
               ...(first ? { before: first } : {}),
@@ -3766,7 +3784,10 @@ const makeRuntime = (
               stepId,
               workflowId,
               workspace,
-            })).pipe(
+            }), async passed => {
+              const found = await inside?.(passed)
+              return found && { ...found, text: shortScript(redact(found.text)), ...(found.parts ? { parts: found.parts.slice(0, 20).map(part => ({ ...part, name: redact(part.name) })) } : {}) }
+            }).pipe(
               // Adapters normally throw CommandError themselves (native runners
               // must fail before checkpointing). Never trust a returned nonzero
               // result as success or record reusable evidence for it.

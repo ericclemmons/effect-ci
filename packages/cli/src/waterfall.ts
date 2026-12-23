@@ -23,9 +23,15 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
   }
 }
 
+/** The steps it waited for that did something: every step waits for the install. */
+const waitedFor = (step: StepTime, steps: ReadonlyArray<StepTime>) => {
+  const others = (step.needs ?? []).filter(id => id !== "install" && steps.some(other => other.id === id && !other.quiet && other.id !== "checkout"))
+  return others.length ? `, after ${others.join(", ")}` : ""
+}
+
 /** Why each of these steps ran, a line each: what `ci profile` says above their calls. */
-export const whyLines = (steps: ReadonlyArray<StepTime>): ReadonlyArray<string> => {
-  const said = steps.flatMap(step => { const why = step.status === "ran" || step.status === "failed" ? whyText(step.why) : undefined; return why ? [`${nameOf(step)} ran: ${why}`] : [] })
+export const whyLines = (steps: ReadonlyArray<StepTime>, all = steps): ReadonlyArray<string> => {
+  const said = steps.flatMap(step => { const why = step.status === "ran" || step.status === "failed" ? whyText(step.why) : undefined; return why ? [`${nameOf(step)} ran: ${why}${waitedFor(step, all)}`] : [] })
   return said.length > most ? [...said.slice(0, most - 1), `and ${said.length - most + 1} more: --format=json`] : said
 }
 

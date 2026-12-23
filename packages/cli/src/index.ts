@@ -446,7 +446,7 @@ const hostRun = async (found: ReadonlyArray<{ readonly id: string; readonly even
   const { steps, containers } = seen.take(), at = found.flatMap(({ events }) => events.map(({ timestamp }) => timestamp)), id = found[0]?.id
   return { ...(id ? { id } : {}), ok: !found.some(({ events }) => events.some(({ type }) => /^workflow_(errored|terminated)$/.test(type))), totalMs: timeline.totalMs,
     steps: hostSteps(steps, times?.stored ?? (at.length ? Math.min(...at) : 0), at.length ? Math.max(...at) : undefined),
-    calls: [...timeline.push?.rows ?? [], ...timeline.rows].filter(row => !row.uncovered).map(({ lane, runId, name, where, startMs, endMs }) => ({ ...(runId === "push" || lane === "run" ? {} : { step: lane }), name, where, startMs, endMs })),
+    calls: [...timeline.push?.rows ?? [], ...timeline.rows].filter(row => !row.uncovered).map(({ lane, runId, name, where, startMs, endMs, script }) => ({ ...(runId === "push" || lane === "run" ? {} : { step: lane }), name, where, startMs, endMs, ...(script ? { script } : {}) })),
     host: { ...(id ? { url: `${origin}/runs/${id}` } : { earlier: true }), ...(timeline.push && !timeline.push.hostOnly ? { pushMs: timeline.push.totalMs } : {}), ...(containers ? { containers } : {}) } }
 }
 
@@ -518,7 +518,7 @@ A Container start over 2 s is cold: listed apart, not counted.`)
       ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))
     if (asked?.status === "reused") console.log(`${asked.id} reused${from === undefined ? "" : ` from ${from}`}${asked.thenMs === undefined ? "" : ` · ${(asked.thenMs / 1000).toFixed(1)} s then`}`)
     if (asked?.status === "reused" && !did) return console.log(`The run that did the work isn't kept here. To run it again: ci run ${runs.at(-1)} --force`)
-    return console.log(`${asked ? `${asked.id} · ` : ""}${run.command} · ${new Date(run.at).toLocaleString()} · ${run.id}\n${whyLines(asked ? run.steps.filter(({ id }) => id === asked.id) : run.steps).map(line => `${line}\n`).join("")}${renderTimeline(timeline, { colour: inColour(), ...(asked ? { leastMs: 10 } : {}) })}`)
+    return console.log(`${asked ? `${asked.id} · ` : ""}${run.command} · ${new Date(run.at).toLocaleString()} · ${run.id}\n${whyLines(asked ? run.steps.filter(({ id }) => id === asked.id) : run.steps, run.steps).map(line => `${line}\n`).join("")}${renderTimeline(timeline, { colour: inColour(), ...(asked ? { leastMs: 10 } : {}) })}`)
   }
   // Neither a step that ran here, a commit nor a run: nothing to look back at.
   const name = step ? undefined : runs.length === 2 ? await namesRun(runs[1]!, root) ? undefined : runs[1] : runs[0] !== undefined && !await namesRun(runs[0], root) ? runs[0] : undefined
@@ -539,7 +539,7 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     if (revision) console.log(`commit ${revision.slice(0, 7)}${ciSeconds === undefined ? "" : `: CI ${ciSeconds.toFixed(1)} s after the code was stored`}`)
     if (asked?.status === "reused") return console.log(`${asked.id} reused in ${run.id}: nothing it reads changed`)
     if (asked?.status === "skipped" || asked && !timeline.runs.length) return console.log(`${asked.id} didn't run in ${run.id}${asked.why ? `: it ${whyText(asked.why)}` : ""}`)
-    for (const line of whyLines(asked ? [asked] : run.steps)) console.log(line)
+    for (const line of whyLines(asked ? [asked] : run.steps, run.steps)) console.log(line)
     if (timeline.runs.length || timeline.push) console.log(renderTimeline(timeline, { colour: inColour(), ...(step ? { leastMs: 10 } : {}) }))
     if (!timeline.runs.length) console.log("No run: earlier results answered it.")
     return
