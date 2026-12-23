@@ -1,5 +1,8 @@
 # Run Python builds on Cloudflare
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare`, `@effect-ci/local-container` are not on npm.
+
 Add Python and pinned Python build tools to the image your workflow runs in, with
 one Dockerfile that the Effect CI host, a Cloudflare Worker runner and
 `effect-ci run` all build.

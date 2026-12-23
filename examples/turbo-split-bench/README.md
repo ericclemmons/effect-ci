@@ -1,5 +1,8 @@
 # Compare Turborepo build times with one or many containers
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare`, `@effect-ci/local-container`, `@effect-ci/alchemy-cloudflare`, `@effect-ci/app` are not on npm.
+
 Should Effect CI split a Turbo task graph across Containers by default, only for
 tasks a project tags `ci`,
 or not at all?

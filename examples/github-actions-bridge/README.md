@@ -64,6 +64,9 @@ Error [CI_WORKFLOW_FAILED]: ✗ gh/pr-2 1e0b3d1: checks failed
 
 ## Why `effect-ci push` and not `git push`
 
+A push to a branch goes through, and its checks run as a side effect; `effect-ci push`
+is the command that fails when they fail, which is why the job uses it.
+
 A plain `git push cloudflare HEAD:gh/pr-1` runs the same checks and streams the
 same lines, but **exits 0 when a check fails**: the host moves a branch before
 it runs it, so Git reports the ref update as accepted. Only the default branch

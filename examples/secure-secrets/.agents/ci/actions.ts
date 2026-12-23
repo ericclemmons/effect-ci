@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Redacted from "effect/Redacted"
 
 export const authenticate = CI.step<Redacted.Redacted<string>>(

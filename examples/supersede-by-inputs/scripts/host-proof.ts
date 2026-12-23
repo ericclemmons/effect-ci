@@ -18,7 +18,7 @@
 //
 // Needs Docker. Writes the output to data/host-run.txt.
 //   node scripts/host-proof.ts
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as Effect from "effect/Effect"
 import { execFile, execFileSync } from "node:child_process"

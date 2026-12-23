@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Schema from "effect/Schema"
 
 export const build = CI.step("build", function* () {

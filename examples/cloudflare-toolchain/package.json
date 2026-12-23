@@ -9,7 +9,7 @@
     "trigger": "node ../../scripts/local-workflow.ts effect-ci-cloudflare-toolchain"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*",
     "@effect-ci/local-container": "workspace:*"
   },

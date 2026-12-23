@@ -8,7 +8,7 @@
     "run-checks": "node scripts/run.ts"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare": "workspace:*",
     "@effect-ci/local-container": "workspace:*",
     "effect": "4.2.1",

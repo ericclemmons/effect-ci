@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "effect": "4.2.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.3",
-    "typescript": "catalog:"
+    "typescript": "7.1.1-rc"
   }
 }

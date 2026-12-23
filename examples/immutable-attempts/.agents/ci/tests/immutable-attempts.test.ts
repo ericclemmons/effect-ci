@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import * as Effect from "effect/Effect"
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 import workflow from "../../ci.ts"
 

@@ -1,5 +1,8 @@
 # Reuse Vite+ build output across runs
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Reuse build output without maintaining input and output globs.
 
 Vite+ observes the task's file reads and writes. A matching run restores output

@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 const test = CI.step("test", function* () {
   const w = yield* (yield* CI.Source).checkout()

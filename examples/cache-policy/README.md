@@ -1,5 +1,8 @@
 # Choose which folders CI caches or turn caching off
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Keep cache storage policy out of the actions that do the work.
 
 Vite+, Turbo and package download caches are discovered automatically by default.
