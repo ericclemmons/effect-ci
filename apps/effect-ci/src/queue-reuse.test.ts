@@ -514,6 +514,13 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
 };
 
+test("a check given a secret that passed on its branch says why the queue runs it again", async () => {
+  const { commit, push, queue, said } = landing(), revision = commit(tree);
+  await push("feature", revision);
+  assert.deepEqual(await queue(revision), ["check-b"]);
+  assert.deepEqual(said()["check-b"], { reason: "not-reusable", name: "it is given a secret" });
+});
+
 test("a step with an approval says it always runs, to ask: never that it failed before", async () => {
   const { commit, queue, land, said } = landing(), asks = { reason: "always", name: "asks for an approval" }
   for (const [files, says] of [[tree, asks], [{ ...tree, "app.txt": "2" }, asks], [{ ...tree, "app.txt": "2" }, asks]] as const) {

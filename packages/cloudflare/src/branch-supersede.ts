@@ -820,7 +820,7 @@ const becauseText = ({ reason, files, name, from, to }: Because): string =>
 /** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
 const asksFirst: Because = { reason: "always", name: "asks for an approval" }
 /** An attempt that ended without a pass. One that stopped to ask for an approval didn't fail. */
-const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.includes(CIInternal.approvalRequestMarker) ? asksFirst : { reason: "failed-before" }
+const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
 /** What a newer commit changed, for people. */
 const changedText = (input: string): string =>
   input === "no trace yet" || input === "a record that can't be read" ? "nothing earlier to compare with on this version"
@@ -852,7 +852,9 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
   const input = changedRead(before.reads, await changesFor(options, check, before.commit, check.commit))
   if (input !== undefined) return becauseOf({ input })
   const variable = await changedVariable(options, before, check)
-  return variable === undefined ? undefined : becauseOf({ input: variable, variable: true })
+  if (variable !== undefined) return becauseOf({ input: variable, variable: true })
+  // Nothing differs. What is given a secret may ship, so its pass on another branch, or before the queue, counts for no other run.
+  return before.state === "passed" && Object.values(check.variables ?? {}).some(({ secret }) => secret) ? { reason: "not-reusable", name: "it is given a secret" } : undefined
 }
 
 /** Where a reused pass comes from, and why it counts: for people, never a decision. */

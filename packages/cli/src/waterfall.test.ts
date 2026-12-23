@@ -130,6 +130,13 @@ test("a check whose run was still going when the push stopped following it says 
   step("branch", "step_started", `start:"lint"-1`, 1000); step("branch", "step_completed", `check:"lint"-1`, 3000, { result: "passed" })
   step("branch", "step_started", `start:"test"-1`, 1000)
   step("other", "step_started", `start:"docs"-1`, 1000); seen.saw("other", { type: "workflow_errored", timestamp: 2000 })
+  const asks = new RunSteps(), ship = (type: string, stepName: string, timestamp: number, output?: object) => asks.saw("main", { type, stepName, timestamp, output })
+  ship("step_started", `start:"ship"-1`, 1000); ship("step_completed", "approval:request:ship-1", 3000, { approval: { stepId: "ship", title: "Ship it?" } })
+  const waits = hostSteps(asks.take().steps, 0, 9000), pending = { ok: true, totalMs: 9000, steps: waits, calls: [], host: {} }
+  assert.match(renderWaterfall(pending), /^⏸ ship waits for an answer/)
+  assert.deepEqual([runJson(pending).longest, runJson(pending).steps], [undefined, [{ id: "ship", status: "waiting", durationMs: 8000 }]])
+  ship("step_started", `start:"ship"-2`, 9500)
+  assert.equal(asks.take().steps[0]!.status, "running", "answered")
   const steps = hostSteps(seen.take().steps, 0, 9000)
   assert.deepEqual(steps.map(({ id, status, durationMs }) => [id, status, durationMs]), [["lint", "ran", 2000], ["test", "running", 8000]])
   const run = { ok: true, totalMs: 9000, steps, calls: [], host: { url: "https://host.example/runs/1" } }, lines = renderWaterfall(run).split("\n")

@@ -12,7 +12,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "setting-changed": return "from" in why ? `${why.name} ${why.from} → ${why.to}` : `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
     case "first-run": return "first run"
-    case "no-earlier-pass": return "nothing earlier to reuse"
+    case "no-earlier-pass": return "no earlier pass it may reuse"
     case "failed-before": return "failed before"
     case "commit-id-only": return "only the commit id changed"
     case "forced": return "--force"
@@ -52,8 +52,8 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const sameFiles = sources.length === 1 && !other.length ? from(sources[0]!) : undefined
   if (run.ok && !timed.length) return `✓ ${sameFiles ? sameFiles : host?.why ? host.why : reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
-  const over = timed.filter(step => step.status !== "running"), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0]!)
-  const counts = [["ran", over.length], ["still running", timed.length - over.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
+  const over = timed.filter(step => step.status !== "running" && step.status !== "waiting"), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0]!)
+  const counts = [["ran", over.length], ["still running", running.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
   const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : host?.superseded && !failed.length ? `↷ superseded · ${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 

@@ -796,7 +796,7 @@ test("a push says how each check ended, once, and a failed run names every check
   setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
-  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, nothing earlier to reuse",
+  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
     "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
     "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
   // What failed, how to see the rest, and apart from both, where its dependencies came from.
