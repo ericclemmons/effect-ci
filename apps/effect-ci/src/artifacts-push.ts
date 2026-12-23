@@ -116,6 +116,7 @@ export const pushedRuns = async (index: RunIndex, repo: string, revision: string
 
 /** The run index key of the last commit with these files whose branch push the host ran. */
 const pushedTreeKey = (tree: string) => `tree/${tree}`;
+/** Await it before the push ends: other requests may wait for the same read. */
 const treeOf = (environment: ArtifactsEnvironment, repo: string, revision: string) => artifactsTree(environment.ARTIFACTS!, repo, revision).catch(() => undefined);
 /** The host started a run for a push of `revision` to a branch, not the default one, or an earlier run answered it. Best effort: without it the queue runs a squash of it again. */
 const pushedTree = async (index: RunIndex | undefined, repo: string, revision: string, asked: Promise<string | undefined>) => {
@@ -342,11 +343,9 @@ export async function dispatchArtifactsPush(
   }
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
-  // Asked while the run starts: the push waits for nothing more.
-  const tree = treeOf(environment, event.source.repoName, event.payload.after);
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, earlier);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
-  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
+  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, treeOf(environment, event.source.repoName, event.payload.after));
   return { instanceId: result.instanceId, started: result.started };
 }
 
@@ -462,9 +461,8 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
     await answeredPush(environment, index, repo, ref, revision, at.defaultBranch);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
-  const tree = treeOf(environment, repo, revision);
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, earlier);
-  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
+  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, treeOf(environment, repo, revision));
   return "retry" in result ? undefined : result;
 };
 
