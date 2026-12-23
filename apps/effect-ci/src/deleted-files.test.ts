@@ -26,7 +26,7 @@ const project = (t: { after(done: () => void): void }, script: string, sees = ""
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [path, text] of Object.entries({
     "package.json": JSON.stringify({ name: "deleted", private: true, type: "module", packageManager: "pnpm@12.8.1", scripts: { work: "node work.js" }, devDependencies: { "vite-plus": `link:${vitePlus}` } }),
-    "work.js": `import fs from "node:fs"\nimport { execSync } from "node:child_process"\nconst app = fs.readFileSync("src/app.txt", "utf8")\n${script}\n`,
+    "work.js": `import fs from "node:fs"\nconst app = fs.readFileSync("src/app.txt", "utf8")\n${script}\n`,
     "build.js": `import fs from "node:fs"\nfs.mkdirSync("dist", { recursive: true })\nfs.writeFileSync("dist/app.js", fs.readFileSync("src/app.txt"))\nfs.writeFileSync("dist/app.js.map", "{}")\n`,
     "ship.js": `import fs from "node:fs"\nconsole.log("SEES", ${sees || "0"})\n`,
     // It names its inputs and outputs, so Vite+ saves it inside the host's trace too.
@@ -81,10 +81,12 @@ const land = async (root: string, passes = 1) => {
   const exports = { Host: { getByName: () => ({ forRepository: async () => receipts, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } }) } };
   const repository = "https://0123456789abcdef0123456789abcdef.artifacts.cloudflare.net/git/effect-ci/deleted.git", outputs: string[] = [];
   for (const queue of [true, false]) {
-    const base = mkdtempSync(join(tmpdir(), "effect-ci-deleted-run-")), checkout = join(base, "app"), trusted = join(base, "trusted.json"), evidence = join(base, "evidence");
+    // Beside the project: its lockfile links Vite+ by a relative path.
+    const checkout = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-deleted-run-"))), trusted = `${checkout}-trusted.json`, evidence = `${checkout}-evidence`;
     try {
       execFileSync("git", ["clone", "-q", root, checkout]);
       execFileSync("pnpm", ["install", "--frozen-lockfile"], { cwd: checkout, stdio: "ignore" });
+      assert.ok(existsSync(join(checkout, "node_modules/.bin/vp")), "the project's own Vite+");
       const namespaces = reuseNamespacesOf({ trigger: "remote", revision, ref: main, ...(queue ? { queue: { base: "main" } } : {}) }, main, !queue);
       writeFileSync(trusted, JSON.stringify(await trustedEvidence(host, exports, { repository }, namespaces, "image")));
       for (let pass = queue ? passes : 1; pass > 0; pass--) {
@@ -94,13 +96,13 @@ const land = async (root: string, passes = 1) => {
       if (pass === 1) outputs.push(stdout + stderr);
       }
       await issueHostReceipts(host, exports, { repository }, `run-${queue}`, existsSync(evidence) ? readFileSync(evidence, "utf8") : "", namespaces.own, "image");
-    } finally { rmSync(base, { recursive: true, force: true }); }
+    } finally { for (const path of [checkout, trusted, evidence]) rmSync(path, { recursive: true, force: true }); }
   }
   return outputs.map(output => ({ sees: /SEES (\S+)/.exec(output)?.[1], skipped: /work: verified by the receipt/.test(output) }));
 };
 
 for (const [what, script, sees] of [
-  ["deletes a file", `execSync("rm -f src/draft.txt")`, `!fs.existsSync("src/draft.txt")`],
+  ["deletes a file", `try { fs.unlinkSync("src/draft.txt") } catch {}`, `!fs.existsSync("src/draft.txt")`],
   ["makes an empty folder", `fs.mkdirSync("uploads")`, `fs.existsSync("uploads")`],
   ["changes a file's mode", `fs.chmodSync("src/tool.sh", 0o755)`, `(fs.statSync("src/tool.sh").mode & 0o100) !== 0`],
 ] as const) test(`a script that only ${what} runs again when its commit lands`, { timeout: 120_000 }, async t => {
@@ -108,7 +110,7 @@ for (const [what, script, sees] of [
 });
 
 test("a script that only deletes a file runs again when its commit lands, though a second pass found nothing to delete", { timeout: 120_000 }, async t => {
-  assert.deepEqual(await land(project(t, `execSync("rm -f src/draft.txt")`, `!fs.existsSync("src/draft.txt")`), 2), [{ sees: "true", skipped: false }, { sees: "true", skipped: false }]);
+  assert.deepEqual(await land(project(t, `try { fs.unlinkSync("src/draft.txt") } catch {}`, `!fs.existsSync("src/draft.txt")`), 2), [{ sees: "true", skipped: false }, { sees: "true", skipped: false }]);
 });
 
 test("a script that leaves the checkout as it was is skipped when its commit lands, temporary files or not", { timeout: 120_000 }, async t => {
