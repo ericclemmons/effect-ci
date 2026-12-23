@@ -93,7 +93,8 @@ test("examples/turbo-ci: Turborepo's plan is the plan, and one run does it", () 
   const first = at.ci("run", "lint", "test", "build")
   assert.equal(first.status, 0, first.output)
   assert.deepEqual([first.started, first.passed, first.reused], [all, all, []], first.output)
-  assert.match(first.output, / core#build │ > tsc/)
+  // Its own test's name: how npm shows a script's command differs by version.
+  assert.match(first.output, / core#test   │ .*the inventory is worth its stock/)
   assert.match(first.output, /✓ passed in .* ran 9\n/)
   assert.deepEqual(existsSync(join(at.root, ".turbo/runs")) ? readdirSync(join(at.root, ".turbo/runs")) : [], [], "its summary isn't left there")
 
