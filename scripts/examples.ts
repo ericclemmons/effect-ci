@@ -162,7 +162,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   const run = async (round: string, on: "branch" | "queue" | "main", { any, reuses, no, fails, checks, prints, neverPrints }: Partial<Then> & { readonly reuses?: true; /** What runs is the example's own business. */ readonly any?: true } = {}): Promise<Round> => {
     const revision = git("rev-parse", "HEAD"), ref = on === "queue" ? `refs/effect-ci/queue/main/${revision}` : `refs/heads/${on === "main" ? "main" : "my-change"}`
     const queue = on === "queue" ? { queue: { base: "main" } } : {}
-    const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...queue })
+    const event = await runEnvironment({} as Parameters<typeof runEnvironment>[0], { instanceId: "", ref, revision, ...queue }, async () => {})
     const landings = async () => landed, subscribe = async () => async () => {}
     const options: SupersedeRun = { ...branchSupersede({ namespace: { getByName: branch } as unknown as DurableObjectNamespace, repository: name, revision, defaultBranch: "main", environment: "image",
       ref: on === "queue" ? undefined : ref, ...queue, landings, landed: landings, changes, mainRun: async (run, commit) => run === `main ${commit}` && landed.includes(commit) })!, subscribe }

@@ -96,7 +96,7 @@ export class Queue extends DurableObject {
       { load: () => this.ctx.storage.get("state"), save: state => this.ctx.storage.put("state", state) });
   }
   enqueue(repo, branch, push) { return this.#open(repo, branch).enqueue(push); }
-  poll(repo, branch, id, seen) { return this.#open(repo, branch).poll(id, seen); }
+  poll(repo, branch, id, seen, wait) { return this.#open(repo, branch).poll(id, seen, wait); }
 }
 
 export default {
@@ -121,7 +121,7 @@ export default {
       runUrl: id => "https://host.invalid/runs/" + id,
       queue: (repo, branch) => {
         const stub = env.QUEUE.getByName(repo + "\\n" + branch);
-        return { enqueue: push => stub.enqueue(repo, branch, push), poll: (id, seen) => stub.poll(repo, branch, id, seen) };
+        return { enqueue: push => stub.enqueue(repo, branch, push), poll: (id, seen, wait) => stub.poll(repo, branch, id, seen, wait) };
       },
       // The host's /runs/<id>/events: the run's events, as they happen.
       events: async (id, cursor) => {

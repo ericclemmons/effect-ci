@@ -549,10 +549,13 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   let seen = 0;
   let following: { readonly runId: string; readonly stop: AbortController; readonly done: Promise<unknown> } | undefined;
   for (;;) {
-    const status = await retryInternal(() => queue.poll(id, seen), context.pollMs);
+    // It waits there. A deploy restarts the Object under it, so any error is worth another call: it only reads.
+    const status = await retryInternal(() => queue.poll(id, seen, { following: following?.runId, ms: context.pollMs ?? 2000 }), context.pollMs, 5, () => true);
     // The run it follows failed: let the follower print what failed (the run's error) before the
     // queue says so. A busy run's events never go quiet, so the queue often hears it first.
     if (following && status.done && "error" in status.done && status.done.runId === following.runId) await following.done;
+    // One that passed lands within the second: its last lines come first, if they come soon.
+    if (following && status.done && "landed" in status.done) await Promise.race([following.done, new Promise(resolve => setTimeout(resolve, Math.min(500, context.pollMs ?? 500)))]);
     status.lines.forEach(line => progress(line));
     seen = status.seen;
     // Stream the run that decides this push now; a rebuild behind a failed entry starts another.
@@ -580,7 +583,6 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
       }
       return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;
     }
-    await new Promise(resolve => setTimeout(resolve, context.pollMs ?? 2000));
   }
 }
 
@@ -688,7 +690,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
     // A stream with nothing new yet: wait before asking again.
-    if (count <= 0) await new Promise(resolve => setTimeout(resolve, quietMs));
+    if (count <= 0 && !signal?.aborted) await new Promise(resolve => setTimeout(resolve, quietMs));
   }
   return "running" as const;
 }

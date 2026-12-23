@@ -266,6 +266,70 @@ test("a run whose checks passed but whose deploy credentials are not revoked doe
   assert.deepEqual((await again).report, ["unpack ok", "ok refs/heads/main"]);
 });
 
+test("a push hears that it landed when it lands, not at its next look", async t => {
+  const { created, queue, push, pollEvery, holdRuns, setEvents, answerWith, restore } = host();
+  t.after(restore);
+  holdRuns();
+  pollEvery(5_000);
+  setEvents(async () => new Response(new ReadableStream()));
+  answerWith(async ({ queue, revision }) => queue ? undefined : { run: "its-queue-run", commit: revision });
+  const pushing = push("refs/heads/main", base, fresh);
+  while (!created.length) await new Promise(resolve => setTimeout(resolve, 1));
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const main = queue("walkthrough", "main") as BranchQueue, passed = Date.now();
+  main.passed(created[0]!);
+  await main.tick(true);
+  assert.deepEqual((await pushing).report, ["unpack ok", "ok refs/heads/main"]);
+  assert.ok(Date.now() - passed < 2_000, `heard after ${Date.now() - passed} ms`);
+});
+
+test("two pushes that wait for the queue don't wake each other", async t => {
+  const { queue, holdRuns, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const main = queue("walkthrough", "main") as BranchQueue, first = await main.enqueue({ before: base, after: fresh }), second = await main.enqueue({ before: base, after: other });
+  const wait = async (id: string) => {
+    const { seen, runId } = await main.poll(id, 0);
+    const started = Date.now(), status = await main.poll(id, seen, { following: runId, ms: 200 });
+    return { lines: status.lines, waited: Date.now() - started >= 190 };
+  };
+  assert.deepEqual(await Promise.all([wait(first.id), wait(second.id)]), [{ lines: [], waited: true }, { lines: [], waited: true }]);
+});
+
+test("a commit that passed lands with no look at where the branch is, and never over a commit that got there meanwhile", async t => {
+  const { refs, created, queue, environment, filesAt, commit, holdRuns, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const main = queue("walkthrough", "main") as BranchQueue;
+  let looks = 0;
+  const get = environment.ARTIFACTS.get.bind(environment.ARTIFACTS);
+  environment.ARTIFACTS.get = (async (name: string) => {
+    const artifacts = await get(name);
+    return { ...artifacts, log: async (options: never) => { looks++; return artifacts.log(options); } };
+  }) as unknown as typeof environment.ARTIFACTS.get;
+  await main.enqueue({ before: base, after: fresh });
+  looks = 0;
+  main.passed(created[0]!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  assert.equal(looks, 0);
+
+  // Main moved behind the queue's back: the pass was for another base, so the commit is rebased and checked again.
+  const late = commit(fresh, { "late.txt": 9 }), raw = commit(fresh, { "raw.txt": 10 });
+  const { id } = await main.enqueue({ before: fresh, after: late });
+  const [run] = created.slice(-1);
+  refs.set("refs/heads/main", raw);
+  main.passed(run!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), raw, "what got there stays");
+  const status = await main.poll(id, 0);
+  assert.equal(status.done, undefined);
+  assert.notEqual(status.runId, run, "checked again, on top of it");
+  main.passed(status.runId!);
+  await main.tick(true);
+  assert.deepEqual(filesAt(refs.get("refs/heads/main")!).sort(), ["README.md", "fresh.txt", "late.txt", "raw.txt"]);
+});
+
 test("a commit pushed straight to Artifacts lands only once its run's deploy credentials are revoked, and not when that fails", async t => {
   const { refs, workflow, environment, index, dispatch, restore } = host();
   t.after(restore);
