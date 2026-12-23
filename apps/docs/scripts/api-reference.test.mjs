@@ -85,6 +85,7 @@ const internalEnvironment = {
   EFFECT_CI_ACTIONS: "set by .github/workflows/effect-ci.yml for packages/github/run.run.ts",
   EFFECT_CI_GROUP: "set by .github/workflows/effect-ci.yml when one workflow is split over several jobs",
   EFFECT_CI_APPROVAL_LINK_TTL_MS: "testing only: shortens a local run's approval links to show an expired one",
+  EFFECT_CI_TURN_SILENCE_MS: "testing only: shortens the ten silent minutes after which a server beside its tests fails (folder-turns.ts)",
   EFFECT_CI_APPROVED_REQUEST_DEPLOY: "example of EFFECT_CI_APPROVED_REQUEST_<STEP>, set by the host on an approved rerun: binds the step's approval to the request key the approver saw (standalone-program.ts)",
   EFFECT_CI_APP_SLUG: "set by .github/workflows/effect-ci.yml from the GitHub App token step",
   EFFECT_CI_FIRST_BUDGET: "set on a new host's Worker by its first deploy, and kept: its budget until ci setup --budget writes another (apps/effect-ci/budget.ts)",
