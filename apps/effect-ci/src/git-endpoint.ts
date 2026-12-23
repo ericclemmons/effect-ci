@@ -195,10 +195,13 @@ const existing = (binding: Artifacts, repo: string, scope: "read" | "write", sec
         close();
         throw error;
       });
-      const minted = early.catch(() => repository.createToken(scope, seconds));
+      const token = early.catch(() => repository.createToken(scope, seconds));
+      // Waited for as long as a read, never asked for a second time: that would leave a token behind.
+      const minted = answering("token", () => token);
+      minted.catch(() => undefined);
       return { remote, defaultBranch, minted,
         /** The handle closes only after: a call on a closed one never arrives. */
-        revoke: () => minted.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
+        revoke: () => token.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
     } catch (error) {
       if (typeof code(error) === "string" && code(error) !== "NOT_FOUND") throw error;
       return undefined;
@@ -331,7 +334,14 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
     const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
       ?.pipeThrough(new TransformStream({ flush: () => host.later ? host.later(revoke()) : revoke().then(() => undefined) }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
-  } catch (error) { await revoke(); throw error; }
+  } catch (error) {
+    const revoked = revoke();
+    if (!isNotAnswering(error)) { await revoked; throw error; }
+    // Its token may never come; one that does is revoked then.
+    host.later?.(revoked);
+    if (upload) return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
+    throw error;
+  }
 }
 
 const receivedNothing = () => new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
