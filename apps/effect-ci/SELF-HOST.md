@@ -521,8 +521,8 @@ leave B live.
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then. A check that asks Git only for its commit's name is
-reused too, and its output keeps the earlier name. One that reads the commit's message or
-history runs on every commit.
+reused too, and its output keeps the earlier name. It runs on every commit if it reads the
+commit's message or history, is granted a secret, asks for an approval or waits for one.
 
 ### Variables
 
