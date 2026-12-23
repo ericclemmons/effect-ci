@@ -864,6 +864,12 @@ const gateReplay = Effect.gen(function* () {
  */
 export const secret = (
   name: string,
+): Effect.Effect<Redacted.Redacted<string>, SecretError, Runtime | CurrentStep | SecretStore> =>
+  Effect.andThen(Effect.map(Runtime, guessing), resolveSecret(name))
+
+/** For `CI.env`, which gives the project's code no value: a plan guesses nothing there. */
+const resolveSecret = (
+  name: string,
 ): Effect.Effect<Redacted.Redacted<string>, SecretError, Runtime | CurrentStep | SecretStore> => {
   if (!name.trim()) throw new Error("CI secret name cannot be empty")
 
@@ -874,7 +880,7 @@ export const secret = (
     markedSecrets.names.add(name)
     yield* gateReplay
 
-    if (guessing(runtime).mode === "plan") {
+    if (runtime.mode === "plan") {
       return Redacted.make("", { label: name })
     }
 
@@ -929,7 +935,7 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
       : yield* Effect.fail(new SecretError(name, `${name} isn't set. Set it, or write CI.optional(CI.env("${name}")) if the step works without it.`))
     if (!scope.supported || !store.allowEnv?.includes(name)) return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
   }
-  scope.bindings.set(name, yield* secret(name))
+  scope.bindings.set(name, yield* resolveSecret(name))
   // A host gives its deploy token together with the account it is for: `cf deploy` needs both. The account is compared.
   if (name === "CLOUDFLARE_API_TOKEN" && runtime.mode === "execute" && ownAccount(yield* SecretStore)) yield* bindInput(scope, "CLOUDFLARE_ACCOUNT_ID")
 })
