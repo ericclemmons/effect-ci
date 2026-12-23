@@ -544,7 +544,8 @@ A Container start over 2 s is cold: listed apart, not counted.`)
       // The timeline's 0, as in timelineOf.
       const began = times?.stored ?? Math.min(...found.flatMap(({ events }) => events.map(({ timestamp }) => timestamp)))
       if (!Number.isFinite(began) || step && !asked) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `${step ? `${step.id} hasn't run there` : "No run: earlier results answered it"}, so it has no trace`)
-      return console.log(JSON.stringify((await import("./otlp.ts")).otlpOf(run, whole, { began, name: "CI", revision, version: cliVersion(), only: lanes })))
+      const { otlpOf, stillGoing } = await import("./otlp.ts")
+      return console.log(JSON.stringify(otlpOf(run, whole, { going: stillGoing(found), began, name: "CI", revision, version: cliVersion(), only: lanes })))
     }
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: run.ok, command: "profile", ...(step ? { step: step.id } : {}), ...(revision ? { revision } : {}),
       ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))

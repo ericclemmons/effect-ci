@@ -1,6 +1,6 @@
 /** `ci profile --format=otlp`: a run as OpenTelemetry's own OTLP JSON, for any trace viewer. Names, times and reasons only. */
 import { createHash } from "node:crypto"
-import type { Timeline, TimelineRow } from "./profile.ts"
+import type { RunEvent, Timeline, TimelineRow } from "./profile.ts"
 import type { EndedRun, StepTime } from "./run-record.ts"
 import { whyText } from "./waterfall.ts"
 
@@ -12,8 +12,11 @@ const hex = (text: string, length: number) => createHash("sha256").update(text).
 /** OpenTelemetry's names for how a task ended. One that hasn't ended has none. */
 const results: Partial<Record<StepTime["status"], string>> = { ran: "success", reused: "success", failed: "failure", skipped: "skip", cancelled: "cancellation" }
 
+/** A host's run without an end may be between two checks: none is running, and nothing failed yet. */
+export const stillGoing = (found: ReadonlyArray<{ readonly events: ReadonlyArray<RunEvent> }>) => found.some(({ events }) => !events.some(({ type }) => /^workflow_(completed|errored|terminated)$/.test(type)))
+
 /** `began`: when the run's 0 is, in ms since 1970. `only`: these steps, and none of the run's other calls. */
-export const otlpOf = (run: EndedRun, timeline: Timeline, { began, name, revision, version, only }: { readonly began: number; readonly name: string; readonly revision?: string | undefined; readonly version?: string | undefined; readonly only?: ReadonlySet<string> | undefined }) => {
+export const otlpOf = (run: EndedRun, timeline: Timeline, { began, name, revision, version, only, going = false }: { readonly began: number; readonly name: string; readonly revision?: string | undefined; readonly version?: string | undefined; readonly only?: ReadonlySet<string> | undefined; /** It has no result yet. */ readonly going?: boolean }) => {
   // The same run always gives the same ids.
   const seed = run.id ?? `${revision} ${began}`, traceId = hex(seed, 32)
   const nanos = (ms: number) => String(BigInt(Math.round(began + ms)) * 1_000_000n), idOf = (path: string) => hex(`${seed}\n${path}`, 16)
@@ -24,7 +27,7 @@ export const otlpOf = (run: EndedRun, timeline: Timeline, { began, name, revisio
   }
   const ended = (ok: boolean) => ({ status: { code: ok ? 1 : 2 } })
 
-  const push = only ? undefined : timeline.push, unfinished = run.steps.some(step => step.status === "running" || step.status === "waiting")
+  const push = only ? undefined : timeline.push, unfinished = going || run.steps.some(step => step.status === "running" || step.status === "waiting")
   const root = add("run", undefined, name, push ? -push.totalMs : 0, run.totalMs, { "cicd.pipeline.run.id": run.id, "cicd.pipeline.result": unfinished ? undefined : run.ok ? "success" : "failure", "vcs.ref.head.revision": revision }, unfinished ? {} : ended(run.ok))
   if (push) add("push", root, "push", -push.totalMs, 0)
 
