@@ -567,6 +567,34 @@ test("ci approve never carries a yes to another run of the same commit: from the
   }
 });
 
+test("ci approve and ci reject end with 0 only when the run passed, however slow the answer is", async t => {
+  // The host stops following a run that only waits after 0.1 s here: well before the answer is in.
+  const context = await setup({ calls: true, answerAfter: 1000, questions: () => [["deploy", "Ship it?"], ["announce", "Tell them?"]] });
+  const { work, remote, commit, run, close } = context;
+  t.after(close);
+  git(work, "remote", "add", "origin", remote);
+  commit("first");
+  assert.equal((await run(work, ["push", "origin", "main"])).status, 0);
+  git(work, "switch", "--quiet", "-c", "release");
+  const { bin, env } = cli(context), ci = (args: string[], format = "text") => run(work, [bin, ...args, `--format=${format}`], { command: cliNode, env });
+  const ask = async (message: string) => { commit(message); return yeses((await run(work, ["push", "origin", "release"])).output); };
+  const [first, second] = await ask("ship it");
+  // The other question still waits: this run hasn't passed.
+  const waits = await ci(first!);
+  assert.equal(waits.status, 1, waits.output);
+  assert.match(waits.output, /^Approved: Ship it\? for \w{7} on release\n/);
+  assert.match(waits.output, /Error \[CI_RUN_UNFINISHED\]: \w{7} on release waits for another answer: Tell them\?/);
+  assert.ok(waits.output.trimEnd().endsWith(`(their no: ci reject ${second!.slice(1).join(" ")})`), waits.output);
+  const passed = await ci(second!);
+  assert.equal(passed.status, 0, passed.output);
+  assert.match(passed.output, /✓ \w{7} on release: checks passed\s*$/);
+  assert.equal(passed.output.split(": run http").length - 1, 1, "each line once");
+  const [no] = await ask("ship it, or not");
+  const rejected = await ci(["reject", ...no!.slice(1)], "json");
+  assert.equal(rejected.status, 1, rejected.output);
+  assert.match(rejected.output, /"verdict": "✗ \w{7} on release: checks failed"/);
+});
+
 test("ci push ends with what its checks did, from the run's own events: the waterfall for a person, the same as JSON for an agent", async t => {
   const began = Date.now(), step = (type: string, stepName: string, at: number, output?: unknown) => ({ type, stepName, timestamp: began + at, ...(output ? { output } : {}) });
   const runs = (failing: boolean) => [

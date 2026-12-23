@@ -65,6 +65,8 @@ export interface StorageOptions {
   readonly told?: (id: string) => ReadonlyArray<object>;
   /** Where the host keeps a commit's newest attempt: without one, a failed run isn't run again. */
   readonly index?: RunIndex;
+  /** How long the host takes to record an answer, in ms. */
+  readonly answerAfter?: number;
   /** What a "ship" run asks, all at once: a step and its question. */
   readonly questions?: (run: string) => ReadonlyArray<readonly [step: string, title: string]>;
   /** How long a run's event stream takes to say its first event, in ms. */
@@ -212,7 +214,8 @@ export const setup = async (options: StorageOptions = {}) => {
       { eventId: 2 * n + 1, type: "step_completed", timestamp: Date.now(), stepName: `approval:request:${step}${n || ""}-1`, output: { approval: { requestId: `${step}${n || ""}-request`, stepId: step, title, summary: "Lint and build passed.", path: `runs/${id}/approvals/${step}${n || ""}-request` } } },
       { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}${n || ""}-1` },
       ...(answers.has(`${id} ${step}${n || ""}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}${n || ""}`), stepName: `approval:${step}${n || ""}-1` }] : []),
-    ]);
+    ]).concat([...new Set(questionsOf(id).map(([step]) => step))].filter(step => questionsOf(id).every(([other], n) => other !== step || answers.has(`${id} ${step}${n || ""}`)))
+      .map(step => ({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } })) as never);
   };
   /** Whoever reads a waiting run's events hears of its answer as it comes. */
   const listeners = new Map<string, Set<() => void>>();
@@ -235,6 +238,7 @@ export const setup = async (options: StorageOptions = {}) => {
     if (run) return void response.writeHead(states.has(run) ? 200 : 404).end([...options.told?.(run) ?? [], ...asked(run)].map(event => JSON.stringify(event)).join("\n"));
     const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/(\w+)-request$/);
     if (approval && request.method === "POST") {
+      if (options.answerAfter) await new Promise(resolve => setTimeout(resolve, options.answerAfter));
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const decision = JSON.parse(Buffer.concat(chunks).toString()) as { decision: string };
