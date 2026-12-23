@@ -44,8 +44,8 @@ update in place (`chat.postMessage`, then `chat.update`):
 ∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
 └ thread
-  1. ✅ build
-  2. ✅ lint
+  1. ✅ lint
+  2. ✅ build
   3. ⏳ *Ship it?* — waiting
   4. ○ deploy
 ```

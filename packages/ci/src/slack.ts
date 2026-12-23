@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
-import { Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, runSummary, type NotifierLayer } from "./notify.ts"
+import { isOwnQuestion, Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, runSummary, type NotifierLayer } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"
 
 /**
@@ -78,12 +78,26 @@ const runCard = () => {
   let workflow = "Effect CI"
   let phase: SlackCard.CardPhase = "running"
   let source: SlackCard.CardSource = {}
-  // The plan's steps in its order, then what only the run knew. A question is its own line, before the step that asks it.
-  const lines = new Map<string, { readonly label: string; status: SlackCard.CardStatus }>()
+  // What is known to come, in order, and what only the run knew. A question is its own line, before the step that asks it.
+  type Line = { readonly id: string; readonly label: string; readonly status: SlackCard.CardStatus }
+  const lines: Array<Line> = []
   let last: string | undefined
-  let planned = false
-  /** Steps that only ask: their question is the line. */
-  const gates = new Set<string>()
+  /** The list holds the whole run, so its progress can be counted. */
+  let whole = false
+  /** Changes the line `id`. A new one goes before `before`, or else before what is still to come. */
+  const show = (id: string, label: string, status: SlackCard.CardStatus, before?: string): void => {
+    const line: Line = { id, label, status }, at = lines.findIndex(each => each.id === id)
+    if (at >= 0) { lines[at] = line; return }
+    const next = lines.findIndex(each => each.id === before), ahead = next >= 0 ? next : lines.findIndex(each => each.status === "planned")
+    lines.splice(ahead >= 0 ? ahead : lines.length, 0, line)
+  }
+  /** A question's line. The first one still to come with its title is this question. */
+  const ask = (request: string, title: string, status: SlackCard.CardStatus, step: string, label = title): void => {
+    const id = `approval:${request}`
+    const ahead = lines.findIndex(line => line.id.startsWith("question:") && line.label === title && line.status === "planned")
+    if (ahead >= 0 && !lines.some(line => line.id === id)) lines[ahead] = { id, label, status }
+    else show(id, label, status, step)
+  }
   // Link buttons for each approval that waits; Slack opens them in the browser.
   const waiting = new Map<string, { readonly step: string; readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
 
@@ -95,30 +109,27 @@ const runCard = () => {
           workflow = started.workflow
           source = { ...(started.repository ? { repository: started.repository } : {}),
             ...(started.revision ? { revision: started.revision } : {}), ...(started.url ? { detailsUrl: started.url } : {}) }
-          planned = !!started.steps?.length
-          for (const { step, approvals, onlyAsks, skipped } of started.steps ?? []) {
-            for (const { request, title } of approvals) lines.set(`approval:${request}`, { label: title, status: "planned" })
-            if (onlyAsks) gates.add(step)
-            else lines.set(step, { label: step, status: skipped ? "skipped" : "planned" })
-          }
+          whole = !!started.steps?.length && !started.moreSteps
+          lines.push(...(started.steps ?? []).map((ahead, index): Line => "question" in ahead
+            ? { id: `question:${index}`, label: ahead.question, status: "planned" }
+            : { id: ahead.step, label: ahead.step, status: ahead.skipped ? "skipped" : "planned" }))
         },
         StepStarted: ({ step }) => {
-          if (!gates.has(step)) lines.set(step, { label: step, status: "running" })
+          if (!isOwnQuestion(workflow, step)) show(step, step, "running")
         },
         StepFinished: ({ step, status }) => {
-          if (gates.has(step)) return
-          lines.set(step, { label: step, status: status === "passed" ? "complete" : status === "replayed" ? "reused" : status })
+          if (isOwnQuestion(workflow, step)) return
+          show(step, step, status === "passed" ? "complete" : status === "replayed" ? "reused" : status)
           last = step
         },
         ApprovalRequested: ({ step, request, title, summary, approveLabel, rejectLabel, links }) => {
           phase = "waiting"
-          lines.set(`approval:${request}`, { label: title, status: "waiting" })
+          ask(request, title, "waiting", step)
           waiting.set(request, { step, title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
         },
-        ApprovalResolved: ({ step, request, decision, actor }) => {
+        ApprovalResolved: ({ step, request, title, decision, actor }) => {
           phase = decision === "approved" ? waiting.size > 1 ? "waiting" : "running" : "failure"
-          const line = lines.get(`approval:${request}`)
-          lines.set(`approval:${request}`, { label: `${line?.label ?? step}${actor ? ` by ${actor}` : ""}`, status: decision })
+          ask(request, title, decision, step, `${title}${actor ? ` by ${actor}` : ""}`)
           last = `approval:${request}`
           waiting.delete(request)
         },
@@ -126,26 +137,25 @@ const runCard = () => {
           phase = conclusion
           waiting.clear()
           // What the run never came to.
-          for (const line of lines.values()) if (line.status === "planned") line.status = "skipped"
+          lines.forEach((line, index) => { if (line.status === "planned") lines[index] = { ...line, status: "skipped" } })
         },
       })
     },
     /** The summary message: progress, then where the run came from. */
     summary: () => {
-      const entries = [...lines.values()]
       const current = [...waiting.values()][0]?.title ??
-        entries.find(line => line.status === "failed" || line.status === "rejected")?.label ??
-        entries.find(line => line.status === "running")?.label ??
-        (last ? lines.get(last)?.label : undefined)
+        lines.find(line => line.status === "failed" || line.status === "rejected")?.label ??
+        lines.find(line => line.status === "running")?.label ??
+        lines.find(line => line.id === last)?.label
       const title = SlackCard.statusTitle({ workflowId: workflow, phase, ...(current ? { current } : {}),
-        done: entries.filter(line => SlackCard.finished.has(line.status)).length, ...(planned ? { total: lines.size } : {}) })
+        done: lines.filter(line => SlackCard.finished.has(line.status)).length, ...(whole ? { total: lines.length } : {}) })
       return { text: title, blocks: SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)) }
     },
-    /** The thread reply: the step list and the questions still waiting. None before the first step, when there is no plan. */
+    /** The thread reply: the step list and the questions still waiting. None while nothing is known. */
     steps: () => {
-      if (!lines.size) return undefined
+      if (!lines.length) return undefined
       const blocks = [
-        ...SlackCard.checklistBlocks([...lines.values()].map(({ label, status }, index) =>
+        ...SlackCard.checklistBlocks(lines.map(({ label, status }, index) =>
           SlackCard.checklistLine(index, status, label, status === "waiting" || status === "running" && !waiting.size))),
         ...[...waiting.values()].flatMap(request => SlackCard.approvalBlocks(request, request.links ? [
           { type: "button", text: { type: "plain_text", text: (request.approveLabel ?? "Approve").slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },

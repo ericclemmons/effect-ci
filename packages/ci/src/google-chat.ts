@@ -18,7 +18,6 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
     Effect.mapError(() => new NotifierUnavailable({ message: "google-chat: GOOGLE_CHAT_WEBHOOK_URL is not set, so this run does not post to Google Chat" })),
   )
   const thread = `effect-ci-${crypto.randomUUID()}`
-  const titles = new Map<string, string>()
 
   return {
     id: "google-chat",
@@ -27,12 +26,9 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
         Started: () => undefined,
         StepStarted: () => undefined,
         StepFinished: () => undefined,
-        ApprovalRequested: (request) => {
-          titles.set(request.request, request.title)
-          return approvalCard(request)
-        },
-        ApprovalResolved: ({ step, request, decision, actor }) => ({
-          text: `${decision === "approved" ? "✓" : "✗"} ${titles.get(request) ?? step} ${decision}${actor ? ` by ${actor}` : ""}`,
+        ApprovalRequested: approvalCard,
+        ApprovalResolved: ({ title, decision, actor }) => ({
+          text: `${decision === "approved" ? "✓" : "✗"} ${title} ${decision}${actor ? ` by ${actor}` : ""}`,
         }),
         Finished: ({ workflow, conclusion }) => ({ text: `${workflow}: ${conclusion === "success" ? "✓ passed" : "✗ failed"}` }),
       })

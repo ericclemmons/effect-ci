@@ -15,7 +15,6 @@ import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoo
 export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
-import { MinimumLogLevel } from "effect/References"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
@@ -29,12 +28,12 @@ import { onCodeUse } from "./workflow-code.ts"
 import { setsOutside } from "./sets-outside.ts"
 import type { RuntimeObservers } from "./observers.ts"
 import { pipeArguments, type Pipeable } from "effect/Pipeable"
-import { makeNotifiers, type NotifierLayer, type PlannedStep } from "./notify.ts"
+import { isOwnQuestion, makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
@@ -330,6 +329,7 @@ export type RuntimeEvent =
       readonly workflowId: string
       readonly stepId: string
       readonly requestId: string
+      readonly title?: string
       readonly decision: ApprovalDecision
       readonly actor?: string
       /** What answered it when no person did, such as an `EFFECT_CI_APPROVAL_*` variable. */
@@ -3906,6 +3906,7 @@ const makeRuntime = (
             workflowId,
             stepId,
             requestId: id,
+            title: request.title,
             decision: "approved",
             replayed: true,
             timestamp: new Date().toISOString(),
@@ -3951,6 +3952,7 @@ const makeRuntime = (
           workflowId,
           stepId,
           requestId: id,
+          title: request.title,
           decision: result.decision,
           ...(result.actor ? { actor: result.actor } : {}),
           ...(result.via ? { via: result.via } : {}),
@@ -4120,18 +4122,6 @@ const toPlan = (
 }
 
 const planAgain: (workflow: Workflow<any>, options: RunOptions) => Effect.Effect<{ readonly plan: WorkflowPlan }, unknown> = (workflow, options) => interpret(workflow, "plan", options)
-/** What the run will do, for its notifiers. It runs no command. A workflow that can't be planned just runs. */
-const stepsAhead = (workflow: Workflow<any>, { rerun: _, observers: _observers, ...options }: RunOptions, event: Event): Effect.Effect<ReadonlyArray<PlannedStep> | undefined> =>
-  planAgain(workflow, { ...options, event, output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
-    Effect.map(({ plan }) => plan.nodes.filter((node) => !node.rollbackFor).map((node): PlannedStep => {
-      const skipped = node.unused || !!node.condition && !matchesCondition(node.condition, event)
-      return { step: node.id, approvals: skipped ? [] : (node.approvals ?? []).map(({ id, title }) => ({ request: id, title })),
-        ...(node.kind === "approval" ? { onlyAsks: true as const } : {}), ...(skipped ? { skipped: true as const } : {}) }
-    })),
-    Effect.provideService(MinimumLogLevel, "None"),
-    Effect.timeout("10 seconds"),
-    Effect.catchCause(() => Effect.undefined),
-  )
 const interpret = <A>(
   workflowDefinition: Workflow<A>,
   mode: WorkflowPlan["mode"],
@@ -4163,7 +4153,7 @@ const interpret = <A>(
         ...(event.source?.kind === "git" ? { repository: event.source.repository } : {}),
         ...(event.sha ? { revision: event.sha } : {}),
         ...(options.detailsUrl ? { url: options.detailsUrl } : {}),
-      }, stepsAhead(workflowDefinition, options, event))
+      }, Effect.map(ReadStepsAhead, (read) => read(event)))
       : undefined
     const timings = makeStepTimings()
     // Inherited output reads as headers, prefixed lines and footers (step-render.ts).
@@ -4183,7 +4173,7 @@ const interpret = <A>(
         const title = asked.get(`${event.stepId}\0${event.requestId}`)
         if (title) render?.approval(event.stepId, title, event.decision,
           event.actor ? `by ${event.actor}` : event.via ? `via ${event.via}` : undefined,
-          new RegExp(`^${event.workflowId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} approval( \\d+)?$`).test(event.stepId))
+          isOwnQuestion(event.workflowId, event.stepId))
       }
       if (event.type !== "step.status") return
       const at = Date.parse(event.timestamp)
