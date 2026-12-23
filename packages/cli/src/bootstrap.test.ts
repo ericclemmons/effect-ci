@@ -164,3 +164,30 @@ test("Vite+ config tasks and arbitrary scripts are actions without executing the
   assert.equal(JSON.parse(invalid.stdout).error.code, "CI_VITE_PLUS_CONFIG_INVALID")
   assert.match(JSON.parse(invalid.stdout).error.message, /run.tasks/)
 }))
+
+test("under a tracer, as on a host, a script runs without loading vite.config.ts, and a Vite+ task still loads it", () => fixture(root => {
+  const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
+  mkdirSync(join(root, "node_modules"))
+  symlinkSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)),
+    join(root, "node_modules/vite-plus"), "dir")
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "vite-script", type: "module", packageManager: "npm@11.0.0",
+    devDependencies: { "vite-plus": "1.0.0" }, scripts: { unit: "node -e \"require('fs').writeFileSync('ran', '')\"",
+      reads: "node vite.config.ts" } }))
+  writeFileSync(join(root, "vite.config.ts"), `throw new Error("no config today")\n`)
+  // As on a host, the dependencies are installed before the check starts.
+  writeFileSync(join(root, "install.json"), "{}")
+  const { EFFECT_CI_TRACED: _traced, FSPY: _fspy, ...outside } = process.env
+  const run = (names: ReadonlyArray<string>, traced: boolean) => spawnSync(process.execPath, [bin, "run", ...names, "--format=text"], { cwd: root, encoding: "utf8", timeout: 60_000,
+    env: { ...outside, AI_AGENT: "", EFFECT_CI_INSTALL_TRACE: join(root, "install.json"), ...(traced ? { EFFECT_CI_TRACED: "1" } : {}) } })
+  const unit = run(["unit"], true)
+  assert.equal(unit.status, 0, unit.stdout + unit.stderr)
+  assert.ok(existsSync(join(root, "ran")))
+  // A command that reads the file fails with its own error.
+  const reads = run(["reads"], true)
+  assert.notEqual(reads.status, 0)
+  assert.match(reads.stdout + reads.stderr, /\$ npm run reads[^]*no config today/)
+  for (const refused of [run(["codegen"], true), run(["unit", "codegen"], true), run(["unit"], false)]) {
+    assert.notEqual(refused.status, 0)
+    assert.match(refused.stdout + refused.stderr, /Cannot discover Vite\+ tasks[^]*no config today/)
+  }
+}))
