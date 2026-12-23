@@ -3,7 +3,7 @@
 // Git's own server. Whatever becomes of that fetch, the check has its own commit's files, and no token stays.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
@@ -61,8 +61,9 @@ const start = async (options: { readonly answered?: Answered; readonly checkTake
   });
   const via = `http://127.0.0.1:${await listen(proxy)}/git/acme-ci/app.git`;
   /** A check's checkout, step by step as WorkspaceContainer's: its own prefetch, the stored base, what came after it, or else the whole commit. */
+  let checkouts = 0;
   const checkout = async (revision: string): Promise<Checked> => {
-    const directory = mkdtempSync(join(host.dir, "check-"));
+    const directory = join(host.dir, `check-${checkouts++}`);
     execFileSync("git", ["init", "--quiet", directory]);
     const from = (...args: string[]) => promisify(execFile)("git", ["-C", directory, "fetch", "--quiet", "--no-tags", ...args]).then(() => true, () => false);
     const baseline = await checkoutBaseline(remote, revision, parents(revision), cache);
