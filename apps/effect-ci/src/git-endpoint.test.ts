@@ -733,6 +733,29 @@ test("a push straight to Artifacts' main is taken back, then lands when its run 
   assert.equal("gated" in squashed && squashed.gated, true);
 });
 
+for (const meanwhile of ["nothing", "a commit it is on top of"]) test(`a commit pushed straight to Artifacts still lands, and main's own run starts, when one storage call after its checks fails; landed meanwhile: ${meanwhile}`, async () => {
+  // The first of its landing's calls fails, then the second, until a try makes fewer calls.
+  let failed = true;
+  for (let nth = 1; failed; nth++) {
+    const { refs, params, commit, dispatch, environment, index, workflow, restore } = host();
+    const { ARTIFACTS } = environment as unknown as { ARTIFACTS: { get: (repo: string) => Promise<unknown> } }, get = ARTIFACTS.get;
+    try {
+      const raw = commit(fresh, { "raw.txt": 9 });
+      await dispatch(raw);
+      if (meanwhile !== "nothing") refs.set("refs/heads/main", fresh);
+      let call = 0;
+      failed = false;
+      ARTIFACTS.get = async repo => { if (++call === nth) { failed = true; throw Error("Artifacts 500"); } return get(repo); };
+      const land = () => landPendingMerge(environment, index, "walkthrough", raw, workflow, { queue: { base: "main" } });
+      // As its Workflow step does: tried again after an error.
+      await land().catch(land);
+      assert.equal(refs.get("refs/heads/main"), raw, `call ${nth}`);
+      assert.ok(params.has(landedRunId("walkthrough", "main", raw)), `main's own run, call ${nth}`);
+    } finally { restore(); }
+    assert.ok(nth < 20);
+  }
+});
+
 test("a used budget: no new checks start, whatever started lands, and the same push works once it is raised", async t => {
   const { refs, created, push, pushAll, index, holdRuns, release, restore } = host();
   t.after(restore);
