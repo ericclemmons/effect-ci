@@ -1,15 +1,16 @@
 ---
 // Adding Effect CI without leaving GitHub, as a side-by-side diff: a typical workflow (the
 // jobs the zero-config race ran on GitHub Actions, with a pull request's usual triggers) and the
-// real workflow of our GitHub guide, read from the example. Comments are left out. The triggers
-// are compared line by line; the jobs are not: all of the old ones go, one comes.
+// real workflow of our GitHub guide, read from the example. Comments are left out. Both use
+// the same action versions and names, so only real changes show.
 import Window from "./Window.astro"
 import before from "../../data/typical-github.yml?raw"
 import after from "../../../../../examples/github-actions-bridge/.github/workflows/ci.yml?raw"
 const lines = (text: string) => text.trimEnd().split("\n").filter(line => line.trim() && !/^\s*#/.test(line)).map(line => line.replace(/ #.*$/, ""))
 const a = lines(before), b = lines(after)
-const jobs = [a.indexOf("jobs:"), b.indexOf("jobs:")] as const
-const same = (i: number, j: number) => a[i] === b[j] && i <= jobs[0] && j <= jobs[1]
+// Our one job is compared with the first of theirs; the others go as a whole.
+const second = a.findIndex((line, i) => i > a.indexOf("jobs:") + 1 && /^ {2}\S/.test(line))
+const same = (i: number, j: number) => a[i] === b[j] && i < second
 // The longest common lines, then what is only on one side next to each other.
 const common = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
 for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) common[i]![j] = same(i, j) ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!)
