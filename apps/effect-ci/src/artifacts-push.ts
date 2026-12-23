@@ -3,6 +3,7 @@ import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
 export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
 import { runEventName } from "./deploy-credentials.ts";
 import { MissingObject, readObject } from "./read-object.ts";
+import type { Calls } from "./timed-calls.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -513,8 +514,8 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
  * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
-  branch: string, base: string, revision: string, later?: Later): Promise<"ok" | "moved" | string> => {
-  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, later);
+  branch: string, base: string, revision: string, later?: Later, calls?: Calls): Promise<"ok" | "moved" | string> => {
+  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, later, calls);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
@@ -543,7 +544,7 @@ export const dropRef = async (environment: ArtifactsEnvironment, repo: string, r
 /** Move `branch` as the host, remembering the move so its own pushed event passes through.
  * `later`: the token is revoked after the answer, on a handle that closes only then. */
 const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, branch: string,
-  before: string, after: string, later?: Later): Promise<"ok" | string> => {
+  before: string, after: string, later?: Later, calls?: Calls): Promise<"ok" | string> => {
   const artifacts = await environment.ARTIFACTS!.get(repo);
   const minted = artifacts.createToken("write", 120);
   // Recorded before the branch can move.
@@ -552,7 +553,8 @@ const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex 
   try {
     const [{ remote }, write] = await Promise.all([artifacts.info(), minted, recorded])
       .catch(async (error: unknown) => { await recorded.catch(() => undefined); await forget(); throw error; });
-    const moved = await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+    const move = () => updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+    const moved = await (calls ? calls.time("worker", "push the landing", move) : move());
     if (moved !== "ok") await forget();
     return moved;
   } finally {

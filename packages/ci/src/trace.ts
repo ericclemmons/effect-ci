@@ -31,6 +31,8 @@ export interface RawTrace {
   readonly readDirs: ReadonlyArray<string>
   /** Files written and folders made. */
   readonly writes: ReadonlyArray<string>
+  /** Those of `writes` in node_modules that are outputs, not an install. Only Vite+'s record of a run says so. */
+  readonly generated?: ReadonlyArray<string>
   /** Those of `writes` it only ever made as folders, never wrote, linked or moved something to. */
   readonly folders?: ReadonlyArray<string>
   /** Each link it made, or moved, with the text in it: where the link led. */
@@ -67,6 +69,8 @@ export interface TraceRecord {
   readonly folders?: ReadonlyArray<string>
   /** What `npm ci` left in `node_modules`: never copied, so it counts only while it is still there, untouched. */
   readonly installed?: Installed
+  /** The variables a Vite+ task declares, by keyed hash; null when unset. Only Vite+'s own record of a run has it, only where `bestEffort`. */
+  readonly env?: Readonly<Record<string, string | null>>
 }
 
 /** Each `node_modules` folder an `npm ci` made. `by`: the Node, npm and npm settings it ran with. */
@@ -162,6 +166,9 @@ export const keyed = (value: string | Buffer): string => {
   }
   return createHmac("sha256", machineKey).update(value).digest("hex")
 }
+
+/** One variable of this process, never in plain text. */
+export const variableDigest = (name: string): string | null => process.env[name] === undefined ? null : keyed(process.env[name])
 
 /** The variables that key a cached run, sorted. A credential counts by its name only, and any other
  * value that could be secret by this machine's keyed hash. */
@@ -623,6 +630,9 @@ const changedGit = (root: string, trace: RawTrace): string | undefined => {
   return changed && `it changes Git's '${changed}'`
 }
 
+/** `trace.generated`, relative to the root. */
+const generatedIn = (root: string, trace: RawTrace): ReadonlySet<string> => new Set(trace.generated?.map(path => inside(root, path) ?? ""))
+
 /** Why a finished run can't be cached, or undefined when it can. `install`: its command, when no secret was given to it. */
 export const uncacheable = (root: string, trace: RawTrace, before?: Before, install?: string): string | undefined => {
   // A failed command never gets here: the tracer exits with its status, so the run fails first.
@@ -631,7 +641,8 @@ export const uncacheable = (root: string, trace: RawTrace, before?: Before, inst
   // A package manager owns installed dependencies, and keeps an up-to-date install fast.
   const written = trace.writes.map(path => inside(root, path) ?? "")
   const cache = notInstalls(written)
-  const installs = written.filter(path => isInstalledDependency(path) && !cache(path))
+  const generated = generatedIn(root, trace)
+  const installs = written.filter(path => isInstalledDependency(path) && !cache(path) && !generated.has(path))
   if (installs.length > 0 && !(install && startsOver.test(install) && installs.every(path => !before?.tracked.has(packagesFolder(path))))) return "it installs dependencies"
   const git = changedGit(root, trace)
   if (git) return git
@@ -1086,7 +1097,8 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
   // The packages an install made: it deleted what was there, and they aren't copied.
-  const made = new Set([...inputs.writes].filter(isInstalledDependency).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
+  const generated = generatedIn(root, trace)
+  const made = new Set([...inputs.writes].filter(path => isInstalledDependency(path) && !generated.has(path)).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
   const installed: Record<string, Installed["folders"][string]> = {}
   for (const folder of made) { const left = installedFolder(root, folder); if (left) installed[folder] = left }
   const writes = new Set([...inputs.writes].filter(path => !own(path)))
@@ -1175,13 +1187,18 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   return { version: 9, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
 }
 
+/** Whether this is a person's own machine: no host, no other CI. A reuse there may be wrong now and then, and `--force` is the answer. */
+export const bestEffort = (env: NodeJS.ProcessEnv = process.env): boolean => !env.CI && !tracedEnvironment(env)
+
 /**
  * The first input that changed since `record` ran, or undefined when every input matches. A file the
  * run wrote must be as the run found it when Git tracks it or the run read it (it is in `files`).
  * Any other must hold what the run left there, or be missing as it was before the run: anything else
  * is someone's change, which a replay would overwrite.
  */
-export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed">): string | undefined => {
+export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed" | "env">): string | undefined => {
+  if (record.env && !bestEffort()) return "where it runs"
+  for (const [name, digest] of Object.entries(record.env ?? {})) if (variableDigest(name) !== digest) return `$${name}`
   const replaced = new Set(record.replaced)
   for (const [path, digest] of Object.entries(record.outputs)) {
     // An input too: what the step found there is checked below.
