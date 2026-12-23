@@ -157,8 +157,10 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   if (url.hostname.startsWith("alchemy-state-store.") && existsSync(stateStoreAt)) return (stateStore ??= startStateStore().catch(error => { writeFileSync(2, `the State Store does not start: ${error.stack}\n`); throw error; })).then(worker => worker.dispatchFetch(url, { method, headers: [...request.headers] as never, ...(request.body ? { body: request.body as never, duplex: "half" } : {}) })) as unknown as Response;
   if (url.hostname.endsWith(".workers.dev")) return new Response(null, { status: 302, headers: { location: "https://t.cloudflareaccess.com/cdn-cgi/access/login/x" } });
   if (url.hostname === "registry.cloudflare.com") {
-    for (const ref of readFileSync(pushed, "utf8").split("\n").filter(Boolean)) { const [at, to] = ref.replace("registry.cloudflare.com/", "").split(/:(?=[^:]*$)/) as [string, string]; kept.registry[at] = [...new Set([...kept.registry[at] ?? [], to])]; }
-    writeFileSync(pushed, "");
+    // Two images are pushed at once: the file is only read, or one that comes in between is lost.
+    const refs = readFileSync(pushed, "utf8").split("\n").slice(0, -1), known = kept.pushes ?? 0;
+    kept.pushes = refs.length;
+    for (const ref of refs.slice(known)) { const [at, to] = ref.replace("registry.cloudflare.com/", "").split(/:(?=[^:]*$)/) as [string, string]; kept.registry[at] = [...new Set([...kept.registry[at] ?? [], to])]; }
     const [, repository = "", tag = ""] = /^\/v2\/(.+)\/(?:manifests|tags)\/(.+)$/.exec(path) ?? [];
     if (path.endsWith("_catalog")) return Response.json({ repositories: Object.keys(kept.registry) });
     if (path.endsWith("/tags/list")) return Response.json({ tags: kept.registry[repository] ?? [] });
