@@ -8,8 +8,6 @@ No `.agents/ci.ts` needed either: your `package.json` scripts are the checks.
 ```yaml
 - uses: actions/checkout@v7
   with: { fetch-depth: 0 }
-- uses: actions/setup-node@v7
-  with: { node-version: 24 }
 - run: npx effect-ci push
   env:
     EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
@@ -133,6 +131,6 @@ names the pull request's branch, which a plain `git push` would need spelled out
 
 - Pull requests from forks get no secrets, so this check can't run for them; push the branch yourself to check it.
 - `fetch-depth: 0`: the host's repository needs history; a shallow tip is not pushed.
-- Node.js 24: effect-ci needs it, and the runner's default is 22, so the job sets it up.
+- Node.js 24: effect-ci needs it. `ubuntu-latest` has it; on a self-hosted or older runner, set it up first (`actions/setup-node` with `node-version: 24`).
 - Approvals: a run that asks for one waits; answer it from the link in the job log.
 - A check that is granted a secret, or reads which commit or branch it is on, runs again on `main`.
