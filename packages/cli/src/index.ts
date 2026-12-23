@@ -1225,9 +1225,16 @@ const failedChecks = (): ReadonlyArray<CIInternal.FailedCheck> | undefined => {
  * `needs` are steps the workflow asks for that `id` runs too: one it didn't get to runs after it. */
 const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: ReadonlyArray<string>, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
   const asked = new Map<string, CIInternal.AskedStep>()
-  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
+  // Before the workflow made here, which holds the whole one's Effect.
+  const handed = CIInternal.bodies.set
+  let routed = false
+  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(CIInternal.Routed, () => { routed = true }), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
   }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()))).catch((error: unknown) => { if (!asked.has(id)) throw error })
+  // Every handler gets to the same step, the only one ci.ts makes with its id: then the event didn't pick it, and as with
+  // an exported one its pass depends on the event only if the step or its handler uses it. Not where a handler may hand it something.
+  const same = (each: string) => { const step = asked.get(each)?.step; return step !== undefined && step === CIInternal.loadedSteps.get(each) }
+  if (routed && (handed || ![id, ...needs].every(same))) CIInternal.reportField("_tag")
   const found = asked.get(id)
   if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
   // Planned, it holds what an earlier step returns in a plan, not what it really returned.
