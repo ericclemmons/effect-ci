@@ -340,10 +340,9 @@ Checks start from an image that holds your project's own install, scripts and al
 install read has changed, a check installs nothing. `EFFECT_CI_DEPENDENCY_IMAGES=0` at setup turns it off, `1` on again.
 
 - **When something it read did change** (a lockfile, a `package.json`, a file your `postinstall` reads), the check deletes what
-  the image installed, also outside the checkout, and installs afresh, from the downloads in the same image. Other
-  variables than the image's build had do the same.
-- **An install doesn't know which run it is for.** `EFFECT_CI_*`, `GITHUB_*` and `CLOUDFLARE_*` are hidden from it. Your
-  steps read them with `CI.env`.
+  the image installed, also outside the checkout, and installs afresh, from the downloads in the same image.
+- **An install doesn't know which run it is for.** It gets the image's `PATH` and the [constant variables](#variables), like
+  every command. Your steps ask for more with `CI.env`.
 - **The first push installs.** The commit it lands builds the image in the background, in a run named
   `dependencies-…`. Nothing waits for it.
 - **After that:** a landed commit that changes the lockfile or a tool file at the repository's root (`package.json`, `.npmrc`,
@@ -522,7 +521,20 @@ each check's last pass per branch, with the files it read, and compares every
 commit the branch ran since then. A check that reads which commit it is, such as a
 build that reports it, runs on every commit.
 
-Tools' telemetry is off in checks: the host sets `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, and a value your step or image sets wins. A task that Vite+ caches gets neither: set them in the script, or list them in the task's `cache.untrackedEnv`.
+### Variables
+
+A command, an install and `ci.ts` itself get the image's `PATH`, `HOME` and the same constants on every host:
+`CI=true`, `LANG=C.UTF-8`, `TZ=UTC`, `TERM=dumb`, and `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, which turn tools' telemetry
+off. Everything else a step declares, and a changed value runs only that step again:
+
+```ts
+yield* CI.env("EFFECT_CI_HOST_NAME")
+yield* CI.optional(CI.env("SENTRY_AUTH_TOKEN")) // runs without it too
+yield* workspace.exec("PLAYWRIGHT_BROWSERS_PATH=/ms-playwright pnpm test") // an `ENV` line of your image doesn't reach it
+```
+
+Another Container size (`EFFECT_CI_INSTANCE_TYPE`) runs every check again. A task that Vite+ caches gets neither telemetry
+setting: set them in the script, or list them in the task's `cache.untrackedEnv`.
 
 A check that a new branch never ran takes main's last pass, when the image, and every file and
 variable it read, are the same. Checks that ask for an approval or are granted a secret run on the branch. A branch's
@@ -639,8 +651,8 @@ Later setups keep both, from any computer; `--no-deploy-from-main` turns them of
 - stores what the step needs as the host's own secrets (Worker secrets
   `EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN`, `EFFECT_CI_SECRET_HOST_TOKEN_ISSUER`,
   and `EFFECT_CI_SECRET_HOST_OPERATOR_EMAILS`), which the step reads as `HOST_*`.
-  Where to deploy isn't secret: every project command gets the host's name and
-  account as `EFFECT_CI_HOST_NAME` and `EFFECT_CI_DEPLOY_ACCOUNT_ID`.
+  Where to deploy isn't secret: a step that asks gets the host's name and account,
+  `CI.env("EFFECT_CI_HOST_NAME")` and `CI.env("EFFECT_CI_DEPLOY_ACCOUNT_ID")`.
 
 To deploy from GitHub Actions instead, add `EFFECT_CI_GITHUB_REPOSITORY=<owner/repo>`
 and `GITHUB_TOKEN=$(gh auth token)`: the deploy writes the job's secrets into the

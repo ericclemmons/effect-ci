@@ -1,13 +1,14 @@
 // A pass counts for another run only when the host gives that run the same values of the variables the
 // check read. The real CLI runs each check and reports the names; the host hashes the values.
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import * as Supersede from "@effect-ci/ci/supersede"
+import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, installTracePath, reusedResult, runSuperseded, sealedVariables, traceLimit, type SupersedeRun } from "./branch-supersede.ts"
 
 const bin = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
@@ -114,6 +115,68 @@ export default CI.workflow("w", function* () { yield* check })\n`)
   const logged = (await state.timeline()).join("\n")
   assert.match(logged, /changed 'GITHUB_REF'/)
   assert.doesNotMatch(logged, /[0-9a-f]{64}|private-branch-value/)
+})
+
+// The real CLI under the real tracer, as a host starts it: the step's commands lose every variable but the tracer's own, so
+// what a program two processes down reads must still count. One linked statically only the tracer's seccomp filter sees.
+test("a host's step gets no undeclared variable, and a file a grandchild reads still runs the check again", { timeout: 180_000, skip: !traceBinary() && "no tracer here" }, async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-step-environment-")))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const root = join(base, "project"), home = join(base, "home"), fixed = process.platform === "linux"
+  mkdirSync(join(root, ".agents"), { recursive: true }); mkdirSync(home)
+  if (fixed) {
+    writeFileSync(join(base, "read.c"), `#include <stdio.h>\nint main(int n, char **v) { FILE *f = fopen(v[1], "r"); int c; if (!f) return 1; while ((c = fgetc(f)) != EOF) putchar(c); return 0; }\n`)
+    execFileSync("cc", ["-static", "-o", join(root, "static-read"), join(base, "read.c")])
+  }
+  const start = (program: string, args: string) => `import { spawnSync } from "node:child_process"\nprocess.exit(spawnSync(${program}, ${args}, { stdio: "inherit" }).status)\n`
+  const files = {
+    "package.json": JSON.stringify({ name: "step-environment", private: true, type: "module" }), ".gitignore": ".effect-ci\n",
+    "package-lock.json": '{"name":"step-environment","lockfileVersion":3,"requires":true,"packages":{"":{"name":"step-environment"}}}\n',
+    "child.mjs": start("process.execPath", '["grandchild.mjs"]'), "grandchild.mjs": `import { readFileSync } from "node:fs"\nconsole.log(readFileSync("dynamic.txt", "utf8"), "undeclared:", process.env.API_URL, process.env.EFFECT_CI_HOST_NAME)\n`,
+    "static.mjs": start('"./static-read"', '["static.txt"]'), "dynamic.txt": "one", "static.txt": "one", "other.txt": "one",
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(ci)}
+export const check = CI.step("check", function* () {
+  const w = yield* CI.workspace
+  yield* CI.optional(CI.env("TOKEN"))
+  yield* w.exec("${process.execPath} child.mjs${fixed ? ` && ${process.execPath} static.mjs` : ""}")
+})
+export default CI.workflow("w", function* () { yield* check })\n`,
+  }
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(root, path), text)
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, encoding: "utf8" }).trim()
+  const commit = (path?: string) => { if (path) writeFileSync(join(root, path), `two ${path}`); git("add", "-A"); git("commit", "-qm", "c"); return git("rev-parse", "HEAD") }
+  git("init", "-q", "-b", "main")
+  const state = new BranchState(storage().api), seal = new BranchState(storage().api)
+  let executed = 0
+  const push = async (revision: string, secrets: Readonly<Record<string, string>> = {}, given: Readonly<Record<string, string>> = {}) => {
+    const options: SupersedeRun = { coordinator: Object.assign(state, { watch: async () => {}, unwatch: async () => {} }), branch: "main", protected: true, environment: "image", tracer: traceBinary()!,
+      changes: async (from, to) => Supersede.commitChanges(root, from, to),
+      variables: { given: async names => Object.fromEntries(names.map(name => [name, secrets[name] ?? null])), plain: async () => given, seal }, subscribe: async () => async () => {} }
+    const check = { stepId: "check", command: `${process.execPath} ${bin} run --format=text`, root, cwd: root, run: `run ${executed} ${revision}`, commit: revision, variables: await sealedVariables(options, ["TOKEN"]) }
+    const before = executed
+    const result = await runSuperseded(options, { ...check, interrupt: async () => {},
+      execute: async command => {
+        executed++
+        rmSync(join(root, ".effect-ci"), { recursive: true, force: true })
+        const { status, stdout, stderr } = spawnSync("sh", ["-c", command.replaceAll(installTracePath, join(base, "no-install"))], { cwd: root, encoding: "utf8",
+          env: { PATH: process.env.PATH!, HOME: home, EFFECT_CI_HOST_WORKSPACE: "1", ...given, ...secrets, ...(secrets.TOKEN ? { EFFECT_CI_ENV: "TOKEN" } : { EFFECT_CI_ENV_UNSET: "TOKEN" }) } as unknown as NodeJS.ProcessEnv })
+        return { exitCode: status ?? 1, stdout, stderr }
+      },
+      readFile: async path => existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined })
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr)
+    return { ran: executed > before, output: result.stdout + result.stderr }
+  }
+  const first = await push(commit(), {}, { API_URL: "https://one.example", EFFECT_CI_HOST_NAME: "one" })
+  assert.match(first.output, /one undeclared: undefined undefined/)
+  const logged = async () => (await state.timeline()).join("\n")
+  assert.equal((await push(commit("other.txt"), {}, { API_URL: "https://two.example", EFFECT_CI_HOST_NAME: "two" })).ran, false, await logged())
+  assert.equal((await push(commit("dynamic.txt"))).ran, true, "a dynamic grandchild read it")
+  if (fixed) assert.equal((await push(commit("static.txt"))).ran, true, "a static grandchild read it")
+  const last = git("rev-parse", "HEAD")
+  assert.equal((await push(last)).ran, false, await logged())
+  assert.equal((await push(last, { TOKEN: "made-up-token" })).ran, true, "an optional name somebody set")
+  assert.equal((await push(last, { TOKEN: "made-up-token" })).ran, false)
+  assert.equal((await push(last)).ran, true, "and took away")
 })
 
 // Live on 2026-12-22: reading back what a check and its install read took the Object over its 128 MB, at every check's end.
