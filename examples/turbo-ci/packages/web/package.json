@@ -9,6 +9,7 @@
   "scripts": {
     "lint": "oxlint src",
     "test": "node --test test/*.test.mjs",
-    "build": "tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html"
+    "build": "tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html",
+    "deploy": "cf deploy dist --dry-run"
   }
 }

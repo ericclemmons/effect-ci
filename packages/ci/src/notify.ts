@@ -40,6 +40,8 @@ export type RunEvent = Data.TaggedEnum<{
     readonly workflow: string
     readonly step: string
     readonly status: "passed" | "replayed" | "failed" | "skipped"
+    /** How long it worked, without the time it waited for an answer. None for a step that didn't run. */
+    readonly durationMs?: number
   }
   ApprovalRequested: {
     readonly workflow: string
@@ -178,9 +180,11 @@ export const makeNotifiers = (
   }
   const known = notifiers.length ? yield* ahead : undefined
   const started = known ? { ...source, steps: known } : source
+  const durationOf = stepTimes()
   return {
     publish: (runtimeEvent) => {
-      const event = fromRuntimeEvent(runtimeEvent, started)
+      const durationMs = durationOf(runtimeEvent), told = fromRuntimeEvent(runtimeEvent, started)
+      const event = told && durationMs !== undefined && RunEvent.$is("StepFinished")(told) ? { ...told, durationMs } : told
       if (!event || notifiers.length === 0) return Effect.void
       return Effect.forEach(notifiers, (entry) => entry.lock.withPermits(1)(Effect.suspend(() => {
         if (entry.blocked) return Effect.void
@@ -197,6 +201,23 @@ export const makeNotifiers = (
     },
   }
 })
+
+/** Each step's own time as it ends, by the run's clock: not when a notifier gets to hear of it. */
+const stepTimes = () => {
+  const working = new Map<string, { since: number; ms: number; questions: number }>()
+  return (event: RuntimeEvent): number | undefined => {
+    if (event.type !== "step.status" && event.type !== "approval.requested" && event.type !== "approval.resolved") return undefined
+    const at = Date.parse(event.timestamp), step = working.get(event.stepId)
+    if (event.type === "step.status" && event.status === "running") return void (step ?? working.set(event.stepId, { since: at, ms: 0, questions: 0 }))
+    if (!step) return undefined
+    if (!step.questions) step.ms += at - step.since
+    step.since = at
+    if (event.type === "approval.requested") step.questions++
+    else if (event.type === "approval.resolved") step.questions = Math.max(0, step.questions - 1)
+    else if (["complete", "warning", "failed"].includes(event.status)) { working.delete(event.stepId); return Math.max(0, step.ms) }
+    return undefined
+  }
+}
 
 const messageOf = (cause: Cause.Cause<unknown>): string => {
   const error = Cause.squash(cause)

@@ -1,3 +1,4 @@
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
@@ -6,9 +7,9 @@ import * as SlackCard from "./slack-card.ts"
 
 /**
  * Posts each run to a Slack channel as one message that updates in place: the
- * run's progress, repository@commit and dashboard, the steps that run or failed,
- * and the question a run waits on with its buttons. An update makes no sound, so
- * each question also gets one short message of its own.
+ * run's progress, repository@commit and dashboard, and while it waits for an
+ * answer the question with its buttons. Its thread gets a reply as each step
+ * finishes, with its time.
  * Reads the bot token from the secret `SLACK_BOT_TOKEN`; the bot needs
  * `chat:write` and must be in the channel.
  */
@@ -22,69 +23,103 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
   let message: { readonly channel: string; readonly ts: string } | undefined
   let shown = ""
 
-  const call = async (method: "chat.postMessage" | "chat.update" | "chat.getPermalink", body: Record<string, unknown>) => {
-    const authorization = `Bearer ${Redacted.value(token)}`
-    const response = method === "chat.getPermalink"
-      ? await fetch(`https://slack.com/api/${method}?${new URLSearchParams(body as Record<string, string>)}`, { headers: { authorization }, signal: AbortSignal.timeout(5_000) })
-      : await fetch(`https://slack.com/api/${method}`, {
-        method: "POST",
-        headers: { authorization, "content-type": "application/json; charset=utf-8" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10_000),
-      })
-    const result = await response.json() as { readonly ok?: boolean; readonly channel?: string; readonly ts?: string; readonly permalink?: string; readonly error?: string }
-    if (result.ok !== true) throw new Error(`Slack ${method} failed: ${result.error ?? response.status}`)
+  const call = async (method: "chat.postMessage" | "chat.update", body: Record<string, unknown>) => {
+    const response = await fetch(`https://slack.com/api/${method}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${Redacted.value(token)}`, "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    })
+    const result = await response.json() as { readonly ok?: boolean; readonly channel?: string; readonly ts?: string; readonly error?: string }
+    if (result.ok !== true) throw new SlackRefused({ message: `Slack ${method} failed: ${result.error ?? response.status}`,
+      ...(result.error === "ratelimited" ? { retryMs: Number(response.headers.get("retry-after") ?? 1) * 1000 } : {}) })
     return result
+  }
+
+  /** Asked too often, Slack took nothing: the same is sent again, at most 3 times. A lost answer isn't, as that could double a message. */
+  const send = async (...request: Parameters<typeof call>) => {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await call(...request)
+      } catch (error) {
+        const wait = throttled(error)
+        if (wait === undefined || wait > 5000 || tries === 3) throw error
+        await new Promise(resolve => setTimeout(resolve, wait))
+      }
+    }
   }
 
   const show = async () => {
     const content = card.message(), next = JSON.stringify(content)
     // Nothing is sent when it stays the same.
     if (next === shown) return
-    if (message) await call("chat.update", { ...message, ...content })
+    if (message) await send("chat.update", { ...message, ...content })
     else {
-      const posted = await call("chat.postMessage", { channel: options.channel, ...content, unfurl_links: false, unfurl_media: false })
+      const posted = await send("chat.postMessage", { channel: options.channel, ...content, unfurl_links: false, unfurl_media: false })
       if (!posted.channel || !posted.ts) throw new Error("Slack chat.postMessage returned no message")
       message = { channel: posted.channel, ts: posted.ts }
     }
     shown = next
   }
 
-  // The questions' own messages, by request, until each is answered.
-  const rung = new Map<string, { readonly channel: string; readonly ts: string; readonly title: string }>()
-  const ring = async ({ request, title, workflow }: { readonly request: string; readonly title: string; readonly workflow: string }) => {
-    if (!message || rung.has(request)) return
-    const { permalink } = await call("chat.getPermalink", { channel: message.channel, message_ts: message.ts }).catch(() => ({ permalink: undefined }))
-    const posted = await call("chat.postMessage", { channel: message.channel, unfurl_links: false, unfurl_media: false,
-      text: `${SlackCard.symbols.waiting} *${SlackCard.escape(title)}* waits for your answer: ${SlackCard.link(SlackCard.safeUrl(permalink), workflow)}` })
-    if (posted.channel && posted.ts) rung.set(request, { channel: posted.channel, ts: posted.ts, title })
+  // One reply per finished step. Those that finish while a reply is on its way share the next one: Slack takes about one
+  // message a second in a channel, and a run never waits for its thread.
+  const ended: Array<string> = []
+  let replying: Promise<void> | undefined
+  const reply = async ({ channel, ts }: NonNullable<typeof message>) => {
+    while (ended.length) {
+      let count = 1
+      while (count < ended.length && ended.slice(0, count + 1).join("\n").length <= 3000) count++
+      const text = ended.slice(0, count).join("\n")
+      // A reply Slack refuses is left out: the run's message says how it goes.
+      await send("chat.postMessage", { channel, thread_ts: ts, text, unfurl_links: false, unfurl_media: false }).catch(() => undefined)
+      ended.splice(0, count)
+    }
+    replying = undefined
   }
-  const answered = async (request: string, status: "approved" | "rejected" | "skipped", actor?: string) => {
-    const asked = rung.get(request)
-    if (!asked) return
-    rung.delete(request)
-    await call("chat.update", { channel: asked.channel, ts: asked.ts,
-      text: SlackCard.escape(`${SlackCard.symbols[status]} ${asked.title} — ${status === "skipped" ? "not answered, the run ended" : status}${actor ? ` by ${actor}` : ""}`) })
-  }
-  // These are extra, one after the other: one that fails or hangs holds up neither the question nor the run's own message.
-  let extras: Promise<unknown> = Promise.resolve()
-  const extra = (work: () => Promise<unknown>) => { extras = extras.then(work).catch(() => undefined) }
 
   return {
     id: "slack",
     notify: (event) => Effect.tryPromise(async () => {
       card.add(event)
-      if (RunEvent.$is("ApprovalRequested")(event)) extra(() => ring(event))
-      if (RunEvent.$is("ApprovalResolved")(event)) extra(() => answered(event.request, event.decision, event.actor))
-      if (!RunEvent.$is("Finished")(event)) return await show()
-      extra(() => Promise.all([...rung.keys()].map(request => answered(request, "skipped"))))
-      await Promise.all([show(), extras])
+      const line = endedLine(event)
+      if (line) ended.push(SlackCard.escape(line.slice(0, 500)))
+      try {
+        await show()
+      } catch (error) {
+        // Still asked too often: the next event shows the run as it is then.
+        if (throttled(error) === undefined || RunEvent.$is("Finished")(event)) throw error
+      }
+      if (message && ended.length) replying ??= reply(message)
+      if (RunEvent.$is("Finished")(event)) await replying
     }),
   }
 }))
 
-/** The most lines and questions one message shows: Slack takes at most 50 blocks. */
-const mostLines = 15, mostQuestions = 10
+class SlackRefused extends Data.TaggedError("SlackRefused")<{
+  readonly message: string
+  /** Slack was asked too often: when it takes the same again. */
+  readonly retryMs?: number
+}> {}
+
+const throttled = (error: unknown) => error instanceof SlackRefused ? error.retryMs : undefined
+
+/** The most questions one message shows: Slack takes at most 50 blocks. */
+const mostQuestions = 10
+
+const time = (ms: number): string => {
+  const seconds = Math.round(ms / 1000)
+  return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`
+}
+
+/** `✓ install · 31s`: what a step that ended, or a question somebody answered, adds to the thread. */
+const endedLine = (event: RunEvent): string | undefined => {
+  if (RunEvent.$is("ApprovalResolved")(event))
+    return `${SlackCard.plainSymbols[event.decision]} ${event.title} · ${event.decision}${event.actor ? ` by ${event.actor}` : ""}`
+  if (!RunEvent.$is("StepFinished")(event) || event.status === "skipped" || isOwnQuestion(event.workflow, event.step)) return undefined
+  const took = event.status === "replayed" ? "cached" : event.durationMs === undefined ? "" : time(event.durationMs)
+  return `${SlackCard.plainSymbols[event.status === "failed" ? "failed" : "complete"]} ${event.step}${took ? ` · ${took}` : ""}`
+}
 
 /** The run as `RunEvent`s tell it, drawn as the shared Slack run card. */
 const runCard = () => {
@@ -105,21 +140,17 @@ const runCard = () => {
     else lines.push(line)
   }
   /** A question's line. The first one still to come with its title is this question. */
-  const ask = (request: string, title: string, status: SlackCard.CardStatus, label = title): void => {
+  const ask = (request: string, title: string, status: SlackCard.CardStatus): void => {
     const id = `approval:${request}`
     const ahead = lines.findIndex(line => line.id.startsWith("question:") && line.label === title && line.status === "planned")
-    if (ahead >= 0 && !lines.some(line => line.id === id)) lines[ahead] = { id, label, status }
-    else show(id, label, status)
+    if (ahead >= 0 && !lines.some(line => line.id === id)) lines[ahead] = { id, label: title, status }
+    else show(id, title, status)
   }
   // Link buttons for each approval that waits; Slack opens them in the browser.
   const waiting = new Map<string, { readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
 
-  /** Only what runs or failed: a waiting question shows below with its buttons, the bar counts the rest, and the dashboard has every step. */
-  const list = (): ReadonlyArray<string> => {
-    const open = lines.filter(({ status }) => status === "running" || status === "failed" || status === "rejected")
-      .map(({ status, label }) => SlackCard.stepLine(status, label, status === "running" && !waiting.size))
-    return open.length > mostLines ? [...open.slice(0, mostLines), `${open.length - mostLines} more`] : open
-  }
+  /** The project: `CI.on` names every workflow "ci", which says nothing in a channel that several share. */
+  const app = () => workflow === "ci" ? source.repository?.replace(/\/+$|\.git$/g, "").split(/[/:]/).at(-1) || workflow : workflow
 
   return {
     add: (event: RunEvent): void => {
@@ -146,9 +177,9 @@ const runCard = () => {
           ask(request, title, "waiting")
           waiting.set(request, { title, summary, ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}), ...(links ? { links } : {}) })
         },
-        ApprovalResolved: ({ request, title, decision, actor }) => {
+        ApprovalResolved: ({ request, title, decision }) => {
           phase = decision === "approved" ? waiting.size > 1 ? "waiting" : "running" : "failure"
-          ask(request, title, decision, `${title}${actor ? ` by ${actor}` : ""}`)
+          ask(request, title, decision)
           last = `approval:${request}`
           waiting.delete(request)
         },
@@ -166,13 +197,11 @@ const runCard = () => {
         lines.find(line => line.status === "failed" || line.status === "rejected")?.label ??
         lines.find(line => line.status === "running")?.label ??
         lines.find(line => line.id === last)?.label
-      const title = SlackCard.statusTitle({ workflowId: workflow, phase, ...(current ? { current } : {}),
+      const title = SlackCard.statusTitle({ workflowId: app(), phase, ...(current ? { current } : {}),
         done: lines.filter(({ status }) => status !== "skipped" && SlackCard.finished.has(status)).length,
         ...(whole ? { total: lines.filter(({ status, missed }) => status !== "skipped" || missed).length } : {}) })
-      const open = list()
       return { text: title, blocks: [
         ...SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)),
-        ...(open.length ? SlackCard.checklistBlocks(open) : []),
         ...[...waiting.values()].slice(0, mostQuestions).flatMap(request => SlackCard.approvalBlocks(request, request.links ? [
           { type: "button", text: { type: "plain_text", text: (request.approveLabel ?? "Approve").slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },
           { type: "button", text: { type: "plain_text", text: (request.rejectLabel ?? "Reject").slice(0, 75) }, style: "danger", url: `${request.links.reject}?via=slack` },

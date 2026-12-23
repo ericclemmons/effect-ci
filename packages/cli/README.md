@@ -542,6 +542,8 @@ that `HEAD` waits on.
 Without the CLI, the link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting.
+**Terminate** is a no as well: nothing it asked about runs, and `ci push` fails with `deploy was not approved: its run was stopped`.
+A stopped run runs nothing more, not even [a rollback](../../examples/rollback-compensation). If a no has something to undo, send `{"decision": "no"}` or use `ci reject`.
 `cf` sends the same event, with a sign-in to the Cloudflare account:
 
 ```sh

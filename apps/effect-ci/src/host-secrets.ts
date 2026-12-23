@@ -15,11 +15,13 @@ import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import type { SpanLog, SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
+import type { Host } from "./host-object.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { landedOnly } from "./secret-grants.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
 import { SecretProxy, secretPlaceholder, writtenForms } from "./secret-proxy.ts";
 import { secretPrefix, storedSecrets } from "./stored-secrets.ts";
+import type { Unfilled } from "./refused-upload.ts";
 
 /** Which secrets the running command was granted: names, never a value. */
 const grantKey = "secret-grant";
@@ -112,6 +114,10 @@ export class WorkspaceContainer extends Base {
     return runEnded((this.ctx.exports as unknown as { EffectCIWorkflow: Parameters<typeof runEnded>[0] }).EffectCIWorkflow, instance);
   }
 
+  protected override async freeSlot(instance: string, stepId: string): Promise<void> {
+    await (this.ctx.exports as unknown as { Host: DurableObjectNamespace<Host> }).Host.getByName("host").release(instance, stepId);
+  }
+
   /** How the host builds a run's branch supersession; standalone-worker.ts sets it, as its Workflow does. */
   static supersedeWith: ((environment: unknown, context: { readonly exports: unknown; readonly parameters: never }, calls?: SpanLog) =>
     Promise<SupersedeOptions | undefined>) | undefined;
@@ -138,13 +144,20 @@ export class WorkspaceContainer extends Base {
     if (!this.secrets) {
       // A deploy or a new secret restarts this Object while the command runs on in its Container.
       const granted = await this.ctx.storage.get<{ readonly capability: string; readonly names: ReadonlyArray<string> }>(grantKey);
-      if (granted) this.secrets ??= { capability: granted.capability, proxy: new SecretProxy(this.listedSecrets().filter(({ name }) => granted.names.includes(name))) };
+      if (granted) this.secrets ??= { capability: granted.capability, proxy: new SecretProxy(this.listedSecrets().filter(({ name }) => granted.names.includes(name)), undefined, this.unfilled()) };
     }
     const active = this.secrets;
     return (active && capability === active.capability ? active.proxy : new SecretProxy([])).fetch(request);
   }
 
-  protected override outboundNotes(exitCode: number): ReadonlyArray<string> { return this.secrets?.proxy.notes(exitCode !== 0) ?? []; }
+  protected override outboundNotes(exitCode: number): ReadonlyArray<string> { return [...new Set([...this.refused.values(), ...this.secrets?.proxy.notes(exitCode !== 0) ?? []])]; }
+
+  /** Why this command's deploy was stopped, by secret (refused-upload.ts). */
+  private refused = new Map<string, string>();
+  /** The placeholder of each of this host's secrets: whichever step got it, its files may be what this command uploads. */
+  private unfilled(): ReadonlyArray<Unfilled> {
+    return [...Object.keys(storedSecrets(this.env)).map(name => ({ name, text: secretPlaceholder(name) })), { name: "CLOUDFLARE_API_TOKEN", text: deploymentToken, asset: false }];
+  }
 
   private listedSecrets() { return Object.entries(storedSecrets(this.env)).map(([name, secret]) => ({ name, ...secret })); }
 
@@ -205,7 +218,7 @@ export class WorkspaceContainer extends Base {
     for (const host of hosts)
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();
-    if (withheld.length) this.secrets = { capability, proxy: new SecretProxy(withheld) };
+    if (withheld.length) this.secrets = { capability, proxy: new SecretProxy(withheld, undefined, this.unfilled()) };
     return { ...environment, ...Object.fromEntries(withheld.map(secret => [secret.name, secretPlaceholder(secret.name)])),
       NODE_EXTRA_CA_CERTS: interceptionCa };
   }
@@ -215,7 +228,7 @@ export class WorkspaceContainer extends Base {
    * added. No process, file or snapshot in the Container ever holds them. */
   private async withheldDeployCredentials(environment: Record<string, string> | undefined,
     outbound: (options?: object) => Fetcher): Promise<Record<string, string> | void> {
-    this.deployment = undefined;
+    this.deployment = undefined; this.refused = new Map();
     const token = environment?.CLOUDFLARE_API_TOKEN;
     const registry = environment?.EFFECT_CI_REGISTRY_USER && environment.EFFECT_CI_REGISTRY_PASSWORD
       ? { username: environment.EFFECT_CI_REGISTRY_USER, password: environment.EFFECT_CI_REGISTRY_PASSWORD } : undefined;
@@ -227,7 +240,8 @@ export class WorkspaceContainer extends Base {
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();
     this.deployment = { capability, proxy: new DeploymentProxy(account, token ?? "", undefined, registry,
-      { host: (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME, time: (name, work) => this.timed(name, work) }) };
+      { host: (this.env as HostSecretsEnvironment).EFFECT_CI_HOST_NAME, time: (name, work) => this.timed(name, work) },
+      { unfilled: this.unfilled(), refused: (name, why) => { this.refused.set(name, why); } }) };
     const placeholders = Object.fromEntries(deployCredentialNames.filter(name => environment![name]).map(name => [name, deploymentToken]));
     return { ...environment, ...placeholders, NODE_EXTRA_CA_CERTS: interceptionCa };
   }

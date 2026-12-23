@@ -54,7 +54,14 @@ const backend = (root: string, request: IncomingMessage, response: Sink, body?: 
   child.on("close", () => { response.end(); resolve(); });
 });
 
+/** A runtime that keeps the runs, instead of the stand-in's own states. */
+export interface RunsElsewhere {
+  /** `file` reads what a commit's file.txt says. */
+  readonly workflow: (file: (repository: string, revision: string) => string) => object;
+  readonly events: (id: string, cursor?: number) => Promise<Response>;
+}
 export interface StorageOptions {
+  readonly runs?: RunsElsewhere;
   /** Behave like live Artifacts (quiet, busy); otherwise a plain Git server. */
   readonly artifacts?: boolean;
   /** How long a receive-pack holds the repository (ms): Artifacts takes a while. */
@@ -185,6 +192,7 @@ export const setup = async (options: StorageOptions = {}) => {
       return { status: async () => ({ status: states.get(id), ...(states.get(id) === "complete" ? { output: outputs.get(id) ?? {} } : {}) }) };
     },
   } as unknown as Workflow<never>;
+  if (options.runs) Object.assign(workflow, options.runs.workflow((repository, revision) => git(storageOf(repository), "show", `${revision}:file.txt`)));
   const ARTIFACTS = {
     create: async (name: string, options: { setDefaultBranch?: string } = {}) => {
       // As Artifacts: a second creation is refused, and changes nothing.
@@ -223,7 +231,7 @@ export const setup = async (options: StorageOptions = {}) => {
   };
   /** Whoever reads a waiting run's events hears of its answer as it comes. */
   const listeners = new Map<string, Set<() => void>>();
-  const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
+  const events = options.runs?.events ?? (async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
     if (options.eventsAfter) await new Promise(resolve => setTimeout(resolve, options.eventsAfter));
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
     if (["waiting", "running"].includes(states.get(id)!) && cursor === undefined) {
@@ -236,7 +244,7 @@ export const setup = async (options: StorageOptions = {}) => {
         if (["complete", "errored"].includes(states.get(id)!)) send({ type: passed ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
       }));
     }
-  } }));
+  } })));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
     const run = request.url!.match(/^\/runs\/([^/]+)\/events$/)?.[1];

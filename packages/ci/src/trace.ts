@@ -957,8 +957,10 @@ export const unseenWrites = (secrets: SecretWrites, root: string, from = Date.no
   if (!unseen.some(([start, to]) => to === Infinity && start <= from)) unseen.push([from, to])
 }
 /** The run ended: what is written in the checkout from now on isn't its. Workflow code can write a secret too,
- * which no trace shows: a file the run changed that holds one is found now, for later runs. */
-export const endWrites = (secrets: SecretWrites): void => {
+ * which no trace shows: a file the run changed that holds one is found now, for later runs.
+ * Returns the values it found, each with its files. */
+export const endWrites = (secrets: SecretWrites): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const found = new Map<string, Array<string>>()
   for (const root of new Set([...secrets.unseen.keys(), cacheRoot(process.cwd())])) try {
     const kept = readKept(root), own = kept.unseen.some(({ run }) => run === secrets.run)
     const moved = Object.entries(kept.files).filter(([path, id]) => fileId(join(root, path)) !== id && !isPresent(join(root, path)))
@@ -969,7 +971,7 @@ export const endWrites = (secrets: SecretWrites): void => {
       for (const path of projectFiles(root).found) {
         const absolute = join(root, path), id = fileId(absolute)
         if (id === undefined) continue
-        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })!?.ctimeMs >= secrets.started - 50 && holdsValue(secrets, absolute) && !isCommitted(secrets, root, path))) held[path] = id
+        if (ids.has(id) || (values && statSync(absolute, { throwIfNoEntry: false })!?.ctimeMs >= secrets.started - 50 && holdsValue(secrets, absolute, value => { if (!isCommitted(secrets, root, path)) found.set(value, [...found.get(value) ?? [], path]) }) && !isCommitted(secrets, root, path))) held[path] = id
       }
     }
     const unseen = (secrets.unseen.get(root) ?? []).filter(([from]) => from >= secrets.started - 50)
@@ -981,14 +983,17 @@ export const endWrites = (secrets: SecretWrites): void => {
       }))
     }
   } catch { /* A checkout that can't be written holds no records either. */ }
+  return found
 }
-/** Whether a file has one of the run's secret values in it, as it is or as JSON writes it. */
-const holdsValue = (secrets: SecretWrites, absolute: string): boolean => {
+/** Whether a file has one of the run's secret values in it, as it is or as JSON writes it. `each`: called with those it has. */
+const holdsValue = (secrets: SecretWrites, absolute: string, each?: (value: string) => void): boolean => {
   const values = [...secrets.values].filter(value => value.length >= 4)
   if (values.length === 0) return false
   try {
     const content = readFileSync(absolute, "utf8")
-    return values.some(value => content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)))
+    const held = values.filter(value => content.includes(value) || content.includes(JSON.stringify(value).slice(1, -1)))
+    if (each) held.forEach(each)
+    return held.length > 0
   } catch { return false }
 }
 /** Whether a file is as the checked-out commit has it. The commit as the run first saw it: a step may commit too. */

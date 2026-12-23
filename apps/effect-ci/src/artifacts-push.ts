@@ -61,10 +61,12 @@ export const nothingChanged = "checks passed, nothing they read changed", passed
 /** `⚡ lint: reused from 7ffcb8d: inputs unchanged`. */
 export const reusedLine = ({ check, commit, why }: { readonly check: string; readonly commit?: string | undefined; readonly why?: string | undefined }) =>
   `⚡ ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`.replace(/[\r\n]+/g, " ");
+/** Below a check's own line. */
+export const noteLines = (notes: ReadonlyArray<string> = []): ReadonlyArray<string> => notes.map(note => `  ⚠ ${note}`.replace(/[\r\n]+/g, " "));
 /** What a push hears about a commit an earlier run answered: a line for each check, then the commit's own. `said`: lines it heard already. */
 export const answeredLines = (label: string, { reused = [], skipped = [], why }: Pick<AnsweredBy, "reused" | "skipped" | "why">, after = "", said: ReadonlyArray<string> = []): ReadonlyArray<string> => {
   const passed = !reused.length ? why ?? nothingChanged : why?.startsWith("already passed") ? why : ["checks passed", ...skipped].join("; ");
-  return [...reused.map(reusedLine).filter(line => !said.includes(line)), `✓ ${label}: ${passed}${after}`];
+  return [...reused.flatMap(check => said.includes(reusedLine(check)) ? [] : [reusedLine(check), ...noteLines(check.notes)]), `✓ ${label}: ${passed}${after}`];
 };
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
@@ -553,10 +555,12 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
 };
 
 /** Whether a run passed, failed, or is still going. */
-export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
-  const state = await runState(workflow, instanceId);
-  return state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
-};
+export const outcomeOf = (state: string | undefined) =>
+  state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
+
+/** Whether there may be such a run: false only when the platform says there is none. */
+export const mayExist = async (workflow: Workflow<WorkflowParameters>, instanceId: string) =>
+  workflow.get(instanceId).then(() => true, error => !/not.found/i.test(String(error)));
 
 /** Whether a run is over, however it ended, or is gone. Throws when it can't tell: a run that may still
  * deploy never counts as over. */
@@ -572,7 +576,7 @@ export const runEnded = async (workflow: Workflow<WorkflowParameters>, instanceI
   return ["complete", "errored", "terminated"].includes(status);
 };
 
-/** runOutcome, telling a run paused on `waitForEvent` (an approval) from one still working. */
+/** `outcomeOf`, telling a run paused on `waitForEvent` (an approval) from one still working. */
 export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
   const state = await runState(workflow, instanceId);
   // No such run (retention, a deleted instance) never finishes: it failed.
