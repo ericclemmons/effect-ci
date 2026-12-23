@@ -408,6 +408,7 @@ test("event-driven checks: a run stopped from outside takes its running command 
       container(){return {running:this.running};}
       async execute(){await this.checkCapture?.begins();this.log.push('ships');await new Promise((_,reject)=>{this.kill=()=>reject(Error('Container stopped'));});}
       async interrupt(reason){this.log.push(reason);this.running=false;this.kill?.();}
+      async freeSlot(instance,stepId){this.log.push('freed '+instance+' '+stepId);}
       inspect(){return{log:this.log,beats:this.beats};}
     }
     export class Native extends WorkflowEntrypoint {
@@ -435,7 +436,7 @@ test("event-driven checks: a run stopped from outside takes its running command 
     await call("start")
     assert.deepEqual((await until(({ beats }) => beats >= 2)).log, ["ships"], "a run that goes on keeps its command")
     await call("stop")
-    assert.deepEqual((await until(({ log }) => log.length > 1)).log, ["ships", "Its run was stopped"])
+    assert.deepEqual((await until(({ log }) => log.length > 2)).log, ["ships", "Its run was stopped", "freed stopped deploy"], "and its slot is free")
   } finally { await runtime.dispose() }
 })
 
@@ -455,6 +456,7 @@ test("a Container that asked for an approval stops by itself, unless its run com
       container(){return{running:this.running,snapshotContainer:async()=>{this.stopRules.push(!!await this.ctx.storage.get('stopBy'));return{id:'saved'};}};}
       async execute(command){return command==='ask'?{exitCode:4,stdout:'',stderr:'::effect-ci-approval-request::{}'}:{exitCode:0,stdout:'',stderr:''};}
       async interrupt(reason){this.stops.push(reason);this.running=false;}
+      async freeSlot(instance,stepId){this.stops.push('freed '+instance+' '+stepId);}
       async workingMutation(){return this.running?{}:undefined;} async tookSnapshot(){} async releaseLineage(){}
       async notifyRun(){} async sweepDueSnapshots(){} async runOver(){return false;}
       async run(command){
@@ -486,7 +488,7 @@ test("a Container that asked for an approval stops by itself, unless its run com
     assert.ok(asked.leftMs! > 60_000 && asked.leftMs! <= 90_000, `stops within 90 s: ${asked.leftMs}`)
     assert.equal(asked.holds, true)
     const stopped = await call("gone", "due")
-    assert.deepEqual([stopped.stops, stopped.holds, stopped.leftMs], [["Its run never came back with an answer"], false, undefined])
+    assert.deepEqual([stopped.stops, stopped.holds, stopped.leftMs], [["Its run never came back with an answer", "freed one ship"], false, undefined])
 
     await call("answered", "run", "ask")
     const wentOn = await call("answered", "run", "ship")

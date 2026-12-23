@@ -282,6 +282,7 @@ export class GitCheckoutOutbound extends WorkerEntrypoint<unknown, { workspaceId
 interface LaunchRecord {
   readonly started?: number
   readonly instance: string
+  readonly stepId?: string
   readonly finished?: number
   readonly outcome?: CheckOutcome
   /** Its command's own result, before the Object reads what the command read (branch-supersede.ts). */
@@ -416,6 +417,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** Whether a run surely ended. Default: nobody can tell, so its commands run on. */
   protected async runOver(_instance: string): Promise<boolean> { return false }
 
+  /** Frees a check's place among the host's Containers, for a run that no longer can. Default: there is no cap. */
+  protected async freeSlot(_instance: string, _stepId: string): Promise<void> {}
+
   private readonly branchListeners = new Set<(event: BranchEvent) => void>()
 
   /** The branch's coordinator pushes its events here while a check listens (push-driven supersession).
@@ -480,7 +484,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const id = key.slice("check-launch:".length)
     // It asked for an approval. Its run saves it, or goes on in it, before this: only a run that is gone leaves it here.
     if (!this.launching.size && "exitCode" in outcome && outcome.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)))
-      await this.stopBy(Date.now() + approvalHoldMs + 30_000, heldReason)
+      await this.stopBy(Date.now() + approvalHoldMs + 30_000, heldReason, await this.ctx.storage.get<LaunchRecord>(key))
     for (let attempt = 0; ; attempt++) {
       try {
         const record = await this.ctx.storage.get<LaunchRecord>(key)
@@ -512,7 +516,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const capture = `/tmp/effect-ci-check-${launch.id.replace(/[^a-zA-Z0-9_-]/g, "")}`
     const fresh = await this.ctx.blockConcurrencyWhile(async () => {
       if (await this.ctx.storage.get(key)) return false
-      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, capture, begun: false } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { started: Date.now(), instance: launch.instance, stepId: launch.stepId, capture, begun: false } satisfies LaunchRecord)
       return true
     })
     if (!fresh) return this.spans.take()
@@ -605,7 +609,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     this.ctx.waitUntil(work.then(async outcome => {
       // Kept until it is sent, so a new incarnation of this Object can send it (resumeLaunches).
       const { attempt } = recorded ? {} : await this.ctx.storage.get<LaunchRecord>(key) ?? {}
-      await this.ctx.storage.put(key, { instance: launch.instance, finished: Date.now(), outcome, ...(attempt ? { attempt } : {}) } satisfies LaunchRecord)
+      await this.ctx.storage.put(key, { instance: launch.instance, stepId, finished: Date.now(), outcome, ...(attempt ? { attempt } : {}) } satisfies LaunchRecord)
       this.launching.delete(key)
       await this.reportLaunch(key, launch.instance, outcome)
     }))
@@ -699,7 +703,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     for (const key of this.launching) {
       const launch = await this.ctx.storage.get<LaunchRecord>(key)
       if (!launch || !await this.runOver(launch.instance).catch(() => false)) continue
-      await this.stopCheck("Its run was stopped").catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
+      await this.stopCheck("Its run was stopped").then(async () => { if (launch.stepId) await this.freeSlot(launch.instance, launch.stepId) }).catch(error => console.warn("[check-launch] not stopped; trying again", String(error)))
       break
     }
     await this.sweepDueSnapshots()
@@ -1168,13 +1172,13 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
 
   /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that
    * failed, never leaves the Container running and billed. */
-  private async stopBy(at: number, reason: string): Promise<void> {
-    await this.ctx.storage.put("stopBy", { at, reason })
+  private async stopBy(at: number, reason: string, frees?: { readonly instance: string; readonly stepId?: string }): Promise<void> {
+    await this.ctx.storage.put("stopBy", { at, reason, ...(frees?.stepId ? { frees: { instance: frees.instance, stepId: frees.stepId } } : {}) })
     await this.ctx.storage.setAlarm(Math.max(at, Date.now() + stopRetryMs))
   }
 
   private async stopDue(): Promise<void> {
-    const stop = await this.ctx.storage.get<{ at: number; reason: string; tries?: number }>("stopBy")
+    const stop = await this.ctx.storage.get<{ at: number; reason: string; tries?: number; frees?: { instance: string; stepId: string } }>("stopBy")
     if (!stop) return
     if (stop.at > Date.now()) return this.ctx.storage.setAlarm(stop.at)
     const tries = (stop.tries ?? 0) + 1, retryAt = Date.now() + stopRetryMs * 2 ** (tries - 1)
@@ -1188,6 +1192,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (starting) throw new Error("It was still starting")
       // Whoever still needs it starts it again.
       this.forking = undefined
+      if (stop.frees) await this.freeSlot(stop.frees.instance, stop.frees.stepId)
     } catch (error) {
       if (tries < stopTries) return console.warn("[workspace] not stopped; trying again", String(error))
       console.error(`[workspace] not stopped after ${tries} tries; Cloudflare stops it once this Object is idle`, String(error))
