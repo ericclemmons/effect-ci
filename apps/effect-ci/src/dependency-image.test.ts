@@ -10,6 +10,7 @@ import { chooseDependencies, commitDependencyKey, contentsOf, dependencyDockerfi
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { lockedInstall } from "@effect-ci/ci";
+import * as CIInternal from "@effect-ci/ci/internal";
 import { constantEnvironment, packageCacheEnvironment } from "@effect-ci/ci/internal";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { checkDownloads, limitHardLinks } from "../../../packages/cloudflare/src/image-install.ts";
@@ -333,7 +334,9 @@ test("what an install made outside the checkout goes with it, one that changes w
     // Another checkout in the same Container starts clean.
     check({}); assert.equal(shell(useImageInstall).status, 3); execFileSync("git", ["clean", "-ffdxq"], { cwd: checkout });
     assert.equal(existsSync(join(home, ".cache/browser")), false);
-    assert.match(shell(projectInstall("npm ci")).output, /installing here/);
+    assert.match(shell(projectInstall("npm ci"), { EFFECT_CI_DEPENDENCY_KEY: "a" }).output, /installing here: the install in the project's image was used by an earlier checkout here/);
+    // The host marks a Container it started from its own image instead.
+    assert.match(shell(projectInstall("npm ci").replaceAll(CIInternal.otherImageFile, root), { EFFECT_CI_DEPENDENCY_KEY: "a" }).output, /installing here: the project's image didn't start/);
     assert.match(check({}, { MODE: "test" }).output, /from the project's image, no install/);
     const mode = check({ "p.js": "require('fs').writeFileSync('ran.txt', process.env.MODE + process.env.TZ + process.env.DO_NOT_TRACK)" }, { MODE: "test", TZ: "Asia/Tokyo" });
     assert.match(mode.output, /installing here: p\.js changed/); assert.equal(mode.ran, "undefinedUTC1");

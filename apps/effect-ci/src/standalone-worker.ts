@@ -558,6 +558,10 @@ const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
 /** The Containers this try of a run is done with. They stop beside its last steps: it ends once they have. */
 const releasing = new WeakMap<object, Array<Promise<unknown>>>();
+const besideTheEnd = async (parameters: object, work: Promise<unknown>): Promise<void> => {
+  const going = releasing.get(parameters);
+  if (going) going.push(work); else await work;
+};
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
 /** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
@@ -766,16 +770,16 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       { containers: runContainers(environment as unknown as Environment),
         ...(signsReceipts(parameters) ? {} : { unsigned: true }),
         ...projectEvent(parameters),
-        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle),
+        releaseCheckpoint: handle => besideTheEnd(parameters, releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle)
+          .catch(error => console.warn("[approval-checkpoint] not released", { instanceId, error: String(error) }))),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
         releasePlan: () => releaseContainer(exports, workspace, "Planned"),
         // A check's Container stops when its step ends, not ~26 s later when its Object goes idle.
-        releaseCheck: async stepId => {
-          const started = Date.now(), released = releaseCheck(exports, parameters, instanceId, stepId)
-            .then(() => console.info("[phase] check Container stopped", { revision: parameters.revision, check: stepId, ms: Date.now() - started }));
-          const going = releasing.get(parameters);
-          if (going) going.push(released); else await released;
+        releaseCheck: stepId => {
+          const started = Date.now();
+          return besideTheEnd(parameters, releaseCheck(exports, parameters, instanceId, stepId)
+            .then(() => console.info("[phase] check Container stopped", { revision: parameters.revision, check: stepId, ms: Date.now() - started })));
         },
         holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async check => {

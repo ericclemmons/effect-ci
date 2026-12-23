@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { run } from "./standalone-run.test-support.ts";
+import { run, type Platform } from "./standalone-run.test-support.ts";
 
 /** One run whose check asks before it ships: what its Container was asked to do, and each question's name. */
-const asks = async (answers: ReadonlyArray<"approved" | "rejected" | "nobody">, { lost = (): boolean => false, undo = false, questions = ["Ship?"]} = {}) => {
+const asks = async (answers: ReadonlyArray<"approved" | "rejected" | "nobody">, { lost = (): boolean => false, undo = false, questions = ["Ship?"], more = {} as Partial<Platform> } = {}) => {
   const did: string[] = [], asked: string[] = [], waits = [...answers];
   let asker: string | undefined;
   const marker = (stepId: string, title: string, key: string) => `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title, summary: "", key })}\n${undo ? `${CIInternal.approvalUndoMarker}${JSON.stringify(["release"])}\n` : ""}`;
-  const { failure } = await run({}, { lost: () => { did.push("still there?"); return lost(); },
+  const { failure } = await run({}, { ...more, lost: () => { did.push("still there?"); return lost(); },
     onApproval: name => { asked.push(name.replace(/^approval:/, "")); did.push("ask"); const answer = waits.shift(); if (!answer || answer === "nobody") throw Error("Timed out"); return answer; },
     onContainer: (name, method) => { if (!asker || name.includes(asker)) if (["checkpoint", "restore", "interrupt"].includes(method) && did.length) did.push(method === "interrupt" ? "stop" : method); },
     onLaunch: async ({ stepId, command }) => {
@@ -63,4 +63,23 @@ test("a step that would undo something, and its second question, are saved befor
   const { did, passed, failure } = await asks(["approved", "approved"], { questions: ["Ship?", "Announce?"] });
   assert.ok(passed, failure);
   assert.equal(did, "run, ask, still there?, run, checkpoint, stop, ask, restore, ship");
+});
+
+test("the check ends while its save is deleted, and the run after that", async t => {
+  const order: string[] = [], real = globalThis.fetch;
+  let end = () => {};
+  const ended = new Promise<void>(resolve => { end = resolve; });
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    assert.ok(init?.method === "DELETE" && /\/containers\/snapshots\/[0-9a-f-]{36}$/.test(url), url);
+    // A check that waits for this would never end.
+    await Promise.race([ended, new Promise(resolve => setTimeout(resolve, 2_000))]);
+    order.push("save deleted");
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const { passed, failure } = await asks(["nobody", "approved"], { more: { environment: { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" },
+    onStep: name => { if (/(?:^|:)check:"/.test(name) && order.push(name) === 2) end(); } } });
+  order.push("run ended");
+  assert.ok(passed, failure);
+  assert.deepEqual(order, ['check:"check-b"', 'check:"check-a"', "save deleted", "run ended"]);
 });

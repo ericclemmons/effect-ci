@@ -95,7 +95,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage" || method === "exists") return true;
     if (method === "holds") return !lost?.();
-    if (method === "checkpoint") return { id: `snapshot:${args[0]}`, name: args[0], size: 0 };
+    if (method === "checkpoint") return { id: crypto.randomUUID(), name: args[0], size: 0 };
     if (method === "execute") return { exitCode: 0, stdout: "", stderr: "" };
     if (method === "readFile") return files ? files(name, args[0]) : String(args[0]).includes("effect-ci-plan") ? plan(name) : String(args[0]).includes("host-evidence") ? report : undefined;
     return undefined;
