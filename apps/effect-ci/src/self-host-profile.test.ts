@@ -397,7 +397,7 @@ test("standalone selects authored goals in root and nested workspaces without ru
     // Reuse node-pnpm's locked package-manager identity, without its own dependencies.
     writeFileSync(join(project, "pnpm-lock.yaml"),
       readFileSync(new URL("../../../examples/node-pnpm/pnpm-lock.yaml", import.meta.url), "utf8")
-        .replace(/\nimporters:\n[\s\S]*$/, "\nimporters:\n\n  .: {}\n"));
+        .replace(/\nimporters:\n(?![\s\S]*\nimporters:\n)[\s\S]*$/, "\nimporters:\n\n  .: {}\n"));
     writeFileSync(join(project, ".agents/ci.ts"), `
       import * as CI from "@effect-ci/ci";
       const setup = CI.step("shared setup", function* () {
