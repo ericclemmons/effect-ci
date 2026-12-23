@@ -517,8 +517,9 @@ A rollback deploys. Land A, land B, then revert to A's files: A's pass matches a
 changed what the deploy read in between, so the deploy runs and B doesn't stay live.
 
 A check the host can't trace, such as one with a `trace: false` command, counts only for its own commit.
-Package scripts that Vite+ traced inside it get a signed receipt in the queue
-(`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of that same commit reads it.
+Only there can Vite+ trace a package script itself: inside a check the host traces, it can't. For such a
+script the queue signs a receipt (`EFFECT_CI_RECEIPT_KEY`, which setup makes once), and only main's run of
+that same commit reads it.
 
 A check whose inputs no commit changed still starts no container. The host keeps
 each check's last pass per branch, with the files it read, and compares every
