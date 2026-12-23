@@ -4,23 +4,17 @@
   "example": "zero-config",
   "step": "merge-squash",
   "change": "Merge it: squash",
-  "source": "examples/zero-config @ e1479d55",
-  "date": "2026-12-23T04:16:54.868Z",
+  "source": "examples/zero-config @ 7fca7841",
+  "date": "2026-12-23T05:25:08Z",
   "versions": {
-    "effectCi": "0.1.303"
+    "effectCi": "0.1.309"
   },
   "runs": {
     "count": 1,
     "shown": {
       "github": "only run",
       "effectCi": "first warm run"
-    },
-    "skipped": [
-      {
-        "side": "effectCi",
-        "reason": "effect-ci: the project's image wasn't ready yet (a new project builds it in the background after its first landing; ready about 3-4 min later), so this side's first run installed dependencies without it. That run stays in the raw data; shown is the first run with the image, on a new branch with the same kind of change."
-      }
-    ]
+    }
   },
   "sides": {
     "github": {
@@ -299,130 +293,48 @@
       "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244768626",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
       "base": "life/zero-config/base-main",
-      "machineSeconds": 21.0,
+      "machineSeconds": 21,
       "machineHow": "3 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 7.0,
-      "link": "race/zero-config/merge-squash.effect-ci.ndjson",
+      "total": 2,
+      "link": "race/zero-config/affects-something.effect-ci.ndjson",
       "rows": [
         {
-          "name": "Takes in the push, sends the answer (not measured apart)",
-          "group": "",
+          "name": "lint",
+          "group": "lint",
           "start": 0,
-          "end": 2.0,
+          "end": 2,
           "status": "passed",
-          "how": "ran",
-          "kind": "other",
-          "detail": "The CLI's time from the end of the push to the answer, less what the run's events place; the events can't tell before from after"
+          "how": "reused",
+          "kind": "work",
+          "detail": "same code as on the branch (0d74ad8): its pass counts on main"
         },
         {
-          "name": "Hands out the checks",
-          "group": "",
-          "start": 2.0,
-          "end": 4.3,
-          "status": "passed",
-          "how": "ran",
-          "kind": "other"
-        },
-        {
-          "name": "Starts the check, compares what it read last time",
+          "name": "test",
           "group": "test",
-          "start": 4.3,
-          "end": 4.6,
+          "start": 0,
+          "end": 2,
           "status": "passed",
-          "how": "ran",
-          "kind": "other"
+          "how": "reused",
+          "kind": "work",
+          "detail": "same code as on the branch (0d74ad8): its pass counts on main"
         },
         {
-          "name": "Gets ready: Container, code, the image's packages",
-          "group": "test",
-          "start": 4.6,
-          "end": 4.7,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1.5 s for Container start, checkout and the image's packages (nothing installed)"
-        },
-        {
-          "name": "Runs test, records what it read",
-          "group": "test",
-          "start": 4.7,
-          "end": 6.3,
-          "status": "passed",
-          "how": "ran",
-          "kind": "work"
-        },
-        {
-          "name": "Starts the check, compares what it read last time",
-          "group": "lint",
-          "start": 4.3,
-          "end": 4.6,
-          "status": "passed",
-          "how": "ran",
-          "kind": "other"
-        },
-        {
-          "name": "Gets ready: Container, code, the image's packages",
-          "group": "lint",
-          "start": 4.6,
-          "end": 4.7,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1.3 s for Container start, checkout and the image's packages (nothing installed)"
-        },
-        {
-          "name": "Runs lint, records what it read",
-          "group": "lint",
-          "start": 4.7,
-          "end": 6.8,
-          "status": "passed",
-          "how": "ran",
-          "kind": "work"
-        },
-        {
-          "name": "Starts the check, compares what it read last time",
+          "name": "build",
           "group": "build",
-          "start": 4.3,
-          "end": 4.6,
+          "start": 0,
+          "end": 2,
           "status": "passed",
-          "how": "ran",
-          "kind": "other"
-        },
-        {
-          "name": "Gets ready: Container, code, the image's packages",
-          "group": "build",
-          "start": 4.6,
-          "end": 4.7,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1.5 s for Container start, checkout and the image's packages (nothing installed)"
-        },
-        {
-          "name": "Runs build, records what it read",
-          "group": "build",
-          "start": 4.7,
-          "end": 6.3,
-          "status": "passed",
-          "how": "ran",
-          "kind": "work"
-        },
-        {
-          "name": "Saves the results",
-          "group": "Then",
-          "start": 6.8,
-          "end": 7.0,
-          "status": "passed",
-          "how": "ran",
-          "kind": "other"
+          "how": "reused",
+          "kind": "work",
+          "detail": "same code as on the branch (0d74ad8): its pass counts on main"
         }
       ],
-      "machineSeconds": 13.0,
-      "machineHow": "Billed Container seconds of this step, start to stop, idle included (Cloudflare's instance list); 4 vCPU, 4 GB; project image already built"
+      "machineSeconds": 0,
+      "machineHow": "No Container ran: main reused the branch's pass (same code)"
     }
   }
 }

@@ -4,23 +4,17 @@
   "example": "vite-react-cloudflare",
   "step": "affects-something",
   "change": "Push one more source line to it",
-  "source": "examples/vite-react-cloudflare @ e1479d55",
-  "date": "2026-12-23T04:17:01.561Z",
+  "source": "examples/vite-react-cloudflare @ 7fca7841",
+  "date": "2026-12-23T05:25:08Z",
   "versions": {
-    "effectCi": "0.1.303"
+    "effectCi": "0.1.309"
   },
   "runs": {
     "count": 1,
     "shown": {
       "github": "only run",
       "effectCi": "first warm run"
-    },
-    "skipped": [
-      {
-        "side": "effectCi",
-        "reason": "effect-ci: the project's image wasn't ready yet (a new project builds it in the background after its first landing; ready about 3-4 min later), so this side's first run installed dependencies without it. That run stays in the raw data; shown is the first run with the image, on a new branch with the same kind of change."
-      }
-    ]
+    }
   },
   "sides": {
     "github": {
@@ -190,20 +184,20 @@
       "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244617177",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
       "base": "life/vite-react-cloudflare/base-main",
-      "machineSeconds": 34.0,
+      "machineSeconds": 34,
       "machineHow": "2 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 10.3,
+      "total": 8.3,
       "link": "race/vite-react-cloudflare/affects-something.effect-ci.ndjson",
       "rows": [
         {
           "name": "Takes in the push, sends the answer (not measured apart)",
           "group": "",
           "start": 0,
-          "end": 1.2,
+          "end": 1.3,
           "status": "passed",
           "how": "ran",
           "kind": "other",
@@ -212,64 +206,64 @@
         {
           "name": "Hands out the checks",
           "group": "",
-          "start": 1.2,
-          "end": 2.6,
+          "start": 1.3,
+          "end": 3.3,
           "status": "passed",
           "how": "ran",
           "kind": "other"
         },
         {
           "name": "Starts the check, compares what it read last time",
-          "group": "lint",
-          "start": 2.6,
-          "end": 3.0,
+          "group": "build",
+          "start": 3.3,
+          "end": 3.5,
           "status": "passed",
           "how": "ran",
           "kind": "other"
         },
         {
           "name": "Gets ready: Container, code, the image's packages",
-          "group": "lint",
-          "start": 3.0,
-          "end": 3.1,
+          "group": "build",
+          "start": 3.5,
+          "end": 3.7,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1.6 s for Container start, checkout and the image's packages (nothing installed)"
+          "detail": "The Container was prepared from the push, while the run started: 0.9 s for Container start, checkout and the image's packages (nothing installed); 4 vCPU, 4096 MiB, AMD EPYC 9684X 96-Core Processor"
         },
         {
-          "name": "Runs lint, records what it read",
-          "group": "lint",
-          "start": 3.1,
-          "end": 6.6,
+          "name": "Runs build, records what it read",
+          "group": "build",
+          "start": 3.7,
+          "end": 8.2,
           "status": "passed",
           "how": "ran",
           "kind": "work"
         },
         {
           "name": "Starts the check, compares what it read last time",
-          "group": "build",
-          "start": 2.6,
-          "end": 3.0,
+          "group": "lint",
+          "start": 3.3,
+          "end": 3.6,
           "status": "passed",
           "how": "ran",
           "kind": "other"
         },
         {
           "name": "Gets ready: Container, code, the image's packages",
-          "group": "build",
-          "start": 3.0,
-          "end": 3.1,
+          "group": "lint",
+          "start": 3.6,
+          "end": 3.7,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1.7 s for Container start, checkout and the image's packages (nothing installed)"
+          "detail": "The Container was prepared from the push, while the run started: 1.2 s for Container start, checkout and the image's packages (nothing installed); 4 vCPU, 4096 MiB, AMD EPYC 9684X 96-Core Processor"
         },
         {
-          "name": "Runs build, records what it read",
-          "group": "build",
-          "start": 3.1,
-          "end": 10.2,
+          "name": "Runs lint, records what it read",
+          "group": "lint",
+          "start": 3.7,
+          "end": 6,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -277,14 +271,14 @@
         {
           "name": "Saves the results",
           "group": "Then",
-          "start": 10.2,
-          "end": 10.3,
+          "start": 8.2,
+          "end": 8.3,
           "status": "passed",
           "how": "ran",
           "kind": "other"
         }
       ],
-      "machineSeconds": 14.2,
+      "machineSeconds": 11.0,
       "machineHow": "Billed Container seconds of this step, start to stop, idle included (Cloudflare's instance list); 4 vCPU, 4 GB; project image already built"
     }
   }

@@ -4,31 +4,17 @@
   "example": "vite-react-cloudflare",
   "step": "affects-nothing",
   "change": "Push one line in README.md to it",
-  "source": "examples/vite-react-cloudflare @ e1479d55",
-  "date": "2026-12-23T04:17:08.590Z",
+  "source": "examples/vite-react-cloudflare @ 7fca7841",
+  "date": "2026-12-23T05:25:08Z",
   "versions": {
-    "effectCi": "0.1.303"
+    "effectCi": "0.1.309"
   },
   "runs": {
     "count": 1,
     "shown": {
       "github": "only run",
       "effectCi": "first warm run"
-    },
-    "skipped": [
-      {
-        "side": "effectCi",
-        "reason": "effect-ci: the project's image wasn't ready yet (a new project builds it in the background after its first landing; ready about 3-4 min later), so this side's first run installed dependencies without it. That run stays in the raw data; shown is the first run with the image, on a new branch with the same kind of change."
-      },
-      {
-        "side": "github",
-        "reason": "clock 0 is the run's creation, not the push: the race script stopped before it timed this push"
-      },
-      {
-        "side": "effectCi",
-        "reason": "no run of its own: the host reused affects-something's pass, so the link is that run's events"
-      }
-    ]
+    }
   },
   "sides": {
     "github": {
@@ -198,34 +184,34 @@
       "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244737370",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
       "base": "life/vite-react-cloudflare/base-main",
-      "machineSeconds": 37.0,
+      "machineSeconds": 37,
       "machineHow": "2 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 0.6,
+      "total": 0.5,
       "link": "race/vite-react-cloudflare/affects-something.effect-ci.ndjson",
       "rows": [
         {
           "name": "lint",
           "group": "lint",
-          "start": 0.0,
-          "end": 0.6,
+          "start": 0,
+          "end": 0.5,
           "status": "passed",
           "how": "reused",
           "kind": "work",
-          "detail": "nothing it read changed: the pass of f35a280 (affects-something) counts"
+          "detail": "nothing they read changed: the pass of cf0e4f2 (affects-something) counts"
         },
         {
           "name": "build",
           "group": "build",
-          "start": 0.0,
-          "end": 0.6,
+          "start": 0,
+          "end": 0.5,
           "status": "passed",
           "how": "reused",
           "kind": "work",
-          "detail": "nothing it read changed: the pass of f35a280 (affects-something) counts"
+          "detail": "nothing they read changed: the pass of cf0e4f2 (affects-something) counts"
         }
       ],
       "machineSeconds": 0,
