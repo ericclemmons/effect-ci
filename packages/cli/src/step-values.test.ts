@@ -34,7 +34,7 @@ const project = (t: test.TestContext, workflow: string) => {
       env: { PATH: process.env.PATH!, HOME: join(base, "home"), CI: "1", ...extra } as unknown as NodeJS.ProcessEnv })
     const output = stdout + stderr
     assert.equal(status, 0, output)
-    return { output, reused: (step = "verify") => new RegExp(`↺ ${step}`).test(output) }
+    return { output, reused: (step = "verify") => new RegExp(`⚡ ${step}`).test(output) }
   } }
 }
 const workflow = (body: string) => `export default CI.workflow("w", function* () { ${body} })`

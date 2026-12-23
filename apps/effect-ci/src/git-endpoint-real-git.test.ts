@@ -462,7 +462,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
     // In a project's own image, after waiting for a free Container.
     step("wait_started", 'image-1:slot:"e2e":granted-1', 1000), step("wait_completed", 'image-1:slot:"e2e":granted-1', 3000), step("wait_started", 'image-1:command:["e2e",1]:result-1', 3500),
     step("step_completed", 'image-1:check:"e2e"-1', 5000, { check: "e2e", result: "passed", after: ["lint"], because: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } }),
-    ...(failing ? [step("step_completed", 'check:"deploy"-1', 9000, { check: "deploy", result: "cancelled", why: "test failed" })] : []),
+    ...(failing ? [step("step_completed", 'check:"deploy"-1', 9000, { check: "deploy", result: "cancelled", why: "test failed" })] : [{ type: "workflow_completed", timestamp: began + 9000 }]),
   ];
   let failing = false;
   const context = await setup({ calls: true, told: () => runs(failing) });
@@ -478,7 +478,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   const shown = await ci("text");
   assert.equal(shown.status, 0, shown.output);
   const end = shown.output.slice(shown.output.search(/^✓ passed/m));
-  assert.match(end, /^✓ passed · push \d+\.\d s, then CI \d+\.\d s +ran 2 · reused 1\n\n {2}⚡ 1 reused {2}lint\n/, shown.output);
+  assert.match(end, /^✓ passed · push \d+\.\d s, then CI \d+\.\d s +ran 2 · reused 1\n\n {2}⚡ lint {2}reused\n/, shown.output);
   assert.match(end, /^ {2}test {4}8\.0 s .*░+█+ {2}← longest {2}src\/a\.ts changed$/m, end);
   assert.match(end, /^ {2}e2e {5}4\.0 s .*░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/m, end);
   assert.ok(end.endsWith(`\n${url}\nci profile · every call\n`), end);
@@ -491,6 +491,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.deepEqual(said.steps, [
     { id: "test", status: "ran", durationMs: 8000, why: { reason: "inputs-changed", files: ["src/a.ts"] }, timeMs: { machine: 2000, exec: 6000 } },
     { id: "e2e", status: "ran", durationMs: 4000, why: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }, timeMs: { waiting: 2000, machine: 500, exec: 1500 } },
+    { id: "lint", status: "reused" },
   ]);
   assert.ok(said.pushMs > 0 && said.ciMs >= 0 && said.more === `ci profile ${said.run.id} --format=json`);
   assert.equal(said.lines, undefined, "small: the run's output isn't in it");
@@ -509,6 +510,14 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.match(await profile("lint"), new RegExp(`lint reused in ${said.run.id}: nothing it reads changed`));
   assert.match(await profile(), /^test ran: src\/a\.ts changed\ne2e ran: effect-ci 0\.1\.277 → 0\.1\.278\n/m);
   assert.match(await profile(id, "test"), /^Total: 8\.00 s/m);
+  // A pushed commit as an OpenTelemetry trace: the push, then its checks by the host's clock. No address of the host.
+  const text = await profile("HEAD", "--format=otlp"), spans: ReadonlyArray<{ name: string; spanId: string; parentSpanId?: string; startTimeUnixNano: string; endTimeUnixNano: string; attributes: ReadonlyArray<{ key: string; value: Record<string, unknown> }> }> = JSON.parse(text).resourceSpans[0].scopeSpans[0].spans;
+  const spanOf = (name: string) => spans.find(span => span.name === name)!, lasted = (name: string) => Number(BigInt(spanOf(name).endTimeUnixNano) - BigInt(spanOf(name).startTimeUnixNano)) / 1e6;
+  assert.deepEqual([spans.filter(span => !span.parentSpanId).map(span => span.name), lasted("test"), lasted("e2e"), lasted("lint")], [["CI"], 8000, 4000, 0], text);
+  assert.deepEqual(Object.fromEntries(spanOf("e2e").attributes.map(({ key, value }) => [key, Object.values(value)[0]])), { "cicd.pipeline.task.name": "e2e", "cicd.pipeline.task.run.result": "success", "effect_ci.status": "ran", "effect_ci.reused": false, "effect_ci.why": "effect-ci 0.1.277 → 0.1.278" });
+  assert.deepEqual(spanOf("CI").attributes.find(({ key }) => key === "cicd.pipeline.result")?.value, { stringValue: "success" }, "its run is over");
+  assert.equal(spans.find(span => span.name === "command 2")!.parentSpanId, spanOf("test").spanId);
+  assert.doesNotMatch(text, /127\.0\.0\.1|https?:|::effect-ci/);
   assert.equal(await profile("deploy"), "deploy hasn't run here yet: ci run deploy\n");
 
   failing = true;
@@ -517,7 +526,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal(red.status, 1, red.output);
   assert.deepEqual([failure.schemaVersion, failure.ok, failure.error.code], [2, false, "CI_WORKFLOW_FAILED"]);
   assert.deepEqual(failure.steps.map((step: { id: string; status: string; why?: object }) => [step.id, step.status, step.why]),
-    [["test", "failed", undefined], ["e2e", "ran", { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
+    [["test", "failed", undefined], ["e2e", "ran", { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" }], ["lint", "reused", undefined], ["deploy", "skipped", { reason: "waits-for", step: "test" }]]);
   assert.ok(failure.error.details.lines.some((line: string) => line.includes("src/a.test.ts:3 is wrong")), red.output);
 });
 

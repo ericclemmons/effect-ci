@@ -1,5 +1,8 @@
 # Replay a real repository's week of CI
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare`, `@effect-ci/alchemy-cloudflare`, `@effect-ci/app` are not on npm.
+
 What would a week of [Effect-TS/effect](https://github.com/Effect-TS/effect)'s CI
 have looked like on Effect CI? This case study replays real commits, the ones its
 contributors and agents actually pushed, and compares them with the GitHub Actions

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
+import { run } from "./standalone-run.test-support.ts";
 
 const secrets = { NPM_TOKEN: "npm-canary", SLACK_TOKEN: "slack-canary", CLOUDFLARE_API_TOKEN: "cf-canary" };
 
@@ -14,6 +15,11 @@ test("a command gets only the secrets it is granted, each one allowed for CI.env
   assert.deepEqual(grantedSecrets(secrets, ["NPM_TOKEN"], none), { NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "NPM_TOKEN" });
   assert.deepEqual(grantedSecrets(secrets, ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN", "OTHER"], none),
     { CLOUDFLARE_API_TOKEN: "cf-canary", NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "CLOUDFLARE_API_TOKEN,NPM_TOKEN", EFFECT_CI_ENV_UNSET: "OTHER" });
+});
+
+test("a secret whose list of hosts can't be read goes to no command: never raw, and never as one nobody set", () => {
+  const given = grantedSecrets(secrets, ["NPM_TOKEN", "SLACK_TOKEN"], name => name in secrets, ["SLACK_TOKEN"]);
+  assert.deepEqual(given, { NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "NPM_TOKEN", EFFECT_CI_ENV_UNREADABLE_HOSTS: "SLACK_TOKEN" });
 });
 
 test("the host mints a deploy token only for a command granted it", () => {
@@ -31,4 +37,19 @@ test("the host's own deploy credentials (HOST_*) reach only a run of a commit th
   assert.equal(needsLanded(["NTFY_TOPIC"]), false);
   assert.equal(needsLanded(["HOST_NAME"]), true);
   assert.equal(needsLanded(["CLOUDFLARE_API_TOKEN"]), true);
+});
+
+test("a whole run: no Container is handed a secret whose list of hosts can't be read", async () => {
+  const plan = () => JSON.stringify({ plan: { plan: { nodes: [{ id: "notify", target: "notify", dependencies: [], after: [], secrets: ["API_TOKEN"] }],
+    next: { asked: ["notify"], passes: true, checks: [{ id: "notify", after: [], runs: ["notify"] }] } } } });
+  const handed = async (hosts?: string) => {
+    const calls: string[] = [];
+    await run({ ref: "refs/heads/main" }, { plan, environment: { EFFECT_CI_SECRET_API_TOKEN: "api-canary", ...(hosts === undefined ? {} : { EFFECT_CI_SECRET_HOSTS_API_TOKEN: hosts }) },
+      onContainer: (_name, method, args) => { calls.push(`${method} ${JSON.stringify(args)}`); } });
+    return calls.filter(call => call.startsWith("launchCheck")).join("\n");
+  };
+  assert.match(await handed(), /"API_TOKEN":"api-canary"/, "no list: raw, as its owner chose");
+  const refused = await handed("https://api.example.com");
+  assert.match(refused, /"EFFECT_CI_ENV_UNREADABLE_HOSTS":"API_TOKEN"/);
+  assert.doesNotMatch(refused, /api-canary/);
 });

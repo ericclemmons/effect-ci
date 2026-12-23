@@ -73,7 +73,7 @@ test("a reused step says so, and a failed step's footer says failed", async () =
     const { lines, code } = await timedRun(root)
     const text = lines.map(line => line.text)
     assert.notEqual(code, 0)
-    assert.ok(text.some(line => /^↺ (lint|test)  reused$/.test(line)), text.join("\n"))
+    assert.ok(text.some(line => /^⚡ (lint|test)  reused$/.test(line)), text.join("\n"))
     assert.ok(text.some(line => /^× build  \d+(\.\d)?s  failed$/.test(line)), text.join("\n"))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

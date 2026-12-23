@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
 import workflow from "../../ci.ts"
 import { split } from "../../../app/scripts/split.mjs"

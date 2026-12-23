@@ -1,5 +1,8 @@
 # Choose which folders CI caches or turn caching off
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Keep cache storage policy out of the actions that do the work.
 
 Vite+, Turbo and package download caches are discovered automatically by default.
@@ -48,7 +51,7 @@ effect-ci run
 ```
 
 The first run builds. The next run reuses the build: it prints the first run's
-output again, then `↺ build  reused`. Change `app/src/input.txt` to rebuild.
+output again, then `⚡ build  reused`. Change `app/src/input.txt` to rebuild.
 
 ## Compare with GitHub Actions
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import * as CI from "@effect-ci/ci"
-import * as CIInternal from "@effect-ci/ci/internal"
+import * as CI from "effect-ci"
+import * as CIInternal from "effect-ci/internal"
 import * as Effect from "effect/Effect"
 
 import workflow, { production } from "../../ci.ts"

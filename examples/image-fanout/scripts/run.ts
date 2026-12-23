@@ -17,7 +17,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { dockerfileImageName } from "@effect-ci/ci/internal"
+import { dockerfileImageName } from "effect-ci/internal"
 import { cloudflareLogin } from "../../../apps/effect-ci/cloudflare-login.ts"
 import { prepareImage, pushedImage, registry, registryCredential } from "../../../apps/effect-ci/src/host-images.ts"
 

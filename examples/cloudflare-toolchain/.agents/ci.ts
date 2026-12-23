@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as LocalContainer from "@effect-ci/local-container"
 
 import * as actions from "./ci/actions.ts"

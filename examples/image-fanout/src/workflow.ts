@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 /** How each check gets its installed workspace.
  * - `image`: each check forks from the checkout and installs from the image's

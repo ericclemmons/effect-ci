@@ -655,23 +655,26 @@ test("git push of a branch moves the branch at once and streams its run", async 
 test("a branch's commit that no check would run for is answered in the push, with no run", async t => {
   const { created, push, answerWith, restore } = host();
   t.after(restore);
-  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", commit: base } : undefined);
+  answerWith(async ({ ref, revision }) => ref === "refs/heads/feature" && revision === fresh ? { run: "earlier-run", commit: base, reused: ["lint", "build"].map(check => ({ check, commit: base, why: "inputs unchanged" })), skipped: ["ship: skipped, only on main"] } : undefined);
   const { progress, report } = await push("refs/heads/feature", zero, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/feature"]);
-  assert.ok(progress.includes("effect-ci: ✓ feature 3333333: checks passed, nothing they read changed: https://host.invalid/runs/earlier-run"), progress.join("\n"));
+  assert.deepEqual(progress.filter(line => /[✓⚡]/.test(line)), ["effect-ci: ⚡ lint: reused from bbbbbbb: inputs unchanged", "effect-ci: ⚡ build: reused from bbbbbbb: inputs unchanged",
+    "effect-ci: ✓ feature 3333333: checks passed; ship: skipped, only on main: https://host.invalid/runs/earlier-run"]);
   assert.deepEqual(created, []);
 });
 
 test("a commit for main that no check would run for lands in the push, with no run in the queue or on main", async t => {
   const { created, push, answerWith, refs, restore } = host();
   t.after(restore);
-  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, ...(queue ? {} : { why: "reused from 1111111: only the commit id changed" }) }));
+  const reused = [{ check: "lint", commit: base, why: "only the commit id changed" }];
+  answerWith(async ({ queue }) => ({ run: queue ? "queue-run" : "main-run", commit: base, why: "reused from bbbbbbb: only the commit id changed", reused: queue ? reused : [...reused, { check: "docs", commit: base, why: "inputs unchanged" }] }));
   const { progress, report } = await push("refs/heads/main", base, fresh);
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
   assert.equal(refs.get("refs/heads/main"), fresh);
-  assert.deepEqual(progress.filter(line => line.includes("✓")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
-    "effect-ci: ✓ 3333333: checks passed, nothing they read changed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
-    "effect-ci: ✓ 3333333 on main: reused from 1111111: only the commit id changed (N s)"]);
+  assert.deepEqual(progress.filter(line => /[✓⚡]/.test(line)).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), [
+    "effect-ci: ⚡ lint: reused from bbbbbbb: only the commit id changed", "effect-ci: ✓ 3333333: checks passed (N s): https://host.invalid/runs/queue-run", "effect-ci: ✓ main → 3333333 (N s)",
+    // Only what this push hasn't said yet.
+    "effect-ci: ⚡ docs: reused from bbbbbbb: inputs unchanged", "effect-ci: ✓ 3333333 on main: checks passed (N s)"]);
   assert.deepEqual(created, []);
 });
 
@@ -914,7 +917,7 @@ test("a push says how each check ended, once, and a failed run names every check
   setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
-  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
+  assert.deepEqual(said.filter(line => /^[✓×↷⚡] /u.test(line)), ["⚡ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
     "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
     "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
   // What failed, how to see the rest, and apart from both, where its dependencies came from.

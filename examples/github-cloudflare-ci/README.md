@@ -1,5 +1,8 @@
 # Run GitHub checks on Cloudflare
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/github-cloudflare` is not on npm.
+
 Keep source and checks on GitHub while Cloudflare runs checkout, install, and build.
 
 The signed GitHub event selects a commit. A native Cloudflare Workflow executes

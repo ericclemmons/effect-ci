@@ -31,7 +31,7 @@ const project = (t: test.TestContext, workflow: string) => {
       env: { PATH: process.env.PATH!, HOME: join(root, "home"), CI: "1", EFFECT_CI_EVENT: event, GITHUB_REF: `refs/heads/${branch}`, GITHUB_SHA: sha.repeat(40), ...extra } as unknown as NodeJS.ProcessEnv })
     const output = stdout + stderr
     assert.equal(status === 0, !fails, output)
-    return { output, reused: /↺ verify/.test(output) }
+    return { output, reused: /⚡ verify/.test(output) }
   }
 }
 const step = (body: string) => `export const verify = CI.step("verify", function* () { const w = yield* CI.workspace; ${body} })
@@ -110,10 +110,10 @@ test("ci.ts can't read them unseen, and is told how to ask", { timeout: 60_000 }
   }
 })
 
-test("a command that names one, or fails, says how to get it", { timeout: 60_000 }, t => {
+test("a command that names one says how to get it; a failure that names none doesn't", { timeout: 60_000 }, t => {
   assert.match(project(t, step(`yield* w.exec('cat app.txt; echo "$GITHUB_REF"')`))("main").output, /GITHUB_REF is hidden from this step\. Add yield\* CI\.env\("GITHUB_REF"\) if it needs it\./)
   const { output } = project(t, step('yield* w.exec("cat app.txt; exit 1")'))("main", { fails: true })
-  assert.match(output, /EFFECT_CI_EVENT, GITHUB_REF, GITHUB_SHA are hidden from this step\. Add yield\* CI\.env\("GITHUB_REF"\) if it needs one\./)
+  assert.doesNotMatch(output, /hidden from this step/)
 })
 
 test("the host is told what each run used of its event", { timeout: 60_000 }, t => {

@@ -1,5 +1,8 @@
 # Test an untrusted HTTP handler in isolation
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare-dynamic-worker` is not on npm.
+
 Check a project's HTTP handler without giving its code access to the CI host.
 
 The workflow reads two project modules as text, then asks the isolated

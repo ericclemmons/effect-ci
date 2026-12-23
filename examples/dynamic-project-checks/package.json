@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": { "check": "tsc --noEmit" },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/cloudflare-dynamic-worker": "workspace:*",
     "effect": "4.2.1"
   },

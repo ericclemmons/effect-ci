@@ -391,6 +391,12 @@ const runCopy = (name: string, example: Example, effectCi: string): string | und
   if (!existsSync(join(project, "package.json"))) writeFileSync(join(project, "package.json"), '{ "private": true, "type": "module" }\n')
   if (!existsSync(join(project, ".gitignore"))) writeFileSync(join(project, ".gitignore"), "node_modules\n.effect-ci\n")
   const pnpm = existsSync(join(project, "pnpm-lock.yaml")) || existsSync(join(project, "pnpm-workspace.yaml"))
+  // npm can't install what only pnpm in this repository understands.
+  const onlyHere = pnpm ? [] : readFileSync(join(project, "package.json"), "utf8").match(/"[^"]+":\s*"(?:workspace|catalog):[^"]*"/g) ?? []
+  if (onlyHere.length) return `install: npm can't install ${onlyHere.join(", ")}`
+  // First exactly what the READMEs say, from npm; then this checkout's build in its place.
+  const asReadme = attempt("install", pnpm ? "pnpm add -D effect-ci" : "npm i -D effect-ci")
+  if (asReadme) return asReadme
   const install = attempt("install", pnpm ? `pnpm add --save-dev '${effectCi}'` : `npm install --save-dev --no-fund --no-audit '${effectCi}'`)
   if (install) return install
   const missing = new Set<string>()
