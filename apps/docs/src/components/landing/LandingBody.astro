@@ -16,6 +16,7 @@ import AgentLoop from "./AgentLoop.astro"
 import TabBar from "./TabBar.astro"
 import Race from "./Race.astro"
 import { examples, preview } from "./race"
+import { merged, pullRequest } from "./keep-github"
 import OnGitHub from "./OnGitHub.astro"
 import { agentChat, agentPassesOn, agentTerminal } from "./agent-demo"
 import EventLoop from "./EventLoop.astro"
@@ -313,6 +314,10 @@ const projects = [...examples].sort((a, b) => Number(a === "vite-react-cloudflar
   docs={{ label: "Add it to GitHub", href: "/examples/github/" }}>
   <p slot="pitch">Keep GitHub for your source. Use Effect CI for faster, smarter CI. A check that passed on your branch counts on <code>main</code>, as long as nothing it read has changed there. <a href="https://github.com/ericclemmons/effect-ci/blob/main/examples/github-actions-bridge/.github/workflows/ci.yml">See the full example</a></p>
   <OnGitHub />
+  <Terminal title="one pull request on GitHub, dependencies unchanged" labels="always" source={{ kind: "recorded", note: "Real lines, some left out: effect-ci-github-baseline pull request 64, effect-ci 0.1.309, commits cde23a8, 6febf11 and 0cb9f53, 2026-12-23. Not replayed in real time" }} panes={[
+    { label: "The pull request: GitHub merges only what passed", tone: "effect", lines: pullRequest },
+    { label: "main, after the merge: nothing runs again", tone: "effect", lines: merged },
+  ]} />
 </Section>
 
 <h2 class="chapter" id="events">Any event <em>A loop, not a line.</em></h2>

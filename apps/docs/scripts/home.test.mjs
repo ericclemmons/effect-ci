@@ -8,7 +8,7 @@ const output = resolve(import.meta.dirname, "../dist")
 const homepage = readFileSync(resolve(output, "index.html"), "utf8")
 
 test("the homepage states no time or cost until a current run backs it (CLAIMS)", () => {
-  // Four sections may show recorded times: the push that changes nothing, the superseded run, the waterfall and the merge queue.
+  // Five sections may show recorded times: the push that changes nothing, the superseded run, the waterfall, the merge queue and the pull request on GitHub.
   // Each says "dependencies unchanged", and its source note names release, commit or run, and date.
   const time = /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/
   let rest = homepage.slice(homepage.indexOf('class="landing"'))
@@ -21,7 +21,7 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
     assert.doesNotMatch(race, /Sample data/, "samples stay out of a build that could be published")
   }
   }
-  for (const id of ["nothing-changed", "supersede", "waterfall", "merge-queue"]) {
+  for (const id of ["nothing-changed", "supersede", "waterfall", "merge-queue", "github"]) {
     const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
     rest = rest.replace(section, "")
     if (!time.test(section.replace(/<[^>]+>/g, ""))) continue
@@ -30,7 +30,7 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   }
   const text = rest.replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
   assert.doesNotMatch(text, time)
-  assert.doesNotMatch(rest, /class="ts"/, "timestamps only in the races and the four recorded sections")
+  assert.doesNotMatch(rest, /class="ts"/, "timestamps only in the races and the recorded sections")
   for (const cut of ["reused-checks", "cost", "real-world", "run-replay", "case-study", "dogfood"]) assert.doesNotMatch(homepage, new RegExp(`id="${cut}"`), `${cut} was cut`)
   for (const page of ["effect-replay", "turbo-split-bench", "fanout-reuse-bench"]) assert.ok(!existsSync(resolve(output, "examples", page)), `${page} is not published`)
 })
