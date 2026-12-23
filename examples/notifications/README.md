@@ -42,22 +42,24 @@ notifications: ✓ passed
 ✓ deploy
 ```
 
-Slack gets the run card the hosted GitHub app posts: a summary with progress,
-repository@commit and Dashboard, and one thread reply with the step list. Both
-update in place (`chat.postMessage`, then `chat.update`):
+Slack gets one message as well: progress, repository@commit and Dashboard, then
+every step from the start, with the current one in bold. It updates in place
+(`chat.postMessage`, then `chat.update`):
 
 ```text
 ∗ notifications · Ship it? · Awaiting review · 2 steps done
 acme/shop@0123456 • Dashboard
-└ thread
-  1. ✅ lint
-  2. ✅ build
-  3. ⏳ *Ship it?* — waiting
-  4. ○ deploy
+1. ✅ lint
+2. ✅ build
+3. ⏳ *Ship it?* — waiting
+4. ○ deploy
+
+Ship it?
+Lint and build passed.
+[Approve] [Reject]
 ```
 
-The thread lists every step from the start, with the current one in bold. While an
-approval waits, it also shows the question with Approve and Reject buttons.
+The question and its buttons show while an approval waits.
 
 ## Write your own notifier
 

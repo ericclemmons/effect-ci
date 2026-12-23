@@ -22,7 +22,7 @@ notifications: ✓ passed
 `ci run deploy` notifies wherever the default workflow does. `ci plan` never
 notifies.
 
-Slack gets a summary and its thread. The thread lists every step from the start,
+Slack gets one message too. It lists every step from the start,
 also those still to come, with the current one in bold. `ci run` reads them from the
 text of `ci.ts`, so a message never runs a step's code. A step the text doesn't settle,
 such as one in a loop, joins the list when it starts:
@@ -30,11 +30,14 @@ such as one in a loop, joins the list when it starts:
 ```text
 ∗ notifications · Ship it? · Awaiting review · 2 steps done
 acme/shop@0123456 • Dashboard
-└ thread
-  1. ✅ lint
-  2. ✅ build
-  3. ⏳ *Ship it?* — waiting
-  4. ○ deploy
+1. ✅ lint
+2. ✅ build
+3. ⏳ *Ship it?* — waiting
+4. ○ deploy
+
+Ship it?
+Lint and build passed.
+[Approve] [Reject]
 ```
 
 ## provide
@@ -44,7 +47,7 @@ of the run.
 
 | Layer | Posts to | Secret |
 | --- | --- | --- |
-| `Slack.layer({ channel })` from `effect-ci/slack` | The run card: a summary with progress, repository@commit and Dashboard; a thread reply with the steps and approval buttons. Both update in place | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
+| `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place: progress, repository@commit and Dashboard, the steps, and a waiting question with its buttons. With more than 15 steps, those that are done share one line | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer({ webhook })` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_TOKEN`, the last part of the channel's webhook; `webhook` is the address before it, `https://discord.com/api/webhooks/123` |
 | `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
 | `GoogleChat.layer({ webhook })` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_TOKEN`, the `token` in the space's incoming webhook; `webhook` is that address without `&token=…` |

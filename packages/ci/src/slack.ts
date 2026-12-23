@@ -1,13 +1,13 @@
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
-import { isOwnQuestion, Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, runSummary, type NotifierLayer } from "./notify.ts"
+import { isOwnQuestion, Notifier, NotifierSecrets, NotifierUnavailable, RunEvent, type NotifierLayer } from "./notify.ts"
 import * as SlackCard from "./slack-card.ts"
 
 /**
- * Posts each run to a Slack channel as the hosted app's run card: a summary
- * message with the run's progress, repository@commit and dashboard, and one
- * thread reply with the step list and approval buttons. Both update in place.
+ * Posts each run to a Slack channel as one message that updates in place: the
+ * run's progress, repository@commit and dashboard, the step list, and the
+ * question a run waits on with its buttons.
  * Reads the bot token from the secret `SLACK_BOT_TOKEN`; the bot needs
  * `chat:write` and must be in the channel.
  */
@@ -18,8 +18,8 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
     Effect.mapError(() => new NotifierUnavailable({ message: "slack: SLACK_BOT_TOKEN is not set, so this run does not post to Slack" })),
   )
   const card = runCard()
-  let root: { readonly channel: string; readonly ts: string } | undefined
-  let reply: string | undefined
+  let message: { readonly channel: string; readonly ts: string } | undefined
+  let shown = ""
 
   const call = async (method: "chat.postMessage" | "chat.update", body: Record<string, unknown>) => {
     const response = await fetch(`https://slack.com/api/${method}`, {
@@ -36,45 +36,29 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
     return result
   }
 
-  // What each message shows, by its `ts`: nothing is sent when it stays the same.
-  const shown = new Map<string, string>()
-  const update = async (message: { readonly channel: string; readonly ts: string }, content: Record<string, unknown>) => {
-    if (shown.get(message.ts) === JSON.stringify(content)) return
-    await call("chat.update", { ...message, ...content })
-    shown.set(message.ts, JSON.stringify(content))
-  }
-  const answer = async (message: { readonly channel: string; readonly ts: string }, steps: Record<string, unknown>) => {
-    const posted = await call("chat.postMessage", { channel: message.channel, thread_ts: message.ts, reply_broadcast: false, ...steps,
-      unfurl_links: false, unfurl_media: false })
-    if (!posted.ts) throw new Error("Slack chat.postMessage returned no reply")
-    reply = posted.ts
-    shown.set(reply, JSON.stringify(steps))
-  }
-
   return {
     id: "slack",
     notify: (event) => Effect.tryPromise(async () => {
       card.add(event)
-      const summary = card.summary(), steps = card.steps()
-      const known = root
-      // Both at once: the run waits for this.
-      if (known) return void await Promise.all([
-        update(known, summary),
-        ...(steps ? [reply ? update({ channel: known.channel, ts: reply }, steps) : answer(known, steps)] : []),
-      ])
-      const posted = await call("chat.postMessage", { channel: options.channel, ...summary, unfurl_links: false, unfurl_media: false })
-      if (!posted.channel || !posted.ts) throw new Error("Slack chat.postMessage returned no message")
-      root = { channel: posted.channel, ts: posted.ts }
-      shown.set(root.ts, JSON.stringify(summary))
-      if (steps) await answer(root, steps)
+      const content = card.message(), next = JSON.stringify(content)
+      // Nothing is sent when it stays the same.
+      if (next === shown) return
+      if (message) await call("chat.update", { ...message, ...content })
+      else {
+        const posted = await call("chat.postMessage", { channel: options.channel, ...content, unfurl_links: false, unfurl_media: false })
+        if (!posted.channel || !posted.ts) throw new Error("Slack chat.postMessage returned no message")
+        message = { channel: posted.channel, ts: posted.ts }
+      }
+      shown = next
     }),
   }
 }))
 
+/** The most lines and questions one message shows: Slack takes at most 50 blocks. */
+const mostLines = 15, mostQuestions = 10
+
 /** The run as `RunEvent`s tell it, drawn as the shared Slack run card. */
 const runCard = () => {
-  const text = runSummary()
-  let latest = ""
   let workflow = "Effect CI"
   let phase: SlackCard.CardPhase = "running"
   let source: SlackCard.CardSource = {}
@@ -99,9 +83,20 @@ const runCard = () => {
   // Link buttons for each approval that waits; Slack opens them in the browser.
   const waiting = new Map<string, { readonly step: string; readonly title: string; readonly summary: string; readonly approveLabel?: string; readonly rejectLabel?: string; readonly links?: { readonly approve: string; readonly reject: string } }>()
 
+  /** The step list. A long one says in one line how many are done, and shows first what runs, waits or failed. */
+  const list = (): ReadonlyArray<string> => {
+    const all = lines.map((line, index) => ({ ...line, index, text: SlackCard.checklistLine(index, line.status, line.label,
+      line.status === "waiting" || line.status === "running" && !waiting.size) }))
+    if (all.length <= mostLines) return all.map(({ text }) => text)
+    const open = all.filter(({ status }) => !SlackCard.finished.has(status) || status === "failed" || status === "rejected")
+    const shown = [...open.filter(({ status }) => status !== "planned"), ...open.filter(({ status }) => status === "planned")].slice(0, mostLines)
+    const done = all.length - open.length, more = open.length - shown.length
+    return [...(done ? [`${SlackCard.symbols.complete} ${done} done`] : []),
+      ...shown.sort((a, b) => a.index - b.index).map(({ text }) => text), ...(more ? [`${SlackCard.symbols.planned} ${more} more`] : [])]
+  }
+
   return {
     add: (event: RunEvent): void => {
-      latest = text.add(event)
       RunEvent.$match(event, {
         Started: (started) => {
           workflow = started.workflow
@@ -138,28 +133,21 @@ const runCard = () => {
         },
       })
     },
-    /** The summary message: progress, then where the run came from. */
-    summary: () => {
+    message: () => {
       const current = [...waiting.values()][0]?.title ??
         lines.find(line => line.status === "failed" || line.status === "rejected")?.label ??
         lines.find(line => line.status === "running")?.label ??
         lines.find(line => line.id === last)?.label
       const title = SlackCard.statusTitle({ workflowId: workflow, phase, ...(current ? { current } : {}),
         done: lines.filter(line => SlackCard.finished.has(line.status)).length })
-      return { text: title, blocks: SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)) }
-    },
-    /** The thread reply: the step list and the questions still waiting. None while nothing is known. */
-    steps: () => {
-      if (!lines.length) return undefined
-      const blocks = [
-        ...SlackCard.checklistBlocks(lines.map(({ label, status }, index) =>
-          SlackCard.checklistLine(index, status, label, status === "waiting" || status === "running" && !waiting.size))),
-        ...[...waiting.values()].flatMap(request => SlackCard.approvalBlocks(request, request.links ? [
+      return { text: title, blocks: [
+        ...SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)),
+        ...(lines.length ? SlackCard.checklistBlocks(list()) : []),
+        ...[...waiting.values()].slice(0, mostQuestions).flatMap(request => SlackCard.approvalBlocks(request, request.links ? [
           { type: "button", text: { type: "plain_text", text: (request.approveLabel ?? "Approve").slice(0, 75) }, style: "primary", url: `${request.links.approve}?via=slack` },
           { type: "button", text: { type: "plain_text", text: (request.rejectLabel ?? "Reject").slice(0, 75) }, style: "danger", url: `${request.links.reject}?via=slack` },
         ] : [], `approval:${request.step}`)),
-      ]
-      return { text: latest, blocks }
+      ] }
     },
   }
 }

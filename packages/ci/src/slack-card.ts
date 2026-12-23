@@ -1,7 +1,7 @@
-// The Slack run card both Slack integrations draw: the hosted GitHub app's
-// (packages/github-cloudflare/src/run-card.ts) and `effect-ci/slack`. A summary
-// message with the run's progress and where it came from, and a thread reply
-// with the step list and any approval buttons.
+// The Slack run card both Slack integrations draw: the run's progress and where
+// it came from, the step list and any approval buttons. `effect-ci/slack` puts them in
+// one message; the hosted GitHub app (packages/github-cloudflare/src/run-card.ts) puts
+// the list and the buttons in a thread reply.
 
 export type SlackBlock = Readonly<Record<string, unknown>>
 export type CardPhase = "running" | "waiting" | "success" | "failure"
