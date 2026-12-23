@@ -142,14 +142,14 @@ test("a workflow secret with hosts listed is a placeholder in every process; one
     assert.equal(response.status, 200, body);
     const result = JSON.parse(body);
     const seen = (run: { stdout: string }) => JSON.parse(run.stdout) as Record<string, string>;
-    assert.equal(seen(result.given).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN");
+    assert.equal(seen(result.given).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN-end");
     assert.equal(seen(result.given).EFFECT_CI_ENV, "GITHUB_TOKEN,NPM_TOKEN", "CI.env still gates which steps get the placeholder");
     assert.equal(seen(result.given).NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
     // No hosts listed: the operator chose a raw variable (an SSH key, a database password). Its output is still redacted.
     assert.equal(result.given.stdout.includes("npm_raw_fixture"), false);
     assert.equal(result.calls.find((call: any) => call.env?.NPM_TOKEN)?.env.NPM_TOKEN, "npm_raw_fixture");
     // With a deploy token too, each has its own placeholder and proxy.
-    assert.equal(seen(result.both).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN");
+    assert.equal(seen(result.both).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN-end");
     assert.equal(seen(result.both).CLOUDFLARE_API_TOKEN, "effect-ci-outbound-proxy");
     // A command without the secret still reaches GitHub through the host (unchanged), trusting its CA.
     assert.equal(seen(result.without).GITHUB_TOKEN, undefined);

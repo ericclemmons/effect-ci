@@ -24,7 +24,7 @@ import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } fr
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
-import { hostSecrets } from "./host-secrets.ts";
+import { handedSecrets, hostSecrets } from "./host-secrets.ts";
 import { unreadableHosts } from "./secret-proxy.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
@@ -893,7 +893,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
             { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed }, minting(run.exports));
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
-            ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
+            ...grantedSecrets({ ...runSecrets(handedSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
               isWithheld(environment as unknown as Environment), unreadableHosts(environment)) };
         })(),
         ...plainEnvironment(environment as unknown as Environment, parameters) }

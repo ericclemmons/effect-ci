@@ -21,9 +21,11 @@ import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
-import { SecretProxy, secretHosts, secretPlaceholder } from "./secret-proxy.ts";
+import { SecretProxy, secretHosts, secretPlaceholder, writtenForms } from "./secret-proxy.ts";
 
 const prefix = "EFFECT_CI_SECRET_";
+/** Which secrets the running command was granted: names, never a value. */
+const grantKey = "secret-grant";
 
 export interface HostSecretsEnvironment {
   readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket; readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string; readonly EFFECT_CI_HOST_NAME?: string;
@@ -37,6 +39,13 @@ export const hostSecrets = (environment: object): Record<string, string> =>
     return key.startsWith(prefix) && !name.startsWith("HOSTS_") && /^[A-Z_][A-Z0-9_]*$/.test(name) && typeof value === "string" && value
       ? [[name, value]] : [];
   }));
+
+/** What the host's Workflow hands a command's Container: the placeholder of each secret with hosts, never its value.
+ * The Container's own Object holds the value, and the two may not have the same one just after a change. */
+export const handedSecrets = (environment: object): Record<string, string> => {
+  const hosts = secretHosts(environment);
+  return Object.fromEntries(Object.entries(hostSecrets(environment)).map(([name, value]) => [name, hosts[name] ? secretPlaceholder(name) : value]));
+};
 
 /** The host's credential.ci capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */
@@ -129,8 +138,21 @@ export class WorkspaceContainer extends Base {
 
   /** A command without the secret still reaches the host, unchanged: no placeholder is filled. */
   async secretFetch(request: Request, capability: string): Promise<Response> {
+    if (!this.secrets) {
+      // A deploy or a new secret restarts this Object while the command runs on in its Container.
+      const granted = await this.ctx.storage.get<{ readonly capability: string; readonly names: ReadonlyArray<string> }>(grantKey);
+      if (granted) this.secrets ??= { capability: granted.capability, proxy: new SecretProxy(this.listedSecrets().filter(({ name }) => granted.names.includes(name))) };
+    }
     const active = this.secrets;
     return (active && capability === active.capability ? active.proxy : new SecretProxy([])).fetch(request);
+  }
+
+  protected override outboundNotes(exitCode: number): ReadonlyArray<string> { return this.secrets?.proxy.notes(exitCode !== 0) ?? []; }
+
+  /** The operator's secrets that go only to their hosts. */
+  private listedSecrets() {
+    const values = hostSecrets(this.env);
+    return Object.entries(secretHosts(this.env)).flatMap(([name, hosts]) => values[name] ? [{ name, value: values[name]!, hosts }] : []);
   }
 
   async deploymentFetch(request: Request, capability: string): Promise<Response> {
@@ -150,7 +172,8 @@ export class WorkspaceContainer extends Base {
 
   protected override secretValues(): ReadonlyArray<string> {
     const environment = this.env as HostSecretsEnvironment;
-    return [...Object.values(hostSecrets(environment)),
+    // Also as an address writes it.
+    return [...Object.values(hostSecrets(environment)).flatMap(writtenForms),
       ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
   }
   protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
@@ -179,11 +202,13 @@ export class WorkspaceContainer extends Base {
   private async withheldSecrets(environment: Record<string, string> | undefined,
     outbound: (options?: object) => Fetcher): Promise<Record<string, string> | void> {
     this.secrets = undefined;
-    const values = hostSecrets(this.env), listed = Object.entries(secretHosts(this.env)).filter(([name]) => values[name]);
-    const hosts = [...new Set(listed.flatMap(([, hosts]) => hosts))];
-    if (!hosts.length) return;
-    const withheld = listed.flatMap(([name, hosts]) => environment?.[name] === values[name] ? [{ name, value: values[name]!, hosts }] : []);
+    const listed = this.listedSecrets(), hosts = [...new Set(listed.flatMap(({ hosts }) => hosts))];
+    // By name, whatever it was handed: this command's process never gets the value.
+    const withheld = listed.filter(({ name }) => environment?.[name]);
     const capability = crypto.randomUUID();
+    if (withheld.length) await this.ctx.storage.put(grantKey, { capability, names: withheld.map(({ name }) => name) });
+    else if (await this.ctx.storage.get(grantKey)) await this.ctx.storage.delete(grantKey);
+    if (!hosts.length) return;
     for (const host of hosts)
       await this.ctx.container!.interceptOutboundHttps(host, outbound({ props: { workspaceId: this.ctx.id.toString(), capability } }));
     await this.trustInterceptionCa();

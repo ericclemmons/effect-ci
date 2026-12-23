@@ -556,7 +556,7 @@ const eventRuns = [
   </ul>
   <Terminal title="inside a step: deploy and listed-host secrets" source={{ kind: "illustration", note: "Values from host-deploy-credentials.test.ts (#671, #673). Covers only these two kinds; a check's own CI.env secret is its real value in that check's commands", href: "https://github.com/ericclemmons/effect-ci/pull/673" }} lines={[
     "$ cat /proc/*/environ | tr '\\0' '\\n' | grep -E '^(CLOUDFLARE_API_TOKEN|GITHUB_TOKEN)='",
-    "GITHUB_TOKEN=effect-ci-secret-GITHUB_TOKEN",
+    "GITHUB_TOKEN=effect-ci-secret-GITHUB_TOKEN-end",
     "CLOUDFLARE_API_TOKEN=effect-ci-outbound-proxy",
   ]} />
 </Section>

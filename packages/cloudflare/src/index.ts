@@ -1061,6 +1061,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * output whatever its variable is called. */
   protected secretValues(): ReadonlyArray<string> { return [] }
 
+  /** What the host says after a command about the requests it made: lines for its stderr. */
+  protected outboundNotes(_exitCode: number): ReadonlyArray<string> { return [] }
+
   /** Host-owned process restrictions. Project commands cannot choose this policy. */
   protected processCommand(command: ReadonlyArray<string>, _cwd: string | undefined,
     _options: WorkspaceContainerOptions): ReadonlyArray<string> { return command }
@@ -1090,6 +1093,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value ? [value] : [])]
       .filter(value => value.length >= 4).concat(Object.values(bindings ?? {}).filter(Boolean)).sort((a, b) => b.length - a.length)
     const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, "[REDACTED]"), text)
+    /** Its stderr, then what the host has to say. */
+    const errors = (bytes: ArrayBuffer | Uint8Array, exitCode: number) => {
+      const text = redact(decoder.decode(bytes)), notes = this.outboundNotes(exitCode).map(note => `effect-ci: ${note}\n`).join("")
+      return notes && text && !text.endsWith("\n") ? `${text}\n${notes}` : text + notes
+    }
     const argv = [...this.processCommand(command, cwd, options)]
     const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
@@ -1122,11 +1130,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       checkCapture?.calls((output.calls ?? []).map(call => ({ ...call, name: shownLine(call.name, redact).slice(2), ...(call.script ? { script: shownScript(call.script, redact) } : {}) })))
       try { this.capturedExecutionResult({ exitCode: output.exitCode, recovered: output.recovered }) }
       catch { /* reporting cannot change or replay the completed command */ }
-      return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: redact(decoder.decode(output.stderr)), ...await killed(output.exitCode) }
+      return { exitCode: output.exitCode, stdout: redact(decoder.decode(output.stdout)), stderr: errors(output.stderr, output.exitCode), ...await killed(output.exitCode) }
     }
     const process = await this.container().exec(argv, execOptions)
     const output = await process.output()
-    return { exitCode: output.exitCode, stderr: redact(decoder.decode(output.stderr)), stdout: redact(decoder.decode(output.stdout)), ...await killed(output.exitCode) }
+    return { exitCode: output.exitCode, stderr: errors(output.stderr, output.exitCode), stdout: redact(decoder.decode(output.stdout)), ...await killed(output.exitCode) }
   }
 
   /** Whether this check's Container is still the one that asked for an approval, with what it did there. */

@@ -49,6 +49,10 @@ test("a whole run: no Container is handed a secret whose list of hosts can't be 
     return calls.filter(call => call.startsWith("launchCheck")).join("\n");
   };
   assert.match(await handed(), /"API_TOKEN":"api-canary"/, "no list: raw, as its owner chose");
+  // The Container's Object fills it in. The Workflow never sends the value: just after a change, the two may have different ones.
+  const listed = await handed("api.example.com");
+  assert.match(listed, /"API_TOKEN":"effect-ci-secret-API_TOKEN-end"/);
+  assert.doesNotMatch(listed, /api-canary/);
   const refused = await handed("https://api.example.com");
   assert.match(refused, /"EFFECT_CI_ENV_UNREADABLE_HOSTS":"API_TOKEN"/);
   assert.doesNotMatch(refused, /api-canary/);
