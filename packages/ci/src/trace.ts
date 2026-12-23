@@ -51,12 +51,28 @@ export interface RawTrace {
   readonly followed?: boolean
 }
 
+/** A name nobody can compare: with a letter that wasn't UTF-8, or in quotes, as older tracers wrote one such as `it's`. */
+export const unreadableName = (path: string): boolean => path.includes("\uFFFD") || /(^|\/)"/.test(path)
+/** What a tracer wrote. All it leaves unsaid, or says in a way nobody can read, makes it incomplete: it never counts as nothing read. */
+export const rawTrace = (text: string): RawTrace => {
+  const unknown = (incomplete: string): RawTrace => ({ exitCode: 1, incomplete, reads: [], readDirs: [], writes: [] })
+  try {
+    const trace = JSON.parse(text) as RawTrace
+    // Such as what a host leaves in the place of a trace.
+    if (trace.incomplete && !trace.reads) return unknown(trace.incomplete)
+    const names = [trace.reads, trace.readDirs, trace.writes, trace.folders ?? [], ...trace.links ?? [], ...trace.moves ?? [], (trace.git ?? []).map(({ path }) => path)].flat()
+    if (!names.every(path => typeof path === "string") || typeof trace.exitCode !== "number" && !trace.incomplete) return unknown("what it read can't be read back")
+    const odd = names.find(unreadableName)
+    return odd === undefined ? trace : { ...trace, incomplete: `it used ${odd}, a name that can't be read back` }
+  } catch { return unknown("what it read can't be read back") }
+}
+
 /** A stored run. Paths are relative to the cache root. */
 export interface TraceRecord {
-  /** 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
+  /** 10: every name is as the program wrote it, an apostrophe or an accent too. 8: what it read through a link it made is recorded, wherever that led, and as in 7: Git data, files outside the checkout, installed files and every listed folder are recorded,
    * it removed no tracked file, and its command saw CI=true. Older records may
    * hide an input, so they never match. */
-  readonly version: 9
+  readonly version: 10
   readonly command: string
   /** File digest, or null when the command looked for it and it was missing. A file outside the
    * checkout is under its absolute path; Git's own data is under `.git/` (see `gitPaths`). */
@@ -1092,13 +1108,16 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   const hidden = hiddenProgram(trace)
   // What it may have copied from a file that holds a secret, nothing tells.
   const secretAround = hidden !== undefined && (bound || held.size > 0 || [...secrets.values].some(value => value.length >= 4))
-  if (secretAround || uncacheable(root, trace, before, bound ? undefined : command)) {
+  // Undefined when nobody can say where its links lead.
+  const through = () => { try { return throughOwnLinks(root, trace, before) } catch { return undefined } }
+  const followed = trace.incomplete && hidden === undefined ? trace : through()
+  if (secretAround || !followed || uncacheable(root, trace, before, bound ? undefined : command)) {
     if (bound) unseenWrites(secrets, root, before.at)
     // It may have copied one.
     else if (held.size) unseenWrites(secrets, root, before.at, Date.now())
     return undefined
   }
-  const inputs = tracedInputs(root, cwd, throughOwnLinks(root, trace, before), before)
+  const inputs = tracedInputs(root, cwd, followed, before)
   // The packages an install made: it deleted what was there, and they aren't copied.
   const generated = generatedIn(root, trace)
   const made = new Set([...inputs.writes].filter(path => isInstalledDependency(path) && !generated.has(path)).map(packagesFolder).filter(folder => existsSync(join(root, folder)))), own = (path: string) => isInstalledDependency(path) && made.has(packagesFolder(path))
@@ -1187,7 +1206,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   }
   const replaced = Object.keys(outputs).filter(wasThere)
   if (!read && replaced.length === 0) return undefined
-  return { version: 9, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
+  return { version: 10, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
 }
 
 /** Whether this is a person's own machine: no host, no other CI. A reuse there may be wrong now and then, and `--force` is the answer. */
@@ -1249,7 +1268,7 @@ export const restoreOutputs = (root: string, record: Pick<TraceRecord, "outputs"
 export const readRecord = (root: string, key: string): TraceRecord | undefined => {
   try {
     const record = JSON.parse(readFileSync(join(cacheDirectory(root), `${key}.json`), "utf8")) as TraceRecord
-    return record.version === 9 ? record : undefined
+    return record.version === 10 ? record : undefined
   } catch {
     return undefined
   }

@@ -133,9 +133,9 @@ async fn untraced(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCod
     }
 }
 
-/// A record's own bytes, as text.
-fn bytes(of: &fspy::IpcPath) -> String {
-    of.strip_path_prefix("", |all| all.map(|all| all.to_string_lossy().into_owned())).unwrap_or_default()
+/// A path exactly as the program named it, or nothing when it isn't UTF-8: no JSON text can say it.
+fn text(of: &fspy::IpcPath) -> Option<String> {
+    of.strip_path_prefix("", |all| all.ok().and_then(|all| all.to_str().map(str::to_owned)))
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -220,83 +220,83 @@ async fn main() -> ExitCode {
     let mut git = BTreeSet::new();
     // macOS: how often each program started, less the starts that failed, and the programs the tracer got into.
     let (mut started, mut loaded) = (BTreeMap::<String, i64>::new(), BTreeSet::new());
+    let mut unnamed = false;
     let incomplete = match &tracker.finish() {
         Ok(accesses) => {
+            let mut name = |of: &fspy::IpcPath| text(of).unwrap_or_else(|| {
+                unnamed = true;
+                String::new()
+            });
             for access in accesses.iter() {
                 let (set, path) = match access {
                     PathAccess::Symlink { path, target } => {
-                        links.insert((format!("{path:?}"), format!("{target:?}")));
+                        links.insert((name(path), name(target)));
                         continue;
                     }
                     PathAccess::Rename { from, to } => {
-                        moves.insert((format!("{from:?}"), format!("{to:?}")));
+                        moves.insert((name(from), name(to)));
                         continue;
                     }
                     PathAccess::Started(path) => {
-                        *started.entry(format!("{path:?}")).or_default() += 1;
+                        *started.entry(name(path)).or_default() += 1;
                         continue;
                     }
                     PathAccess::Failed(path) => {
-                        *started.entry(format!("{path:?}")).or_default() -= 1;
+                        *started.entry(name(path)).or_default() -= 1;
                         continue;
                     }
                     PathAccess::Loaded(path) => {
-                        loaded.insert(format!("{path:?}"));
+                        loaded.insert(name(path));
                         continue;
                     }
                     PathAccess::GitRead { path, asked, listed } if git_apart => {
-                        git.insert((bytes(asked), format!("{path:?}"), listed));
+                        git.insert((name(asked), name(path), listed));
                         continue;
                     }
                     PathAccess::GitRead { path, listed, .. } => (if listed { &mut dirs } else { &mut reads }, path),
                     PathAccess::Read(path) => (&mut reads, path),
                     PathAccess::ReadDir(path) => (&mut dirs, path),
                     PathAccess::ReadWrite(path) => {
-                        reads.insert(format!("{path:?}"));
-                        entries.insert(format!("{path:?}"));
+                        reads.insert(name(path));
+                        entries.insert(name(path));
                         (&mut writes, path)
                     }
                     // A folder the command made is its output, like a file it wrote, never its input.
                     PathAccess::Mkdir(path) => {
-                        folders.insert(format!("{path:?}"));
+                        folders.insert(name(path));
                         (&mut writes, path)
                     }
                     PathAccess::Write(path) | PathAccess::RenameTarget(path) => {
-                        entries.insert(format!("{path:?}"));
+                        entries.insert(name(path));
                         (&mut writes, path)
                     }
                 };
-                // IpcPath's Debug is a quoted string; parse it back to keep escapes right.
-                set.insert(format!("{path:?}"));
+                set.insert(name(path));
             }
             // Neither what such a program read nor what it started is in the record.
             started.iter().find(|(path, times)| **times > 0 && !loaded.contains(*path)).map(|(unseen, _)| {
-                let program: String = serde_json::from_str(unseen).unwrap_or_else(|_| unseen.clone());
-                format!("it ran {program}, whose reads macOS hides")
+                format!("it ran {unseen}, whose reads macOS hides")
             })
         }
         Err(error) => Some(error.to_string()),
     };
-    let text = |quoted: String| -> String { serde_json::from_str(&quoted).unwrap_or(quoted) };
-    let parse = |set: BTreeSet<String>| -> Vec<String> { set.into_iter().map(text).collect() };
-    let pairs = |set: BTreeSet<(String, String)>| -> Vec<[String; 2]> {
-        set.into_iter().map(|(one, other)| [text(one), text(other)]).collect()
-    };
+    // One name that can't be written down may be any file.
+    let incomplete = if unnamed { Some("it used a file whose name isn't UTF-8".to_owned()) } else { incomplete };
     let mut body = serde_json::json!({
         "exitCode": code,
         "incomplete": incomplete,
-        "reads": parse(reads),
-        "readDirs": parse(dirs),
-        "writes": parse(writes),
-        "folders": parse(folders.difference(&entries).cloned().collect()),
-        "links": pairs(links),
-        "moves": pairs(moves),
+        "reads": reads,
+        "readDirs": dirs,
+        "writes": writes,
+        "folders": folders.difference(&entries).collect::<Vec<_>>(),
+        "links": links,
+        "moves": moves,
     });
     if git_apart {
         body["git"] = git.into_iter().map(|(asked, path, listed)| {
             let (asked, variables) = asked.split_once("\0\0").unwrap_or((&asked, ""));
             let list = |text: &str| -> Vec<String> { text.split_terminator('\0').map(str::to_owned).collect() };
-            serde_json::json!({ "asked": list(asked), "variables": list(variables), "path": text(path), "listed": listed })
+            serde_json::json!({ "asked": list(asked), "variables": list(variables), "path": path, "listed": listed })
         }).collect();
     }
     let path = PathBuf::from(&out);

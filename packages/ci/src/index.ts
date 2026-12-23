@@ -860,7 +860,7 @@ onCodeUse(use => {
     workflowCode.seen.add(`${use.kind} ${use.path}`)
   }
   const input = Trace.codeInput(root, use.kind, use.path)
-  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 9, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
+  if (input) target.commands.push(ran({ root, silent: true, stdout: "", stderr: "", record: { version: 10, command: "", ...input, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** A file a step's code read is its input, as one its command read is. The workflow's code may give what it read to a step it makes. */
@@ -877,7 +877,7 @@ const readByCode = (workspace: Workspace, path: string, answer: unknown) => Effe
     yield* Effect.logWarning(`${stepId}: not cached: it read '${file}', which may hold a secret: ${secret}`)
   }
   replay.commands.push(ran({ root, silent: true, stdout: "", stderr: "",
-    record: { version: 9, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
+    record: { version: 10, command: "", files: { [file]: Trace.fileDigest(root, file) }, dirs: {}, outputs: {}, folders: [], replaced: [] } }))
 })
 
 /** Before a step's first own operation: replays the step when its inputs are unchanged. */
@@ -1361,7 +1361,7 @@ const vitePlusRecord = (run: {
   const found = yield* Effect.tryPromise(async () => {
     const { stdout } = await promisify(execFile)(run.tracer, [file, "sh", "-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(run.name)}`],
       { cwd: run.workspace.cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: inheritedEnvironment() })
-    return { tasks: planTrace(stdout, root), vitePlus: JSON.parse(readFileSync(file, "utf8")) as Trace.RawTrace }
+    return { tasks: planTrace(stdout, root), vitePlus: Trace.rawTrace(readFileSync(file, "utf8")) }
   }).pipe(Effect.orElseSucceed(() => undefined), Effect.ensuring(Effect.sync(() => rmSync(directory, { recursive: true, force: true }))))
   if (!found) return "Vite+ didn't say what it read"
   const { tasks, vitePlus } = found
@@ -1694,7 +1694,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       return { result: outcome.result, record: undefined }
     }
     const result = outcome.result, ended = Date.now()
-    const trace = JSON.parse(readFileSync(run, "utf8")) as Trace.RawTrace
+    const trace = Trace.rawTrace(readFileSync(run, "utf8"))
     const reads = Trace.recordRun(root, cwd, command, trace, before, secretWrites, !!bindings, held)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
     const secret = reads && Trace.holdsSecret(secretWrites, root, reads)
@@ -3266,7 +3266,7 @@ const makeRuntime = (
               Trace.restored(secretWrites, root, stored)
               replayed = true
               stepReads.set(id, [stored])
-              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 9, command: "" } })])
+              work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 10, command: "" } })])
               return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
                 Effect.logInfo(`${command} ⚡ cached`).pipe(
                   Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
@@ -3309,7 +3309,7 @@ const makeRuntime = (
           }
           stepReads.set(id, [combined])
           try {
-            StepReplay.writeStep(root, key(), { version: 13, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
+            StepReplay.writeStep(root, key(), { version: 14, ...combined, given: given as Record<string, string>, event: EventInputs.recordEvent(event, eventFields(id)), value: stored })
           } catch {
             // The next run only loses the replay.
           }
