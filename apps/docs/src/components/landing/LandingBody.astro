@@ -184,7 +184,8 @@ const eventRuns = [
   event("webhook", 6300, '{"name":"rollback","body":{"version":"1.4.2"}}'), { text: "▸ rollback  $ echo rolling back to 1.4.2", at: 6800 }, { text: "✓ rollback", at: 7100 },
   event("flag_changed", 7900, '{"flag":"new-checkout","enabled":true}'), { text: "✓ announce new-checkout", at: 8300 },
 ]
-const projects = examples.filter(example => example !== "vite-react-cloudflare")
+// The race at the top comes last here: its tab is there for its neighbour.
+const projects = [...examples].sort((a, b) => Number(a === "vite-react-cloudflare") - Number(b === "vite-react-cloudflare"))
 ---
 <div class="chapters">
 

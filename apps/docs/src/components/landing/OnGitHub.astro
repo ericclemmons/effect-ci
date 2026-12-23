@@ -32,8 +32,11 @@ const cell = (side: "left" | "right", value?: Cell) => ({ side, ...(value ?? { n
       <div class:list={["cell", side, kind]} role="cell"><i aria-hidden="true">{n || ""}</i><i class="sign">{kind === "gone" ? "−" : kind === "new" ? "+" : ""}</i><code>{text}</code></div>)}</div>)}
   </div>
 </Window>
+<p class="print">Before: a typical workflow. After: the real one from our <a href="/examples/github/">GitHub guide</a>.</p>
 
 <style>
+  .print { margin: .8rem 0 0; font-size: .82rem; line-height: 1.45; color: var(--nb-muted-foreground); }
+  .print a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
   .heads { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); font-size: .82rem; color: var(--nb-foreground); border-bottom: 1px solid var(--nb-border); }
   .heads b { padding: .6rem 1rem; font-weight: 600; }
   .diff { padding-block: .4rem; font: .74rem/1.55 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
