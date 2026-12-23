@@ -301,6 +301,9 @@ const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "
   // Also of a push that failed.
   await rememberPush(root, revision, result)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
+  // Below it, the first error of each failed check.
+  const after = failed ? result.lines.slice(result.lines.indexOf(failed) + 1) : [], end = after.findIndex(line => !line.startsWith("  "))
+  const errors = end < 0 ? after : after.slice(0, end)
   const superseded = failed ? undefined : result.lines.find(line => /^↷ \S+ [0-9a-f]{7}: superseded by [0-9a-f]+$/.test(line) && !(alongside && line.startsWith(`↷ ${alongside} `)))
   const ok = result.status === 0 && !failed && !superseded, run = await pushedRun(result, ok, Date.now() - began, superseded !== undefined)
   // One that never reached a run is only Git's answer.
@@ -315,7 +318,7 @@ const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "
   if (superseded && result.status === 0)
     throw new CliFailure("CI_SUPERSEDED", ExitCode.workflowFailure, superseded, { lines: result.lines, ...approvals }, { ...facts, ...more })
   if (result.status !== 0 || failed) {
-    const message = failed ?? (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
+    const message = failed ? [failed, ...errors].join("\n") : (result.lines.length ? `git push was refused: ${result.lines.at(-1)}` : "git push failed")
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
       result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { lines: result.lines, ...approvals }, { ...facts, ...more })
   }
