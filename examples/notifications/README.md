@@ -5,16 +5,22 @@ message up to date while it runs.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-Set the tokens in your shell, then run on `main`:
+Your Discord webhook's address ends in its token. Write the address without it in
+`.agents/ci.ts`. Set the tokens in your shell:
 
 ```sh
 export SLACK_BOT_TOKEN=xoxb-…
-export DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/…
+export DISCORD_TOKEN=…
 ```
+
+Then run it on `main`:
 
 ```sh
 ci run
 ```
+
+It posts from `ci run`, in your shell or in GitHub Actions. A push to your own host doesn't
+post yet.
 
 Discord gets one message, then edits it after each event:
 

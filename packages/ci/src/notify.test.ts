@@ -1,13 +1,19 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
 import * as CI from "./index.ts"
 import { ReadStepsAhead, type StepAhead } from "./internal.ts"
+import * as Discord from "./discord.ts"
+import * as GoogleChat from "./google-chat.ts"
+import { NotifierSecrets, Notifier, RunEvent, type NotifierLayer } from "./notify.ts"
 import * as Slack from "./slack.ts"
 import { localRunEnv } from "./local-run-env.test-support.ts"
 
@@ -38,6 +44,9 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const { port } = server.address() as AddressInfo
+  // The example posts to discord.com: here, that is this server.
+  const directory = mkdtempSync(join(tmpdir(), "effect-ci-notify-")), discord = join(directory, "discord.mjs")
+  writeFileSync(discord, `const real = fetch; globalThis.fetch = (input, init) => real(String(input).replace("https://discord.com", "http://127.0.0.1:${port}"), init)`)
   try {
     // --force: an earlier run of this shared example would replay every step.
     const run = spawn(process.execPath, [cli, "run", "--force", "--format=text"], {
@@ -48,7 +57,8 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
         GITHUB_REF: "refs/heads/main",
         AI_AGENT: "",
         CI: "",
-        DISCORD_WEBHOOK_URL: `http://127.0.0.1:${port}/api/webhooks/1/token`,
+        NODE_OPTIONS: `--import ${discord}`,
+        DISCORD_TOKEN: "token",
         EFFECT_CI_APPROVAL: "approved",
         SLACK_BOT_TOKEN: "",
       },
@@ -61,13 +71,42 @@ test("ci run posts the run to a Discord webhook and updates it in place", async 
     assert.equal(code, 0, stderr)
     assert.match(stderr, /⚠ slack: SLACK_BOT_TOKEN is not set, so this run does not post to Slack/)
     assert.deepEqual(requests.map(({ method, url }) => `${method} ${url}`).slice(0, 2), [
-      "POST /api/webhooks/1/token?wait=true",
-      "PATCH /api/webhooks/1/token/messages/42",
+      "POST /api/webhooks/123/token?wait=true",
+      "PATCH /api/webhooks/123/token/messages/42",
     ])
     assert.ok(requests.slice(1).every(({ method }) => method === "PATCH"))
     assert.deepEqual(lines(requests.at(-1)?.content), lines(final))
   } finally {
     server.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("Discord and Google Chat take the address without its secret part, and say so, without showing it, when it has one", async () => {
+  const sent: Array<string> = [], original = globalThis.fetch
+  globalThis.fetch = async (input) => { sent.push(String(input)); return Response.json({ id: "42" }) }
+  const post = (layer: NotifierLayer, value?: string) => Effect.runPromise(Effect.gen(function* () {
+    yield* (yield* Notifier).notify(RunEvent.Finished({ workflow: "ci", conclusion: "success" }))
+  }).pipe(Effect.provide(layer), Effect.provideService(NotifierSecrets, { resolve: (name) => Effect.succeed(Redacted.make(value ?? `placeholder-${name}`)) }),
+    Effect.match({ onSuccess: () => "posted", onFailure: String })))
+  try {
+    assert.equal(await post(Discord.layer({ webhook: "https://discord.com/api/webhooks/123/" })), "posted")
+    assert.equal(await post(GoogleChat.layer({ webhook: "https://chat.googleapis.com/v1/spaces/A/messages?key=k" })), "posted")
+    assert.deepEqual(sent, ["https://discord.com/api/webhooks/123/placeholder-DISCORD_TOKEN?wait=true",
+      "https://chat.googleapis.com/v1/spaces/A/messages?key=k&token=placeholder-GOOGLE_CHAT_TOKEN&messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"])
+    for (const [layer, name] of [[Discord.layer({ webhook: "https://discord.com/api/webhooks/123/canary" }), "DISCORD_TOKEN"],
+      [GoogleChat.layer({ webhook: "https://chat.googleapis.com/v1/spaces/A/messages?key=k&token=canary" }), "GOOGLE_CHAT_TOKEN"]] as const) {
+      const said = await post(layer)
+      assert.match(said, new RegExp(`the secret ${name}`))
+      assert.doesNotMatch(said, /canary/)
+    }
+    assert.equal(sent.length, 2)
+    for (const copied of ["a%3D", "a="]) {
+      await post(GoogleChat.layer({ webhook: "https://chat.googleapis.com/v1/spaces/A/messages?key=k" }), copied)
+      assert.match(sent.at(-1)!, /&token=a%3D&/, `a token copied as ${copied}`)
+    }
+  } finally {
+    globalThis.fetch = original
   }
 })
 

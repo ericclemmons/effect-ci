@@ -6,7 +6,7 @@ import { Notifier, NotifierSecrets, RunEvent, type NotifierLayer } from "./notif
 /**
  * Pushes to your phone through ntfy (https://ntfy.sh, or your own server) when a
  * run waits for approval, and when it ends. An approval's Approve and Reject
- * buttons answer it with one tap. Reads an access token from the host secret
+ * buttons answer it with one tap. Reads an access token from the secret
  * `NTFY_TOKEN` when the topic needs one.
  */
 export const layer = (options: {

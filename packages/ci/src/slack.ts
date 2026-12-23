@@ -8,7 +8,7 @@ import * as SlackCard from "./slack-card.ts"
  * Posts each run to a Slack channel as the hosted app's run card: a summary
  * message with the run's progress, repository@commit and dashboard, and one
  * thread reply with the step list and approval buttons. Both update in place.
- * Reads the bot token from the host secret `SLACK_BOT_TOKEN`; the bot needs
+ * Reads the bot token from the secret `SLACK_BOT_TOKEN`; the bot needs
  * `chat:write` and must be in the channel.
  */
 export const layer = (options: { readonly channel: string }): NotifierLayer => Layer.effect(Notifier, Effect.gen(function* () {

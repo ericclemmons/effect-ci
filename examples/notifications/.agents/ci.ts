@@ -30,4 +30,4 @@ export default CI.on({
     yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
   MergeQueue: CI.all([lint, build]),
-}).pipe(CI.provide(Slack.layer({ channel: "#deploys" }), Discord.layer))
+}).pipe(CI.provide(Slack.layer({ channel: "#deploys" }), Discord.layer({ webhook: "https://discord.com/api/webhooks/123" })))

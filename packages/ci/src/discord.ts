@@ -5,13 +5,21 @@ import { Notifier, NotifierSecrets, NotifierUnavailable, runSummary, type Notifi
 
 /**
  * Posts each run to a Discord channel as one message that updates as steps
- * finish. Reads the channel webhook from the host secret `DISCORD_WEBHOOK_URL`.
+ * finish. `webhook` is the channel's webhook without its last part, such as
+ * `https://discord.com/api/webhooks/123`. That last part is the secret
+ * `DISCORD_TOKEN`.
  */
-export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* () {
+export const layer = (options: { readonly webhook: string }): NotifierLayer => Layer.effect(Notifier, Effect.gen(function* () {
+  const unavailable = (why: string) => new NotifierUnavailable({ message: `discord: ${why}, so this run does not post to Discord` })
+  const webhook = options.webhook.replace(/\/$/, "")
+  // Never echo it: with its last part it is the secret.
+  if (!/\/webhooks\/\d+$/.test(webhook)) {
+    return yield* unavailable("webhook ends with the webhook's number, as in https://discord.com/api/webhooks/123, and the part after it is the secret DISCORD_TOKEN")
+  }
   const secrets = yield* NotifierSecrets
-  const webhook = yield* secrets.resolve("DISCORD_WEBHOOK_URL").pipe(
+  const token = yield* secrets.resolve("DISCORD_TOKEN").pipe(
     Effect.filterOrFail((value) => Redacted.value(value) !== ""),
-    Effect.mapError(() => new NotifierUnavailable({ message: "discord: DISCORD_WEBHOOK_URL is not set, so this run does not post to Discord" })),
+    Effect.mapError(() => unavailable("DISCORD_TOKEN is not set")),
   )
   const summary = runSummary()
   let messageId: string | undefined
@@ -22,9 +30,9 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
     notify: (event) => Effect.tryPromise(async () => {
       const content = summary.add(event).slice(0, 2000)
       if (content === posted) return
-      const url = new URL(Redacted.value(webhook))
+      const url = new URL(`${webhook}/${Redacted.value(token)}`)
       if (messageId) {
-        url.pathname = `${url.pathname.replace(/\/$/, "")}/messages/${messageId}`
+        url.pathname = `${url.pathname}/messages/${messageId}`
       } else {
         url.searchParams.set("wait", "true")
       }
