@@ -960,6 +960,7 @@ const setupImage = async (environment: Environment, exports: unknown, repo: stri
   const id = `${dependencyRunId(build.name, Date.now())}-setup-${Date.now().toString(36)}`;
   await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: remote, ref: `refs/heads/${branch}`, revision: build.revision,
     build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters });
+  await imageStore(exports).buildingDependencyImage(repo, { name: build.name, run: id, at: Date.now() });
   console.info("[dependencies] setup build started", { id, repo });
   return { message, instanceId: id };
 };
@@ -994,7 +995,10 @@ const startDependencies = async (environment: Environment, exports: unknown, par
       // Already created today (a concurrent landing, or a failed attempt): that one stands.
       await effectCIWorkflow({ exports }).create({ id, params: { trigger: "remote", repository: parameters.repository, ref: parameters.ref,
         revision: parameters.revision, build: { image: build.name }, dependencyBuild: build.dependencies } as unknown as GitHubCloudflare.WorkflowParameters })
-        .then(() => console.info("[dependencies] build started", { id, repo }), error => console.info("[dependencies] build not started", { id, error: String(error) }));
+        .then(async () => {
+          await store.buildingDependencyImage(slot, { name: build.name, run: id, at: Date.now() });
+          console.info("[dependencies] build started", { id, repo });
+        }).catch(error => console.info("[dependencies] build not started", { id, error: String(error) }));
     }
     console.info("[dependencies]", { repo, revision: parameters.revision, ms: Date.now() - started, image: choice.imageRef, reason: choice.reason });
     return choice;

@@ -149,15 +149,20 @@ export class Host extends DurableObject<HostEnvironment> {
   }
   /** `image` is the repository's now. The one it replaces is deleted by a later build: running checks may still start from it. */
   async setDependencyImage(repo: string, image: NonNullable<DependencyImage["image"]>, now: number): Promise<void> {
-    const previous = (await this.dependencyImage(repo))?.image;
+    const { image: previous, building } = await this.dependencyImage(repo) ?? {};
     // By name, its registry tag: built again, a name is one tag, now of the new image.
     if (previous && previous.name !== image.name) await this.ctx.storage.put(`#dependencies-unused/${previous.name}`, now);
     await this.ctx.storage.delete(`#dependencies-unused/${image.name}`);
-    await this.ctx.storage.put(`#dependencies/${repo}`, { image } satisfies DependencyImage);
+    await this.ctx.storage.put(`#dependencies/${repo}`, { image, ...(building && building.name !== image.name ? { building } : {}) } satisfies DependencyImage);
+  }
+  /** A build started: until it ends, runs without an image say so. */
+  async buildingDependencyImage(repo: string, building: NonNullable<DependencyImage["building"]>): Promise<void> {
+    await this.ctx.storage.put(`#dependencies/${repo}`, { ...await this.dependencyImage(repo), building } satisfies DependencyImage);
   }
   /** A failed build is recorded: the image in use stays, and it isn't one no run started from. */
   async failDependencyImage(repo: string, failed: NonNullable<DependencyImage["failed"]>): Promise<void> {
-    await this.ctx.storage.put(`#dependencies/${repo}`, { ...await this.dependencyImage(repo), failed } satisfies DependencyImage);
+    const { building, ...current } = await this.dependencyImage(repo) ?? {};
+    await this.ctx.storage.put(`#dependencies/${repo}`, { ...current, failed, ...(building && building.name !== failed.name ? { building } : {}) } satisfies DependencyImage);
     const builds = await this.ctx.storage.get<DependencyBuilds>(`#dependencies-attempts/${repo}`);
     if (builds) await this.ctx.storage.put(`#dependencies-attempts/${repo}`, { ...builds, unusedImages: builds.unusedImages.filter(name => name !== failed.name) });
   }
