@@ -1,5 +1,8 @@
 # Build and run your app’s Docker image in CI
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Run a project's Dockerfile inside a Cloudflare CI container.
 
 This builds an inner project image; [custom runner images](../custom-runner-image)

@@ -177,6 +177,7 @@ overrides:
   cf@1.0.0-beta.12>miniflare: 5.20261023.1-beta
   miniflare: 5.20261201.0-beta
   workerd: 1.20261201.1
+  effect-ci: link:packages/ci
 
 importers:
 
@@ -203,6 +204,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:packages/ci
+        version: link:packages/ci
       oxlint:
         specifier: 1.98.0
         version: 1.98.0(oxlint-tsgolint@7.1.2000)(vite-plus@1.11.1(@astrojs/compiler-rs@0.5.2)(@types/node@26.6.3)(oxlint-tsgolint@7.1.2000)(typescript@7.1.1-rc))
@@ -475,30 +479,27 @@ importers:
 
   examples/approval-split:
     devDependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/artifacts-source:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -521,12 +522,12 @@ importers:
 
   examples/cache-policy:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -549,12 +550,12 @@ importers:
 
   examples/cloudflare-runner:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -577,15 +578,15 @@ importers:
 
   examples/cloudflare-toolchain:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       '@effect-ci/local-container':
         specifier: workspace:*
         version: link:../../packages/local-container
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -608,12 +609,12 @@ importers:
 
   examples/containerless-site:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -634,7 +635,7 @@ importers:
         specifier: 0.19.0
         version: 0.19.0
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
       vite:
         specifier: ^7.1.12
@@ -642,12 +643,12 @@ importers:
 
   examples/custom-runner-image:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -702,12 +703,12 @@ importers:
 
   examples/docker-in-docker:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -730,15 +731,15 @@ importers:
 
   examples/durable-object-source:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -761,15 +762,15 @@ importers:
 
   examples/dynamic-project-checks:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../../packages/cloudflare-dynamic-worker
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -792,9 +793,6 @@ importers:
 
   examples/dynamic-worker-checks:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare-dynamic-worker':
         specifier: workspace:*
         version: link:../../packages/cloudflare-dynamic-worker
@@ -804,6 +802,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       prettier:
         specifier: 3.6.2
         version: 3.6.2
@@ -844,9 +845,6 @@ importers:
       '@effect-ci/app':
         specifier: workspace:*
         version: link:../../apps/effect-ci
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
@@ -856,6 +854,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
@@ -869,30 +870,27 @@ importers:
 
   examples/exported-actions:
     devDependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/github-cloudflare-ci:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/github-cloudflare':
         specifier: workspace:*
         version: link:../../packages/github-cloudflare
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
@@ -906,15 +904,15 @@ importers:
 
   examples/gitlab-source:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -948,9 +946,6 @@ importers:
       '@effect-ci/app':
         specifier: workspace:*
         version: link:../../apps/effect-ci
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
@@ -963,6 +958,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
@@ -988,18 +986,15 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
       cf:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.3)
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1017,32 +1012,26 @@ importers:
 
   examples/notifications:
     devDependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/npm-publish:
     devDependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/oidc-cf:
@@ -1060,7 +1049,7 @@ importers:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
       vite:
         specifier: ^7.1.12
@@ -1102,12 +1091,12 @@ importers:
 
   examples/package-manager-cache:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1130,15 +1119,15 @@ importers:
 
   examples/r2-source:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1161,12 +1150,12 @@ importers:
 
   examples/secret-outbound:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1189,12 +1178,12 @@ importers:
 
   examples/snapshot-fanout:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1217,18 +1206,18 @@ importers:
 
   examples/source-providers:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/supersede-by-inputs: {}
@@ -1244,9 +1233,6 @@ importers:
       '@effect-ci/app':
         specifier: workspace:*
         version: link:../../../apps/effect-ci
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../../packages/cloudflare
@@ -1256,6 +1242,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../../packages/ci
+        version: link:../../../packages/ci
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
@@ -1281,18 +1270,15 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
       cf:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.3)
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1312,18 +1298,15 @@ importers:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
         version: 5.20261001.1
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
-      '@effect-ci/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
       cf:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.3)
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
       typescript:
         specifier: 'catalog:'
         version: 7.1.1-rc
@@ -1333,40 +1316,41 @@ importers:
 
   examples/traced-cache:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
+      effect-ci:
+        specifier: link:../../packages/ci
         version: link:../../packages/ci
     devDependencies:
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/turbo-ci:
+    dependencies:
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.3
-      effect-ci:
-        specifier: workspace:*
-        version: link:../../packages/effect-ci
       typescript:
-        specifier: ~7.1.1-rc
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
 
   examples/turbo-distributed:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
       '@effect-ci/local-container':
         specifier: workspace:*
         version: link:../../packages/local-container
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1398,9 +1382,6 @@ importers:
       '@effect-ci/app':
         specifier: workspace:*
         version: link:../../apps/effect-ci
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
@@ -1413,6 +1394,9 @@ importers:
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261001.1
@@ -1426,12 +1410,9 @@ importers:
 
   examples/turborepo-cache:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
+      effect-ci:
+        specifier: link:../../packages/ci
         version: link:../../packages/ci
-      '@effect-ci/cloudflare':
-        specifier: workspace:*
-        version: link:../../packages/cloudflare
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9
@@ -1446,7 +1427,7 @@ importers:
         specifier: 1.0.0-rc.7
         version: 1.0.0-rc.7(@types/node@26.6.3)
       typescript:
-        specifier: 'catalog:'
+        specifier: 7.1.1-rc
         version: 7.1.1-rc
       vite:
         specifier: ^7.1.12
@@ -1454,15 +1435,15 @@ importers:
 
   examples/verification-evidence:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/github':
         specifier: workspace:*
         version: link:../../packages/github
       effect:
         specifier: 4.2.1
         version: 4.2.1
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@types/node':
         specifier: ^26.6.3
@@ -1476,12 +1457,12 @@ importers:
 
   examples/vite-plus-cache:
     dependencies:
-      '@effect-ci/ci':
-        specifier: workspace:*
-        version: link:../../packages/ci
       '@effect-ci/cloudflare':
         specifier: workspace:*
         version: link:../../packages/cloudflare
+      effect-ci:
+        specifier: link:../../packages/ci
+        version: link:../../packages/ci
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: 2.0.0-rc.9

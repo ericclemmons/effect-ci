@@ -1,5 +1,8 @@
 # Install once and run checks in parallel
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Install once, then give parallel checks independent copies of the prepared files.
 
 The snippets on this page come from this example's files, which CI runs end to

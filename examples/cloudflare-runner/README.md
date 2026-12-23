@@ -1,5 +1,8 @@
 # Resume a Cloudflare build from a saved step
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Run checkout, install, and build as durable actions without handling snapshot IDs.
 
 The Cloudflare runner checkpoints each action's workspace and restores it after
