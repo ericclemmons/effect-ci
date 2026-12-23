@@ -76,6 +76,19 @@ test("a timeline shows the real calls of a push's runs, the Container's own in p
   assert.equal(renderTimeline(timeline, { colour: true }).replace(/\x1b\[[\d;]+m/g, ""), plain)
 })
 
+test("an install that wasn't started, as the image had everything, is no install", () => {
+  const events = (dependencies: string) => [
+    { type: "step_completed", timestamp: at(1), stepName: 'command:["test",1]:launch-1', output: { exec: "pnpm install --frozen-lockfile", install: true, spans: [] } },
+    { type: "wait_started", timestamp: at(1), stepName: 'command:["test",1]:result-1' }, { type: "wait_completed", timestamp: at(2), stepName: 'command:["test",1]:result-1' },
+    { type: "step_completed", timestamp: at(3), stepName: 'command:["test",2]:launch-1', output: { exec: "ci run test", spans: [] } },
+    { type: "wait_started", timestamp: at(3), stepName: 'command:["test",2]:result-1' }, { type: "wait_completed", timestamp: at(4), stepName: 'command:["test",2]:result-1' },
+    { type: "step_completed", timestamp: at(4), stepName: 'check:"test"-1', output: { check: "test", result: "passed", dependencies } },
+  ]
+  const names = (dependencies: string) => timelineOf([{ id: "x", events: events(dependencies) }]).rows.filter(row => row.where === "exec").map(row => row.name)
+  assert.deepEqual(names("ready"), ["dependencies ready", "ci run test"])
+  assert.deepEqual(names("installed"), ["pnpm install --frozen-lockfile", "ci run test"])
+})
+
 test("with the push's own times, 0 is the stored code: PUSH before it, CI after it, two totals; and a question that wasn't clear is its check's step", () => {
   const timeline = timelineOf([{ id: "branch", events: [
     { type: "workflow_queued", timestamp: at(1) }, { type: "workflow_running", timestamp: at(2) },
