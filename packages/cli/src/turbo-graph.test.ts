@@ -86,7 +86,7 @@ test("examples/turbo-ci: Turborepo's plan is the plan, and one run does it", () 
   assert.equal(early.status, 0, early.output)
   assert.match(early.output, /○ turbo run build depends on install\n  \$ turbo run build\n/)
   assert.match(early.output, /Turborepo isn't installed here, so its tasks aren't in this plan/)
-  assert.match(at.ci("list").output, /ci run build\n +ci run lint\n +ci run test/)
+  assert.match(at.ci("list").output, /ci run build\n +ci run deploy\n +ci run lint\n +ci run test/)
   assert.match(at.ci("run").output, /Choose a step/)
 
   // It installs first, so a run needs nothing done before it.
