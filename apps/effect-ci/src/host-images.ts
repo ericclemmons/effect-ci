@@ -262,7 +262,12 @@ export const writtenBuildCommand = (image: string, dockerfile: string, base?: Re
   `${dockerfile}DEPENDENCIES_DOCKERFILE`,
   ".git", ".effect-ci/cache", "DEPENDENCIES_INPUTS",
   // The tracer keeps what an install reads in shared memory: Docker gives a build 64 MB.
-  `docker build --shm-size 2g --platform linux/amd64 --file "$d/Dockerfile" --tag effect-ci/${image} . || exit $?`,
+  "{",
+  `docker build --shm-size 2g --platform linux/amd64 --file "$d/Dockerfile" --tag effect-ci/${image} . 2>&1; echo $? > "$d/exit"
+} | tee "$d/log" >&2`,
+  // Docker ends a failed build with the whole Dockerfile, twice: longer than the end of an output that a run keeps. So
+  // what the failed command printed last comes again after it, without a login in an address or Node's stack.
+  `r=$(cat "$d/exit"); [ "$r" = 0 ] || { echo "the build's last lines:"; grep -aE '^#[0-9]+ [0-9.]+ .*[^ ]' "$d/log" | grep -vE '^#[0-9]+ [0-9.]+ +[0-9]+: 0x' | tail -n 20 | sed -E 's#//[^/[:space:]]*@#//…@#g' | cut -c1-300; exit "\${r:-1}"; } >&2`,
   buildProcessesGone,
 ].join("\n")
 

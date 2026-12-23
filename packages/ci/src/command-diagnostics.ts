@@ -22,7 +22,7 @@ export const plainText = (text: string): string =>
 export const unprefixed = (line: string): string => line.replace(/^ {2}\S.{0,100}? │ /, "")
 /** Whether a line of a tool's output names what failed: a test, a type error, an exception. */
 export const namesFailure = (line: string): boolean =>
-  /^\s*(?:FAIL(?:ED)?\b|--- FAIL\b|[✗✖×●] \S|not ok \d|E {3}\S|error\b)|(?:^|[\s:])error(?: TS\d+|\[\w+\])?:|(?:^|\s)[A-Z]\w*(?:Error|Exception)(?: \[\w+\])?:/.test(unprefixed(line))
+  /^\s*(?:FAIL(?:ED)?\b|--- FAIL\b|[✗✖×●] \S|FATAL ERROR:|not ok \d|E {3}\S|error\b)|(?:^|[\s:])error(?: TS\d+|\[\w+\])?:|(?:^|\s)[A-Z]\w*(?:Error|Exception)(?: \[\w+\])?:/.test(unprefixed(line))
 /** The exit code of the project's own command: `effect-ci run` itself ends with 1, and says the command's in its error. */
 export const ownExitCode = (exitCode: number, stderr: string): number =>
   exitCode === 0 ? 0 : Number([...plainText(stderr.slice(-32768)).matchAll(/^Error \[CI_\w+\]: Command failed \((\d+)\)/gm)].at(-1)?.[1]) || exitCode
