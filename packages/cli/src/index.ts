@@ -730,6 +730,8 @@ interface ParsedInvocation {
   readonly step?: string
   /** Steps the run fails with, even where the one asked for goes on without them. */
   readonly needs: ReadonlyArray<string>
+  /** A host's plan says that `step` and `needs` are as ci.ts made them. */
+  readonly loaded: boolean
   /** Number of `-v` flags: 1 logs step details, 2 or more also logs debug details. */
   readonly verbose: number
   readonly force: boolean
@@ -790,6 +792,7 @@ const parseInvocation = (
         log: { type: "string" },
         step: { type: "string" },
         needs: { type: "string", multiple: true },
+        loaded: { type: "boolean" },
       },
       strict: true,
     })
@@ -834,6 +837,7 @@ const parseInvocation = (
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--force only applies to ci run")
 
   const step = parsed.values.step as string | undefined
+  if (parsed.values.loaded && step === undefined) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--loaded only applies to ci run --step <id>")
   if (parsed.values.needs !== undefined && step === undefined) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--needs only applies to ci run --step <id>")
   if (step !== undefined && (command !== "run" || !step))
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--step takes the id of a step to run: ci run --step <id>")
@@ -860,6 +864,7 @@ const parseInvocation = (
     ...(target ? { target } : {}),
     ...(step === undefined ? {} : { step }),
     needs: (parsed.values.needs as ReadonlyArray<string> | undefined) ?? [],
+    loaded: parsed.values.loaded === true,
   }
 }
 
@@ -1324,32 +1329,31 @@ const failedChecks = (): ReadonlyArray<CIInternal.FailedCheck> | undefined => {
 /** The workflow's own step `id`, for this run's event: found by planning it, so it needs no export, and
  * another step with that id, or the step before a `CI.rollback` was added, never stands in for it.
  * `needs` are steps the workflow asks for that `id` runs too: one it didn't get to runs after it. */
-const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: ReadonlyArray<string>, workflowPath: string, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
-  const asked = new Map<string, CIInternal.AskedStep>(), { readVariables } = CIInternal, before = new Set(readVariables)
-  let routed = false
-  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(CIInternal.Routed, () => { routed = true }), Effect.provideService(MinimumLogLevel, "None"))), {
+const stepWorkflow = async (workflow: CI.Workflow<unknown>, id: string, needs: ReadonlyArray<string>, loaded: boolean, workflowPath: string, options: CI.RunOptions): Promise<CI.Workflow<unknown>> => {
+  // The host's plan already found it, as ci.ts made it. Run by itself, as an exported one: the workflow's code doesn't run here, so it leaves
+  // nothing behind, and only what the step reads of the event counts. Not where that code may hand it something.
+  if (loaded) {
+    const { loadedSteps } = CIInternal, step = loadedSteps.get(id), others = needs.map((other) => loadedSteps.get(other))
+    if (step && others.every((other) => other !== undefined) && handedValues(workflowPath) === undefined) return oneStep(workflow, id, step, others)
+  }
+  const asked = new Map<string, CIInternal.AskedStep>()
+  await Effect.runPromise(CI.run(CI.workflow(workflow.id, workflow.effect.pipe(Effect.provideService(CIInternal.StepsAsked, asked), Effect.provideService(MinimumLogLevel, "None"))), {
     ...options, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {},
   }).pipe(Effect.provideService(CIInternal.ChecksAsked, failedChecks()))).catch((error: unknown) => { if (!asked.has(id)) throw error })
-  if (routed) CIInternal.reportField("_tag")
-  // What the plan used of the event chose the steps, and the event of another run chooses again. This step is the same one whatever
-  // chose it, so as with an exported one only what it uses itself counts, once it runs. Not where the workflow may hand it something.
-  const same = (each: string) => { const step = asked.get(each)?.step; return step !== undefined && step === CIInternal.loadedSteps.get(each) }
-  if (readVariables.size > before.size && [id, ...needs].every(same) && handedValues(workflowPath) === undefined) {
-    readVariables.clear()
-    for (const name of before) readVariables.add(name)
-  }
   const found = asked.get(id)
   if (!found) throw new CliFailure("CI_UNKNOWN_TARGET", ExitCode.usage, `The workflow runs no step '${id}' for this event`, { available: [...asked.keys()].sort() })
   // Planned, it holds what an earlier step returns in a plan, not what it really returned.
   if (found.inline)
     throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `The workflow makes step '${id}' while it runs: move it out of the workflow, or run the whole workflow`)
-  const others = needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] })
-  return CI.workflow(`${workflow.id}/${id}`, function* () {
-    const value = yield* found.step
+  return oneStep(workflow, id, found.step, needs.flatMap((other) => { const step = asked.get(other); return step && !step.inline ? [step.step] : [] }))
+}
+
+const oneStep = (workflow: CI.Workflow<unknown>, id: string, step: CIInternal.AskedStep["step"], others: ReadonlyArray<CIInternal.AskedStep["step"]>): CI.Workflow<unknown> =>
+  CI.workflow(`${workflow.id}/${id}`, function* () {
+    const value = yield* step
     for (const other of others) yield* other
     return value
   }).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
-}
 
 const list = (program: Program, format: OutputFormat): void => {
   const targets = Object.keys(runTargets(program.steps)).sort()
@@ -1445,7 +1449,7 @@ export const main = async (
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
     if (invocation.command === "run" && CIInternal.onHost())
       only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
-    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, workflowPath, configured)
+    const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, invocation.loaded, workflowPath, configured)
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && !CIInternal.onHost()) {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)

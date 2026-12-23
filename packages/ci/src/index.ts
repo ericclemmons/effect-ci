@@ -32,7 +32,7 @@ import { isOwnQuestion, makeNotifiers, type NotifierLayer } from "./notify.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, Routed, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
@@ -253,6 +253,8 @@ export interface PlanNode {
   readonly optional: boolean
   /** The export name `effect-ci run` runs exactly this step by. Absent when ci.ts doesn't export it. */
   readonly target?: string
+  /** Without an export: the very step ci.ts made as it loaded. The workflow added nothing, such as a rollback. */
+  readonly loaded?: true
   /** The workflow makes it while it runs, so it may hold what an earlier step returned. */
   readonly inline?: true
   /** The workflow asks for it after a step gave it a value only a run knows, so a run may do without it, or do more. Or it gives that value. */
@@ -2264,6 +2266,12 @@ const actionDefinitions = new WeakMap<object, StepDefinition>()
 const madeInRun = (definition: StepDefinition | undefined): boolean =>
   !!definition && (definition.inline === true || (!!definition.rollback && madeInRun(actionDefinitions.get(definition.rollback.effect as object))))
 
+/** It is the one step ci.ts made with this id as it loaded, as it made it. */
+const asLoaded = (id: string, definition: StepDefinition | undefined): boolean => {
+  const step = loadedSteps.get(id)
+  return !!step && !!definition && actionDefinitions.get(step) === definition
+}
+
 const registerDefinition = (runtime: RuntimeShape, definition: StepDefinition): void => {
   const existing = runtime.definitions.get(definition.id)
   if (existing && existing !== definition &&
@@ -2749,11 +2757,11 @@ export const on: {
   (handlers: EventHandlers): Workflow<void>
 } = (first: ReadonlyArray<EventTag> | EventHandlers, shared?: EventHandler<any>): Workflow<void> => {
   const handlers: EventHandlers = Array.isArray(first) ? Object.fromEntries(first.map(tag => [tag, shared])) : first as EventHandlers
-  const effect: Workflow<void>["effect"] = Effect.flatMap(Effect.all([WorkflowEvent, Routed]), ([event, routed]) => {
+  const effect: Workflow<void>["effect"] = Effect.flatMap(WorkflowEvent, (event) => {
     const { _tag: tag } = EventInputs.unwatched(event)
     const handler = handlers[tag] as EventHandler<any> | undefined
     // Which handler runs, not what its steps do: what a host runs of this workflow depends on it, unless all events share one.
-    if (Object.values(handlers).some(each => each !== handler)) routed()
+    if (Object.values(handlers).some(each => each !== handler)) EventInputs.reportField("_tag")
     if (!handler) return Effect.void
     // A handler may be or return another workflow (`Push: checks`): run it, as `yield*` would.
     return Effect.asVoid(bodyToEffect(() => {
@@ -4158,7 +4166,7 @@ const toPlan = (
       ...(node.approvals.length ? { approvals: node.approvals.map((approval) => ({ ...approval })) } : {}),
       ...(node.kind ? { kind: node.kind } : {}),
       optional: isOptional(node.id),
-      ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
+      ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : asLoaded(node.id, runtime.definitions.get(node.id)) ? { loaded: true as const } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
       ...setBy(runtime.definitions.get(node.id)),

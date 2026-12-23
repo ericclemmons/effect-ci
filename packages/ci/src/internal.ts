@@ -34,7 +34,6 @@ export { groupRuns as stepGroupRuns, transition as stepGroupTransition, type Gro
 import type { FailedCheck } from "./plan-checks.ts"
 export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
-import { reportField } from "./event-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
@@ -49,8 +48,6 @@ export const stepDefinitions = new WeakMap<object, { readonly id: string; readon
 export interface AskedStep { readonly step: Effect.Effect<unknown, unknown, any>; readonly inline: boolean }
 /** The one step ci.ts made with an id while it loaded. Undefined where it made more: the event may pick. */
 export const loadedSteps = new Map<string, Effect.Effect<unknown, unknown, any> | undefined>()
-/** Told that the event picked the handler that runs. */
-export const Routed = Context.Reference<() => void>("@effect-ci/Routed", { defaultValue: () => () => reportField("_tag") })
 /** Gathers every step a plan asks for, by id: exactly the one the workflow yields, exported or not. */
 export const StepsAsked = Context.Reference<Map<string, AskedStep> | undefined>("@effect-ci/StepsAsked", { defaultValue: () => undefined })
 /** A host asks a plan which checks to run, given those that failed. Undefined: nobody asks. */

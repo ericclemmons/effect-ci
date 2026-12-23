@@ -1117,8 +1117,8 @@ const realProject = (t: TestContext, workflow: string, steps?: string) => {
   const on = (event: string, ref: string) => {
     const at = `${event} ${ref}`, plan = plans.get(at) ?? plans.set(at, JSON.parse(ci(["plan", "--format=json"], { EFFECT_CI_FAILED_CHECKS: "[]", EFFECT_CI_EVENT: event, GITHUB_REF: ref }))).get(at)!;
     return { secrets: [], plan: () => JSON.stringify({ plan }), names: (check: string, given: Readonly<Record<string, string>>) => {
-      const { target } = plan.plan.nodes.find(({ id }: { readonly id: string }) => id === check);
-      said.push(...ci(["run", ...(target ? [target] : [`--step=${check}`]), "--format=text"], { ...given, EFFECT_CI_IMAGE: "", EFFECT_CI_HOST_CHECK: "1", EFFECT_CI_HOST_VARIABLES: told }).match(/target=\w+$/gm) ?? []);
+      const { target, loaded } = plan.plan.nodes.find(({ id }: { readonly id: string }) => id === check);
+      said.push(...ci(["run", ...(target ? [target] : [`--step=${check}`, ...(loaded ? ["--loaded"] : [])]), "--format=text"], { ...given, EFFECT_CI_IMAGE: "", EFFECT_CI_HOST_CHECK: "1", EFFECT_CI_HOST_VARIABLES: told }).match(/target=\w+$/gm) ?? []);
       return JSON.parse(readFileSync(told, "utf8"));
     } };
   };
@@ -1157,4 +1157,29 @@ const build = CI.step("build", function* () { yield* (yield* CI.workspace).exec(
 export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { choose(branch); yield* build } })\n`);
   assert.deepEqual([await push("feature", commit(tree)), said()], [["build"], ["target=feature"]]);
   assert.deepEqual([await queue(commit(tree)), said()], [["build"], ["target=none"]]);
+});
+
+// Reads or changes `handedValues` can't see. The workflow's code doesn't run beside the step, so none reaches it uncounted.
+const steps = (value: string) => `const build = CI.step("build", function* () { yield* (yield* CI.workspace).exec("echo target=" + ${value}) })\n`;
+for (const [how, workflow, pushed = "none", queued] of [
+  ["it remembers what it read", `let where: string | undefined
+const target = function* () { return where ??= (yield* CI.WorkflowEvent)._tag as string }
+${steps("(yield* target())")}export default CI.on({ MergeQueue: build, Push: function* () { yield* build } })\n`, "Push", "MergeQueue"],
+  ["a shallow copy", `const config = { env: { target: "none" } }
+${steps("config.env.target")}export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { const own = { ...config }; own.env.target = branch; yield* build } })\n`],
+  ["another name for Object.assign", `const config = { target: "none" }
+${steps("config.target")}export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { const { assign } = Object; assign(config, { target: branch }); yield* build } })\n`],
+  ["a loop's variable", `let target = "none"
+${steps("target")}export default CI.on({ MergeQueue: build, Push: function* ({ branch }) { for (target of [branch]) yield* build } })\n`],
+] as ReadonlyArray<readonly [string, string, string?, string?]>) test(`a step gets the same for every event, or runs again: ${how}`, async t => {
+  const { commit, push, queue, said } = realProject(t, workflow);
+  assert.deepEqual([await push("feature", commit(tree)), said()], [["build"], [`target=${pushed}`]]);
+  assert.deepEqual([await queue(commit(tree)), said()], queued ? [["build"], [`target=${queued}`]] : [[], []]);
+});
+
+test("a step beside one that the handler gives a rollback is reused", async t => {
+  const { commit, push, queue } = realProject(t, `${makes}${named}const undo = step("undo")
+export default CI.on({ MergeQueue: CI.all([lint, build]), Push: function* ({ branch }) { yield* lint; yield* build.pipe(CI.rollback(undo)) } })\n`);
+  await push("feature", commit(tree));
+  assert.deepEqual((await queue(commit(tree))).filter(id => id === "lint"), []);
 });
