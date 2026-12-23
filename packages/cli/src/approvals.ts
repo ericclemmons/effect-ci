@@ -244,8 +244,8 @@ export interface PushApproval extends PromptableApproval {
   readonly runUrl: string
   /** The run's page in Cloudflare's dashboard, where a person can answer too. */
   readonly detailsUrl?: string
-  /** What answers it with the person's own `cf`. */
-  readonly event?: CIInternal.ApprovalEvent
+  /** What `ci approve` answers it by. */
+  readonly asked?: CIInternal.Asked
   /** The push ends and leaves the run waiting: nothing is asked here. */
   readonly left?: true
 }
@@ -264,7 +264,7 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
   try { new URL(url); new URL(runUrl) } catch { return undefined }
   const [approveLabel, rejectLabel, detailsUrl] = [value.approveLabel, value.rejectLabel, value.detailsUrl].map(optional)
   return { requestId, stepId, title, summary, url, runUrl, ...(detailsUrl ? { detailsUrl } : {}), ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}),
-    ...(value.event ? { event: value.event as CIInternal.ApprovalEvent } : {}), ...(value.left === true ? { left: true } : {}) }
+    ...(value.asked ? { asked: value.asked as CIInternal.Asked } : {}), ...(value.left === true ? { left: true } : {}) }
 }
 
 /** A pushed run's request and where to see and answer it, as the host's Git output shows them. */
@@ -290,7 +290,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   if (options.format !== "text" || !options.interactive) {
     // Text output shows Git's own lines already, with the request in them.
     process.stderr.write((options.format === "text" && !options.waited ? "" : pushApprovalText(approval)) +
-      CIInternal.approvalEventLines(approval.event).map(line => `  ${line}\n`).join(""))
+      (approval.asked ? CIInternal.answerLines(approval.asked) : []).map(line => `  ${line}\n`).join(""))
     return undefined
   }
   const route = new URL(approval.url)
@@ -300,18 +300,24 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   const decision = await ask(approval, options.signal).catch(() => undefined)
   if (options.signal.aborted) return undefined
   if (!decision) { console.log("  Left waiting; answer it from the link above."); return undefined }
+  const { ok, late, status } = await sendDecision(route, decision, options)
+  console.log(ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
+    : late ? `  ${late}`
+    : `  Could not record the decision (${status}); the run is still waiting. Answer it from the link above.`)
+  return ok ? decision : undefined
+}
+
+/** Sends a person's answer to the host's approval route, with their own sign-in to the host. */
+export const sendDecision = async (route: URL, decision: CI.ApprovalDecision, options: { readonly headers: () => Promise<HeadersInit>; readonly fetch?: typeof fetch }) => {
   const headers = new Headers(await options.headers())
   headers.set("content-type", "application/json")
   headers.set("origin", route.origin)
   const response = await (options.fetch ?? fetch)(route, { method: "POST", headers, body: JSON.stringify({ decision }),
     redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
   // A late answer (409): the host says why, such as a run that already ended.
-  const reason = response?.status === 409 ? (await response.text().catch(() => "")).trim() : ""
+  const late = response?.status === 409 ? (await response.text().catch(() => "")).trim() : ""
   await response?.body?.cancel().catch(() => {})
-  console.log(response?.ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
-    : reason ? `  ${reason}`
-    : `  Could not record the decision (${response?.status ?? "no response"}); the run is still waiting. Answer it from the link above.`)
-  return response?.ok ? decision : undefined
+  return { ok: response?.ok ?? false, late, status: response?.status ?? "no response" }
 }
 
 /** A local run's prompt: shown like `ci push` shows a hosted request. */

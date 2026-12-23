@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { artifactsRunId, landedRunId, queueRunId } from "./artifacts-push.ts";
+import { artifactsRunId, landedRunId, queueRunId, type RunIndex } from "./artifacts-push.ts";
 import { git, setup } from "./git-host.test-support.ts";
 
 test("real git: push to main through the host lands only green commits, with the reason on red", async t => {
@@ -272,14 +272,18 @@ test("real git, in a terminal: a run that waits for approval says where to answe
   assert.doesNotMatch(result.output, /::effect-ci-push-approval::/, "that line is for `ci push`");
 });
 
-for (const tail of [20, 5]) test(`real git: an agent that pushes through \`tail -${tail}\` reads what to ask, how to pass on the answer, and one command that shows the end`, async t => {
-  const { work, port, remote, commit, run, storageGit, close } = await setup();
+for (const tail of [20, 5]) test(`real git: an agent that pushes through \`tail -${tail}\` reads what to ask, and one command that passes on the answer and shows the end`, async t => {
+  const context = await setup();
+  const { work, port, remote, commit, run, storageGit, decisions, close } = context;
   t.after(close);
   git(work, "remote", "add", "origin", remote);
   const sh = (command: string, onOutput?: (output: string) => void) => run(work, ["-o", "pipefail", "-c", command], { command: "bash", ...(onOutput ? { onOutput } : {}) });
   const decide = (id: string, decision: string) => fetch(`http://127.0.0.1:${port}/runs/${id}/approvals/deploy-request`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision }) });
   commit("first");
   assert.equal((await sh("git push origin main")).status, 0);
+  const { bin, env } = cli(context);
+  // What `npm i -g effect-ci` puts on the PATH.
+  writeFileSync(join(context.dir, "ci"), `#!/bin/sh\nexec "${cliNode}" "${bin}" "$@"\n`, { mode: 0o755 });
   for (const decision of ["approved", "rejected"]) {
     const sha = commit(`ship it, ${decision}`);
     // This host's queue asks too, and main moves only once that is answered.
@@ -287,21 +291,26 @@ for (const tail of [20, 5]) test(`real git: an agent that pushes through \`tail 
     const pushed = await sh(`git push origin main 2>&1 | tail -${tail}`);
     assert.equal(pushed.status, 0, pushed.output);
     const said = pushed.output.replace(/ +$/gm, ""), short = sha.slice(0, 7), id = landedRunId("app", "main", sha);
-    const [, follow] = said.match(new RegExp(`remote: effect-ci: 🤖 ${short} is on main\\. Its run waits up to 7 days for a person: ask them "Ship it\\?", and don't answer for them\\.
-remote: effect-ci:    Only after their yes \\(for their no, write "no"\\): cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id ${id} --body '\\{"decision":"yes"\\}'
-remote: effect-ci:    Then see how it ends: (git push \\S+ HEAD:refs/effect-ci/follow/main/${sha})
+    assert.match(said, new RegExp(`remote: effect-ci: 🤖 ${short} is on main\\. Its run waits up to 7 days for a person: ask them "Ship it\\?", and don't answer for them\\.
+remote: effect-ci:    Only after their yes: ci approve ${short}\\.[0-9a-f]{6}   \\(their no: ci reject ${short}\\.[0-9a-f]{6}\\)
 To .*
-.* main -> main`)) ?? assert.fail(said);
+.* main -> main`));
     assert.equal(/⏸ Approval requested: Ship it\?\n.*Lint and build passed\./.test(said), tail === 20, said);
-    // Asked before anyone answered: it asks again, and doesn't hang.
-    const early = await sh(`${follow} 2>&1 | tail -${tail}`);
-    assert.equal(early.status, 0, early.output);
-    assert.match(early.output, /ask them "Ship it\?"/);
-    await decide(id, decision);
-    const end = await sh(`${follow} 2>&1 | tail -${tail}`);
+    decisions.length = 0;
+    // The last one: the merge queue's question, answered by now, came first.
+    const command = [...said.matchAll(decision === "approved" ? /yes: (ci approve \S+)/g : /no: (ci reject [^\s)]+)/g)].at(-1)![1];
+    const answer = () => run(work, ["-c", `${command} 2>&1`], { command: "bash", env: { ...env, AI_AGENT: "", PATH: `${context.dir}:${env.PATH}` } });
+    const end = await answer();
+    assert.match(end.output, new RegExp(`^${decision === "approved" ? "Approved" : "Rejected"}: Ship it\\? for ${short} on main\n`));
+    assert.deepEqual(decisions, [{ path: `/runs/${id}/approvals/deploy-request`, authorization: "Bearer push-token", body: { decision } }]);
     assert.equal(end.status, decision === "approved" ? 0 : 1, end.output);
     assert.match(end.output, decision === "approved" ? new RegExp(`✓ ${short} on main: checks passed`) : new RegExp(`✗ ${short} on main: checks failed`));
     assert.doesNotMatch(end.output, /ask them/);
+    // Answered before: it sends nothing, says so, and shows the same end.
+    const again = await answer();
+    assert.equal(again.status, end.status, again.output);
+    assert.match(again.output, new RegExp(`^Ship it\\? for ${short} on main was answered before: nothing sent\n`));
+    assert.equal(decisions.length, 1);
     assert.doesNotMatch(storageGit("for-each-ref"), /follow/, "nothing is stored");
   }
   const unknown = await run(work, ["push", remote, `HEAD:refs/effect-ci/follow/main/${"a".repeat(40)}`]);
@@ -320,7 +329,7 @@ test("real git: following a run that has just ended says what each step did, how
   assert.match(output, /✓ test: ran, dependencies ready\s*\nremote: effect-ci: × thanks: rejected by Sam\s*\nremote: effect-ci: ✗ \w{7} on topic: checks failed: thanks/, output);
 });
 /** The command that answers the run, once in the output. */
-const answersIt = /^(?![^]*events send[^]*events send)[^]* cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-app-[\w-]+ --body '\{"decision":"yes"\}'\s*\n/;
+const answersIt = /^(?![^]*ci approve[^]*ci approve)[^]* ci approve \w{7}\.[0-9a-f]{6} --branch release   \(their no: ci reject \w{7}\.[0-9a-f]{6} --branch release\)\s*\n/;
 
 /** `effect-ci push` from this checkout's CLI, signed in to the host with an API token. */
 // The Node.js that runs the CLI: the host stays on this one (Node.js 24, as workerd), the CLI may be older (examples.yml).
@@ -354,9 +363,9 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
   assert.match(shown, /remote: effect-ci: ⏸ Approval requested: Ship it\?\s*\nremote: effect-ci: {3}Lint and build passed\.\s*\nremote: effect-ci: {3}Run: \S+\s*\nApprove\? \[y\/n, Enter to answer later\] y\n {2}Approved\.\n/, shown);
-  assert.match(shown, /Approved\.\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /Approved\.\nremote: effect-ci: ✓ deploy: ran\s*\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.doesNotMatch(shown, /::effect-ci-push-approval::/, "the machine line is the CLI's, not the person's");
-  assert.doesNotMatch(shown, /events send/, "a person at a terminal is asked there");
+  assert.doesNotMatch(shown, /ci approve/, "a person at a terminal is asked there");
   assert.deepEqual(decisions, [{ path: decisions[0]?.path, authorization: "Bearer push-token", body: { decision: "approved" } }]);
   assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-[\w-]+\/approvals\/deploy-request$/);
 });
@@ -411,7 +420,7 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   } });
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ deploy: ran\s*\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 
@@ -431,7 +440,7 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
     if (mode === "actions") {
       let asked = false;
       const result = await run(work, [bin, "push", "--format=text"], { command: cliNode, env: { ...env, GITHUB_ACTIONS: "true" }, onOutput: output => {
-        const id = output.match(/events send .* --instance-id (\S+) --body/)?.[1];
+        const id = output.includes("ci approve") && output.match(/Run: \S+\/runs\/(\S+)/)?.[1];
         if (!id || asked) return;
         asked = true;
         void reject(id);
@@ -453,13 +462,108 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
     const json = mode === "json" ? JSON.parse(result.output.slice(result.output.indexOf("{"))) as { ok: boolean; last: string[]; approvals: Array<{ stepId: string; title: string }> } : undefined;
     if (json) assert.deepEqual([json.ok, json.approvals.map(({ stepId, title }) => ({ stepId, title }))], [true, [{ stepId: "deploy", title: "Ship it?" }]]);
     else assert.match(result.output, /^⏸ deploy waits for an answer · /m);
-    const [asks, yes, follow] = (json?.last ?? result.output.trimEnd().split("\n")).slice(-3);
+    const [asks, yes] = (json?.last ?? result.output.trimEnd().split("\n")).slice(-2);
     assert.match(asks!, new RegExp(`^🤖 ${short} is on release\\. .* ask them "Ship it\\?"`), result.output);
-    const id = yes!.match(/for their no, write "no".*events send approve-deploy-1f3a9c02 .*--instance-id (\S+) --body/)?.[1] ?? assert.fail(result.output);
-    await reject(id);
-    const end = await run(work, ["-c", follow!.split(": ").slice(1).join(": ")], { command: "bash" });
+    const no = yes!.match(new RegExp(`^   Only after their yes: ci approve ${short}\\.[0-9a-f]{6} --branch release   \\(their no: ci (reject ${short}\\.[0-9a-f]{6} --branch release)\\)$`))?.[1] ?? assert.fail(result.output);
+    const end = await run(work, [bin, ...no.split(" "), "--format=text"], { command: cliNode, env });
+    assert.match(end.output, new RegExp(`Rejected: Ship it\\? for ${short} on release\n`));
     assert.equal(end.status, 1, end.output);
     assert.match(end.output, new RegExp(`✗ ${short} on release: checks failed`));
+  }
+});
+
+/** The commands a push printed for a yes, in order. */
+const yeses = (output: string) => [...output.matchAll(/yes(?: to "[^"]*")?: (ci approve \S+(?: --branch \S+)?) /g)].map(match => match[1]!.split(" ").slice(1));
+
+test("ci approve answers the one question its push printed it for: with two waiting, with one title twice, and never the one that came later", async t => {
+  // One step asks the same twice, as a loop over regions does.
+  for (const questions of [[["deploy", "Ship it?"], ["announce", "Tell them?"]], [["deploy", "Deploy this region?"], ["deploy", "Deploy this region?"]]] as const) {
+    const context = await setup({ calls: true, questions: () => questions });
+    const { work, port, commit, run, decisions, close } = context;
+    t.after(close);
+    git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+    commit("first");
+    assert.equal((await run(work, ["push", "cloudflare", "main"])).status, 0);
+    git(work, "switch", "--quiet", "-c", "release");
+    const short = commit("ship it").slice(0, 7), { bin, env } = cli(context);
+    const pushed = await run(work, ["push", "cloudflare", "release"]);
+    const ci = (...args: string[]) => run(work, [bin, ...args], { command: cliNode, env });
+    // HEAD, and the branch that is checked out, as main has no run of it.
+    const both = await ci("approve", "--format=text");
+    assert.equal(both.status, 1, both.output);
+    const [first, second] = [...both.output.matchAll(/ {2}ci (approve .*)/g)].map(match => match[1]!.split(" "));
+    assert.notDeepEqual(first, second, both.output);
+    // A step's last question is what its push names: a step asks one at a time.
+    assert.deepEqual(yeses(pushed.output), questions[0][0] === questions[1][0] ? [second] : [first, second], pushed.output);
+    assert.ok(both.output.includes(`Nothing was answered: say which question. It waits on:\n  ${questions[0][1]}  ci ${first!.join(" ")}\n  ${questions[1][1]}  ci ${second!.join(" ")}\n`), both.output);
+    // The first one is answered elsewhere: a yes that was meant for it must not answer the other.
+    const runUrl = pushed.output.match(/Run: (\S+)/)![1];
+    assert.deepEqual(decisions, []);
+    await fetch(`${runUrl}/approvals/deploy-request`, { method: "POST", body: JSON.stringify({ decision: "approved" }) });
+    const late = await ci(...first!, "--format=json");
+    assert.equal(late.status, 1, late.output);
+    const { error } = JSON.parse(late.output) as { error: { message: string; details: { waiting: Array<{ command: string }> } } };
+    assert.match(error.message, /was answered before\. It waits on:/);
+    assert.deepEqual(error.details.waiting.map(({ command }) => command), [`ci ${second!.join(" ")}`]);
+    assert.equal(decisions.length, 1);
+    const end = await ci(...second!, "--format=json");
+    assert.equal(end.status, 0, end.output);
+    const json = JSON.parse(end.output.slice(end.output.indexOf("{"))) as { ok: boolean; answered: object; verdict: string; steps: Array<{ id: string; status: string }> };
+    assert.deepEqual([json.ok, json.answered, json.verdict], [true, { decision: "approved", title: questions[1][1], stepId: questions[1][0] }, `✓ ${short} on release: checks passed`]);
+    assert.deepEqual(json.steps.map(({ id, status }) => [id, status]), [...new Set(questions.map(([step]) => step))].map(step => [step, "ran"]));
+    assert.match(JSON.stringify(decisions[1]), new RegExp(`/${questions[1][0]}1-request"`));
+    const none = await ci("approve", "main", "--format=text");
+    assert.equal(none.status, 0, none.output);
+    assert.match(none.output, /^Nothing waits for an answer for \w{7} on main: nothing sent/);
+    commit("never pushed");
+    const unknown = await ci("reject", "--format=text");
+    assert.equal(unknown.status, 1, unknown.output);
+    assert.match(unknown.output, /has no run on main or release/);
+  }
+});
+
+test("ci approve never carries a yes to another run of the same commit: from the merge queue to main, or to a rerun", async t => {
+  // The same title, or another: neither may take it.
+  for (const title of ["Ship it?", "Deploy to production?"]) {
+    const newest = new Map<string, string>();
+    const index = { runFor: async (_repo: string, key: string) => newest.get(key), setRunFor: async (_repo: string, key: string, run: string) => { newest.set(key, run); } } as unknown as RunIndex;
+    const context = await setup({ calls: true, index, questions: run => [["deploy", run.startsWith("artifacts-queue") ? "Ship it?" : title]] });
+    const { work, port, remote, commit, run, decisions, close } = context;
+    t.after(close);
+    git(work, "remote", "add", "origin", remote);
+    const { bin, env } = cli(context), ci = (...args: string[]) => run(work, [bin, ...args, "--format=text"], { command: cliNode, env });
+    const answer = (id: string, decision: string) => fetch(`http://127.0.0.1:${port}/runs/${id}/approvals/deploy-request`, { method: "POST", body: JSON.stringify({ decision }) });
+    commit("first");
+    assert.equal((await run(work, ["push", "origin", "main"])).status, 0);
+    const sha = commit(`ship it ${title}`);
+    let queued: string[] | undefined;
+    const pushed = await run(work, ["push", "origin", "main"], { onOutput: output => {
+      if (queued || !(queued = yeses(output)[0])) return;
+      void answer(queueRunId("app", sha), "approved");
+    } });
+    const [, landed] = yeses(pushed.output);
+    assert.notDeepEqual(queued, landed, pushed.output);
+    const late = await ci(...queued!);
+    assert.equal(late.status, 1, late.output);
+    assert.ok(late.output.includes(`It waits on:\n  ${title}  ci ${landed!.join(" ")}\n`), late.output);
+    assert.equal(decisions.length, 1);
+    assert.equal((await ci(...landed!)).status, 0);
+    assert.match(decisions[1]!.path, new RegExp(`^/runs/${landedRunId("app", "main", sha)}/`));
+
+    // A branch's run was rejected; the same commit, pushed again, runs again and asks again.
+    git(work, "switch", "--quiet", "-c", "release");
+    commit("ship it again");
+    const before = yeses((await run(work, ["push", "origin", "release"])).output)[0]!;
+    assert.equal((await ci("reject", ...before.slice(1))).status, 1);
+    assert.equal((await run(work, ["push", "origin", ":release"])).status, 0);
+    const after = yeses((await run(work, ["push", "origin", "release"])).output)[0]!;
+    assert.notDeepEqual(before, after);
+    decisions.length = 0;
+    const stale = await ci(...before);
+    assert.equal(stale.status, 1, stale.output);
+    assert.ok(stale.output.includes(`It waits on:\n  ${title}  ci ${after.join(" ")}\n`), stale.output);
+    assert.deepEqual(decisions, []);
+    assert.equal((await ci(...after)).status, 0);
   }
 });
 

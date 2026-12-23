@@ -210,23 +210,61 @@ export const undoVariable = "EFFECT_CI_UNDO"
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
 
-/** The Workflow event that answers a waiting run: what `cf`, with a person's own Cloudflare sign-in, sends for them.
- * It needs a `--body`: without one, Cloudflare answers 400. */
-export interface ApprovalEvent { readonly type: string; readonly workflow: string; readonly instance: string }
-/** What passes on a person's yes.
- * Nothing for a value that isn't a plain name: the command is there to be copied into a shell. */
-export const approvalYes = (event: ApprovalEvent | undefined): string | undefined =>
-  !event || ![event.type, event.workflow, event.instance].every(name => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) ? undefined
-    : `cf workflows instances events send ${event.type} --workflow-name ${event.workflow} --instance-id ${event.instance} --body '{"decision":"yes"}'`
-/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their yes. */
-export const approvalEventLines = (event: ApprovalEvent | undefined): ReadonlyArray<string> => {
-  const yes = approvalYes(event)
-  return yes === undefined ? [] : [
-    "🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:",
-    `   ${yes}`,
-    `   After their no, the same with "no".`,
-    "   Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.",
-  ]
+const shellWord = (value: string) => /^[A-Za-z0-9_][\w./:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
+
+/** The one question a command answers: this request, of this run. Another run of the same commit may ask the same, or something else. */
+export const questionCode = (run: string, requestId: string): string => createHash("sha256").update(`${run}\n${requestId}`).digest("hex").slice(0, 6)
+
+/** What `ci approve` answers a waiting question by. */
+export interface Asked {
+  readonly commit: string
+  /** Unless it is the protected branch, where `ci approve` looks first. */
+  readonly branch?: string
+  /** Its `questionCode`. */
+  readonly code: string
+}
+/** The command that passes on a person's answer. It is there to be copied into a shell. */
+export const answerCommand = (answer: "approve" | "reject", { commit, branch, code }: Asked): string =>
+  `ci ${answer} ${commit.slice(0, 7)}.${code}${branch === undefined ? "" : ` --branch ${shellWord(branch)}`}`
+/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their answer. */
+export const answerLines = (asked: Asked): ReadonlyArray<string> => [
+  "🤖 A person decides: ask them, and don't answer for them.",
+  `   Only after their yes: ${answerCommand("approve", asked)}   (their no: ${answerCommand("reject", asked)})`,
+  "   Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.",
+]
+
+/** A question a hosted run asked, read from the run's events. */
+export interface RunQuestion {
+  readonly requestId: string
+  readonly stepId: string
+  readonly title: string
+  /** When its answer came. Without one it still waits, unless the run ended. */
+  readonly answeredAt?: number
+}
+/** Every question in a run's events, in the order they were asked (github-cloudflare's approval handler asks them). */
+export const runQuestions = (events: Iterable<{ readonly type?: string; readonly stepName?: unknown; readonly timestamp?: number; readonly output?: unknown }>): ReadonlyArray<RunQuestion> => {
+  const questions = new Map<string, RunQuestion>()
+  for (const { type, stepName, timestamp, output } of events) {
+    if (typeof stepName !== "string") continue
+    const [, asked, name] = /^approval:(request:)?(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) ?? []
+    if (name === undefined) continue
+    if (asked) {
+      if (type !== "step_completed") continue
+      let value = output
+      if (typeof value === "string") { try { value = JSON.parse(value) } catch { continue } }
+      const { requestId, stepId, title } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
+      if (typeof requestId !== "string" || typeof stepId !== "string" || typeof title !== "string") continue
+      questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " ") })
+      continue
+    }
+    const question = questions.get(name)
+    if (!question) continue
+    // Something unclear ends a wait too: then another one starts, and it is open again.
+    const { answeredAt: _, ...open } = question
+    if (type === "wait_started") questions.set(name, open)
+    if (type === "wait_completed") questions.set(name, { ...open, answeredAt: timestamp ?? 0 })
+  }
+  return [...questions.values()]
 }
 
 /** The names of the host images a run builds, each cut from a SHA-256: a project's `CI.image`, and its
