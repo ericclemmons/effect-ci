@@ -6,7 +6,7 @@ import CloudflareHub from "./CloudflareHub.astro"
 import { less, preview } from "./race"
 const { time, machine, examples } = less()
 const words = ["no", "one", "two", "three", "four", "five"][examples] ?? examples
-const on = `Every step of one pull request on ${words} small example apps, one run each, dependencies unchanged`
+const on = `Every step of one pull request on ${words} small example apps, one run each, dependencies unchanged, project image and GitHub's caches ready.${machine === undefined ? "" : " Machine time: how long the machines ran, idle time included for ours. Both have 4 vCPUs; ours 4 GB of memory, GitHub's 16 GB."}`
 ---
 <header class="hero">
   <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">

@@ -24,7 +24,7 @@ const lines = (side: "github" | "effectCi"): Line[] => (side === "github" ? gith
   const said = [...typed[part.id]!.both, ...typed[part.id]![side]].map(text => ({ text, at: at(part.from) }))
   const did = part.checks.flatMap(check => {
     const rows = part.rows.filter(row => row.group === check), last = rows.at(-1)!
-    if (last.how === "reused") return [{ text: `↺ ${check}  reused, nothing it read changed`, at: at(last.end) }]
+    if (last.how === "reused") return [{ text: `↺ ${check}  reused, ${last.detail?.startsWith("same code") ? "same code as on the branch" : "nothing it read changed"}`, at: at(last.end) }]
     const doing = rows.filter(row => side === "github" ? !/^(Post |Complete job|Set up job)/.test(row.name) : row.kind === "work")
       .map(row => ({ text: `▸ ${check}  ${row.how === "waited" ? "waits for a runner" : side === "github" ? row.name.replace(/^Run (vp run|npm run|vp|npm) /, "$ $1 ").replace(/^Run /, "") : "runs"}`, at: at(row.start) }))
     return [...doing, { text: `✓ ${check}`, at: at(last.end) }]
@@ -39,6 +39,8 @@ const lanes: Lane[] = [
   { name: "GitHub", tone: "github", steps: steps(github), total: { at: github.total, text: s(github.total) } },
 ]
 const first = results[0], sample = results.some(result => result.sample)
+const sum = (side: "github" | "effectCi") => Math.round(results.reduce((total, { sides }) => total + (sides[side].machineSeconds ?? NaN), 0))
+const machine = Number.isFinite(sum("github") + sum("effectCi")) ? { github: sum("github"), effectCi: sum("effectCi") } : undefined
 // What was left out of the runs is said once.
 const cold = /image wasn't ready yet/
 const left = results.flatMap(({ runs, step, sides }) => [...runs.skipped ?? [], ...runs.repeats ?? []].filter(({ reason }) => !cold.test(reason)).map(({ side, reason }) => `${names(step)}, ${sides[side].label}: ${reason.replace(/^effect-ci: /, "")}`))
@@ -60,6 +62,7 @@ function names(step: string) { return ({ "open": "open", "affects-something": "s
       <ul>
         <li>{first.source}, {sample ? "" : `effect-ci ${first.versions.effectCi}, `}{first.date.slice(0, 10)}, {sample ? "" : "one real run each, "}dependencies unchanged. GitHub Actions reports whole seconds.</li>
         {results.some(({ runs }) => runs.skipped?.some(({ reason }) => cold.test(reason))) && <li>ci.ts: a new project's first runs, before its image was ready, aren't shown.</li>}
+        {machine && <li>Machine time: GitHub's jobs from start to completion, {machine.github} s together; our billed Container seconds, idle time included, {machine.effectCi} s. Both have 4 vCPUs; ours 4 GB of memory, GitHub's 16 GB.</li>}
         {setup.map(text => <li>GitHub Actions: {text}.</li>)}
         {left.map(text => <li>{text}.</li>)}
         <li>GitHub's runs: {results.filter(({ sides }) => sides.github.link).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={sides.github.link}>{names(step)}</a></>)}. Every event of ours: {results.filter(({ sides, step }) => sides.effectCi.link?.includes(step)).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={`/${sides.effectCi.link}`}>{names(step)}</a></>)}.</li>
