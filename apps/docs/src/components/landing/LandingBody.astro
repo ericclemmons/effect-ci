@@ -24,7 +24,7 @@ import LandingPrice from "./LandingPrice.astro"
 import OnGitHub from "./OnGitHub.astro"
 import { whole } from "./examples-table"
 import { preview } from "./race"
-import { merged, pullRequest } from "./keep-github"
+import { green, red } from "./keep-github"
 import { agentChat, agentPassesOn, agentTerminal } from "./agent-demo"
 import * as queue from "./merge-queue"
 import * as supersede from "./supersede"
@@ -428,10 +428,10 @@ const eventLights = [
 
 <Section id="on-github" wide label="Keep GitHub"
   docs={{ label: "Add it to GitHub", href: "/examples/github/" }}>
-  {preview && <><Draft waits="its run on GitHub" /><OnGitHub /></>}
-  <Terminal title="one pull request on GitHub, dependencies unchanged" labels="always" source={{ kind: "recorded", note: "Real lines, some left out: effect-ci-github-baseline pull request 64, effect-ci 0.1.309, commits cde23a8, 6febf11 and 0cb9f53, 2026-12-23. Not replayed in real time" }} panes={[
-    { label: "The pull request: GitHub merges only what passed", tone: "effect", lines: pullRequest },
-    { label: "main, after the merge: nothing runs again", tone: "effect", lines: merged },
+  <OnGitHub />
+  <Terminal title="the job on one pull request" labels="always" source={{ kind: "recorded", note: "Real lines, some left out: effect-ci-github-baseline pull request 65, effect-ci 0.1.317, commits 14a2b31 and 9682f66, 2026-12-23. Not replayed in real time" }} panes={[
+    { label: "A commit that breaks the build: the check fails", tone: "effect", lines: red },
+    { label: "The fix: the check passes", tone: "effect", lines: green },
   ]} />
 </Section>
 
