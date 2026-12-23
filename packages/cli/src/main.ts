@@ -69,6 +69,23 @@ if (process.env.EFFECT_CI_HOST_VARIABLES) {
   })
 }
 
+// What the run's questions answered already (`CI.always` steps, by id): they return it here. Never set this yourself.
+if (process.env.EFFECT_CI_ANSWERS) {
+  const [{ givenAnswer }, { readFileSync }] = await Promise.all([import("@effect-ci/ci/internal"), import("node:fs")])
+  for (const [id, value] of Object.entries(JSON.parse(readFileSync(process.env.EFFECT_CI_ANSWERS, "utf8")) as Record<string, string>)) givenAnswer.set(id, JSON.parse(value))
+  delete process.env.EFFECT_CI_ANSWERS
+}
+// Where the host reads what the one question this run asks was answered.
+if (process.env.EFFECT_CI_ANSWER) {
+  const path = process.env.EFFECT_CI_ANSWER
+  delete process.env.EFFECT_CI_ANSWER
+  const [{ foundAnswers }, { writeFileSync }] = await Promise.all([import("@effect-ci/ci/internal"), import("node:fs")])
+  process.on("exit", () => {
+    // Without it the checks that use the step run every time.
+    try { writeFileSync(path, JSON.stringify(foundAnswers.size === 1 ? [...foundAnswers.values()][0] : { no: "gave no answer" })) } catch { /* */ }
+  })
+}
+
 // Where the host reads what ran in here and when, for `ci profile`.
 const callsFile = process.env.EFFECT_CI_CALLS
 delete process.env.EFFECT_CI_CALLS

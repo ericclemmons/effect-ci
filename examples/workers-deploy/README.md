@@ -70,6 +70,16 @@ nightly run check without deploying:
 
 [`.agents/ci.ts`](./.agents/ci.ts#symbol=default "source {3}")
 
+## Deploy when your content changes
+
+Does your build put in content from a CMS? Ask for its version first, each night.
+The build and the deploy run only when the answer changed:
+
+[`.agents/ci/content-updates.ts`](./.agents/ci/content-updates.ts "source {10,13}")
+
+Put your CMS's address in place of `https://example.com/`, and return its date or
+id of the last change. [How it works](../../packages/ci/ALWAYS.md#content-from-outside-your-repository)
+
 ## Run it
 
 On a branch, this lints, tests and builds:

@@ -116,7 +116,9 @@ const examples: Readonly<Record<string, Example>> = {
     { what: "a task finds Git, and reads the README itself", edit: ["packages/web/package.json", "oxlint src", "oxlint src && git rev-parse --show-toplevel && grep -c Turborepo ../../README.md"], checks: ["turbo run lint test build"] },
     { what: "then a README change reruns it", edit: ["README.md", "", "\nTurborepo\n"], checks: ["turbo run lint test build"] }] },
   "node-npm": {},
-  "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
+  "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" },
+    // The two: a plan, which a host keeps and this doesn't, and the question.
+    then: [{ what: "its build asks for updates first: with the same answer, only the question runs again", adds: { ".agents/ci.ts": readFileSync(new URL("../examples/workers-deploy/.agents/ci/content-updates.ts", import.meta.url), "utf8") }, checks: ["deploy"], empty: 2 }] },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"], settles: true }] },
   "approval-split": { asks: 2, then: [{ what: "another empty commit", asks: 0, empty: 0 }, { what: "a no stops the deploy", edit: ["README.md", "", "\n"], no: true, fails: true, neverPrints: "echo cf deploy" }, ...questions] },
   "rollback-compensation": { then: [{ what: "a failed deploy is rolled back", edit: [".agents", "echo deploy", "exit 1"], fails: true, prints: "echo rollback" }] },
