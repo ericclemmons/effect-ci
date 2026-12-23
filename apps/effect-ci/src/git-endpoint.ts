@@ -102,6 +102,22 @@ const parseReport = (body: Uint8Array) => {
   return { unpack, status };
 };
 
+/** Artifacts doesn't offer `quiet`, and Git says that nobody watches a push in a terminal only to a server that does.
+ * `forward` never passes it on. */
+export const offerQuiet = (advertised: Uint8Array): Uint8Array => {
+  for (let offset = 0, length: number; offset + 4 <= advertised.length; offset += length || 4) {
+    length = Number.parseInt(decoder.decode(advertised.subarray(offset, offset + 4)), 16);
+    if (!Number.isFinite(length)) break;
+    // What the server can do follows the first ref, after a zero byte.
+    const line = advertised.subarray(offset + 4, offset + length), zero = line.indexOf(0);
+    if (zero < 0) continue;
+    const able = decoder.decode(line.subarray(zero + 1)).trimEnd().split(" ");
+    if (able.includes("quiet")) break;
+    return concat(advertised.subarray(0, offset), pkt(concat(line.subarray(0, zero + 1), encoder.encode(`${[...able, "quiet"].join(" ")}\n`))), advertised.subarray(offset + length));
+  }
+  return advertised;
+};
+
 const gunzip = async (bytes: Uint8Array) =>
   new Uint8Array(await new Response(new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 
@@ -318,7 +334,7 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
         return { response, body: await response.arrayBuffer() };
       });
       const said = scope === "write" ? host.calls?.log("GET info/refs") : undefined;
-      return new Response(body, { status: response.status, headers: { ...(said ? { [callsHeader]: JSON.stringify(said) } : {}), "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
+      return new Response(response.ok && scope === "write" ? offerQuiet(new Uint8Array(body)) as Uint8Array<ArrayBuffer> : body, { status: response.status, headers: { ...(said ? { [callsHeader]: JSON.stringify(said) } : {}), "content-type": response.headers.get("content-type") ?? `application/x-${service}-advertisement`, "cache-control": "no-cache" } });
     }
     if (upload) {
       const { bytes, budget } = await upload;
