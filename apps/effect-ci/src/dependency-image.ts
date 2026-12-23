@@ -62,6 +62,19 @@ export const dependencyKey = async (source: DependencySource, revision: string, 
   } catch (error) { if (error instanceof MissingObject) return { reason: `the host couldn't read ${error.what}` }; throw error; }
 };
 
+const known = new Map<string, DependencyKey>();
+/** `dependencyKey` of a commit on this host, read once: its files never change. The queue asks for it, then main as the commit lands. */
+export const commitDependencyKey = async (repo: string, open: () => Promise<DependencySource & Disposable>, revision: string, cliVersion: string, base?: IdentifiedImage): Promise<DependencyKey> => {
+  const asked = JSON.stringify([repo, revision, cliVersion, base]), before = known.get(asked);
+  if (before) return before;
+  using source = await open();
+  const key = await dependencyKey(source, revision, cliVersion, base);
+  // Why there is none may pass: a commit that isn't readable yet.
+  if ("key" in key) known.set(asked, key);
+  if (known.size > 20) known.delete(known.keys().next().value!);
+  return key;
+};
+
 /** What an image is built on, such as a release of Debian, and how it holds its install: one built on another isn't used. */
 export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage}`;
 
