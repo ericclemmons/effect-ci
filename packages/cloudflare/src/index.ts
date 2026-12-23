@@ -1089,9 +1089,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const hostEnvironment = await this.processEnvironment(command, cwd)
     const environment = bindings || (processVisible && Object.keys(processVisible).length)
       ? { ...hostEnvironment, ...processVisible, ...bindings } : hostEnvironment
-    // A placeholder in the output says what went wrong, and gives nothing away.
-    const secrets = [...this.secretValues(), ...Object.entries(providedEnvironment ?? {})
-      .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value && value !== `effect-ci-secret-${name}-end` ? [value] : [])]
+    // The names whose values its output hides. Not a placeholder: that says what went wrong, and gives nothing away.
+    const hidden = Object.entries(providedEnvironment ?? {})
+      .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value.length >= 4 && value !== `effect-ci-secret-${name}-end` ? [name] : [])
+    const secrets = [...this.secretValues(), ...hidden.map(name => providedEnvironment![name]!)]
       .filter(value => value.length >= 4).concat(Object.values(bindings ?? {}).filter(Boolean)).sort((a, b) => b.length - a.length)
     const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, "[REDACTED]"), text)
     /** Its stderr, then what the host has to say. */
@@ -1115,8 +1116,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         digest: this.recording.digest, directory: this.recording.directory, started: true,
       } satisfies RecordedCommand)
       // Scrubbed in the Container too: a next incarnation reads the capture without these values.
-      const redactEnv = [...Object.keys(bindings ?? {}), ...Object.entries(providedEnvironment ?? {})
-        .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value.length >= 4 ? [name] : [])]
+      const redactEnv = [...Object.keys(bindings ?? {}), ...hidden]
       const asked = Date.now()
       const output = await capturedCommand({ argv,
         ...(redactEnv.length ? { redactEnv } : {}),
