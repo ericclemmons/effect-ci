@@ -402,6 +402,16 @@ test("a push starts the Container of a check that must run, its slot first, and 
   }
 });
 
+test("a branch's first push goes by what the queue planned last, not by an older plan of main's own run", async () => {
+  const at = host(), { commit, push, index } = at;
+  await push(commit());
+  const queued = queueRef("main", "landed"), { plan, ...kept } = await index.keptPlan("app", queued) as unknown as { readonly plan: { readonly first: unknown } };
+  await index.keepPlan("app", queued, { ...kept, plan: { checks: ["test"], first: plan.first, reads: [".agents/ci.ts"], dirs: [] } } as never);
+  // As an older version of the host kept it: without the checks a run starts with.
+  await index.keepPlan("app", main, { ...await index.keptPlan("app", main), plan: { checks: ["test"], reads: [".agents/ci.ts"], dirs: [] } } as never);
+  assert.deepEqual((await pushAhead(at, commit({ "app.txt": "v2" }))).made.params.mustRun?.ahead, ["test"]);
+});
+
 test("the project's image that a push chose, with what it chose it by, is the one its run starts from, without asking again", async () => {
   const at = host(), { commit, push, platform } = at, files = { "package.json": "{}", "pnpm-lock.yaml": "1" }, ref = `registry.cloudflare.com/${"a".repeat(32)}/app-images@sha256:${"0".repeat(64)}`;
   await push(commit(files as never));
