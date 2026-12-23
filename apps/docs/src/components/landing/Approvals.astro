@@ -2,10 +2,12 @@
 // A human in the loop: the run stops at its question, and the reader answers it. The tabs
 // are the places it can be answered; the plan above and the terminal below follow the answer.
 //
-// The plan is `ci plan` of this ci.ts. The terminal is `ci push` of the walkthrough's app to
-// its host (2026-12-22): 54d58de answered with y (effect-ci 0.1.303), beba6e1 in the
-// dashboard and 54b8a17 rejected there (0.1.288). Slack and the phone are drawn after
-// packages/ci/src/slack.ts and ntfy.ts. Pauses are shortened, whole lines left out.
+// The plan is `ci plan` of this ci.ts. Terminal and dashboard: `ci push` of the walkthrough's
+// app to its host (2026-12-22): 54d58de answered with y (effect-ci 0.1.303), beba6e1 in the
+// dashboard and 54b8a17 rejected there (0.1.288). A host doesn't run a workflow's own
+// notifiers, so Slack and the phone start with `ci run`: this ci.ts run with 0.1.310
+// (2026-12-22), Slack's and ntfy's API and `cf` stood in for; the Slack blocks and the ntfy
+// message are what it sent. Pauses are shortened, whole lines left out.
 import Ide from "./Ide.astro"
 import ShipPlan from "./ShipPlan.astro"
 import type { Line } from "./lines"
@@ -28,7 +30,7 @@ const files = [
   { name: "ci.steps.ts", lang: "ts", code: steps },
 ]
 const says = (text: string, at: number, more = {}): Line => ({ text: `remote: effect-ci: ${text}`, at, ...more })
-const lines = (view: string): Line[] => {
+const pushed = (view: string): Line[] => {
   const here = view === "terminal"
   return [
     { text: "$ ci push", at: 0 },
@@ -48,15 +50,32 @@ const lines = (view: string): Line[] => {
     says("✗ 54d58de on main: checks failed: deploy", gate + 1300, { on: "no" }),
   ]
 }
-// The step list of packages/ci/src/slack.ts: every step from the start, the current one bold.
-const thread = [
-  { at: 200, until: 900, lines: ["1. ○ build", "2. ▶️ *lint* — running", "3. ○ Ship it?", "4. ○ deploy"] },
-  { at: 900, until: 1700, lines: ["1. ▶️ *build* — running", "2. ✅ lint", "3. ○ Ship it?", "4. ○ deploy"] },
-  { at: 1700, until: 3000, lines: ["1. ✅ build", "2. ✅ lint", "3. ○ Ship it?", "4. ○ deploy"] },
-  { at: 3000, on: "open", lines: ["1. ✅ build", "2. ✅ lint", "3. ⏳ *Ship it?* — waiting", "4. ○ deploy"] },
-  { at: gate, until: gate + 1700, on: "yes", lines: ["1. ✅ build", "2. ✅ lint", "3. ✅ Ship it? — approved", "4. ▶️ *deploy* — running"] },
-  { at: gate + 1700, on: "yes", lines: ["1. ✅ build", "2. ✅ lint", "3. ✅ Ship it? — approved", "4. ✅ deploy"] },
-  { at: gate, on: "no", lines: ["1. ✅ build", "2. ✅ lint", "3. ❌ Ship it? — rejected", "4. ➖ deploy — skipped"] },
+const ran = (from: string, command: string[]): Line[] => [
+  ...command.map(text => ({ text, at: 0, kind: "cmd" as const })),
+  { text: "✓ install", at: 200 }, { text: "▸ lint  $ pnpm lint", at: 200 }, { text: "▸ build  $ pnpm build", at: 200 },
+  { text: "✓ lint", at: 900 }, { text: "✓ build", at: 1700 },
+  { text: "⏸ Approval requested: Ship it?", at: 3000 },
+  { text: "Approve? [y/N]", at: 3000 },
+  { text: `  Approved from ${from}.`, at: gate + 150, on: "yes" },
+  { text: `✓ Ship it?  approved by ${from}`, at: gate + 150, on: "yes", mark: true },
+  { text: "▸ deploy  $ pnpm exec cf deploy --prebuilt", at: gate + 400, on: "yes" },
+  { text: "✓ deploy", at: gate + 1700, on: "yes" },
+  { text: `  Rejected from ${from}.`, at: gate + 150, on: "no" },
+  { text: `× Ship it?  rejected by ${from}`, at: gate + 150, on: "no", mark: true },
+  { text: "× deploy  failed", at: gate + 400, on: "no" },
+]
+const lines = (view: string) => view === "slack" ? ran("slack", ["$ EFFECT_CI_ENV=CLOUDFLARE_API_TOKEN ci run"])
+  : view === "phone" ? ran("ntfy", ["$ EFFECT_CI_APPROVAL_URL=https://tunnel.example.com \\", "  EFFECT_CI_ENV=CLOUDFLARE_API_TOKEN ci run"])
+  : pushed(view)
+// The run card of packages/ci/src/slack.ts: a summary, and a thread reply with every step.
+const card = [
+  { at: 200, until: 900, title: "► my-app · build · 1 step done", lines: ["1. ✅ install", "2. ▶️ *lint* — running", "3. ▶️ *build* — running", "4. ○ Ship it?", "5. ○ deploy"] },
+  { at: 900, until: 1700, title: "► my-app · build · 2 steps done", lines: ["1. ✅ install", "2. ✅ lint", "3. ▶️ *build* — running", "4. ○ Ship it?", "5. ○ deploy"] },
+  { at: 1700, until: 3000, title: "► my-app · build · 3 steps done", lines: ["1. ✅ install", "2. ✅ lint", "3. ✅ build", "4. ○ Ship it?", "5. ○ deploy"] },
+  { at: 3000, on: "open", title: "∗ my-app · Ship it? · Awaiting review · 3 steps done", lines: ["1. ✅ install", "2. ✅ lint", "3. ✅ build", "4. ⏳ *Ship it?* — waiting", "5. ○ deploy"] },
+  { at: gate, until: gate + 1700, on: "yes", title: "► my-app · deploy · 4 steps done", lines: ["1. ✅ install", "2. ✅ lint", "3. ✅ build", "4. ✅ Ship it? by slack — approved", "5. ▶️ *deploy* — running"] },
+  { at: gate + 1700, on: "yes", title: "✓ my-app · deploy · 5 steps done", lines: ["1. ✅ install", "2. ✅ lint", "3. ✅ build", "4. ✅ Ship it? by slack — approved", "5. ✅ deploy"] },
+  { at: gate, on: "no", title: "✗ my-app · deploy · 5 steps done", lines: ["1. ✅ install", "2. ✅ lint", "3. ✅ build", "4. ❌ Ship it? by slack — rejected", "5. ❌ deploy — failed"] },
 ]
 ---
 <Ide title="ship to production, after a yes" gate={gate} views={views} viewsLabel="Where it asks" files={files}
@@ -70,19 +89,20 @@ const thread = [
     </div>
     <p class="hint">Send approves. The payload <code>{`{"decision": "no"}`}</code> <button type="button" data-answer="no">rejects</button>.</p>
   </div>
-  {/* The step list needs the release with IDIOM-1's change (t3/slack-planned). */}
   <div slot="slack" class="place"><ShipPlan gate={gate} />
     <div class="slack">
       <p class="channel"><span aria-hidden="true">#</span> deploys</p>
-      <div class="msg" data-at="900">
+      {(["title", "lines"] as const).map(part => <div class="msg" data-at="200">
         <img class="avatar" src={logo} alt="" width="32" height="32" />
         <div>
           <p class="who"><b>Effect CI</b><span class="app">APP</span></p>
-          <div class="steps">{thread.map(({ at, until, on, lines }) => <ol data-at={at} data-until={until} data-on={on} hidden={on !== undefined && on !== "yes" ? true : undefined}>
-            {lines.map(line => <li>{line.split("*").map((part, i) => i % 2 ? <b>{part}</b> : part)}</li>)}</ol>)}</div>
-          <p data-on="open" data-at="3000" hidden class="buttons"><button type="button" class="primary" data-answer="yes">Approve</button><button type="button" data-answer="no">Reject</button></p>
+          <div class="steps">{card.map(({ at, until, on, title, lines }) => <div data-at={at} data-until={until} data-on={on} hidden={on !== undefined && on !== "yes" ? true : undefined}>
+            {part === "title" ? <><p><b>{title}</b></p><p class="commit">f12a84c</p></>
+              : <ol>{lines.map(line => <li>{line.split("*").map((part, i) => i % 2 ? <b>{part}</b> : part)}</li>)}</ol>}</div>)}</div>
+          {part === "lines" && <p data-on="open" data-at="3000" hidden class="question">Ship it?</p>}
+          {part === "lines" && <p data-on="open" data-at="3000" hidden class="buttons"><button type="button" class="primary" data-answer="yes">Approve</button><button type="button" class="danger" data-answer="no">Reject</button></p>}
         </div>
-      </div>
+      </div>)}
     </div>
   </div>
   <div slot="phone" class="place"><ShipPlan gate={gate} />
@@ -115,7 +135,7 @@ const thread = [
   .hint { font-size: .8rem; line-height: 1.5; text-align: center; color: var(--nb-muted-foreground); }
   .hint code { font-size: .92em; }
   .hint button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; color: var(--nb-foreground); }
-  .slack { padding: .9rem 1rem; border-radius: 10px; background: #fff; color: #1d1c1d; box-shadow: 0 0 0 1px var(--nb-border); font: .86rem/1.5 system-ui, -apple-system, sans-serif; min-height: 13.5rem; }
+  .slack { padding: .9rem 1rem; border-radius: 10px; background: #fff; color: #1d1c1d; box-shadow: 0 0 0 1px var(--nb-border); font: .86rem/1.5 system-ui, -apple-system, sans-serif; min-height: 21rem; }
   .channel { font-weight: 800; }
   .channel span { color: #616061; font-weight: 400; }
   .msg { display: flex; gap: .6rem; margin-top: .6rem; }
@@ -123,11 +143,17 @@ const thread = [
   .who { display: flex; align-items: baseline; gap: .35rem; }
   .app { padding: 0 .2rem; border-radius: 3px; background: #e8e8e8; color: #616061; font-size: .6rem; font-weight: 700; }
   .steps { display: grid; }
-  .steps ol { grid-area: 1 / 1; margin: 0; padding: 0; list-style: none; background: #fff; }
+  .steps > div { grid-area: 1 / 1; background: #fff; }
+  .steps ol { margin: 0; padding: 0; list-style: none; }
+  .commit { font-size: .92em; color: #616061; }
+  .msg + .msg { margin-top: .7rem; padding-top: .7rem; border-top: 1px solid #ddd; }
   .slack .steps [data-at] { transition: none; }
+  .question { margin-top: .4rem; }
   .buttons { display: flex; gap: .5rem; margin-top: .55rem; }
   .buttons button { padding: .35rem .9rem; border-radius: 6px; border: 1px solid #c8c8c8; background: #fff; color: #1d1c1d; font: 700 .82rem/1.2 inherit; font-family: inherit; cursor: pointer; }
-  .buttons .primary { background: #f38020; border-color: #f38020; color: #1a0e02; }
+  /* Slack's own colours, as in the real message. */
+  .buttons .primary { background: #007a5a; border-color: #007a5a; color: #fff; }
+  .buttons .danger { background: #e01e5a; border-color: #e01e5a; color: #fff; }
   .buttons button:hover { filter: brightness(.95); }
   .phone { display: grid; align-items: center; min-height: 8rem; }
   .push { grid-area: 1 / 1; width: min(100%, 20rem); margin-inline: auto; padding: .8rem .95rem; border-radius: 18px; background: var(--nb-background); box-shadow: 0 0 0 1px var(--nb-border), 0 12px 28px -18px rgb(0 0 0 / .4); font: .88rem/1.4 system-ui, -apple-system, sans-serif; }
