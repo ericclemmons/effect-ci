@@ -106,7 +106,7 @@ yourself with `workspace.exec(…)`.
 
 [API](../packages/ci/WORKFLOW.md)
 
-- [Install once and run checks in parallel](./snapshot-fanout)
+- [Run checks in parallel, each with its own files](./snapshot-fanout)
 - [Report formatting issues without blocking CI](./optional-checks)
 - [Test every combination of locale and currency](./matrix)
 

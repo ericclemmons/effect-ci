@@ -70,7 +70,7 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | Recipe | What you can do | GitHub Actions | Effect CI (local) | Effect CI on GitHub Actions | Effect CI on Cloudflare |
 | --- | --- | :---: | :---: | :---: | :---: |
 | [Reuse downloaded packages across runs](./package-manager-cache) | Keep package downloads between installs so the next run fetches only what it needs. | ✅ | ✅ | ✅ | ✅ |
-| [Install once and run checks in parallel](./snapshot-fanout) | Give each check its own copy of the installed project so checks can start together. | ✅ | ✅ | ✅ | ✅ |
+| [Run checks in parallel, each with its own files](./snapshot-fanout) | Give each check its own copy of the project's files so checks can start together. | ✅ | ✅ | ✅ | ✅ |
 | [Run parallel checks with dependencies preinstalled](./image-fanout) | Put the lockfile’s packages in a shared image so new containers skip the install. | — | — | — | ✅ |
 | [Run one test suite across several jobs](./test-splitting) | Divide tests among parallel jobs without running any test twice. | ✅ | ✅ | ✅ | ✅ |
 | [Balance parallel jobs using past test times](./timing-aware-splitting) | Spread slow tests across jobs so one job doesn’t hold up the rest. | ✅ | ✅ | ✅ | ✅ |
