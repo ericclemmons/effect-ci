@@ -17,7 +17,7 @@ type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
 import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, deployTokenKnown, revokeRunCredentials, runEnvironment, runEventName, type Minting, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
-import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
+import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
 import { isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
@@ -764,6 +764,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
+        ...(signsReceipts(parameters) ? {} : { unsigned: true }),
         ...projectEvent(parameters),
         releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
