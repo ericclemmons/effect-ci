@@ -21,7 +21,7 @@ import { createHmac } from "node:crypto"
 import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { RawTrace } from "@effect-ci/ci/trace"
-import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
+import { checkoutBefore, describeCheckout, installTracePath, keptReads, readsFile, noTrace, sayTooMany, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
 import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
 import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
@@ -1109,7 +1109,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.
-    `; status=$?; f=${quote(readsFile(tracePath))}; [ -s "$f" ] || f='.effect-ci/cache/supersede-*'; [ "$(cat $f 2>/dev/null | wc -c)" -le ${traceLimit} ] || { rm -f ${quote(readsFile(tracePath))}; ${leave("it and its install read too many files to compare")}}; exit $status`)
+    `; status=$?; f=${quote(readsFile(tracePath))}; [ -s "$f" ] || f='.effect-ci/cache/supersede-*'; [ "$(cat $f 2>/dev/null | wc -c)" -le ${traceLimit} ] || { rm -f ${quote(readsFile(tracePath))}; ${sayTooMany(check.root, tracePath)} || ${leave(`it and its install read ${tooManyFiles}`)}}; exit $status`)
   let current = check.commit
   let finished = false
   /** A new branch head: the check keeps running for it, or it is superseded. */

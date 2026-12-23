@@ -186,7 +186,7 @@ test("a check that read too many files to compare passes with its own exit code,
   assert.equal(spawnSync("git", ["init", "-q", root]).status, 0)
   assert.equal(spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one", "--allow-empty"]).status, 0)
   // $SIZE bytes of paths.
-  writeFileSync(tracer, `#!/bin/sh\n[ "$1" != --end-leftovers ] || shift; out=$1; shift; "$@"; code=$?\n${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ exitCode: +process.argv[2], incomplete: null, reads: ["${root}/" + "a".repeat(+process.env.SIZE)], readDirs: [], writes: [] }))' "$out" $code; exit $code\n`, { mode: 0o755 })
+  writeFileSync(tracer, `#!/bin/sh\n[ "$1" != --end-leftovers ] || shift; out=$1; shift; "$@"; code=$?\n${process.execPath} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ exitCode: +process.argv[2], incomplete: null, reads: ["${root}/store/v1/" + "a".repeat(+process.env.SIZE)], readDirs: [], writes: [] }))' "$out" $code; exit $code\n`, { mode: 0o755 })
   let ran = 0, crash = false, died = false
   const state = new BranchState(storage().api)
   /** Every run is of a commit of its own, and no commit changes a file. */
@@ -206,11 +206,11 @@ test("a check that read too many files to compare passes with its own exit code,
       return text
     },
     interrupt: async () => {} })
-  assert.deepEqual(await run("r1", traceLimit, "echo ok"), { exitCode: 0, stdout: "ok\n", stderr: "" })
+  assert.deepEqual(await run("r1", traceLimit, "echo ok"), { exitCode: 0, stdout: "ok\n", stderr: "effect-ci: it and its install read or wrote 1 files, most in store/v1, more than a record holds: it runs again on every push\n" })
   assert.equal((await run("r2", traceLimit, "echo ok")).exitCode, 0)
   assert.equal(ran, 2, "its pass counts for no other commit")
   assert.equal((await run("r3", traceLimit, "exit 7")).exitCode, 7)
-  assert.match((await state.timeline()).join("\n"), /passed untraced: it and its install read too many files to compare/)
+  assert.match((await state.timeline()).join("\n"), /passed untraced: it and its install read or wrote 1 files, most in store\/v1, more than a record holds/)
   rmSync(join(root, ".effect-ci"), { recursive: true })
   await run("r4", 100, "echo small")
   ran = 0

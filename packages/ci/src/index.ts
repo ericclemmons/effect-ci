@@ -4384,7 +4384,7 @@ const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInsta
 /** This very install is the one the host ran, or kept from the image, in this folder: no command ran since, and no code
  * of a step wrote to what it read or removed what it made. So it isn't started. */
 const installStands = (workspace: Workspace, command: string): boolean => {
-  const mark = hostInstalled(), trace = process.env.EFFECT_CI_INSTALL_TRACE
+  const mark = hostInstalled(), trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
   const manager = lockfileManagers.find(name => lockedInstall[name] === command)
   if (!mark || !trace || !manager) return false
   try {

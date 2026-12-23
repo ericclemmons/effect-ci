@@ -376,7 +376,7 @@ test("a check that read tens of thousands of files is reused, and each one still
       stepId: "big", command: "vp test", root, cwd: root, run: name, commit, interrupt: async () => {},
       execute: async () => (executed++, { exitCode: 0, stdout: "", stderr: "" }), readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace })
     assert.equal(exitCode, 0)
-    assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, more than a record holds: it runs again on every push\n")
+    assert.equal(stderr, reads === read ? "" : "effect-ci: it read 200001 files, most in packages/app-3/src, more than a record holds: it runs again on every push\n")
     return executed
   }
   assert.equal(await run("run0", "c0", []), 1)
@@ -388,7 +388,7 @@ test("a check that read tens of thousands of files is reused, and each one still
   const many = Array.from({ length: 200_000 }, (_, i) => `packages/app-${i % 40}/src/features/module-${i}/component-${i}.tsx`)
   assert.equal(await run("run5", "c5", [["M", read[0]!]], many), 1)
   assert.equal(await run("run6", "c0", [["M", "README.md"]], many), 1)
-  assert.match((await main.timeline()).join("\n"), /passed untraced: it read 200001 files, more than a record holds/)
+  assert.match((await main.timeline()).join("\n"), /passed untraced: it read 200001 files, most in packages\/app-\d+\/src, more than a record holds/)
 })
 
 test("a stored record that can't be read whole says nothing of what a check read", () => {
