@@ -77,11 +77,17 @@ export class RunSteps {
   readonly #containers = new Set<string>();
   readonly #runs: string[] = [];
   readonly #ended = new Set<string>();
+  /** Each question's step. */
+  readonly #questions = new Map<string, string>();
 
   follow(run: string): void { if (!this.#runs.includes(run)) this.#runs.push(run); }
 
   saw(run: string, { type, timestamp, stepName, output }: StepsEvent): void {
     this.follow(run);
+    // A question's wait, `approval:<question>-1`: answered, its step goes on, also before it says so itself.
+    const [, question] = typeof stepName === "string" && /^approval:(?!request:)(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) || [];
+    const asks = question === undefined ? undefined : this.#steps.get(this.#questions.get(`${run} ${question}`) ?? "");
+    if (asks && (type === "wait_started" || type === "wait_completed")) asks.approval = type === "wait_started";
     if (/^workflow_(completed|errored|terminated)$/.test(type ?? "")) this.#ended.add(run);
     if (type === "step_completed" && typeof stepName === "string" && stepName.includes("approval:request:")) {
       const { stepId } = (outputOf(output) as { readonly approval?: { readonly stepId?: string } } | undefined)?.approval ?? {};
@@ -89,6 +95,7 @@ export class RunSteps {
       const key = `${run} ${stepId}`, step = this.#steps.get(key) ?? { id: stepId, run, start: timestamp };
       this.#steps.set(key, step);
       step.approval = true;
+      this.#questions.set(`${run} ${stepName.replace(/^.*approval:request:|-\d+$/g, "")}`, key);
       return;
     }
     const [, kind, quoted] = typeof stepName === "string" && named.exec(stepName) || [];

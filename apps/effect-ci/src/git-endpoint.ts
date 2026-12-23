@@ -527,7 +527,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(context.last.length ? { last: context.last } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
     if (checked && !context.last.length) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
     // How to go on: a `ci push` prints it after its own end.
-    [...failed, ...(made && context.tellCalls ? [] : context.last)].forEach(progress);
+    [...failed, ...(context.tellCalls ? [] : context.last)].forEach(progress);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 
