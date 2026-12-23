@@ -261,7 +261,7 @@ const pushedRun = async ({ lines, checks }: PushResult, ok: boolean, tookMs: num
   // Why the host took an earlier pass, where it isn't that nothing they read changed.
   const already = lines.map(line => /^✓ .*?: (already passed .+?)(?: \(|: https?:|$)/.exec(line)?.[1]).find(Boolean)
   return { ...(id ? { id } : {}), ok, totalMs, steps: checks ? hostSteps(checks.ran.steps, checks.stored) : [], calls: [],
-    host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(superseded ? { superseded } : {}), ...(ok && checks && !followed.length ? { earlier: true, ...(already ? { why: already } : {}) } : {}) } }
+    host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(superseded ? { superseded } : {}), ...(checks ? {} : { unsaid: true }), ...(ok && checks && !followed.length ? { earlier: true, ...(already ? { why: already } : {}) } : {}) } }
 }
 
 /** Push through the host and report what it said. A push to the default branch
