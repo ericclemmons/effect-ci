@@ -204,7 +204,7 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
       const project = { ...inferred.steps, default: inferred.workflow };`;
     if (!goals.length) goals = usualScripts.filter(name => typeof manifest.scripts?.[name] === "string");
     // A script's step is the same whatever vite.config.ts says; only a Vite+ task needs the config loaded.
-    // Every check still loads it, so a config that crashes fails there.
+    // A check whose command loads it fails there when it crashes, with that command's own error.
     if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies } && !(goals.length && goals.every(name => typeof manifest.scripts?.[name] === "string")))
       throw new Refused("it asks for a Vite+ task, and vite.config.ts says which exist once its dependencies are installed");
   } else {
