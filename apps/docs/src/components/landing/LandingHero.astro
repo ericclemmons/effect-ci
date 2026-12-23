@@ -2,6 +2,8 @@
 // The landing page's first screen: what this is and why now, beside what it is built from.
 // "Faster" and the share of the compute are calculated from the race files by the build, never typed.
 import CloudflareHub from "./CloudflareHub.astro"
+import { cheaper } from "./price"
+import { whole } from "./examples-table"
 import { claim } from "./race"
 const { faster, compute } = claim()
 ---
@@ -9,8 +11,8 @@ const { faster, compute } = claim()
   <div class="first">
     <div class="copy">
       <h1>CI for Agentic Scale</h1>
-      <p class="lead">Agents drive <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">25× the CI jobs</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>.
-        Effect CI holds back the ocean: <a href="#more-races">{faster}× faster than GitHub Actions, on {compute} of the compute</a>.</p>
+      <p class="lead">Agents drive <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">25× the CI jobs</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>. {whole ? <>With Effect CI <a href="#projects">a pull request is done {Math.floor(whole.ratio * 10) / 10}× faster</a> than on GitHub Actions, <a href="#price">{cheaper}% cheaper</a>, on <a href="#race">{compute} the compute</a>.</>
+          : <>Effect CI is <a href="#race">{faster}× faster</a> and <a href="#price">{cheaper}% cheaper</a> than GitHub Actions, on <a href="#race">{compute} the compute</a>.</>}</p>
     </div>
     <div class="host" id="self-host">
       <CloudflareHub />

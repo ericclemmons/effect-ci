@@ -33,6 +33,7 @@ const state = button => button.evaluate(element => {
   return { left: root.querySelectorAll("[data-pending]").length, running: root.classList.contains("playing") }
 })
 const clickAll = async (page, when) => {
+  await page.evaluate(() => { for (const row of document.querySelectorAll("details")) row.open = true })
   const buttons = page.locator("[data-replay-btn]"), count = await buttons.count()
   assert.ok(count >= 15, `${when}: found ${count} replay buttons`)
   for (let i = 0; i < count; i++) {
@@ -74,7 +75,7 @@ test("every replay button works, also after coming back from another page", { ti
     page.on("pageerror", error => errors.push(error.message))
     await page.goto(`http://127.0.0.1:${server.address().port}/`)
     const race = page.locator("#race [data-replay]")
-    assert.equal(await race.locator("[data-scrub]").inputValue(), "0", "the race waits until it is seen")
+    assert.equal(await race.locator("[data-scrub]").first().inputValue(), "0", "the race waits until it is seen")
     await clickAll(page, "first load")
     // The site swaps pages without a reload: this is what left the buttons dead.
     await page.locator('a[href="/install/"]').last().click()

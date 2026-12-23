@@ -13,9 +13,10 @@ import Graph from "./Graph.astro"
 import Ide from "./Ide.astro"
 import Approvals from "./Approvals.astro"
 import AgentLoop from "./AgentLoop.astro"
-import TabBar from "./TabBar.astro"
-import Race from "./Race.astro"
-import { examples, preview } from "./race"
+import ExamplesTable from "./ExamplesTable.astro"
+import LandingPrice from "./LandingPrice.astro"
+import { whole } from "./examples-table"
+import { preview } from "./race"
 import { merged, pullRequest } from "./keep-github"
 import OnGitHub from "./OnGitHub.astro"
 import { agentChat, agentPassesOn, agentTerminal } from "./agent-demo"
@@ -185,10 +186,10 @@ const eventRuns = [
   event("webhook", 6300, '{"name":"rollback","body":{"version":"1.4.2"}}'), { text: "▸ rollback  $ echo rolling back to 1.4.2", at: 6800 }, { text: "✓ rollback", at: 7100 },
   event("flag_changed", 7900, '{"flag":"new-checkout","enabled":true}'), { text: "✓ announce new-checkout", at: 8300 },
 ]
-// The race at the top comes last here: its tab is there for its neighbour.
-const projects = [...examples].sort((a, b) => Number(a === "vite-react-cloudflare") - Number(b === "vite-react-cloudflare"))
 ---
 <div class="chapters">
+
+<LandingPrice />
 
 <section class="matrix" id="feature-matrix" aria-labelledby="feature-matrix-title">
   <h2 id="feature-matrix-title">What makes Effect CI different</h2>
@@ -443,13 +444,7 @@ const projects = [...examples].sort((a, b) => Number(a === "vite-react-cloudflar
   </Terminal>
 </Section>
 
-<section class="wow" id="more-races" aria-labelledby="more-races-title">
-  <h2 id="more-races-title">Real projects, real runs</h2>
-  <div data-tabs>
-    <TabBar label="Project" group="project" tabs={projects.map(id => ({ id, label: id }))} />
-    {projects.map((example, i) => <div data-tab-panel={`project:${example}`} hidden={i > 0}><Race example={example} /></div>)}
-  </div>
-</section>
+{(whole || preview) && <ExamplesTable />}
 
 </div>
 

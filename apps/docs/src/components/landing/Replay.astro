@@ -3,15 +3,21 @@
 // have back on 2026-12-23. One coloured pill per named phase, a round-handled scrubber through both
 // sides, hovering scrubs, and the line that was running then is highlighted. Don't restyle it or draw
 // another one without asking him; scripts/home.test.mjs checks it.
+// Where the timeline goes is his choice too: at the bottom of each window, on one scale and moving
+// together; on a phone, where the windows are stacked, one for both under them.
 // Server-rendered finished; the client replays it. Times are real seconds, `pace` real seconds a second.
 import GitSteps from "./GitSteps.astro"
+import Bars from "./ReplayBars.astro"
 import { phases as LABELS, type Phase } from "./race"
 export type Line = { at: number; text: string; kind: "cmd" | "ok" | "meta" | "group" | "" }
-export type Side = { total: number; phases: Phase[]; lines: Line[]; parts: { id: string; from: number; to: number }[] }
+export type Side = { total: number; phases: Phase[]; lines: Line[]; parts: { id: string; from: number; to: number; message: string }[] }
 interface Props { effect: Side; github: Side; pace: number; label: string; source: string; wide?: boolean }
 const { effect, github, pace, label, source, wide } = Astro.props
 const sides = [["effect", "Effect CI", effect], ["github", "GitHub Actions", github]] as const
 const max = Math.max(github.total, effect.total)
+// How much sooner the winner is through, from the unrounded times.
+const [first, last] = [...sides].sort((a, b) => a[2].total - b[2].total)
+const gain = (id: string) => id === first![0] ? `${(last![2].total / first![2].total).toFixed(1)}× faster` : undefined
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
 const pct = (n: number) => `${(n / max) * 100}%`
 // Log-style stamp, from the first push: 0:04.5
@@ -19,42 +25,31 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padSta
 ---
 <div class:list={["replay", { wide }]} role="group" aria-label={label} data-replay data-pace={pace} data-source={source}>
   <div class="scene" data-scene data-max={max}>
-    <div class="top">
-      <ul class="legend" aria-label="Phases">{Object.entries(LABELS).map(([key, name]) => <li><i data-phase={key}></i>{name}</li>)}</ul>
-      <button type="button" class="play" data-replay-btn aria-label="Replay">Replay</button>
-    </div>
-    <div class="bars">
-      {sides.map(([id, name, side]) => <div class="bar" data-side={id} data-total={side.total}>
-        <span class="who">{name}</span>
-        <div class="track" role="img" aria-label={`${name}: ${s(side.total)}. ${side.phases.map(p => `${LABELS[p.key]} ${s(p.end - p.start)}`).join(", ")}.`}>
-          {side.phases.map(phase => <div class="seg" data-phase={phase.key} data-start={phase.start} data-end={phase.end}
-            style={`left:${pct(phase.start)};width:${pct(phase.end - phase.start)}`}><i></i></div>)}
-        </div>
-        <span class="time" data-time>{s(side.total)}</span>
-      </div>)}
-      <div class="scrubber">
-        <span class="playhead" data-playhead aria-hidden="true"></span>
-        <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the first push: move to see what each CI was doing" />
-      </div>
-    </div>
     <div class="terms">
       {sides.map(([id, name, side]) => <div class="term" data-side={id} data-total={side.total}>
         <div class="chrome">
-          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="title">{name}</span>
-          <span class="status" data-status>✓ {s(side.total)}</span>
+          <span class="status"><span data-status>{s(side.total)}</span>{gain(id) && <span class="gain" data-gain>{gain(id)}</span>}</span>
         </div>
         <div class="steps"><GitSteps parts={side.parts} side={id} /></div>
-        <div class="screen" data-screen tabindex="0" aria-label={`${name} output`}>
-          {side.lines.map(line => <div class="ln" data-at={line.at} data-kind={line.kind}><span class="ts">{stamp(line.at)}</span><span class="tx">{line.text}</span></div>)}
+        <div class="black">
+          <div class="screen" data-screen tabindex="0" aria-label={`${name} output`}>
+            {side.lines.map(line => <div class="ln" data-at={line.at} data-kind={line.kind}><span class="ts">{stamp(line.at)}</span><span class="tx">{line.text}</span></div>)}
+          </div>
+          <div class="now" aria-live="off">
+            {side.phases.map(phase => <span data-now={phase.key} data-start={phase.start} data-end={phase.end} hidden>
+              <i data-phase={phase.key}></i><b>{LABELS[phase.key]}</b> {phase.note}
+            </span>)}
+            <span data-now="done"><i class="ok"></i><b>Merged into main</b> in {s(side.total)}</span>
+          </div>
         </div>
-        <div class="now" aria-live="off">
-          {side.phases.map(phase => <span data-now={phase.key} data-start={phase.start} data-end={phase.end} hidden>
-            <i data-phase={phase.key}></i><b>{LABELS[phase.key]}</b> {phase.note}
-          </span>)}
-          <span data-now="done"><i class="ok"></i><b>Merged into main</b> in {s(side.total)}</span>
-        </div>
+        <Bars sides={[[id, name, side]]} max={max} own />
       </div>)}
+    </div>
+    <Bars sides={sides} max={max} />
+    <div class="foot">
+      <ul class="legend" aria-label="Phases">{Object.entries(LABELS).map(([key, name]) => <li><i data-phase={key}></i>{name}</li>)}</ul>
+      <button type="button" class="play" data-replay-btn aria-label="Replay">Replay</button>
     </div>
   </div>
 </div>
@@ -77,9 +72,9 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padSta
     const paint = (t: number) => {
       const max = Number(scene.dataset.max)
       at = Math.min(Math.max(t, 0), max)
-      const scrub = scene.querySelector<HTMLInputElement>("[data-scrub]")!
-      scrub.value = String(at)
-      scene.querySelector<HTMLElement>("[data-playhead]")!.style.left = `${(at / max) * 100}%`
+      // One timeline, or one per window: every scrubber stands at the same moment.
+      for (const scrub of scene.querySelectorAll<HTMLInputElement>("[data-scrub]")) scrub.value = String(at)
+      for (const head of scene.querySelectorAll<HTMLElement>("[data-playhead]")) { head.style.left = `${(at / max) * 100}%`; head.querySelector("[data-moment]")!.textContent = fmt(at) }
       for (const seg of scene.querySelectorAll<HTMLElement>(".seg")) {
         const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
         seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (at - start) / (end - start || 1)))))
@@ -104,7 +99,10 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padSta
         const total = Number(term.dataset.total)
         const done = at >= total
         term.dataset.done = String(done)
-        term.querySelector("[data-status]")!.textContent = done ? `✓ ${whole(total)}` : fmt(at)
+        term.querySelector("[data-status]")!.textContent = done ? whole(total) : fmt(at)
+        const gain = term.querySelector<HTMLElement>("[data-gain]")
+        // How much faster is known when the other side is through too.
+        if (gain) gain.hidden = at < max
         let changed = false, newest: HTMLElement | undefined
         for (const line of term.querySelectorAll<HTMLElement>(".ln")) {
           const on = Number(line.dataset.at) <= at
@@ -183,9 +181,10 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padSta
       area.addEventListener("pointermove", (event) => {
         if (event.pointerType !== "mouse") return
         if (!hover) { hover = { at, playing: frame !== 0 }; stop() }
-        paint(moment(event)); label(false)
+        root.toggleAttribute("data-hover", true); paint(moment(event)); label(false)
       })
       area.addEventListener("pointerleave", (event) => {
+        root.toggleAttribute("data-hover", false)
         if (event.pointerType !== "mouse" || !hover) return
         const { at: back, playing } = hover
         hover = undefined
@@ -217,40 +216,29 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padSta
     margin: 0; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card);
   }
   :global([data-mode="dark"]) .replay { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
-  [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); }
-  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+  .replay :global([data-phase="push"]) { --c: var(--ph-push); }
+  .replay :global([data-phase="wait"]) { --c: var(--ph-wait); }
+  .replay :global([data-phase="setup"]) { --c: var(--ph-setup); }
+  .replay :global([data-phase="install"]) { --c: var(--ph-install); }
+  .replay :global([data-phase="checks"]) { --c: var(--ph-checks); }
+  .replay :global([data-phase="wrapup"]) { --c: var(--ph-wrapup); }
 
   .replay.wide { padding: 1.1rem clamp(16px, 3vw, 48px) 1.6rem; border-inline: 0; border-radius: 0; }
-  .top { display: flex; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: .9rem; }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-top: .9rem; }
   .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: 0; padding: 0; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground); }
   .legend li { display: flex; align-items: center; gap: .4rem; }
   .legend i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
-  .steps { padding: .8rem .7rem .5rem; border-bottom: 1px solid rgb(255 255 255 / .08); }
-  .bars { --who: 8rem; --num: 3.5rem; --gap: .75rem; position: relative; display: grid; gap: .45rem; margin-bottom: .9rem; }
-  .bar { display: grid; grid-template-columns: var(--who) 1fr var(--num); align-items: center; gap: var(--gap); }
-  /* The scrubber spans both tracks: one playhead, one moment for both CIs. */
-  .scrubber { position: absolute; top: -.35rem; bottom: -.35rem; left: calc(var(--who) + var(--gap)); right: calc(var(--num) + var(--gap)); }
-  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--nb-foreground); pointer-events: none; }
-  .playhead::before { content: ""; position: absolute; top: -.2rem; left: -.3rem; width: .65rem; height: .65rem; border-radius: 50%; background: var(--nb-foreground); }
-  .scrubber { cursor: crosshair; }
-  .scrubber input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: crosshair; }
-  @media (hover: hover) and (pointer: fine) { .scrubber input { pointer-events: none; } }
-  .scrubber:has(input:focus-visible) .playhead { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
-  .who { font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); text-align: right; }
-  .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
-  .seg { position: absolute; top: 0; bottom: 0; padding-right: 2px; box-sizing: border-box; }
-  .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
-  .time { font-family: var(--nb-font-mono); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
-  .bar[data-side="effect"][data-done="true"] .time, .bar[data-side="effect"]:not([data-done]) .time { color: var(--nb-success); }
-
+  .steps { padding: .9rem .9rem .7rem; }
   .terms { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-  .term { position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: var(--nb-radius); overflow: hidden; background: #0d1117; color: #d1d7e0; border: 1px solid #262c36; }
-  .term[data-side="effect"] { background: #101014; border-color: #2a2a33; }
-  .chrome { display: flex; align-items: center; gap: .6rem; padding: .45rem .7rem; border-bottom: 1px solid rgb(255 255 255 / .08); font-size: .78rem; }
-  .dots { display: flex; gap: .3rem; } .dots i { width: .55rem; height: .55rem; border-radius: 50%; background: rgb(255 255 255 / .18); }
-  .title { font-weight: 600; color: #f0f3f6; } .title small { margin-left: .35rem; font-weight: 400; font-family: var(--nb-font-mono); color: #9198a1; }
-  .status { margin-left: auto; font-family: var(--nb-font-mono); font-weight: 700; font-variant-numeric: tabular-nums; color: #9198a1; }
-  .term[data-done="true"] .status, .term:not([data-done]) .status { color: #3fb950; }
+  /* A window is the page's own card; only its terminal is black. */
+  .term { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; background: var(--nb-card); }
+  .chrome { display: flex; align-items: baseline; gap: .6rem; padding: .6rem .9rem; border-bottom: 1px solid var(--nb-border); font-size: .9rem; }
+  .title { font-weight: 650; color: var(--nb-foreground); }
+  .status { display: flex; gap: .5rem; margin-left: auto; font-family: var(--nb-font-mono); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .gain { color: #c2590a; }
+  .gain::before { content: "·"; margin-right: .5rem; color: var(--nb-muted-foreground); }
+  :global([data-mode="dark"]) .gain { color: #f38020; }
+  .black { background: #0d1117; color: #d1d7e0; }
   .screen { height: 19rem; overflow: auto; padding: .55rem .7rem; font-family: var(--nb-font-mono); font-size: .72rem; line-height: 1.45; scrollbar-width: thin; }
   .ln { display: grid; grid-template-columns: 4.2em 1fr; gap: .7em; }
   .ln .ts { color: #6e7681; font-variant-numeric: tabular-nums; user-select: none; }
@@ -277,7 +265,5 @@ const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padSta
   @media (max-width: 48rem) {
     .terms { grid-template-columns: 1fr; }
     .screen { height: 13rem; }
-    .bars { --who: 6.6rem; --num: 2.6rem; --gap: .5rem; }
-    .who { font-size: .78rem; }
   }
 </style>

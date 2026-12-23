@@ -1,0 +1,51 @@
+---
+// The bill as a picture: one real push, billed by the minute and by the second, on one scale.
+// Jobs and seconds are the examples table's zero-config row; the share comes from src/data/price.json.
+import price from "../../data/price.json"
+import { rows } from "./examples-table"
+import { cheaper } from "./price"
+const { github, effectCi } = rows.find(row => row.name === "zero-config")!.shown
+const billed = github.billedMinutes * 60, pct = (n: number) => `${n / billed * 100}%`
+const checks = github.jobs.map(({ seconds }) => seconds)
+const list = `${checks.slice(0, -1).join(", ")} and ${checks.at(-1)}`
+const cents = (n: number) => `${(n * 100).toFixed(1).replace(/\.0$/, "")}¢`
+---
+<section class="price" id="price" aria-labelledby="price-title">
+  <h2 id="price-title">Pay for seconds, not minutes.</h2>
+  <p class="lead">One push, {checks.length} checks: {list} seconds of work.</p>
+  <div class="bills">
+    <div class="bill">
+      <h3>GitHub Actions <b>billed {github.billedMinutes} minutes</b></h3>
+      <div class="scale" role="img" aria-label={`${github.billedMinutes} minutes billed for ${github.machineSeconds} seconds of work: every job is rounded up to a minute`}>
+        {github.jobs.map((job, i) => <div class="minute" style={`left:${pct(i * 60)};width:${pct(60)}`}><i style={`width:${job.seconds / 60 * 100}%`}></i><span>{job.name} {job.seconds}s</span></div>)}
+      </div>
+    </div>
+    <div class="bill ours">
+      <h3>Effect CI <b>billed {Math.round(effectCi.containerSeconds)} seconds</b></h3>
+      <div class="scale" role="img" aria-label={`${effectCi.containerSeconds} Container seconds billed`}><div class="used" style={`width:${pct(effectCi.containerSeconds)}`}></div></div>
+    </div>
+  </div>
+  <p class="claim"><b>{cheaper}% cheaper</b> for two whole pull requests: {cents(price.github.dollars)} on GitHub Actions, {cents(price.effectCi.dollarsLow)} to {cents(price.effectCi.dollarsHigh)} on your own Cloudflare account.</p>
+  <p class="fine">Private repositories, past the included usage; public ones are free on GitHub. GitHub <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">rounds every job up to a whole minute</a>; here each check is a job. Cloudflare bills a Container <a href="https://developers.cloudflare.com/containers/pricing/">for the time it runs</a>; its $5 plan isn't included. Git storage and Workers are. A dependency change builds an image once, for about a cent or less.</p>
+</section>
+
+<style>
+  .price { margin: 4.5rem 0 0; }
+  h2 { margin: 0 0 .6rem; font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
+  .lead { margin: 0 0 1.4rem; font-size: 1.1rem; color: var(--nb-muted-foreground); }
+  .bills { display: grid; gap: 1.5rem; padding: 1.4rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card); }
+  h3 { display: flex; justify-content: space-between; gap: 1rem; margin: 0 0 .55rem; font-size: .95rem; font-weight: 650; color: var(--nb-foreground); }
+  .ours h3 b { color: #c2590a; }
+  :global([data-mode="dark"]) .ours h3 b { color: #f38020; }
+  .scale { position: relative; height: 2.6rem; }
+  .minute { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border: 1px solid var(--nb-border-strong, var(--nb-border)); border-radius: 5px; overflow: hidden; background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--nb-foreground) 9%, transparent) 5px 6px); }
+  .minute + .minute { border-left: 0; }
+  .minute i { position: absolute; inset: 0 auto 0 0; background: var(--nb-foreground); }
+  .minute span { position: absolute; right: .5rem; top: 50%; transform: translateY(-50%); padding: .05rem .35rem; border-radius: 3px; background: var(--nb-card); font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--nb-foreground); white-space: nowrap; }
+  .used { height: 100%; border-radius: 5px; background: #f38020; }
+  .claim { margin: 1.3rem 0 .5rem; font-size: 1.05rem; color: var(--nb-muted-foreground); }
+  .claim b { color: var(--nb-foreground); }
+  .fine { max-width: 56rem; margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
+  .fine a { color: inherit; text-underline-offset: 3px; }
+  @media (max-width: 48rem) { .bills { padding: 1rem; } .minute span { right: .25rem; padding-inline: .2rem; font-size: .68rem; } }
+</style>

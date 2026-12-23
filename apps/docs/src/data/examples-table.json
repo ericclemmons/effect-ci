@@ -1,0 +1,2554 @@
+{
+  "format": 1,
+  "made": "2026-12-23T06:50:54.433Z",
+  "rule": "GitHub: from the moment a machine starts to the last check's end, on the longest path; waiting for a machine is left out in every row (secondsFromPush has it). Effect CI: from the moment the push is stored, waiting included. One run per side.",
+  "costRule": "GitHub: private repository, past the included usage, every job up to a full minute, $0.006 a minute. Effect CI: Container seconds at $0.0000307-0.0000907, Git storage $0.0008-0.0020 a push, Workers up to $0.0002; Cloudflare's $5 plan not included.",
+  "machines": "GitHub: ubuntu-latest in a public repository, 4 vCPU and 16 GB (a private one gets 2 vCPU and 8 GB). Effect CI: 4 vCPU and 4 GB, project image ready, lockfile unchanged.",
+  "summary": {
+    "projects": 9,
+    "medianTimesFaster": 1.48,
+    "worstTimesFaster": 0.87,
+    "bestTimesFaster": 2.17,
+    "slowerThanGitHub": [
+      "zero-config",
+      "supersede-by-inputs",
+      "docker-in-docker"
+    ],
+    "notMeasuredYet": [
+      "own-tests"
+    ]
+  },
+  "rows": [
+    {
+      "name": "zero-config",
+      "proves": "No CI file: the package.json scripts are the checks",
+      "shown": {
+        "change": "One source line changes",
+        "github": {
+          "status": "passed",
+          "seconds": 9,
+          "secondsFromPush": 17,
+          "jobs": [
+            {
+              "name": "test",
+              "seconds": 5,
+              "waited": 6,
+              "result": "success"
+            },
+            {
+              "name": "build",
+              "seconds": 9,
+              "waited": 8,
+              "result": "success"
+            },
+            {
+              "name": "lint",
+              "seconds": 6,
+              "waited": 6,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 20,
+          "billedMinutes": 3,
+          "dollars": 0.018,
+          "date": "2026-12-23T04:11:46Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244630569",
+          "timeline": [
+            {
+              "group": "test",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "test",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "build",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "build",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "build",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 3,
+              "to": 5
+            },
+            {
+              "group": "build",
+              "phase": "Runs npm run build",
+              "kind": "work",
+              "from": 5,
+              "to": 6
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "lint",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 3,
+              "to": 4
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 9.7,
+          "containerSeconds": 18,
+          "dollarsLow": 0.0014,
+          "dollarsHigh": 0.0038,
+          "version": "0.1.309",
+          "date": "2026-12-23T05:25:08Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, sends the answer (not measured apart)",
+              "kind": "other",
+              "from": 0,
+              "to": 0.9
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 0.9,
+              "to": 3.3
+            },
+            {
+              "group": "test",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.3,
+              "to": 3.8
+            },
+            {
+              "group": "test",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 3.8,
+              "to": 3.9
+            },
+            {
+              "group": "test",
+              "phase": "Runs test, records what it read",
+              "kind": "work",
+              "from": 3.9,
+              "to": 5.9
+            },
+            {
+              "group": "lint",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.3,
+              "to": 3.7
+            },
+            {
+              "group": "lint",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 3.7,
+              "to": 3.8
+            },
+            {
+              "group": "lint",
+              "phase": "Runs lint, records what it read",
+              "kind": "work",
+              "from": 3.8,
+              "to": 5.4
+            },
+            {
+              "group": "build",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.3,
+              "to": 8.2
+            },
+            {
+              "group": "build",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 8.2,
+              "to": 8.3
+            },
+            {
+              "group": "build",
+              "phase": "Runs build, records what it read",
+              "kind": "work",
+              "from": 8.3,
+              "to": 9.6
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 9.6,
+              "to": 9.7
+            }
+          ]
+        },
+        "timesFaster": 0.93,
+        "cheaperPercent": [
+          79,
+          92
+        ]
+      },
+      "open": {
+        "change": "A branch is pushed for the first time",
+        "note": "First start of a freshly built project image: each Container took about 9 s longer to start.",
+        "github": {
+          "status": "passed",
+          "seconds": 12,
+          "secondsFromPush": 20,
+          "jobs": [
+            {
+              "name": "build",
+              "seconds": 7,
+              "waited": 6,
+              "result": "success"
+            },
+            {
+              "name": "test",
+              "seconds": 12,
+              "waited": 7,
+              "result": "success"
+            },
+            {
+              "name": "lint",
+              "seconds": 6,
+              "waited": 5,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 25,
+          "billedMinutes": 3,
+          "dollars": 0.018,
+          "date": "2026-12-23T04:10:59Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244511301",
+          "timeline": [
+            {
+              "group": "build",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "build",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "build",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 3,
+              "to": 4
+            },
+            {
+              "group": "build",
+              "phase": "Runs npm run build",
+              "kind": "work",
+              "from": 4,
+              "to": 5
+            },
+            {
+              "group": "test",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 3,
+              "to": 7
+            },
+            {
+              "group": "test",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 7,
+              "to": 9
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "lint",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 2,
+              "to": 3
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 13.7,
+          "containerSeconds": 33.2,
+          "dollarsLow": 0.0018,
+          "dollarsHigh": 0.0052,
+          "version": "0.1.309",
+          "date": "2026-12-23T05:25:08Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, sends the answer (not measured apart)",
+              "kind": "other",
+              "from": 0,
+              "to": 1.5
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.5,
+              "to": 3.9
+            },
+            {
+              "group": "lint",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.9,
+              "to": 11.9
+            },
+            {
+              "group": "lint",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 11.9,
+              "to": 12.1
+            },
+            {
+              "group": "lint",
+              "phase": "Runs lint, records what it read",
+              "kind": "work",
+              "from": 12.1,
+              "to": 13.5
+            },
+            {
+              "group": "test",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.9,
+              "to": 11.9
+            },
+            {
+              "group": "test",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 11.9,
+              "to": 12
+            },
+            {
+              "group": "test",
+              "phase": "Runs test, records what it read",
+              "kind": "work",
+              "from": 12,
+              "to": 13.5
+            },
+            {
+              "group": "build",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.9,
+              "to": 11.9
+            },
+            {
+              "group": "build",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 11.9,
+              "to": 12.1
+            },
+            {
+              "group": "build",
+              "phase": "Runs build, records what it read",
+              "kind": "work",
+              "from": 12.1,
+              "to": 13.6
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 13.6,
+              "to": 13.7
+            }
+          ]
+        },
+        "timesFaster": 0.88,
+        "cheaperPercent": [
+          71,
+          90
+        ]
+      }
+    },
+    {
+      "name": "vite-react-cloudflare",
+      "proves": "A real React app with a Worker API",
+      "shown": {
+        "change": "One source line changes",
+        "github": {
+          "status": "passed",
+          "seconds": 18,
+          "secondsFromPush": 33,
+          "jobs": [
+            {
+              "name": "build",
+              "seconds": 16,
+              "waited": 7,
+              "result": "success"
+            },
+            {
+              "name": "lint",
+              "seconds": 18,
+              "waited": 14,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 34,
+          "billedMinutes": 2,
+          "dollars": 0.012,
+          "date": "2026-12-23T04:11:40Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244617177",
+          "timeline": [
+            {
+              "group": "build",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "build",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "build",
+              "phase": "Sets up Vite+ and Node.js, installs packages",
+              "kind": "install",
+              "from": 2,
+              "to": 12
+            },
+            {
+              "group": "build",
+              "phase": "Runs vp run build",
+              "kind": "work",
+              "from": 12,
+              "to": 14
+            },
+            {
+              "group": "build",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 14,
+              "to": 15
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 2
+            },
+            {
+              "group": "lint",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up Vite+ and Node.js, installs packages",
+              "kind": "install",
+              "from": 3,
+              "to": 14
+            },
+            {
+              "group": "lint",
+              "phase": "Saves the cache, closes the job",
+              "kind": "install",
+              "from": 14,
+              "to": 15
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 8.3,
+          "containerSeconds": 11,
+          "dollarsLow": 0.0011,
+          "dollarsHigh": 0.0032,
+          "version": "0.1.309",
+          "date": "2026-12-23T05:25:08Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, sends the answer (not measured apart)",
+              "kind": "other",
+              "from": 0,
+              "to": 1.3
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.3,
+              "to": 3.3
+            },
+            {
+              "group": "build",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.3,
+              "to": 3.5
+            },
+            {
+              "group": "build",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 3.5,
+              "to": 3.7
+            },
+            {
+              "group": "build",
+              "phase": "Runs build, records what it read",
+              "kind": "work",
+              "from": 3.7,
+              "to": 8.2
+            },
+            {
+              "group": "lint",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.3,
+              "to": 3.6
+            },
+            {
+              "group": "lint",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 3.6,
+              "to": 3.7
+            },
+            {
+              "group": "lint",
+              "phase": "Runs lint, records what it read",
+              "kind": "work",
+              "from": 3.7,
+              "to": 6
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 8.2,
+              "to": 8.3
+            }
+          ]
+        },
+        "timesFaster": 2.17,
+        "cheaperPercent": [
+          73,
+          91
+        ]
+      },
+      "open": {
+        "change": "A branch is pushed for the first time",
+        "github": {
+          "status": "passed",
+          "seconds": 18,
+          "secondsFromPush": 26,
+          "jobs": [
+            {
+              "name": "lint",
+              "seconds": 13,
+              "waited": 7,
+              "result": "success"
+            },
+            {
+              "name": "build",
+              "seconds": 18,
+              "waited": 8,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 31,
+          "billedMinutes": 2,
+          "dollars": 0.012,
+          "date": "2026-12-23T04:11:06Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244528591",
+          "timeline": [
+            {
+              "group": "lint",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up Vite+ and Node.js, installs packages",
+              "kind": "install",
+              "from": 2,
+              "to": 12
+            },
+            {
+              "group": "lint",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 12,
+              "to": 13
+            },
+            {
+              "group": "build",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "build",
+              "phase": "Sets up Vite+ and Node.js, installs packages",
+              "kind": "install",
+              "from": 2,
+              "to": 13
+            },
+            {
+              "group": "build",
+              "phase": "Runs vp run build",
+              "kind": "work",
+              "from": 13,
+              "to": 16
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 9,
+          "containerSeconds": 13,
+          "dollarsLow": 0.0012,
+          "dollarsHigh": 0.0034,
+          "version": "0.1.309",
+          "date": "2026-12-23T05:25:08Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, sends the answer (not measured apart)",
+              "kind": "other",
+              "from": 0,
+              "to": 1.2
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.2,
+              "to": 3.7
+            },
+            {
+              "group": "lint",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.7,
+              "to": 4
+            },
+            {
+              "group": "lint",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4,
+              "to": 4.1
+            },
+            {
+              "group": "lint",
+              "phase": "Runs lint, records what it read",
+              "kind": "work",
+              "from": 4.1,
+              "to": 6.5
+            },
+            {
+              "group": "build",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.7,
+              "to": 4
+            },
+            {
+              "group": "build",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4,
+              "to": 4.1
+            },
+            {
+              "group": "build",
+              "phase": "Runs build, records what it read",
+              "kind": "work",
+              "from": 4.1,
+              "to": 8.9
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 8.9,
+              "to": 9
+            }
+          ]
+        },
+        "timesFaster": 2,
+        "cheaperPercent": [
+          72,
+          90
+        ]
+      }
+    },
+    {
+      "name": "workers-deploy",
+      "proves": "Lint, test and build of a Worker, each on its own machine",
+      "missing": [
+        "GitHub: the opening push"
+      ],
+      "notes": [
+        "The deploy is taken out on both sides.",
+        "GitHub's run is from 22 December; the example hasn't changed since."
+      ],
+      "shown": {
+        "change": "One source line changes",
+        "github": {
+          "status": "passed",
+          "seconds": 18,
+          "secondsFromPush": 25,
+          "jobs": [
+            {
+              "name": "test",
+              "seconds": 15,
+              "waited": 9,
+              "result": "success"
+            },
+            {
+              "name": "lint",
+              "seconds": 13,
+              "waited": 5,
+              "result": "success"
+            },
+            {
+              "name": "build",
+              "seconds": 18,
+              "waited": 6,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 46,
+          "billedMinutes": 3,
+          "dollars": 0.018,
+          "date": "2026-12-22T17:02:36Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51117434303",
+          "timeline": [
+            {
+              "group": "test",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 3,
+              "to": 7
+            },
+            {
+              "group": "test",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 7,
+              "to": 12
+            },
+            {
+              "group": "test",
+              "phase": "Runs npm test",
+              "kind": "work",
+              "from": 12,
+              "to": 13
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "lint",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 1,
+              "to": 4
+            },
+            {
+              "group": "lint",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 4,
+              "to": 11
+            },
+            {
+              "group": "build",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 2
+            },
+            {
+              "group": "build",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 2,
+              "to": 7
+            },
+            {
+              "group": "build",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 7,
+              "to": 14
+            },
+            {
+              "group": "build",
+              "phase": "Runs npm run build",
+              "kind": "work",
+              "from": 14,
+              "to": 16
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 8.6,
+          "containerSeconds": 15.6,
+          "dollarsLow": 0.0013,
+          "dollarsHigh": 0.0036,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:47:01.559Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1.5
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.5,
+              "to": 3.9
+            },
+            {
+              "group": "lint",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.9,
+              "to": 4.3
+            },
+            {
+              "group": "lint",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.3,
+              "to": 4.4
+            },
+            {
+              "group": "lint",
+              "phase": "Runs lint, records what it read",
+              "kind": "work",
+              "from": 4.4,
+              "to": 5.7
+            },
+            {
+              "group": "test",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.9,
+              "to": 4.3
+            },
+            {
+              "group": "test",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.3,
+              "to": 4.3
+            },
+            {
+              "group": "test",
+              "phase": "Runs test, records what it read",
+              "kind": "work",
+              "from": 4.3,
+              "to": 5.8
+            },
+            {
+              "group": "build",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.9,
+              "to": 4.3
+            },
+            {
+              "group": "build",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.3,
+              "to": 4.4
+            },
+            {
+              "group": "build",
+              "phase": "Runs build, records what it read",
+              "kind": "work",
+              "from": 4.4,
+              "to": 8.5
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 8.5,
+              "to": 8.6
+            }
+          ]
+        },
+        "timesFaster": 2.09,
+        "cheaperPercent": [
+          80,
+          93
+        ]
+      },
+      "open": {
+        "change": "A branch is pushed for the first time",
+        "note": "First start of a freshly built project image: each Container waited 11 s.",
+        "effectCi": {
+          "status": "passed",
+          "seconds": 19.9,
+          "containerSeconds": 45.8,
+          "dollarsLow": 0.0022,
+          "dollarsHigh": 0.0064,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:43:59.465Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1.9
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.9,
+              "to": 4.1
+            },
+            {
+              "group": "lint",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4.1,
+              "to": 15.4
+            },
+            {
+              "group": "lint",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 15.4,
+              "to": 15.5
+            },
+            {
+              "group": "lint",
+              "phase": "Runs lint, records what it read",
+              "kind": "work",
+              "from": 15.5,
+              "to": 16.9
+            },
+            {
+              "group": "test",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4.1,
+              "to": 15.4
+            },
+            {
+              "group": "test",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 15.4,
+              "to": 15.5
+            },
+            {
+              "group": "test",
+              "phase": "Runs test, records what it read",
+              "kind": "work",
+              "from": 15.5,
+              "to": 17.1
+            },
+            {
+              "group": "build",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4.1,
+              "to": 15.4
+            },
+            {
+              "group": "build",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 15.4,
+              "to": 15.5
+            },
+            {
+              "group": "build",
+              "phase": "Runs build, records what it read",
+              "kind": "work",
+              "from": 15.5,
+              "to": 19.8
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 19.8,
+              "to": 19.9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "own-tests",
+      "proves": "Effect CI's own long test suite, split over four machines",
+      "missing": [
+        "Effect CI: waits for a fix to the project image's build",
+        "both: the opening push"
+      ],
+      "notes": [
+        "100 of 466 test files: the ones our CI runs on every commit. The grouped ones are left out on both sides.",
+        "GitHub's machine has Docker; tests that need it are skipped on ours. How many that is gets counted when our side has run."
+      ],
+      "shown": {
+        "change": "Every test of the ungrouped files runs",
+        "github": {
+          "status": "passed",
+          "seconds": 328,
+          "secondsFromPush": 439,
+          "jobs": [
+            {
+              "name": "test (1)",
+              "seconds": 255,
+              "waited": 41,
+              "result": "success"
+            },
+            {
+              "name": "test (3)",
+              "seconds": 296,
+              "waited": 98,
+              "result": "success"
+            },
+            {
+              "name": "test (2)",
+              "seconds": 242,
+              "waited": 146,
+              "result": "success"
+            },
+            {
+              "name": "test (4)",
+              "seconds": 328,
+              "waited": 111,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 1121,
+          "billedMinutes": 21,
+          "dollars": 0.126,
+          "date": "2026-12-23T06:41:11Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51268241680",
+          "timeline": [
+            {
+              "group": "test (1)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test (1)",
+              "phase": "Sets up pnpm",
+              "kind": "work",
+              "from": 2,
+              "to": 5
+            },
+            {
+              "group": "test (1)",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 5,
+              "to": 14
+            },
+            {
+              "group": "test (1)",
+              "phase": "Installs packages (pnpm install --frozen-lockfile)",
+              "kind": "install",
+              "from": 14,
+              "to": 21
+            },
+            {
+              "group": "test (1)",
+              "phase": "Runs node scripts/test.ts rest 1/4",
+              "kind": "work",
+              "from": 21,
+              "to": 253
+            },
+            {
+              "group": "test (3)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 4
+            },
+            {
+              "group": "test (3)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 4,
+              "to": 5
+            },
+            {
+              "group": "test (3)",
+              "phase": "Sets up pnpm",
+              "kind": "work",
+              "from": 5,
+              "to": 11
+            },
+            {
+              "group": "test (3)",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 11,
+              "to": 27
+            },
+            {
+              "group": "test (3)",
+              "phase": "Installs packages (pnpm install --frozen-lockfile)",
+              "kind": "install",
+              "from": 27,
+              "to": 35
+            },
+            {
+              "group": "test (3)",
+              "phase": "Runs node scripts/test.ts rest 3/4",
+              "kind": "work",
+              "from": 35,
+              "to": 292
+            },
+            {
+              "group": "test (3)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 292,
+              "to": 293
+            },
+            {
+              "group": "test (2)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 2
+            },
+            {
+              "group": "test (2)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test (2)",
+              "phase": "Sets up pnpm",
+              "kind": "work",
+              "from": 3,
+              "to": 8
+            },
+            {
+              "group": "test (2)",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 8,
+              "to": 17
+            },
+            {
+              "group": "test (2)",
+              "phase": "Installs packages (pnpm install --frozen-lockfile)",
+              "kind": "install",
+              "from": 17,
+              "to": 23
+            },
+            {
+              "group": "test (2)",
+              "phase": "Runs node scripts/test.ts rest 2/4",
+              "kind": "work",
+              "from": 23,
+              "to": 240
+            },
+            {
+              "group": "test (4)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test (4)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 4
+            },
+            {
+              "group": "test (4)",
+              "phase": "Sets up pnpm",
+              "kind": "work",
+              "from": 4,
+              "to": 7
+            },
+            {
+              "group": "test (4)",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 7,
+              "to": 19
+            },
+            {
+              "group": "test (4)",
+              "phase": "Installs packages (pnpm install --frozen-lockfile)",
+              "kind": "install",
+              "from": 19,
+              "to": 29
+            },
+            {
+              "group": "test (4)",
+              "phase": "Runs node scripts/test.ts rest 4/4",
+              "kind": "work",
+              "from": 29,
+              "to": 325
+            },
+            {
+              "group": "test (4)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "install",
+              "from": 325,
+              "to": 326
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "supersede-by-inputs",
+      "proves": "A second push cancels only the check it touches; the other one keeps its work",
+      "missing": [
+        "both: the plain opening push and source change; this row needs its two pushes in a row"
+      ],
+      "notes": [
+        "The checks only wait 60 s.",
+        "The bill counts both pushes. The gap between them was 40 s on GitHub and about 38 s on Effect CI."
+      ],
+      "shown": {
+        "change": "A second push while two 60 s checks run; it touches one of them. Time from the second push",
+        "github": {
+          "status": "passed",
+          "seconds": 64,
+          "secondsFromPush": 304,
+          "jobs": [
+            {
+              "name": "check-a",
+              "seconds": 64,
+              "waited": 213,
+              "result": "success"
+            },
+            {
+              "name": "check-b",
+              "seconds": 64,
+              "waited": 239,
+              "result": "success"
+            }
+          ],
+          "cancelledJobs": [
+            {
+              "name": "check-a",
+              "seconds": 39,
+              "waited": 0,
+              "result": "cancelled"
+            },
+            {
+              "name": "check-b",
+              "seconds": 39,
+              "waited": 0,
+              "result": "cancelled"
+            }
+          ],
+          "machineSeconds": 206,
+          "billedMinutes": 6,
+          "dollars": 0.036,
+          "date": "2026-12-23T06:29:24Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266260803",
+          "timeline": [
+            {
+              "group": "check-a",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "check-a",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "check-a",
+              "phase": "Runs node check.mjs a",
+              "kind": "work",
+              "from": 2,
+              "to": 62
+            },
+            {
+              "group": "check-b",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "check-b",
+              "phase": "Runs node check.mjs b",
+              "kind": "work",
+              "from": 2,
+              "to": 62
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 69.4,
+          "containerSeconds": 198.3,
+          "dollarsLow": 0.0069,
+          "dollarsHigh": 0.0202,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:45:00.111Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 2.2
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 2.2,
+              "to": 4.3
+            },
+            {
+              "group": "check-a",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4.3,
+              "to": 7.9
+            },
+            {
+              "group": "check-a",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 7.9,
+              "to": 8
+            },
+            {
+              "group": "check-a",
+              "phase": "Runs check-a, records what it read",
+              "kind": "work",
+              "from": 8,
+              "to": 69.3
+            },
+            {
+              "group": "check-b",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4.3,
+              "to": 5.1
+            },
+            {
+              "group": "check-b",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 5.1,
+              "to": 5.2
+            },
+            {
+              "group": "check-b",
+              "phase": "Runs check-b, records what it read",
+              "kind": "work",
+              "from": 5.2,
+              "to": 29.2
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 69.3,
+              "to": 69.4
+            }
+          ]
+        },
+        "timesFaster": 0.92,
+        "cheaperPercent": [
+          44,
+          81
+        ]
+      }
+    },
+    {
+      "name": "traced-cache",
+      "proves": "A change no check reads starts no machine",
+      "missing": [
+        "both: the opening push and a source change"
+      ],
+      "notes": [
+        "5 of our 6 s go into starting a run that then reuses everything: a project with an image of its own doesn't get the answer without a run yet. GitHub runs both checks."
+      ],
+      "shown": {
+        "change": "A file no check reads changes",
+        "github": {
+          "status": "passed",
+          "seconds": 7,
+          "secondsFromPush": 48,
+          "jobs": [
+            {
+              "name": "test",
+              "seconds": 7,
+              "waited": 32,
+              "result": "success"
+            },
+            {
+              "name": "build",
+              "seconds": 4,
+              "waited": 44,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 11,
+          "billedMinutes": 2,
+          "dollars": 0.012,
+          "date": "2026-12-23T06:28:38Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266135795",
+          "timeline": [
+            {
+              "group": "test",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test",
+              "phase": "Sets up Bun",
+              "kind": "install",
+              "from": 2,
+              "to": 4
+            },
+            {
+              "group": "test",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 4,
+              "to": 5
+            },
+            {
+              "group": "build",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "build",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 6.1,
+          "containerSeconds": 0,
+          "dollarsLow": 0.0008,
+          "dollarsHigh": 0.0022,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:43:30.933Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1.2
+            },
+            {
+              "group": "",
+              "phase": "Finds build, test already passed",
+              "kind": "other",
+              "from": 1.2,
+              "to": 6.1
+            }
+          ]
+        },
+        "timesFaster": 1.15,
+        "cheaperPercent": [
+          82,
+          93
+        ]
+      }
+    },
+    {
+      "name": "turbo-ci",
+      "proves": "A monorepo: one app changes, Turborepo runs the checks",
+      "missing": [
+        "Effect CI: a second push to the branch"
+      ],
+      "notes": [
+        "Our side installs its packages in the check: the app is in a subfolder, so there is no project image. Turborepo's own cache isn't kept on our side; GitHub restores it."
+      ],
+      "shown": {
+        "change": "One app changes",
+        "github": {
+          "status": "passed",
+          "seconds": 13,
+          "secondsFromPush": 272,
+          "jobs": [
+            {
+              "name": "ci",
+              "seconds": 13,
+              "waited": 258,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 13,
+          "billedMinutes": 1,
+          "dollars": 0.006,
+          "date": "2026-12-23T06:28:39Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266140122",
+          "timeline": [
+            {
+              "group": "ci",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "ci",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 2,
+              "to": 7
+            },
+            {
+              "group": "ci",
+              "phase": "Installs packages (npm ci)",
+              "kind": "install",
+              "from": 7,
+              "to": 9
+            },
+            {
+              "group": "ci",
+              "phase": "Restores Turborepo's cache",
+              "kind": "install",
+              "from": 9,
+              "to": 10
+            },
+            {
+              "group": "ci",
+              "phase": "Saves the cache, closes the job",
+              "kind": "install",
+              "from": 10,
+              "to": 11
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 8.8,
+          "containerSeconds": 6.7,
+          "dollarsLow": 0.001,
+          "dollarsHigh": 0.0028,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:35:44.579Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1.9
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.9,
+              "to": 3.8
+            },
+            {
+              "group": "Turbo CI",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 3.8,
+              "to": 4.7
+            },
+            {
+              "group": "Turbo CI",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.7,
+              "to": 4.8
+            },
+            {
+              "group": "Turbo CI",
+              "phase": "Runs Turbo CI, records what it read",
+              "kind": "work",
+              "from": 4.8,
+              "to": 8.7
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 8.7,
+              "to": 8.8
+            }
+          ]
+        },
+        "timesFaster": 1.48,
+        "cheaperPercent": [
+          53,
+          83
+        ]
+      }
+    },
+    {
+      "name": "matrix",
+      "proves": "Four small jobs: what CI itself costs in time",
+      "missing": [
+        "Effect CI: a second push to the branch"
+      ],
+      "shown": {
+        "change": "One source line changes",
+        "github": {
+          "status": "passed",
+          "seconds": 10,
+          "secondsFromPush": 313,
+          "jobs": [
+            {
+              "name": "test (en-US, EUR)",
+              "seconds": 10,
+              "waited": 144,
+              "result": "success"
+            },
+            {
+              "name": "test (de-DE, USD)",
+              "seconds": 9,
+              "waited": 161,
+              "result": "success"
+            },
+            {
+              "name": "test (de-DE, EUR)",
+              "seconds": 5,
+              "waited": 227,
+              "result": "success"
+            },
+            {
+              "name": "test (en-US, USD)",
+              "seconds": 5,
+              "waited": 308,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 29,
+          "billedMinutes": 4,
+          "dollars": 0.024,
+          "date": "2026-12-23T06:28:41Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266143357",
+          "timeline": [
+            {
+              "group": "test (en-US, EUR)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 2
+            },
+            {
+              "group": "test (en-US, EUR)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test (en-US, EUR)",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 3,
+              "to": 6
+            },
+            {
+              "group": "test (en-US, EUR)",
+              "phase": "Runs node verify.mjs en-US EUR",
+              "kind": "work",
+              "from": 6,
+              "to": 7
+            },
+            {
+              "group": "test (en-US, EUR)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "install",
+              "from": 7,
+              "to": 8
+            },
+            {
+              "group": "test (de-DE, USD)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test (de-DE, USD)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test (de-DE, USD)",
+              "phase": "Sets up Node.js, restores the package cache",
+              "kind": "install",
+              "from": 3,
+              "to": 6
+            },
+            {
+              "group": "test (de-DE, USD)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 6,
+              "to": 7
+            },
+            {
+              "group": "test (de-DE, EUR)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "test (de-DE, EUR)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test (de-DE, EUR)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "install",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test (en-US, USD)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "test (en-US, USD)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "test (en-US, USD)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 3,
+              "to": 4
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 6.4,
+          "containerSeconds": 18.4,
+          "dollarsLow": 0.0014,
+          "dollarsHigh": 0.0039,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:35:55.839Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1.7
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.7,
+              "to": 4
+            },
+            {
+              "group": "test en-US EUR",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4,
+              "to": 4.8
+            },
+            {
+              "group": "test en-US EUR",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.8,
+              "to": 4.9
+            },
+            {
+              "group": "test en-US EUR",
+              "phase": "Runs test en-US EUR, records what it read",
+              "kind": "work",
+              "from": 4.9,
+              "to": 6.2
+            },
+            {
+              "group": "test en-US USD",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4,
+              "to": 4.8
+            },
+            {
+              "group": "test en-US USD",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.8,
+              "to": 4.9
+            },
+            {
+              "group": "test en-US USD",
+              "phase": "Runs test en-US USD, records what it read",
+              "kind": "work",
+              "from": 4.9,
+              "to": 6.2
+            },
+            {
+              "group": "test de-DE USD",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4,
+              "to": 4.9
+            },
+            {
+              "group": "test de-DE USD",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.9,
+              "to": 5
+            },
+            {
+              "group": "test de-DE USD",
+              "phase": "Runs test de-DE USD, records what it read",
+              "kind": "work",
+              "from": 5,
+              "to": 6.3
+            },
+            {
+              "group": "test de-DE EUR",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4,
+              "to": 4.8
+            },
+            {
+              "group": "test de-DE EUR",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 4.8,
+              "to": 4.9
+            },
+            {
+              "group": "test de-DE EUR",
+              "phase": "Runs test de-DE EUR, records what it read",
+              "kind": "work",
+              "from": 4.9,
+              "to": 6.2
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 6.3,
+              "to": 6.4
+            }
+          ]
+        },
+        "timesFaster": 1.56,
+        "cheaperPercent": [
+          84,
+          94
+        ]
+      }
+    },
+    {
+      "name": "snapshot-fanout",
+      "proves": "One job prepares, two continue from its files, with no upload and download",
+      "missing": [
+        "Effect CI: a second push to the branch"
+      ],
+      "shown": {
+        "change": "What the first job writes changes",
+        "github": {
+          "status": "passed",
+          "seconds": 15,
+          "secondsFromPush": 338,
+          "jobs": [
+            {
+              "name": "prepare",
+              "seconds": 5,
+              "waited": 175,
+              "result": "success"
+            },
+            {
+              "name": "check (left)",
+              "seconds": 10,
+              "waited": 58,
+              "result": "success"
+            },
+            {
+              "name": "check (right)",
+              "seconds": 9,
+              "waited": 147,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 24,
+          "billedMinutes": 3,
+          "dollars": 0.018,
+          "date": "2026-12-23T06:28:42Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266147821",
+          "timeline": [
+            {
+              "group": "prepare",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "prepare",
+              "phase": "Uploads the files",
+              "kind": "work",
+              "from": 2,
+              "to": 3
+            },
+            {
+              "group": "prepare",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 3,
+              "to": 4
+            },
+            {
+              "group": "check (left)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 6,
+              "to": 8
+            },
+            {
+              "group": "check (left)",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 8,
+              "to": 9
+            },
+            {
+              "group": "check (left)",
+              "phase": "Downloads the files",
+              "kind": "work",
+              "from": 9,
+              "to": 10
+            },
+            {
+              "group": "check (left)",
+              "phase": "Runs test \"$(cat prepared.txt)\" = ready && printf left > branch.txt && sleep 2 && test \"$(cat branch.txt)\" = left",
+              "kind": "work",
+              "from": 10,
+              "to": 12
+            },
+            {
+              "group": "check (right)",
+              "phase": "Sets up the machine",
+              "kind": "machine",
+              "from": 6,
+              "to": 8
+            },
+            {
+              "group": "check (right)",
+              "phase": "Downloads the files",
+              "kind": "work",
+              "from": 8,
+              "to": 9
+            },
+            {
+              "group": "check (right)",
+              "phase": "Runs test \"$(cat prepared.txt)\" = ready && printf right > branch.txt && sleep 2 && test \"$(cat branch.txt)\" = right",
+              "kind": "work",
+              "from": 9,
+              "to": 11
+            },
+            {
+              "group": "check (right)",
+              "phase": "Saves the cache, closes the job",
+              "kind": "machine",
+              "from": 11,
+              "to": 12
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 9.2,
+          "containerSeconds": 9.2,
+          "dollarsLow": 0.0011,
+          "dollarsHigh": 0.003,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:36:05.016Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1.8
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1.8,
+              "to": 4
+            },
+            {
+              "group": "right",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4,
+              "to": 5.5
+            },
+            {
+              "group": "right",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 5.5,
+              "to": 5.6
+            },
+            {
+              "group": "right",
+              "phase": "Runs right, records what it read",
+              "kind": "work",
+              "from": 5.6,
+              "to": 8.7
+            },
+            {
+              "group": "left",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 4,
+              "to": 5.7
+            },
+            {
+              "group": "left",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 5.7,
+              "to": 5.8
+            },
+            {
+              "group": "left",
+              "phase": "Runs left, records what it read",
+              "kind": "work",
+              "from": 5.8,
+              "to": 9.1
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 9.1,
+              "to": 9.2
+            }
+          ]
+        },
+        "timesFaster": 1.63,
+        "cheaperPercent": [
+          83,
+          94
+        ]
+      }
+    },
+    {
+      "name": "docker-in-docker",
+      "proves": "Building and running the app's own Docker image",
+      "missing": [
+        "Effect CI: a second push to the branch"
+      ],
+      "shown": {
+        "change": "A file in the image changes",
+        "github": {
+          "status": "passed",
+          "seconds": 11,
+          "secondsFromPush": 78,
+          "jobs": [
+            {
+              "name": "image",
+              "seconds": 11,
+              "waited": 67,
+              "result": "success"
+            }
+          ],
+          "machineSeconds": 11,
+          "billedMinutes": 1,
+          "dollars": 0.006,
+          "date": "2026-12-23T06:28:44Z",
+          "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51266151947",
+          "timeline": [
+            {
+              "group": "image",
+              "phase": "Checks out the code",
+              "kind": "machine",
+              "from": 1,
+              "to": 2
+            },
+            {
+              "group": "image",
+              "phase": "Runs docker build --network=host --tag effect-ci-user-image app",
+              "kind": "work",
+              "from": 2,
+              "to": 8
+            },
+            {
+              "group": "image",
+              "phase": "Saves the cache, closes the job",
+              "kind": "other",
+              "from": 8,
+              "to": 9
+            }
+          ]
+        },
+        "effectCi": {
+          "status": "passed",
+          "seconds": 12.6,
+          "containerSeconds": 6.4,
+          "dollarsLow": 0.001,
+          "dollarsHigh": 0.0028,
+          "version": "0.1.312",
+          "date": "2026-12-23T06:43:40.190Z",
+          "timeline": [
+            {
+              "group": "",
+              "phase": "Takes in the push, starts the run",
+              "kind": "other",
+              "from": 0,
+              "to": 1
+            },
+            {
+              "group": "",
+              "phase": "Hands out the checks",
+              "kind": "other",
+              "from": 1,
+              "to": 5.4
+            },
+            {
+              "group": "run user image",
+              "phase": "Starts the check, compares what it read last time",
+              "kind": "other",
+              "from": 5.4,
+              "to": 9
+            },
+            {
+              "group": "run user image",
+              "phase": "Gets ready: Container, code, the image's packages",
+              "kind": "machine",
+              "from": 9,
+              "to": 9.2
+            },
+            {
+              "group": "run user image",
+              "phase": "Runs run user image, records what it read",
+              "kind": "work",
+              "from": 9.2,
+              "to": 12.5
+            },
+            {
+              "group": "Then",
+              "phase": "Saves the results",
+              "kind": "other",
+              "from": 12.5,
+              "to": 12.6
+            }
+          ]
+        },
+        "timesFaster": 0.87,
+        "cheaperPercent": [
+          53,
+          83
+        ]
+      }
+    }
+  ],
+  "planned": [
+    {
+      "name": "node-npm",
+      "how": "as it is"
+    },
+    {
+      "name": "node-pnpm",
+      "how": "as it is"
+    },
+    {
+      "name": "optional-checks",
+      "how": "as it is"
+    },
+    {
+      "name": "package-manager-cache",
+      "how": "as it is"
+    },
+    {
+      "name": "cache-policy",
+      "how": "as it is"
+    },
+    {
+      "name": "node-version",
+      "how": "as it is"
+    },
+    {
+      "name": "exported-actions",
+      "how": "as it is"
+    },
+    {
+      "name": "execution-policy",
+      "how": "as it is"
+    },
+    {
+      "name": "portable-artifacts",
+      "how": "as it is"
+    },
+    {
+      "name": "workspace",
+      "how": "as it is"
+    },
+    {
+      "name": "local-container",
+      "how": "as it is"
+    },
+    {
+      "name": "turborepo-cache",
+      "how": "as it is"
+    },
+    {
+      "name": "vite-plus-cache",
+      "how": "as it is"
+    },
+    {
+      "name": "turbo-distributed",
+      "how": "as it is"
+    },
+    {
+      "name": "test-splitting",
+      "how": "as it is"
+    },
+    {
+      "name": "timing-aware-splitting",
+      "how": "as it is"
+    },
+    {
+      "name": "system-package",
+      "how": "as it is"
+    },
+    {
+      "name": "customize-container",
+      "how": "as it is"
+    },
+    {
+      "name": "cloudflare-toolchain",
+      "how": "as it is"
+    },
+    {
+      "name": "custom-runner-image",
+      "how": "as it is"
+    },
+    {
+      "name": "mise-toolchain",
+      "how": "as it is"
+    },
+    {
+      "name": "conditional-deploy",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "ordered-deploy",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "d1-migration",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "deploy-hook",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "rollback-compensation",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "deploy-changed-output",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "npm-publish",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "notifications",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "hitl-deploy",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "cloudflare-runner",
+      "how": "its checks only: the deploy, publish, message or approval is taken out on both sides"
+    },
+    {
+      "name": "retry",
+      "how": "the checks of a normal push; what it is about (a rerun, a retry, another event) isn't timed"
+    },
+    {
+      "name": "immutable-attempts",
+      "how": "the checks of a normal push; what it is about (a rerun, a retry, another event) isn't timed"
+    },
+    {
+      "name": "dependency-aware-reruns",
+      "how": "the checks of a normal push; what it is about (a rerun, a retry, another event) isn't timed"
+    },
+    {
+      "name": "verification-evidence",
+      "how": "the checks of a normal push; what it is about (a rerun, a retry, another event) isn't timed"
+    },
+    {
+      "name": "release-flywheel",
+      "how": "the checks of a normal push; what it is about (a rerun, a retry, another event) isn't timed"
+    },
+    {
+      "name": "event-routing",
+      "how": "the checks of a normal push; what it is about (a rerun, a retry, another event) isn't timed"
+    }
+  ],
+  "notComparable": [
+    {
+      "name": "approval-split",
+      "reason": "A person answers, so the time is theirs"
+    },
+    {
+      "name": "oidc-cf",
+      "reason": "It deploys, publishes or sends something, or needs a secret in a public repository"
+    },
+    {
+      "name": "artifacts-source",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "durable-object-source",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "r2-source",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "gitlab-source",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "source-providers",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "containerless-site",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "dynamic-worker-checks",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "github-cloudflare-ci",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "github-actions-bridge",
+      "reason": "It is about Cloudflare or another service; GitHub has no counterpart"
+    },
+    {
+      "name": "dynamic-project-checks",
+      "reason": "It shows a behaviour, not a speed"
+    },
+    {
+      "name": "small-change",
+      "reason": "It shows a behaviour, not a speed"
+    },
+    {
+      "name": "secret-outbound",
+      "reason": "It needs a secret in a public repository"
+    },
+    {
+      "name": "secure-secrets",
+      "reason": "It needs a secret in a public repository"
+    },
+    {
+      "name": "effect-replay",
+      "reason": "It needs a deploy of its own; no run on this version yet"
+    },
+    {
+      "name": "turbo-split-bench",
+      "reason": "It needs a deploy of its own; no run on this version yet"
+    },
+    {
+      "name": "health-mediated-approval",
+      "reason": "Nothing to run as a check, or a measuring tool"
+    },
+    {
+      "name": "health-mediated-release",
+      "reason": "Nothing to run as a check, or a measuring tool"
+    },
+    {
+      "name": "flue-repair",
+      "reason": "Nothing to run as a check, or a measuring tool"
+    },
+    {
+      "name": "image-fanout",
+      "reason": "Nothing to run as a check, or a measuring tool"
+    },
+    {
+      "name": "fanout-reuse-bench",
+      "reason": "Nothing to run as a check, or a measuring tool"
+    },
+    {
+      "name": "parallel-recipes-proof",
+      "reason": "Nothing to run as a check, or a measuring tool"
+    },
+    {
+      "name": "walkthrough",
+      "reason": "The same app as vite-react-cloudflare"
+    }
+  ]
+}

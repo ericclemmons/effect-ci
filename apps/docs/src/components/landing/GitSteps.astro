@@ -1,39 +1,42 @@
 ---
-// The race's step bar: one pull request as a Git graph. `main`, a branch, three pushes, the merge.
+// The race's step bar: one pull request as a Git graph. `main`, `feature`, three commits, the squash.
 // Each stretch fills while that push's checks run, and its commit turns solid when they passed.
-interface Props { parts: { id: string; from: number; to: number }[]; side: "effect" | "github" }
+// A commit is labelled with its message, the same text the terminal types.
+interface Props { parts: { id: string; from: number; to: number; message: string }[]; side: "effect" | "github" }
 const { parts, side } = Astro.props
-const spots: Record<string, { label: string; x: number; y: number; path: string }> = {
-  "open": { label: "1st push", x: 130, y: 28, path: "M24 62 C66 62 74 28 130 28" },
-  "affects-something": { label: "2nd push", x: 230, y: 28, path: "M130 28 H230" },
-  "affects-nothing": { label: "README", x: 330, y: 28, path: "M230 28 H330" },
-  "merge-squash": { label: "merge", x: 436, y: 62, path: "M330 28 C386 28 394 62 436 62" },
+const spots: Record<string, { x: number; y: number; path: string }> = {
+  "open": { x: 120, y: 30, path: "M16 66 C62 66 68 30 120 30" },
+  "affects-something": { x: 255, y: 30, path: "M120 30 H255" },
+  "affects-nothing": { x: 390, y: 30, path: "M255 30 H390" },
+  "merge-squash": { x: 500, y: 66, path: "M390 30 C446 30 450 66 500 66" },
 }
 const steps = parts.map(part => ({ ...part, ...spots[part.id]! }))
 ---
-<svg class:list={["git", side]} viewBox="0 0 460 84" role="img" aria-label="main, a branch with three pushes, merged into main">
-  <path class="rail" d="M24 62 H436" />
+<svg class:list={["git", side]} viewBox="0 0 520 90" role="img" aria-label={`main, a branch feature with three commits (${steps.slice(0, 3).map(step => step.message).join(", ")}), squashed into main`}>
+  <path class="rail" d="M16 66 H500" />
   {steps.map(step => <path class="rail" d={step.path} />)}
   {steps.map(step => <path class="fill" d={step.path} pathLength="1" data-start={step.from} data-end={step.to} />)}
-  <circle class="dot from" cx="24" cy="62" r="6" />
-  <text x="24" y="81">main</text>
+  <circle class="dot from" cx="16" cy="66" r="3.5" />
+  <text class="ref" x="12" y="85">main</text>
+  <text class="ref" x="187" y="48" text-anchor="middle">feature</text>
   {steps.map(step => <g data-step data-start={step.from} data-end={step.to}>
-    <circle class="dot" cx={step.x} cy={step.y} r="6" />
-    <text x={step.x} y={step.y === 28 ? 13 : 81}>{step.label}</text>
+    <circle class="dot" cx={step.x} cy={step.y} r="3.5" />
+    <text x={step.y === 30 ? step.x : 508} y={step.y === 30 ? 15 : 85} text-anchor={step.y === 30 ? "middle" : "end"}>{step.message}</text>
   </g>)}
 </svg>
 
 <style>
-  .git { display: block; width: 100%; max-width: 34rem; height: auto; margin: 0 auto; --on: #d1d7e0; }
+  .git { display: block; width: 100%; max-width: 42rem; height: auto; margin: 0 auto; --on: var(--nb-foreground); }
   .effect { --on: #f38020; }
-  path { fill: none; stroke-width: 3; stroke-linecap: round; }
-  .rail { stroke: #30363d; }
-  .fill { stroke: var(--on); stroke-dasharray: var(--p, 1) 2; stroke-linecap: butt; }
-  .dot { fill: #0d1117; stroke: #6e7681; stroke-width: 3; }
+  path { fill: none; stroke-width: 1.4; }
+  .rail { stroke: var(--nb-border-strong, var(--nb-border)); }
+  .fill { stroke: var(--on); stroke-dasharray: var(--p, 1) 2; }
+  .dot { fill: var(--nb-card); stroke: var(--nb-muted-foreground); stroke-width: 1.4; }
   .from { fill: var(--on); stroke: var(--on); }
-  text { fill: #9198a1; font: 500 11px var(--nb-font-mono, ui-monospace, monospace); text-anchor: middle; }
+  text { fill: var(--nb-muted-foreground); font: 500 11px var(--nb-font-sans, system-ui, sans-serif); }
+  .ref { font-family: var(--nb-font-mono, ui-monospace, monospace); font-size: 10px; }
   g[data-now-step] .dot { stroke: var(--on); }
-  g[data-now-step] text, g[data-done-step] text, g:not([data-painted]) text { fill: #f0f3f6; }
+  g[data-now-step] text, g[data-done-step] text, g:not([data-painted]) text { fill: var(--nb-foreground); }
   g[data-done-step] .dot, g:not([data-painted]) .dot { fill: var(--on); stroke: var(--on); }
-  @media (max-width: 48rem) { text { font-size: 14px; } }
+  @media (max-width: 48rem) { text { font-size: 16px; } .ref { font-size: 14px; } path, .dot { stroke-width: 1.8; } }
 </style>

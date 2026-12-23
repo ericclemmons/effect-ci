@@ -9,16 +9,17 @@ const { example, wide } = Astro.props
 const { results, github, effectCi } = story(example)
 const first = results[0]
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
-// The file each measured push really changed.
-const source = example === "zero-config" ? "app/index.js" : "src/main.tsx"
+// What each measured push changed: a line in this file, one more line in it, a line in README.md.
+// The commit messages say that and no more; the Git graph shows the same text.
+const source = example === "zero-config" ? "index.js" : "main.tsx"
+const messages: Record<string, string> = {
+  "open": `Update ${source}`, "affects-something": "Update it again", "affects-nothing": "Update README", "merge-squash": `Update ${source}`,
+}
 const typed: Record<string, string[]> = {
-  "open": ["$ git switch -c feature", `$ git add ${source}`, "$ git commit", "$ git push"],
-  "affects-something": [`$ git add ${source}`, "$ git commit", "$ git push"],
-  "affects-nothing": ["$ git add README.md", "$ git commit", "$ git push"],
-  "merge-squash": ["$ git switch main", "$ git merge --squash feature", "$ git commit", "$ git push"],
+  "open": ["$ git switch -c feature"], "merge-squash": ["$ git switch main", "$ git merge --squash feature"],
 }
 const lines = (side: "github" | "effectCi"): Line[] => (side === "github" ? github : effectCi).parts.flatMap(part => {
-  const said = typed[part.id]!.map((text): Line => ({ text, at: part.from, kind: "cmd" }))
+  const said = [...typed[part.id] ?? [], `$ git commit -am "${messages[part.id]}"`, "$ git push"].map((text): Line => ({ text, at: part.from, kind: "cmd" }))
   const did = part.checks.flatMap((check): Line[] => {
     const rows = part.rows.filter(row => row.group === check), last = rows.at(-1)!
     if (last.how === "reused") return [{ text: `⚡ ${check}  ${last.detail?.startsWith("same code") ? "same code as on the branch" : "nothing it read changed"}`, at: last.end, kind: "meta" }]
@@ -30,7 +31,7 @@ const lines = (side: "github" | "effectCi"): Line[] => (side === "github" ? gith
 })
 const side = (key: "github" | "effectCi") => {
   const { parts, total } = key === "github" ? github : effectCi
-  return { total, phases: phasesOf(key, parts), lines: lines(key), parts: parts.map(({ id, from, to }) => ({ id, from, to })) }
+  return { total, phases: phasesOf(key, parts), lines: lines(key), parts: parts.map(({ id, from, to }) => ({ id, from, to, message: messages[id]! })) }
 }
 ---
 {first && <Replay effect={side("effectCi")} github={side("github")} pace={github.total / 30} wide={wide}

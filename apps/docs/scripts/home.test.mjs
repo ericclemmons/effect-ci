@@ -21,6 +21,10 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
     assert.doesNotMatch(race, /Sample data/, "samples stay out of a build that could be published")
   }
   }
+  // The bill and the examples table show measured data only, with their rule beside them.
+  const projects = homepage.match(/<section class="projects"[^]*?<h2 id="projects-title"[^]*?How the two sides compare[^]*?<\/section>/)?.[0] ?? ""
+  if (process.env.DOCS_PREVIEW === "1") assert.match(projects, /GitHub\S{1,6}s wait for a machine isn\S{1,6}t counted; ours is|From the push to the last result/, "the table says what it measures")
+  rest = rest.replace(projects, "")
   for (const id of ["nothing-changed", "supersede", "waterfall", "merge-queue", "github"]) {
     const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
     rest = rest.replace(section, "")
@@ -39,20 +43,33 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
 // anyone noticing, and the wrong one was restored on 2026-12-23.
 test("the races use Eric's timeline: ask him before changing its look", () => {
   const races = [...homepage.matchAll(/<div class="replay[^]*?<\/section>/g)].map(([race]) => race)
-  assert.ok(races.length >= 2)
+  assert.ok(races.length >= 1)
   for (const race of races) {
     for (const phase of ["Push", "Start", "Set up", "Install", "Checks", "Report"]) assert.match(race, new RegExp(`data-phase="\\w+"[^>]*></i>${phase}</li>`), `${phase} is named, not only coloured`)
     assert.match(race, /class="who"[^>]*>Effect CI<[^]*?class="who"[^>]*>GitHub Actions</, "both sides, by their names")
     for (const [bar] of race.matchAll(/<div class="bar"[^]*?<\/span>\s*<\/div>/g)) assert.match(bar, /class="seg" data-phase="(push|checks)" data-start="0"/, "both start at the same left edge")
     assert.match(race, /class="playhead"[^]*?type="range"/, "a scrubber through both sides")
     const typed = [...race.matchAll(/data-kind="cmd"[^>]*><span class="ts"[^>]*>[^<]*<\/span><span class="tx"[^>]*>([^<]*)</g)].map(([, text]) => text)
-    assert.ok(typed.length >= 28, "the commands are there")
+    assert.ok(typed.length >= 22, "the commands are there")
+    // A commit in the graph carries the message its terminal types.
+    for (const message of typed.flatMap(text => /-am (?:"|&quot;|&#34;)(.*?)(?:"|&quot;|&#34;)/.exec(text)?.[1] ?? [])) assert.match(race, new RegExp(`<text[^>]*>${message}</text>`), `the graph names ${message}`)
     assert.match(race, /class="git effect"[^]*?class="git github"/, "each side's Git graph is its step bar")
     const half = race.slice(race.indexOf('class="term"')).split('data-side="github"').map(side => [...side.matchAll(/data-kind="cmd"[^>]*><span class="ts"[^>]*>[^<]*<\/span><span class="tx"[^>]*>([^<]*)</g)].map(([, text]) => text))
     assert.deepEqual(half[0], half[1], "exactly the same Git commands on both sides")
   }
-  const source = readFileSync(resolve(import.meta.dirname, "../src/components/landing/Replay.astro"), "utf8")
+  // Seconds under every timeline (Eric: "the timelines must have their tick marks for seconds!").
+  for (const [block, name] of [...homepage.matchAll(/<div class="bars[^]*?class="scrubber"/g)].map(([html]) => [html, "a race"]).concat([...homepage.matchAll(/<div class="lanes"[^]*?class="track"/g)].map(([html]) => [html, "the table"]))) {
+    assert.ok([...block.matchAll(/class="tick[^>]*><b[^>]*>\d+s</g)].length >= 3, `${name} has its time axis`)
+  }
+  for (const race of races) for (const [axes] of [[[...race.matchAll(/class="bars[^]*?data-axis([^]*?)<\/div>/g)].map(([, axis]) => axis)]]) assert.ok(axes.length === 3 && axes.every(axis => axis === axes[0]), "the same ticks in both windows and under both")
+  assert.match(races[0], /data-moment/, "the scrubber says its second")
+  const source = ["Replay", "ReplayBars"].map(name => readFileSync(resolve(import.meta.dirname, `../src/components/landing/${name}.astro`), "utf8")).join("\n")
   for (const look of ["--ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600", "scaleX(var(--p, 1))", ".playhead::before", "border-radius: 50%", "pointermove", "data-current"]) assert.ok(source.includes(look), `Replay.astro lost ${look}`)
+})
+
+test("an unfinished part can't go live", () => {
+  if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(homepage, /data-draft|draft: waits for|▒/, "only a preview shows what still waits for a result")
+  assert.match(readFileSync(resolve(import.meta.dirname, "../src/components/landing/Draft.astro"), "utf8"), /if \(!preview\) throw/, "the build itself refuses it too")
 })
 
 test("nothing on the homepage is labelled as recorded, drawn or sped up", () => {
@@ -84,9 +101,9 @@ test("the hero leads straight into the features; the walkthrough stays on Effect
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof", () => {
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
   assert.match(landing, /class="banner"[^]*?Proof of concept[^]*?artifacts-ci[^]*?Effect Days[^]*?CI for Agentic Scale/, "the proof of concept banner leads")
-  assert.match(landing, /\d× faster than GitHub Actions, on (a (third|quarter)|half|\d+%) of the compute/, "both numbers come from the race files")
+  assert.match(landing, /\d× faster<\/a> (and|than)[^]*?\d+% cheaper<\/a>[^]*?on <a[^>]*>([¼⅓½]|\d+%) the compute/, "the numbers come from the data files")
   // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
-  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="race"', 'id="feature-matrix"', 'id="agents"', 'id="push-errors"', 'id="structured"', 'id="speed"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="zero-config-chapter"', 'id="zero-config"', 'id="github"', 'id="events"', 'id="any-event"', 'id="green-main"', 'id="protected-main"', 'id="merge-queue"', 'id="trusted-checks"', 'id="least-privilege"', 'id="approvals"', 'id="planning"', 'id="ask"', 'id="waterfall"', 'id="more-races"', 'id="try-it"']
+  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="race"', 'id="price"', 'id="feature-matrix"', 'id="agents"', 'id="push-errors"', 'id="structured"', 'id="speed"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="zero-config-chapter"', 'id="zero-config"', 'id="github"', 'id="events"', 'id="any-event"', 'id="green-main"', 'id="protected-main"', 'id="merge-queue"', 'id="trusted-checks"', 'id="least-privilege"', 'id="approvals"', 'id="planning"', 'id="ask"', 'id="waterfall"', ...(landing.includes('id="projects"') ? ['id="projects"'] : []), 'id="try-it"']
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
@@ -94,7 +111,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // How an agent passes on a person's yes isn't confirmed yet: a build that could be published leaves it out.
   if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /You approved|A person decides: ask them|instances events send/, "no approval by an agent until it is proven")
   // H1, then a heading per theme, then its features: nothing else is an h2 between the table and the end.
-  assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.indexOf('id="more-races"')).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), ["agents", "speed", "zero-config-chapter", "events", "green-main", "approvals"], "one h2 per theme")
+  assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.search(/id="(projects|try-it)"/)).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), ["agents", "speed", "zero-config-chapter", "events", "green-main", "approvals"], "one h2 per theme")
   for (const id of ["github", "trusted-checks"]) assert.match(landing.slice(landing.indexOf(`id="${id}"`)), /^[^]{0,1500}?A check that passed on your branch counts on <code[^>]*>main<\/code>, as long as nothing it read has changed there\./, `${id}: a branch's pass counts on main`)
   assert.match(landing, /id="try-it"[^]*?no server[^]*?npm i -g cf effect-ci[^]*?ci list[^]*?ci run build/i, "try it locally")
   // The feature matrix lists what typical CI leaves to you; every row links to its proof.
@@ -116,7 +133,9 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // A preview keeps a place for the profile recording.
   for (const [html, id] of sections) if (id !== "profile" || process.env.DOCS_PREVIEW !== "1") assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
-  assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
+  // The examples table names checks as the examples do.
+  const told = landing.replace(/<section class="projects"[^]*?How the two sides compare/, "")
+  assert.doesNotMatch(told, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
   // One window: the code, the plan with its question, the terminal that waits. Every place that asks answers it.
   const asks = landing.slice(landing.indexOf('id="ask"'), landing.indexOf('id="waterfall"'))

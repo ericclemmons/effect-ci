@@ -1,0 +1,60 @@
+---
+// The timeline of Replay.astro (Eric's, December 9): a coloured pill per phase, from the first push.
+// One for both sides, or one per window (`own`), always on the same scale. Replay's script moves it.
+import Axis from "./Axis.astro"
+import type { Side } from "./Replay.astro"
+import { phases as LABELS } from "./race"
+interface Props { sides: readonly (readonly ["effect" | "github", string, Side])[]; max: number; own?: boolean }
+const { sides, max, own } = Astro.props
+const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
+const pct = (n: number) => `${(n / max) * 100}%`
+---
+<div class:list={["bars", { own }]}>
+  <div class="grid"><Axis max={max} /></div>
+  {sides.map(([id, name, side]) => <div class="bar" data-side={id} data-total={side.total}>
+    <span class="who">{name}</span>
+    <div class="track" role="img" aria-label={`${name}: ${s(side.total)}. ${side.phases.map(p => `${LABELS[p.key]} ${s(p.end - p.start)}`).join(", ")}.`}>
+      {side.phases.map(phase => <div class="seg" data-phase={phase.key} data-start={phase.start} data-end={phase.end}
+        style={`left:${pct(phase.start)};width:${pct(phase.end - phase.start)}`}><i></i></div>)}
+    </div>
+    <span class="time" data-time>{s(side.total)}</span>
+  </div>)}
+  <div class="scrubber">
+    <span class="playhead" data-playhead aria-hidden="true"><output data-moment></output></span>
+    <input type="range" min="0" max={max} step="0.01" value={max} data-scrub aria-label="Seconds since the first push: move to see what each CI was doing" />
+  </div>
+</div>
+
+<style>
+  .bars { --who: 8rem; --num: 3.5rem; --gap: .75rem; position: relative; display: grid; gap: .45rem; padding-bottom: 1.25rem; margin-top: .9rem; }
+  .bar { display: grid; grid-template-columns: var(--who) 1fr var(--num); align-items: center; gap: var(--gap); }
+  /* The scrubber spans both tracks: one playhead, one moment for both CIs. */
+  .scrubber, .grid { position: absolute; top: -.35rem; bottom: 0; left: calc(var(--who) + var(--gap)); right: calc(var(--num) + var(--gap)); }
+  .bar { position: relative; }
+  .playhead { position: absolute; top: 0; bottom: 1.15rem; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--nb-foreground); pointer-events: none; }
+  .playhead::before { content: ""; position: absolute; top: -.2rem; left: -.3rem; width: .65rem; height: .65rem; border-radius: 50%; background: var(--nb-foreground); }
+  /* While the mouse is on it, the scrubber says which second it stands at. */
+  output { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding: .15rem .35rem; border-radius: 4px; background: var(--nb-foreground); color: var(--nb-background); font: 600 .7rem/1.1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; opacity: 0; }
+  :global([data-hover]) output, .scrubber:has(input:is(:active, :focus-visible)) output { opacity: 1; }
+  .scrubber { cursor: crosshair; }
+  .scrubber input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: crosshair; }
+  @media (hover: hover) and (pointer: fine) { .scrubber input { pointer-events: none; } }
+  .scrubber:has(input:focus-visible) .playhead { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  .who { font-size: .85rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); text-align: right; }
+  .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
+  .seg { position: absolute; top: 0; bottom: 0; padding-right: 2px; box-sizing: border-box; }
+  .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .time { font-family: var(--nb-font-mono); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  /* In a window its name and time are at the top already. */
+  .bars.own { margin: 0; padding: .85rem .9rem 1.75rem; border-top: 1px solid var(--nb-border); }
+  .own .bar { grid-template-columns: 1fr; }
+  .own :is(.who, .time) { display: none; }
+  .own :is(.scrubber, .grid) { left: .9rem; right: .9rem; top: .45rem; bottom: .45rem; }
+  .bars:not(.own) { display: none; }
+  @media (max-width: 48rem) {
+    .bars.own { display: none; }
+    .bars:not(.own) { display: grid; }
+    .bars { --who: 6.6rem; --num: 2.6rem; --gap: .5rem; }
+    .who { font-size: .78rem; }
+  }
+</style>

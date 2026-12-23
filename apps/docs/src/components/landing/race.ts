@@ -97,6 +97,6 @@ export const claim = () => {
   const faster = Math.floor(sum("github", side => side.total) / sum("effectCi", side => side.total))
   const share = sum("effectCi", side => side.machineSeconds) / sum("github", side => side.machineSeconds)
   if (!(faster >= 2) || !Number.isFinite(share)) throw new Error("The race files don't give the hero its two numbers")
-  const word = ([["a quarter", 1 / 4], ["a third", 1 / 3], ["half", 1 / 2]] as const).find(([, part]) => Math.abs(share - part) < 0.01)?.[0]
+  const word = ([["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2]] as const).find(([, part]) => Math.abs(share - part) < 0.01)?.[0]
   return { faster, compute: word ?? `${Math.round(share * 100)}%` }
 }
