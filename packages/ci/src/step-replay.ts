@@ -44,6 +44,7 @@ export interface StepRecord {
   readonly replaced: ReadonlyArray<string>
   readonly folders: ReadonlyArray<string>
   readonly installed?: Trace.Installed
+  readonly env?: Readonly<Record<string, string | null>>
   /** Each command, as written, and what it printed, in order. */
   readonly output: ReadonlyArray<{ readonly command: string; readonly stdout: string; readonly stderr: string }>
   /** What the step used of the run's event, by field (event-inputs.ts). */
@@ -84,6 +85,14 @@ const extensions = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", "/
  * not followed. A local import that doesn't resolve adds nothing until it exists.
  */
 export const moduleGraph = (entry: string, root: string): string => {
+  const files = modules(entry, root)
+  return sha256(JSON.stringify([...files.keys()].sort().map(key => [key, sha256(files.get(key)!)])))
+}
+
+/** The text of a file and of every local file it imports. */
+export const moduleTexts = (entry: string, root: string): ReadonlyArray<string> => [...modules(entry, root).values()]
+
+const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
   const files = new Map<string, string>()
   const visit = (path: string) => {
     const key = relative(root, path)
@@ -95,7 +104,7 @@ export const moduleGraph = (entry: string, root: string): string => {
       // Missing: it adds nothing, so creating it later changes the graph.
       return
     }
-    files.set(key, sha256(text))
+    files.set(key, text)
     for (const match of text.matchAll(specifiers)) {
       const specifier = match[1] ?? match[2] ?? match[3]!
       if (!specifier.startsWith(".") && !isAbsolute(specifier)) continue
@@ -105,7 +114,7 @@ export const moduleGraph = (entry: string, root: string): string => {
     }
   }
   visit(resolve(entry))
-  return sha256(JSON.stringify([...files.keys()].sort().map(key => [key, files.get(key)])))
+  return files
 }
 
 /**
@@ -122,10 +131,12 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   const folders = new Set<string>()
   const replaced = new Set<string>()
   let installed: Trace.Installed | undefined
+  let env: Record<string, string | null> | undefined
   // Every file inside a folder a command made is one of its outputs (see Trace.recordRun).
   const written = (path: string) => path in outputs || folders.has(path)
   for (const { record, root: commandRoot } of commands) {
     if (!record || commandRoot !== root) return undefined
+    if (record.env) env = { ...env, ...record.env }
     if (record.installed) installed = { ...record.installed, folders: { ...installed?.folders, ...record.installed.folders } }
     for (const [path, digest] of Object.entries(record.files)) {
       const last = path in outputs ? outputs[path]! : path in files ? files[path]! : undefined
@@ -151,7 +162,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   if (changed !== undefined) return changed
   // A command ran a program the tracer can't see into: the step must end with the checkout that command ran on.
   if (Trace.wholeCheckout in files && Trace.fileDigest(root, Trace.wholeCheckout) !== files[Trace.wholeCheckout]) return Trace.wholeCheckout
-  return { ...(installed ? { installed } : {}), files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
+  return { ...(installed ? { installed } : {}), ...(env ? { env } : {}), files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 
 /** The first value that isn't what the recorded step was given, or that only one of them has. */

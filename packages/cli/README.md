@@ -108,19 +108,15 @@ failed one `× <step>  <time>  failed`.
 </details>
 
 When `vp` is installed, each script runs as `vp run --cache <script>`. Vite+
-traces the files a script reads, so the next run can replay unchanged scripts
-without input or output lists:
+traces the files a script reads, so there are no input or output lists to write.
+While nothing a step read has changed, the next run starts nothing for it:
 
 ```console
 $ ci run lint build
-  lint    │ $ vp lint src ⚡ cached
-  build   │ $ vp build ⚡ cached
-…
-✓ passed in 1.3 s                                               ran 1 · reused 3
-
-  ⚡ 3 reused  checkout, build, lint
-  install  0.1 s             ███  always runs: checks installed packages
+✓ nothing they read changed · 0.5 s
 ```
+
+When something did change, the step runs, and Vite+ still replays its unchanged tasks.
 
 Effect CI keeps its own records under `.effect-ci/cache/node_modules`, which
 Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
@@ -128,13 +124,18 @@ Vitest, oxlint, tsc and Vite+ never scan, so they never count as a task's input.
 A script that starts several Vite+ tasks says how many of them were reused:
 `1 of 2 tasks reused`.
 
-`--force` runs everything again.
+This is only on your machine: a host and other CIs never use these records. A
+variable set for the first time isn't noticed; `--force` runs everything again.
 
 <details>
 <summary>Caching edge cases</summary>
 
 - Opt a script out of the cache with a Vite+ task that sets `cache: false` in
   `vite.config.ts`.
+- Vite+ doesn't see files outside the workspace: a script that reads one is
+  reused after it changes.
+- A script with a task that sets `cache: false`, or a pattern such as `MY_*` in
+  its `env`, runs every time.
 - Cached scripts get a clean environment. `PATH`, `HOME`, `CI`, `*_TOKEN` and
   similar pass through.
 - When Vite+ can't trace a tool (TypeScript 7.0's `tsc` on macOS), the run
@@ -461,7 +462,7 @@ Push: function* () {
 
 Enter leaves the run waiting. The link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
-No payload approves, `"no"` rejects, and anything else leaves it waiting. The push
+No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
 Scripts send the same event, or `POST {"decision":"approved"}` or

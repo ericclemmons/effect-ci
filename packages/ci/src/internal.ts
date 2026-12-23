@@ -539,6 +539,10 @@ const reusedWork = ({ status, tasks }: PlanNode): string =>
   status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
 
+/** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */
+export const forceHint = (steps: ReadonlyArray<{ readonly status: string; readonly tasks?: { readonly reused: number } }>): string =>
+  Trace.bestEffort() && steps.some(({ status, tasks }) => status === "reused" || tasks?.reused) ? "\n\nLooks stale? --force runs everything again" : ""
+
 export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
     `CI ${plan.mode === "plan" ? "plan" : "execution summary"}: ${plan.workflowId}`,

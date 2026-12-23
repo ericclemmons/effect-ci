@@ -1239,7 +1239,7 @@ export const main = async (
   const waterfall = (ok: boolean, waiting?: string) => {
     const run = runEnded?.(ok, waiting)
     runEnded = undefined
-    if (run && format === "text" && !CIInternal.onHost()) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+    if (run && format === "text" && !CIInternal.onHost()) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}${CIInternal.forceHint(run.steps)}`)
     return run
   }
 
