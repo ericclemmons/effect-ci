@@ -267,6 +267,8 @@ export interface PlanNode {
     | "skipped"
   /** The Vite+ tasks it ran, how many of them Vite+ reused, and the other commands it ran. Absent when it ran no task. */
   readonly tasks?: { readonly reused: number; readonly total: number; readonly otherCommands: number }
+  /** It has no command, so its code ran although it counts as `reused`: nothing it stands for changed. */
+  readonly codeRan?: true
   /** An executed step's wall time, from its first command to its result. Absent when it ran nothing. */
   readonly durationMs?: number
 }
@@ -403,6 +405,7 @@ interface RuntimeNode {
   /** Of the executed ones, those that aren't `vp run`. */
   otherCommands: number
   tasks?: { readonly reused: number; readonly total: number }
+  codeRan?: true
   status: PlanNode["status"]
 }
 
@@ -3131,6 +3134,7 @@ const makeRuntime = (
           const leaf = Effect.gen(function* () {
             const attempt = yield* attemptReplay
             replayed = false
+            delete node.codeRan
             received.delete(id)
             work.delete(id)
             stepReads.delete(id)
@@ -3155,7 +3159,7 @@ const makeRuntime = (
                 recordCall("keep what it read", began, Date.now(), id)
                 if (reason !== undefined) recordNotKept(id, reason)
                 if (reason !== undefined) yield* (reason.includes("may hold a secret") || reason.endsWith("isn't known") || reason.endsWith("replay wouldn't") ? Effect.logWarning : Effect.logInfo)(`${id}: not cached: ${reason}`)
-              } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = true
+              } else if (!force && StepReplay.checkedOut(attempt.root, checkout)) replayed = node.codeRan = true
               else StepReplay.rememberCheckout(attempt.root, checkout)
               // It ran no command: what its code read is all it did.
               const { commands, uncached, why } = attempt.replay
@@ -3948,6 +3952,7 @@ const toPlan = (
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),
+      ...(node.codeRan ? { codeRan: true as const } : {}),
       status: node.status,
     })),
   }
