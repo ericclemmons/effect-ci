@@ -2,6 +2,7 @@ import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
 import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
 export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
 import { runEventName } from "./deploy-credentials.ts";
+import { answering } from "./answering.ts";
 import { MissingObject, readObject } from "./read-object.ts";
 import type { Calls } from "./timed-calls.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
@@ -138,12 +139,12 @@ export type Later = (work: Promise<unknown>) => void;
 
 /** The repository's remote and the commit at `ref`, read through the binding.
  * `log` is asked for the full ref and the branch name: the full ref's answer counts first. */
-export const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
+export const repositoryAt = (binding: Artifacts, repo: string, ref: string) => answering("repository", async () => {
   using artifacts = await binding.get(repo);
   const [{ remote, defaultBranch }, ...heads] = await Promise.all([artifacts.info(), ...[...new Set([ref, ref.replace(/^refs\/heads\//, "")])].map(ref =>
     artifacts.log({ ref, limit: 1 }).then(commits => commits[0]?.hash, () => undefined))]);
   return { remote, head: heads.find(Boolean), defaultBranch };
-};
+});
 
 /** The commit `branch` is at in Artifacts, or all zeros when it does not exist yet. */
 export const branchHead = async (environment: ArtifactsEnvironment, repo: string, branch: string) =>
@@ -413,7 +414,7 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
     if (hash === ancestor) return true;
     if (seen.has(hash)) continue;
     seen.add(hash);
-    try { queue.push(...(await readObject(`commit ${hash.slice(0, 7)}`, () => artifacts.readCommit(hash).catch(() => null))).parents); }
+    try { queue.push(...(await readObject(`commit ${hash.slice(0, 7)}`, () => answering("commit", () => artifacts.readCommit(hash).catch(() => null)))).parents); }
     catch (error) { if (!(error instanceof MissingObject)) throw error; missing ??= error; }
   }
   if (missing) throw missing;

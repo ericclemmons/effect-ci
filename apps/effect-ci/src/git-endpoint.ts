@@ -15,6 +15,7 @@ import { supersededBy } from "./superseded.ts";
 import { nothingChanged, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, runOutcome, runState, setupRefs, startArtifactsBranchRun,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
+import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
 import { failureLines, installChatter } from "./check-failure.ts";
 import type { CheckEnd } from "./standalone-program.ts";
@@ -182,7 +183,7 @@ export const isGitRoute = (pathname: string) => route.test(pathname);
 /** The repository with a token for it, or undefined when there is none. Any other failure is thrown: it must not read as a new repository. */
 const existing = (binding: Artifacts, repo: string, scope: "read" | "write", seconds: number) => {
   const code = (error: unknown) => (error as { readonly code?: unknown } | undefined)?.code;
-  return retryInternal(async () => {
+  const open = async () => {
     try {
       const repository = await binding.get(repo);
       // Asked for together, but only `info` says whether it exists.
@@ -194,15 +195,20 @@ const existing = (binding: Artifacts, repo: string, scope: "read" | "write", sec
         close();
         throw error;
       });
-      const minted = early.catch(() => repository.createToken(scope, seconds));
+      const token = early.catch(() => repository.createToken(scope, seconds));
+      // Waited for as long as a read, never asked for a second time: that would leave a token behind.
+      const minted = answering("token", () => token);
+      minted.catch(() => undefined);
       return { remote, defaultBranch, minted,
         /** The handle closes only after: a call on a closed one never arrives. */
-        revoke: () => minted.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
+        revoke: () => token.then(({ plaintext }) => repository.revokeToken(plaintext)).catch(() => false).finally(close) };
     } catch (error) {
       if (typeof code(error) === "string" && code(error) !== "NOT_FOUND") throw error;
       return undefined;
     }
-  }, 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
+  };
+  // One that opens too late is closed, and its token revoked.
+  return retryInternal(() => answering("open", open, unused => unused?.revoke()), 500, 5, error => /_IN_PROGRESS$|^INTERNAL_ERROR$/.test(String(code(error))));
 };
 
 /** What a repository without a ref tells a push. */
@@ -221,6 +227,13 @@ const protectedBranch = (updates: ReadonlyArray<RefUpdate>, project: string | nu
 /** A branch name as `ci push` sends it, for a header holds no `größe`; as it came when that gives none. */
 const sentName = (name: string) => { try { const sent = decodeURIComponent(name); return /[\x00-\x20\x7f]/.test(sent) ? name : sent; } catch { return name; } };
 
+/** Refuses every ref of a push, in Git's own words: `! [remote rejected] main -> main (<reason>)`. */
+const refusedPush = ({ updates, capabilities }: ReturnType<typeof parseReceivePack>, error: string) => {
+  const body = report("ok", updates.map(({ ref }) => ({ ref, error })));
+  return new Response(capabilities.includes("side-band-64k") ? concat(band(1, body, 65520), flush) : body,
+    { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
+};
+
 /** Answers a push that asks nothing of a repository that doesn't exist, and creates none. */
 const noRepository = (updates: ReadonlyArray<RefUpdate>, capabilities: ReadonlyArray<string>) => {
   const headers = { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" };
@@ -237,6 +250,15 @@ interface Made { readonly branch: string; readonly guessed: boolean; readonly ot
 
 /** GET info/refs and POST git-upload-pack / git-receive-pack for /git/<repo>.git. */
 export async function gitEndpoint(request: Request, host: GitHost): Promise<Response> {
+  try { return await answer(request, host); }
+  catch (error) {
+    if (!isNotAnswering(error)) throw error;
+    // Git prints a plain-text body as the remote's words.
+    return new Response(`${notAnswering}\n`, { status: 503, headers: { "content-type": "text/plain", "cache-control": "no-cache" } });
+  }
+}
+
+async function answer(request: Request, host: GitHost): Promise<Response> {
   const url = new URL(request.url);
   const [, repo, suffix] = url.pathname.match(route) ?? [];
   if (!repo || !suffix) return new Response("Use https://<host>/git/<repo>.git as the Git remote\n", { status: 404 });
@@ -254,7 +276,13 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     const bytes = new Uint8Array(buffer);
     return { bytes, budget: startsRuns(parseReceivePack(bytes).updates).length ? (host.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(host.index)) : undefined };
   }) : undefined;
-  let [repository] = await Promise.all([existing(binding, repo, scope, seconds), upload]);
+  const [opened] = await Promise.all([existing(binding, repo, scope, seconds).catch(async (error: unknown) => {
+    // Git shows no body of a push that fails, only what its report says.
+    if (!upload || !isNotAnswering(error)) throw error;
+    return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
+  }), upload]);
+  if (opened instanceof Response) return opened;
+  let repository = opened;
   let made: Made | undefined;
   /** The project's default branch, as `ci push` knows it: `?master` is a guess, `?main develop` one that the pusher's
    * clone doesn't share. `?`, or `? master` with what the clone says: create nothing. */
@@ -284,7 +312,7 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
       headers: { ...init.headers as Record<string, string>, authorization, "git-protocol": request.headers.get("git-protocol") ?? "" } });
     if (advertises) {
       const { response, body } = await (host.calls ?? untimed).time("worker", "fetch info/refs", async () => {
-        const response = await upstream(`/info/refs?service=${service}`, { method: "GET" });
+        const response = await answering("refs", () => upstream(`/info/refs?service=${service}`, { method: "GET" }), unused => unused.body?.cancel());
         return { response, body: await response.arrayBuffer() };
       });
       const revoked = revoke();
@@ -306,7 +334,14 @@ export async function gitEndpoint(request: Request, host: GitHost): Promise<Resp
     const answer = (v0Round ? response.body?.pipeThrough(endRound(v0Round.haves)) : response.body)
       ?.pipeThrough(new TransformStream({ flush: () => host.later ? host.later(revoke()) : revoke().then(() => undefined) }));
     return new Response(answer, { status: response.status, headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
-  } catch (error) { await revoke(); throw error; }
+  } catch (error) {
+    const revoked = revoke();
+    if (!isNotAnswering(error)) { await revoked; throw error; }
+    // Its token may never come; one that does is revoked then.
+    host.later?.(revoked);
+    if (upload) return refusedPush(parseReceivePack((await upload).bytes), notAnswering);
+    throw error;
+  }
 }
 
 const receivedNothing = () => new Response(new Uint8Array(), { headers: { "content-type": "application/x-git-receive-pack-result", "cache-control": "no-cache" } });
@@ -447,7 +482,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
       results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; }));
-    })().catch(error => { results.set(update.ref, `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
+    })().catch(error => { results.set(update.ref, isNotAnswering(error) ? notAnswering : `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
     if (held.length) {
@@ -535,7 +570,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
   if (update.before !== zero) {
-    using artifacts = await context.environment.ARTIFACTS.get(repo);
+    using artifacts = await answering("repository", () => context.environment.ARTIFACTS.get(repo), unused => unused[Symbol.dispose]?.());
     const refused = await (context.calls ?? untimed).time("worker", "descends", () => descends(artifacts, update.after, update.before)).then(on => on ? undefined : `not a fast-forward of ${branch}`,
       error => { if (error instanceof MissingObject) return unreadable(branch, error.what); throw error; });
     if (refused) {
