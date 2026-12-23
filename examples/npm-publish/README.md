@@ -25,6 +25,7 @@ approves:
 
 ```console
 $ ci plan
+▸ Push to main
 ○ build
   $ npm run build
 ○ test depends on build
@@ -37,6 +38,17 @@ $ ci plan
 ⏸ Publish to npm? depends on stage
 ○ approve if approved
   if: ref in [refs/heads/main]
+
+▸ Push to another branch
+○ build
+  $ npm run build
+○ test depends on build
+  $ npm test
+○ pack depends on test
+  $ npm pack
+
+▸ Merge queue
+  same as Push to another branch
 ```
 
 ```mermaid
