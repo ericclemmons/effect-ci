@@ -624,9 +624,13 @@ const statusSymbol = (status: PlanNode["status"]) => status === "complete" || st
   ? "–"
   : "○"
 
+/** It ran nothing but Vite+ tasks, and Vite+ took all of them from its cache. */
+export const toolReused = (status: PlanNode["status"], tasks: PlanNode["tasks"]): boolean =>
+  status === "complete" && !!tasks && tasks.reused === tasks.total && !tasks.otherCommands
+
 /** What a step's summary line says it reused: the whole step, or some of the Vite+ tasks it ran. */
 const reusedWork = ({ status, tasks }: PlanNode): string =>
-  status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
+  status === "reused" || toolReused(status, tasks) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
 
 /** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */

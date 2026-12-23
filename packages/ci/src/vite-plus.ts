@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import { stripVTControlCharacters } from "node:util"
 import { toolCache } from "./input-evidence-match.ts"
 import type { Why } from "./internal.ts"
 
@@ -88,14 +89,23 @@ const replayed = new RegExp(`${ansi}◉${ansi} ${ansi}cache hit, replaying${ansi
 /** Vite+ marks a replayed command `◉ cache hit, replaying`; Effect CI prints `⚡ cached`. */
 export const presentCacheHits = (text: string): string => text.replace(replayed, "⚡ cached")
 
-/** How many tasks Vite+ replayed in this output, by the same mark. */
-export const cacheHits = (text: string): number => text.match(replayed)?.length ?? 0
+/** What a run plan would run: every command, and the tasks among them that could be reused (`echo` and the like aren't tasks). */
+export const plannedTasks = (body: string): { readonly commands: number; readonly tasks: number } => {
+  const all = (tasks: RunPlan["plan"]): ReadonlyArray<RunPlanStep> => Object.values(tasks).flatMap(({ steps }) => steps)
+    .flatMap(step => step.plan ? all(step.plan) : [step])
+  const steps = all(parseRunPlan(body).plan)
+  return { commands: steps.length, tasks: steps.filter(step => step.cache).length }
+}
 
-/** How many tasks a run plan would run, and could reuse: `echo` and the like aren't tasks. */
-export const cachedTasks = (body: string): number => {
-  const count = (tasks: RunPlan["plan"]): number => Object.values(tasks).flatMap(({ steps }) => steps)
-    .reduce((sum, step) => sum + (step.plan ? count(step.plan) : step.cache ? 1 : 0), 0)
-  return count(parseRunPlan(body).plan)
+/**
+ * How many of these tasks Vite+ says it replayed, in this run's own words: a task can start a `vp run` itself, whose words are
+ * in the output too. A run of several commands ends with its count, a run of one starts with that command and its mark.
+ */
+export const reusedTasks = (text: string, { commands, tasks }: ReturnType<typeof plannedTasks>): number => {
+  const lines = stripVTControlCharacters(text).split("\n").map(line => line.trim()).filter(Boolean)
+  const said = commands === 1 ? +/ ◉ cache hit, replaying$/.test(lines.find(line => /^\S*\$ /.test(line)) ?? "")
+    : Number(/^vp run: (\d+)\/\d+ cache hit\b/.exec(lines.at(-1) ?? "")?.[1] ?? 0)
+  return Math.min(tasks, said)
 }
 
 /**
