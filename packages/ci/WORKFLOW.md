@@ -15,6 +15,7 @@ $ effect-ci plan
 CI plan: my-worker
 Environment: development
 
+▸ Push to main
 ○ install
   $ npm ci
 ○ build depends on install
@@ -28,7 +29,28 @@ Environment: development
   $ npm test
 ○ smoke depends on deploy after lint, test
   $ npm run smoke
+
+▸ Push to another branch
+○ install
+  $ npm ci
+○ build depends on install
+  $ npm run build
+○ lint depends on install
+  $ npm run lint
+○ test depends on install
+  $ npm test
+
+▸ Pull request
+  same as Push to another branch
+
+▸ Merge queue
+  same as Push to another branch
+
+▸ Schedule
+  same as Push to another branch
 ```
+
+The push to `main`, as a graph:
 
 ```mermaid
 flowchart LR
@@ -210,13 +232,14 @@ filesystem depends on the runner.
 
 ## when
 
-An `if` decides at run time, so the plan shows only the branch that was taken.
-`deploy.pipe(CI.when(condition))` puts the condition in the plan instead:
+The plan of an `if` shows what each event runs, not why.
+`deploy.pipe(CI.when(condition))` puts the condition in the plan too:
 
 [Deploy on main](../../examples/ordered-deploy/.agents/ci.ts "source {6}")
 
 ```console
 $ effect-ci plan
+▸ Push to main
 …
 ○ deploy depends on deploy backend, deploy frontend
   if: ref in [refs/heads/main]

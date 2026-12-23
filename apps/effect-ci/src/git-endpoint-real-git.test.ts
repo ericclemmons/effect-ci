@@ -283,7 +283,7 @@ for (const tail of [20, 5]) test(`real git: an agent that pushes through \`tail 
   assert.equal((await sh("git push origin main")).status, 0);
   const { bin, env } = cli(context);
   // What `npm i -g effect-ci` puts on the PATH.
-  writeFileSync(join(context.dir, "ci"), `#!/bin/sh\nexec "${process.execPath}" "${bin}" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(context.dir, "ci"), `#!/bin/sh\nexec "${cliNode}" "${bin}" "$@"\n`, { mode: 0o755 });
   for (const decision of ["approved", "rejected"]) {
     const sha = commit(`ship it, ${decision}`);
     // This host's queue asks too, and main moves only once that is answered.
@@ -330,6 +330,8 @@ test("real git: following a run that has just ended says what each step did, how
 const answersIt = /^(?![^]*ci approve[^]*ci approve)[^]* ci approve \w{7} --branch release   \(their no: ci reject \w{7} --branch release\)\s*\n/;
 
 /** `effect-ci push` from this checkout's CLI, signed in to the host with an API token. */
+// The Node.js that runs the CLI: the host stays on this one (Node.js 24, as workerd), the CLI may be older (examples.yml).
+const cliNode = process.env.EFFECT_CI_CLI_NODE ?? process.execPath;
 const cli = (setup: { dir: string; port: number }) => ({
   bin: join(import.meta.dirname, "../../../packages/cli/src/effect-ci.ts"),
   env: { PATH: process.env.PATH!, HOME: setup.dir, GIT_CONFIG_GLOBAL: join(setup.dir, "gitconfig"), EFFECT_CI_NO_LOCAL: "1",
@@ -350,7 +352,7 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   let answered = false;
   // A pseudo-terminal: the prompt shows only to a person at one.
   const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
-    process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: (output, child) => {
+    cliNode, bin, "push", "--format=text"], { command: "python3", env, onOutput: (output, child) => {
     if (answered || !output.includes("[y/n, Enter to answer later]")) return;
     answered = true;
     child.stdin.write("y\n");
@@ -380,7 +382,7 @@ test("effect-ci merge in a terminal: every run's approval gets its own prompt, m
   const { bin, env } = cli(context);
   let answered = 0;
   const merged = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
-    process.execPath, bin, "merge", "--format=text"], { command: "python3", env, timeout: 40_000, onOutput: (output, child) => {
+    cliNode, bin, "merge", "--format=text"], { command: "python3", env, timeout: 40_000, onOutput: (output, child) => {
     const prompts = output.split("[y/n, Enter to answer later]").length - 1;
     for (; answered < prompts; answered++) child.stdin.write("y\n");
   } });
@@ -408,7 +410,7 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   const { bin, env } = cli(context);
   let asked = false;
   const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
-    process.execPath, bin, "push", "--format=text"], { command: "python3", env, onOutput: output => {
+    cliNode, bin, "push", "--format=text"], { command: "python3", env, onOutput: output => {
     const url = output.match(/  Run: (\S+)/)?.[1]?.concat("/approvals/deploy-request");
     if (asked || !url || !output.includes("[y/n, Enter to answer later]")) return;
     asked = true;
@@ -435,7 +437,7 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
     const reject = (id: string) => fetch(`http://127.0.0.1:${port}/runs/${id}/approvals/deploy-request`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
     if (mode === "actions") {
       let asked = false;
-      const result = await run(work, [bin, "push", "--format=text"], { command: process.execPath, env: { ...env, GITHUB_ACTIONS: "true" }, onOutput: output => {
+      const result = await run(work, [bin, "push", "--format=text"], { command: cliNode, env: { ...env, GITHUB_ACTIONS: "true" }, onOutput: output => {
         const id = output.includes("ci approve") && output.match(/Run: \S+\/runs\/(\S+)/)?.[1];
         if (!id || asked) return;
         asked = true;
@@ -447,7 +449,7 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
       continue;
     }
     const text = mode !== "json", red = mode === "red";
-    const result = await run(work, ["-o", "pipefail", "-c", `"${process.execPath}" "${bin}" push --format=${text ? "text" : "json"} 2>&1 | tail -${text ? 25 : 1000}`], { command: "bash", env });
+    const result = await run(work, ["-o", "pipefail", "-c", `"${cliNode}" "${bin}" push --format=${text ? "text" : "json"} 2>&1 | tail -${text ? 25 : 1000}`], { command: "bash", env });
     assert.equal(result.status, red ? 1 : 0, result.output);
     if (red) {
       // Said once by the host, then as the command's own error.
@@ -461,7 +463,7 @@ test("effect-ci push without a terminal ends once its run only waits for a perso
     const [asks, yes] = (json?.last ?? result.output.trimEnd().split("\n")).slice(-2);
     assert.match(asks!, new RegExp(`^🤖 ${short} is on release\\. .* ask them "Ship it\\?"`), result.output);
     const no = yes!.match(new RegExp(`^   Only after their yes: ci approve ${short} --branch release   \\(their no: ci (reject ${short} --branch release)\\)$`))?.[1] ?? assert.fail(result.output);
-    const end = await run(work, [bin, ...no.split(" "), "--format=text"], { command: process.execPath, env });
+    const end = await run(work, [bin, ...no.split(" "), "--format=text"], { command: cliNode, env });
     assert.match(end.output, new RegExp(`Rejected: Ship it\\? for ${short} on release\n`));
     assert.equal(end.status, 1, end.output);
     assert.match(end.output, new RegExp(`✗ ${short} on release: checks failed`));
@@ -480,7 +482,7 @@ test("ci approve with two questions waiting answers neither and names both; then
   const pushed = await run(work, ["push", "cloudflare", "release"]);
   assert.match(pushed.output, new RegExp(`Only after their yes to "Ship it\\?": ci approve ${short} 'Ship it\\?' --branch release   \\(their no: ci reject ${short} 'Ship it\\?' --branch release\\)`));
   assert.match(pushed.output, new RegExp(`Only after their yes to "Tell them\\?": ci approve ${short} 'Tell them\\?' --branch release `));
-  const ci = (...args: string[]) => run(work, [bin, ...args], { command: process.execPath, env });
+  const ci = (...args: string[]) => run(work, [bin, ...args], { command: cliNode, env });
   // HEAD, and the branch that is checked out, as main has no run of it.
   const both = await ci("approve", "--format=text");
   assert.equal(both.status, 1, both.output);
@@ -530,7 +532,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
   git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
   git(work, "switch", "--quiet", "-c", "feature");
-  const { bin, env } = cli(context), ci = (format: string) => run(work, [bin, "push", `--format=${format}`], { command: process.execPath, env: { ...env, COLUMNS: "80" } });
+  const { bin, env } = cli(context), ci = (format: string) => run(work, [bin, "push", `--format=${format}`], { command: cliNode, env: { ...env, COLUMNS: "80" } });
 
   const id = artifactsRunId("app", commit("second")), url = `http://127.0.0.1:${port}/runs/${id}`;
   const shown = await ci("text");
@@ -555,7 +557,7 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal(said.lines, undefined, "small: the run's output isn't in it");
 
   // `ci profile` looks back at it, whole or one check of it, in the same shape.
-  const profile = async (...args: string[]) => (await run(work, [bin, "profile", ...args], { command: process.execPath, env })).output;
+  const profile = async (...args: string[]) => (await run(work, [bin, "profile", ...args], { command: cliNode, env })).output;
   const whole = JSON.parse(await profile("--format=json"));
   assert.deepEqual([whole.schemaVersion, whole.command, whole.run, whole.longest], [2, "profile", said.run, "test"]);
   assert.deepEqual(whole.steps.map((step: { id: string; status: string }) => [step.id, step.status]), [["test", "ran"], ["e2e", "ran"], ["lint", "reused"]]);
@@ -614,13 +616,13 @@ test("effect-ci push --force replaces a rewritten branch (a rebased PR the bridg
   git(work, "switch", "--quiet", "-c", "feature");
   commit("feature");
   const { bin, env } = cli(context);
-  assert.equal((await run(work, [bin, "push", "--format=text"], { command: process.execPath, env })).status, 0);
+  assert.equal((await run(work, [bin, "push", "--format=text"], { command: cliNode, env })).status, 0);
   git(work, "commit", "--quiet", "--amend", "-m", "feature, rebased");
   const rewritten = git(work, "rev-parse", "HEAD");
-  const refused = await run(work, [bin, "push", "--format=text"], { command: process.execPath, env });
+  const refused = await run(work, [bin, "push", "--format=text"], { command: cliNode, env });
   assert.notEqual(refused.status, 0, refused.output);
   assert.match(refused.output, /rejected|fetch first|non-fast-forward/);
-  const forced = await run(work, [bin, "push", "--force", "--format=text"], { command: process.execPath, env });
+  const forced = await run(work, [bin, "push", "--force", "--format=text"], { command: cliNode, env });
   assert.equal(forced.status, 0, forced.output);
   assert.equal(storageHead("refs/heads/feature"), rewritten);
 });
@@ -637,7 +639,7 @@ test("effect-ci merge in GitHub Actions ends once main decides, even while the b
   commit("ship it");
   const { bin, env } = cli(context);
   const answered = new Set<string>();
-  const merged = await run(work, [bin, "merge", "--format=text"], { command: process.execPath, env: { ...env, GITHUB_ACTIONS: "true" }, timeout: 40_000, onOutput: output => {
+  const merged = await run(work, [bin, "merge", "--format=text"], { command: cliNode, env: { ...env, GITHUB_ACTIONS: "true" }, timeout: 40_000, onOutput: output => {
     // main's: the queue run, then main's own run of the landed commit, which the push follows after landing.
     for (const [, run] of output.matchAll(/  Run: (\S+artifacts-(?:queue|landed)-\S+)/g)) {
       if (answered.has(run!)) continue;

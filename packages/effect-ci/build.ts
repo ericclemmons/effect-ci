@@ -115,7 +115,7 @@ const { metafile } = await build({
     { in: join(packages, "cloudflare", "src", "check-reads-main.ts"), out: "check-reads-main" },
     { in: join(packages, "cloudflare", "src", "image-install-main.ts"), out: "image-install-main" },
   ],
-  absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node24",
+  absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node22.19",
   chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning", metafile: true,
   // Inlined CommonJS packages ask for Node's own modules with it.
   banner: { js: `import { createRequire as nodeRequire } from "node:module"; const require = nodeRequire(import.meta.url);` },

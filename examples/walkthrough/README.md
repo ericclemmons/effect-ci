@@ -4,7 +4,7 @@ Take a React app with a Worker API from zero to a deploy you approve from the
 terminal, on your own Cloudflare account, and clean it all up again. Steps 1–4
 run on your machine with no accounts. Output is trimmed; `<…>` values vary.
 
-Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
+Prerequisites: Git, Node 22.19+, and pnpm.
 
 ## 1. Install Effect CI
 
@@ -252,26 +252,35 @@ lint and build side by side on it:
 
 [`.agents/ci.ts`](./tutorial/ci.push.ts "source {15}")
 
-Yield them one after another instead, and build waits for lint:
+`ci plan` shows what runs for each event. Yield them one after another instead, and
+build waits for lint:
 
 ```console frame="terminal" tab="CI.all([lint, build])"
 $ ci plan
+▸ Push
 ○ install
   $ pnpm install --frozen-lockfile
 ○ build depends on install
   $ pnpm build
 ○ lint depends on install
   $ pnpm lint
+
+▸ Merge queue
+  same as Push
 ```
 
 ```console frame="terminal" tab="yield* lint; yield* build"
 $ ci plan
+▸ Push
 ○ install
   $ pnpm install --frozen-lockfile
 ○ lint depends on install
   $ pnpm lint
 ○ build depends on install after lint
   $ pnpm build
+
+▸ Merge queue
+  same as Push
 ```
 
 When one fails, `CI.all` still lets the other finish and reports both. With
@@ -500,8 +509,7 @@ Add a deploy for main that waits for lint and build, then asks you:
 
 [`.agents/ci.ts`](./tutorial/ci.walkthrough.ts "source {16-17,19-22,24-25,31}")
 
-`CI.when` deploys only from main; branches just lint and build. The plan still
-shows the deploy and its condition there. With a plain `if`, it would be missing.
+`CI.when` deploys only from main; branches just lint and build.
 `CI.Approval` asks a person before the deploy runs. `CI.env` gives the
 commands after it `CLOUDFLARE_API_TOKEN`, and keeps the value out of logs. On
 your host, a run on `main` gets a short-lived token. `cf deploy --prebuilt` deploys the files `build` made, without building
@@ -511,6 +519,7 @@ The approval is its own node in the plan, with an `approved` edge to the deploy:
 
 ```console frame="terminal"
 $ ci plan
+▸ Push to main
 ○ install
   $ pnpm install --frozen-lockfile
 ○ build depends on install
@@ -522,6 +531,17 @@ $ ci plan
   if: ref in [refs/heads/main]
   secrets: CLOUDFLARE_API_TOKEN
   $ pnpm exec cf deploy --prebuilt
+
+▸ Push to another branch
+○ install
+  $ pnpm install --frozen-lockfile
+○ build depends on install
+  $ pnpm build
+○ lint depends on install
+  $ pnpm lint
+
+▸ Merge queue
+  same as Push to another branch
 ```
 
 ```mermaid

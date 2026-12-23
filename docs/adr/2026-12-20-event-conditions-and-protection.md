@@ -30,6 +30,8 @@ export default CI.on({
 
 ### The plan follows the event, like a run (what this PR ships)
 
+Since 2026-12-23, told of no event, `ci plan` shows one plan per `CI.on` handler: [below](#every-event-under-its-own-heading-2026-12-23). Told of one, it does what this section says.
+
 `ci plan` runs the body once with its event, the same as before this PR. A plain `if` shows the branch that event takes:
 
 ```text
@@ -59,6 +61,28 @@ What this loses compared with `CI.when`:
   - The condition was observed, not proven. A branch only a tag push or schedule takes was missing.
   - The printed condition was rebuilt from the sample events, not taken from the `if`.
 - **Recommendation: don't keep it.** Plans may not matter long-term. The `if` reads fine on its own. A one-line env preview (above) answers "what runs on main?" with zero new code.
+
+### Every event under its own heading (2026-12-23)
+
+Eric: "which plan is it going to show me?" Told of no event, `ci plan` answers for all of them:
+
+```text
+$ ci plan
+▸ Merge queue
+○ build
+○ lint
+▸ Push to main
+○ build
+○ deploy depends on build
+▸ Push to another branch
+  same as Merge queue
+```
+
+- It runs each `CI.on` handler for a fixed event, `Push` for main and for another branch. No Proxy, no merged graphs, and no condition worked out from an `if`: what was dropped above stays dropped.
+- A step `CI.when` skips for an event isn't in that event's plan.
+- Not shown: a branch only a tag or a certain branch name takes. Name the event to see it.
+- An alert, a flag or a webhook gets a made-up body. A handler that needs a real one says so, and that is no failure.
+- JSON has the same as `plans`. A graph (`mermaid`, `dot`) is still of one event. A host always names the event, so its plans are as before.
 
 ### Lint
 

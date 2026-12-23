@@ -69,7 +69,7 @@ if it has one, otherwise its `check`, `lint`, `test` and `build` scripts.
 - A Cloudflare account on the Workers Paid plan (Containers).
 - Zero Trust: setup creates the account's Zero Trust organization if it has none,
   and leaves an existing one as it is.
-- Node 24.11+ and Git. No Docker: runs use the Cloudflare-managed
+- Node 22.19+ and Git. No Docker: runs use the Cloudflare-managed
   `cloudflare/debian-trixie` image, so setup builds and pushes no image.
 - The [`cf` CLI](https://developers.cloudflare.com/cf/get-started/#install-cf), installed above and
   signed in with `cf auth login`.

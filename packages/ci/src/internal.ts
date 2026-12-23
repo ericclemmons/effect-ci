@@ -659,6 +659,7 @@ export const formatPlan = (plan: WorkflowPlan): string => {
         lines.push(`  if: ${formatCondition(node.condition)}`)
       }
       if (plan.mode === "plan" && segment === final) {
+        if (node.always) lines.push("  always runs")
         if (node.secrets.length > 0) {
           lines.push(`  secrets: ${node.secrets.join(", ")}`)
         }

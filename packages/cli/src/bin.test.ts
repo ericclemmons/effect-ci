@@ -70,7 +70,7 @@ test("run without a target still executes the default workflow", () => {
   assert.equal(output.ok, true)
   assert.equal(output.workflow, "effect-ci-exported-actions-fixture")
   // A run lists the steps its plan does.
-  const planned = JSON.parse(run(["plan", "--format=json"], example).stdout).plan.nodes as ReadonlyArray<{ id: string }>
+  const planned = JSON.parse(run(["plan", "check", "--format=json"], example).stdout).plan.nodes as ReadonlyArray<{ id: string }>
   assert.ok(planned.some(node => node.id === "check"))
   assert.deepEqual(output.steps.map((step: { id: string }) => step.id), planned.map(node => node.id))
 })

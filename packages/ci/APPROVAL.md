@@ -29,6 +29,8 @@ format draws the split:
 
 ```console
 $ ci plan
+▸ Push to main
+…
 ○ deploy before Ship it? depends on build
   $ echo cf preview
 ⏸ Ship it? depends on deploy before Ship it?
