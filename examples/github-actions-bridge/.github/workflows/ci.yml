@@ -17,7 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 } # the host's repository needs the history, not a shallow tip
-      - run: npx effect-ci push # needs Node.js 24, which ubuntu-latest has; set it up first on other runners
+      - uses: actions/setup-node@v7 # effect-ci needs Node.js 24; not every ubuntu-latest machine has it yet
+        with: { node-version: 24 }
+      - run: npx effect-ci push
         env:
           EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

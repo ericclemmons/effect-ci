@@ -32,6 +32,8 @@ gh variable set EFFECT_CI_REMOTE_URL --body https://<worker>.<subdomain>.workers
 ```yaml title=".github/workflows/ci.yml"
 - uses: actions/checkout@v7
   with: { fetch-depth: 0 }
+- uses: actions/setup-node@v7
+  with: { node-version: 24 }
 - run: npx effect-ci push
   env:
     EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}

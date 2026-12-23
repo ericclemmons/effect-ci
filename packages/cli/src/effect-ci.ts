@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+// Before anything else: an older Node.js gets one line saying what it needs.
+import "./node-version.ts"
 // A global install defers to the project's own effect-ci before anything loads.
 import { deferToLocalCli } from "./local-cli.ts"
 import "./sdk-loader.ts"
