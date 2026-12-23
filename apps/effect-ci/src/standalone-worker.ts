@@ -610,7 +610,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const id = at.run;
     const timed = environment.ARTIFACTS ? { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) } : environment;
     // Every question below needs this, and the isolate remembers what it reads: beside the image's choice, not after it.
-    if (timed.ARTIFACTS) void Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined);
+    // `later`: other requests may wait for the same read, so this push doesn't end before it does.
+    if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
     const asking = async () => {
       const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));

@@ -366,9 +366,9 @@ test("a run asks no check again that its push just asked, and runs what the push
 const pushAhead = async ({ platform, environment, workflow, index, created }: ReturnType<typeof host>, revision: string, free = true) => {
   const calls: unknown[][] = [], work: Promise<unknown>[] = [], base = platform();
   const object = (name: string, id: string) => name === "WorkspaceContainer" ? { startAhead: async (...args: unknown[]) => { calls.push(["start", id, ...args]); }, checkoutAhead: async (...args: unknown[]) => { calls.push(["checkout", id, ...args]); } }
-    : name === "Host" ? { ...base.store, acquireAhead: async (...args: unknown[]) => { calls.push(["slot", ...args]); return free; } } : base.object?.(name, id);
+    : name === "Host" ? { ...base.store, acquireAhead: async (...args: unknown[]) => { assert.equal(created.at(-1)?.params.revision, revision, "its run exists"); calls.push(["slot", ...args]); return free; } } : base.object?.(name, id);
   assert.ok(await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision,
-    pushed => answer(pushed, { ...base, object, later: made => { assert.equal(created.at(-1)?.params.revision, revision, "its run exists"); work.push(made); } })));
+    pushed => answer(pushed, { ...base, object, later: made => { work.push(made); } })));
   await Promise.all(work);
   return { made: created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string>; readonly dependencies?: { readonly key?: string; readonly imageRef?: string } } } }, calls };
 };
