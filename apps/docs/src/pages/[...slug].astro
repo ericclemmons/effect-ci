@@ -1,4 +1,6 @@
 ---
+import LandingBanner from "../components/landing/LandingBanner.astro";
+import LandingRace from "../components/landing/LandingRace.astro";
 import LandingHero from "../components/landing/LandingHero.astro";
 import LandingBody from "../components/landing/LandingBody.astro";
 import LandingEnd from "../components/landing/LandingEnd.astro";
@@ -77,20 +79,23 @@ const socialImage = entry.data.socialImage ?? ogImageUrl;
   {/* The homepage is a landing page: the payoff, then one comparison
       per feature, each with its proof running. The docs sit behind it. */}
   {entry.id === "index" && <div class="landing">
+    <LandingBanner />
     <LandingHero />
-    <LandingBody />
-    <LandingEnd />
+    <LandingRace />
+    <div class="inner"><LandingBody /><LandingEnd /></div>
   </div>}
   {entry.id !== "index" && <Content components={components} />}
   {entry.id === "examples/features" && <ReadinessMatrix />}
 </DocsLayout>
 
 <style is:global>
-  .landing { max-width: 1180px; margin: 0 auto; padding: 0 24px 4rem; }
+  /* The banner and the race go edge to edge; the rest keeps its column. */
+  .landing { padding-bottom: 4rem; }
+  .landing > .hero, .landing > .inner { max-width: 1180px; margin-inline: auto; padding-inline: 24px; }
   .landing > .docs-content { margin-top: 2.5rem; }
   .landing table { display: block; max-width: 100%; overflow-x: auto; }
   .landing figure, .landing pre { max-width: 100%; min-width: 0; }
-  @media (max-width: 640px) { .landing { padding: 0 16px 3rem; } }
+  @media (max-width: 640px) { .landing > .hero, .landing > .inner { padding-inline: 16px; } }
 </style>
 
 <script>

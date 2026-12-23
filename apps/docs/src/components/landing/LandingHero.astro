@@ -1,57 +1,30 @@
 ---
 // The landing page's first screen: what this is and why now, beside what it is built from.
-// How much less time, and how much less machine time, is calculated from the race files by the
-// build, never typed. Without machine times in the files only a preview keeps their place.
+// "Faster" and the share of the compute are calculated from the race files by the build, never typed.
 import CloudflareHub from "./CloudflareHub.astro"
-import { less, preview } from "./race"
-const { time, machine, examples } = less()
-const words = ["no", "one", "two", "three", "four", "five"][examples] ?? examples
-const Words = words.toString().replace(/^./, letter => letter.toUpperCase())
-const machines = machine !== undefined || preview
+import { claim } from "./race"
+const { faster, compute } = claim()
 ---
 <header class="hero">
-  <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
-    <span class="pill">Prototype</span>
-    <span>Built in 2026 by Eric Clemmons to learn <b>Effect</b> on a real need, CI. Presented at <b>Effect Days</b>, Italy, December 2026.</span>
-    <span class="arrow" aria-hidden="true">→</span>
-  </a>
-
   <div class="first">
     <div class="copy">
-      <h1>CI for agentic scale</h1>
-      <p class="lead">Agents increased <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">CI jobs 25× at Anthropic</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">over 40% of pull requests on GitHub</a>.
-        On {words} small apps, <a href="#race">one pull request</a> took Effect CI {time}% less time{machine !== undefined ? ` and ${machine}% less machine time` : preview && <> and <mark>▒▒%</mark> less machine time</>} than GitHub Actions.</p>
-      <div class="cta">
-        <a class="primary" href="/walkthrough/">Start the walkthrough</a>
-        <a href="/install/">Install Effect CI</a>
-      </div>
-      <p class="note">{Words} small examples, one run per step, our project image already built.{machines && " Machine time: how long the machines that ran the checks existed, idle time included. Both have 4 vCPU; ours 4 GB of memory, GitHub's 16 GB."}</p>
+      <h1>CI for Agentic Scale</h1>
+      <p class="lead">Agents drive <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">25× the CI jobs</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>.
+        Effect CI holds back the ocean: <a href="#more-races">{faster}× faster than GitHub Actions, on {compute} of the compute</a>.</p>
     </div>
     <div class="host" id="self-host">
       <CloudflareHub />
-      <p>One host, on your Cloudflare account, with a <a href="/apps/effect-ci/self-host/">monthly budget for Containers</a> on by default.</p>
+      <p>Entirely self-hosted on your Cloudflare account.</p>
     </div>
   </div>
 </header>
 
 <style>
-  .note { margin: 1.1rem 0 0; max-width: 34rem; font-size: .8rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   .hero { padding-top: 1.5rem; }
-  .banner { display: flex; align-items: center; gap: .75rem; padding: .7rem 1rem; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: color-mix(in oklab, #f38020 9%, var(--nb-background)); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; font-size: .92rem; line-height: 1.45; }
-  .banner:hover { border-color: #f38020; }
-  .pill { flex: none; font: 700 .68rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; padding: .35rem .5rem; border-radius: 999px; background: #f38020; color: #1a0e02; }
-  .arrow { margin-left: auto; color: var(--nb-muted-foreground); }
   .first { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 2.5rem; align-items: center; padding-block: 2.5rem 1rem; }
   h1 { margin: 0 0 1.1rem; font-size: clamp(2.6rem, 5.4vw, 4.3rem); line-height: .98; letter-spacing: -.045em; font-weight: 720; text-wrap: balance; color: var(--nb-foreground); }
-  .lead { margin: 0 0 1.6rem; max-width: 34rem; font-size: clamp(1.08rem, 1.5vw, 1.2rem); line-height: 1.55; color: var(--nb-muted-foreground); text-wrap: pretty; }
+  .lead { margin: 0; max-width: 34rem; font-size: clamp(1.08rem, 1.5vw, 1.2rem); line-height: 1.55; color: var(--nb-muted-foreground); text-wrap: pretty; }
   .lead a { color: var(--nb-foreground); text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 3px; }
-  .lead mark { padding: 0 .2em; border: 1px dashed #f38020; background: none; color: #e0700f; }
-  .cta { display: flex; flex-wrap: wrap; gap: .6rem; }
-  .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
-  .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
-  .cta a:hover { border-color: var(--nb-foreground); }
-  .host p { max-width: 30rem; margin: .6rem auto 0; font-size: .82rem; line-height: 1.5; text-align: center; color: var(--nb-muted-foreground); text-wrap: balance; }
-  .host p a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  .host p { max-width: 30rem; margin: .6rem auto 0; font-size: .92rem; line-height: 1.5; text-align: center; color: var(--nb-muted-foreground); text-wrap: balance; }
   @media (max-width: 900px) { .first { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 520px) { .banner { font-size: .85rem; } }
 </style>

@@ -26,7 +26,7 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
     rest = rest.replace(section, "")
     if (!time.test(section.replace(/<[^>]+>/g, ""))) continue
     assert.match(section, /dependencies unchanged/, `${id}: a time names its condition`)
-    assert.match(section, /title="[^"]*effect-ci \d+\.\d+\.\d+[^"]*\b[0-9a-f]{7,40}\b[^"]*\b20\d\d-\d\d-\d\d/, `${id}: a time names its release, commit or run, and date`)
+    assert.match(section, /data-source="[^"]*effect-ci \d+\.\d+\.\d+[^"]*\b[0-9a-f]{7,40}\b[^"]*\b20\d\d-\d\d-\d\d/, `${id}: a time names its release, commit or run, and date`)
   }
   const text = rest.replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, "")
   assert.doesNotMatch(text, time)
@@ -35,22 +35,29 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   for (const page of ["effect-replay", "turbo-split-bench", "fanout-reuse-bench"]) assert.ok(!existsSync(resolve(output, "examples", page)), `${page} is not published`)
 })
 
-// Eric chose this timeline (2026-12-23). A redesign (#900) had replaced it without anyone noticing.
+// Eric's timeline is the one of December 9 (commit 8b5cbe790). A redesign (#900) had replaced it without
+// anyone noticing, and the wrong one was restored on 2026-12-23.
 test("the races use Eric's timeline: ask him before changing its look", () => {
-  const races = [...homepage.matchAll(/<section class="wow"[^]*?(?=<section class="(?:matrix|end)")/g)].map(([race]) => race)
-  assert.equal(races.length, 2)
+  const races = [...homepage.matchAll(/<div class="replay[^]*?<\/section>/g)].map(([race]) => race)
+  assert.ok(races.length >= 2)
   for (const race of races) {
-    assert.match(race, /class="window terminal-window[^]*?class="panes[^"]*\btwo\b[^]*?class="ts"[^]*?class="timeline"/, "one window: two stamped terminals over one timeline")
-    assert.match(race, /class="lane effect[^]*?class="marker"[^]*?class="seg[^]*?class="lane github[^]*?class="marker"/, "both sides on one axis, one dashed line through both when ci.ts is done")
-    assert.match(race, /class="scrub"/, "hovering scrubs")
-    assert.match(race, /class="seg[^>]*data-start="\d+" data-end="\d+"/, "ghost segments fill as the clock runs")
+    for (const phase of ["Push", "Start", "Set up", "Install", "Checks", "Report"]) assert.match(race, new RegExp(`data-phase="\\w+"[^>]*></i>${phase}</li>`), `${phase} is named, not only coloured`)
+    assert.match(race, /class="who"[^>]*>Effect CI<[^]*?class="who"[^>]*>GitHub Actions</, "both sides, by their names")
+    for (const [bar] of race.matchAll(/<div class="bar"[^]*?<\/span>\s*<\/div>/g)) assert.match(bar, /class="seg" data-phase="(push|checks)" data-start="0"/, "both start at the same left edge")
+    assert.match(race, /class="playhead"[^]*?type="range"/, "a scrubber through both sides")
+    const typed = [...race.matchAll(/data-kind="cmd"[^>]*><span class="ts"[^>]*>[^<]*<\/span><span class="tx"[^>]*>([^<]*)</g)].map(([, text]) => text)
+    assert.ok(typed.length >= 28, "the commands are there")
+    assert.match(race, /class="git effect"[^]*?class="git github"/, "each side's Git graph is its step bar")
+    const half = race.slice(race.indexOf('class="term"')).split('data-side="github"').map(side => [...side.matchAll(/data-kind="cmd"[^>]*><span class="ts"[^>]*>[^<]*<\/span><span class="tx"[^>]*>([^<]*)</g)].map(([, text]) => text))
+    assert.deepEqual(half[0], half[1], "exactly the same Git commands on both sides")
   }
-  for (const id of ["nothing-changed", "supersede", "waterfall", "merge-queue"]) {
-    const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
-    assert.match(section, /class="window terminal-window[^]*?class="panes[^"]*\btwo\b[^]*?class="timeline"/, `${id}: two terminals over the same timeline`)
-  }
-  const source = readFileSync(resolve(import.meta.dirname, "../src/components/landing/Timeline.astro"), "utf8")
-  for (const look of [".seg::before", "scaleX(var(--p, 1))", "border-left: 2px dashed #f38020", ".effect .seg i { background: #f38020; }", "repeating-linear-gradient(135deg"]) assert.ok(source.includes(look), `Timeline.astro lost ${look}`)
+  const source = readFileSync(resolve(import.meta.dirname, "../src/components/landing/Replay.astro"), "utf8")
+  for (const look of ["--ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600", "scaleX(var(--p, 1))", ".playhead::before", "border-radius: 50%", "pointermove", "data-current"]) assert.ok(source.includes(look), `Replay.astro lost ${look}`)
+})
+
+test("nothing on the homepage is labelled as recorded, drawn or sped up", () => {
+  const text = homepage.slice(homepage.indexOf('class="landing"')).replace(/<(style|script)[^]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ")
+  assert.doesNotMatch(text, /● recorded|\billustration\b|Replayed \d|How it was measured/i)
 })
 
 test("About is separate from Getting started and Install keeps the setup instructions", () => {
@@ -76,9 +83,10 @@ test("the hero leads straight into the features; the walkthrough stays on Effect
 
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof", () => {
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
-  assert.match(landing, /Prototype[^]*?Effect Days[^]*?December 2026/, "the prototype banner leads")
+  assert.match(landing, /class="banner"[^]*?Proof of concept[^]*?artifacts-ci[^]*?Effect Days[^]*?CI for Agentic Scale/, "the proof of concept banner leads")
+  assert.match(landing, /\d× faster than GitHub Actions, on (a (third|quarter)|half|\d+%) of the compute/, "both numbers come from the race files")
   // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
-  const story = ["Effect Days", "CI for agentic scale", "25×", 'class="hub"', 'id="race"', 'id="feature-matrix"', 'id="agents"', 'id="push-errors"', 'id="structured"', 'id="speed"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="zero-config-chapter"', 'id="zero-config"', 'id="github"', 'id="events"', 'id="any-event"', 'id="green-main"', 'id="protected-main"', 'id="merge-queue"', 'id="trusted-checks"', 'id="least-privilege"', 'id="approvals"', 'id="planning"', 'id="ask"', 'id="waterfall"', 'id="more-races"', 'id="try-it"']
+  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="race"', 'id="feature-matrix"', 'id="agents"', 'id="push-errors"', 'id="structured"', 'id="speed"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="zero-config-chapter"', 'id="zero-config"', 'id="github"', 'id="events"', 'id="any-event"', 'id="green-main"', 'id="protected-main"', 'id="merge-queue"', 'id="trusted-checks"', 'id="least-privilege"', 'id="approvals"', 'id="planning"', 'id="ask"', 'id="waterfall"', 'id="more-races"', 'id="try-it"']
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
@@ -107,7 +115,6 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="ask"')), /GitHub/, "planning has no GitHub equivalent")
   // A preview keeps a place for the profile recording.
   for (const [html, id] of sections) if (id !== "profile" || process.env.DOCS_PREVIEW !== "1") assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)
-  assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)

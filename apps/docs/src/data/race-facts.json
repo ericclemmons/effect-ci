@@ -1,0 +1,18 @@
+{
+  "about": "What the old 'How it was measured' said beyond the race files themselves. For the examples table; never repeat a number here that src/data/race has.",
+  "all": [
+    "GitHub Actions reports whole seconds.",
+    "Machine time is how long the machines that ran the checks existed, idle time included. Both have 4 vCPU; ours 4 GB of memory, GitHub's 16 GB.",
+    "Our project image was already built.",
+    "A side types its next command when its own checks are done; the typing isn't counted.",
+    "The two sides' pushes held the same changes. On GitHub the first push opened a pull request and the merge was GitHub's squash button; the race shows the Git commands that do the same."
+  ],
+  "examples": {
+    "zero-config": [
+      "The first two steps include first starts of a new image (about 9 s and 6 s, effect-ci 0.1.309)."
+    ],
+    "vite-react-cloudflare": [
+      "The first push failed for an outside reason, the race script's own mistake, and was repeated."
+    ]
+  }
+}

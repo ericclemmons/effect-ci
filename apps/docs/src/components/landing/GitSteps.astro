@@ -1,0 +1,39 @@
+---
+// The race's step bar: one pull request as a Git graph. `main`, a branch, three pushes, the merge.
+// Each stretch fills while that push's checks run, and its commit turns solid when they passed.
+interface Props { parts: { id: string; from: number; to: number }[]; side: "effect" | "github" }
+const { parts, side } = Astro.props
+const spots: Record<string, { label: string; x: number; y: number; path: string }> = {
+  "open": { label: "1st push", x: 130, y: 28, path: "M24 62 C66 62 74 28 130 28" },
+  "affects-something": { label: "2nd push", x: 230, y: 28, path: "M130 28 H230" },
+  "affects-nothing": { label: "README", x: 330, y: 28, path: "M230 28 H330" },
+  "merge-squash": { label: "merge", x: 436, y: 62, path: "M330 28 C386 28 394 62 436 62" },
+}
+const steps = parts.map(part => ({ ...part, ...spots[part.id]! }))
+---
+<svg class:list={["git", side]} viewBox="0 0 460 84" role="img" aria-label="main, a branch with three pushes, merged into main">
+  <path class="rail" d="M24 62 H436" />
+  {steps.map(step => <path class="rail" d={step.path} />)}
+  {steps.map(step => <path class="fill" d={step.path} pathLength="1" data-start={step.from} data-end={step.to} />)}
+  <circle class="dot from" cx="24" cy="62" r="6" />
+  <text x="24" y="81">main</text>
+  {steps.map(step => <g data-step data-start={step.from} data-end={step.to}>
+    <circle class="dot" cx={step.x} cy={step.y} r="6" />
+    <text x={step.x} y={step.y === 28 ? 13 : 81}>{step.label}</text>
+  </g>)}
+</svg>
+
+<style>
+  .git { display: block; width: 100%; max-width: 34rem; height: auto; margin: 0 auto; --on: #d1d7e0; }
+  .effect { --on: #f38020; }
+  path { fill: none; stroke-width: 3; stroke-linecap: round; }
+  .rail { stroke: #30363d; }
+  .fill { stroke: var(--on); stroke-dasharray: var(--p, 1) 2; stroke-linecap: butt; }
+  .dot { fill: #0d1117; stroke: #6e7681; stroke-width: 3; }
+  .from { fill: var(--on); stroke: var(--on); }
+  text { fill: #9198a1; font: 500 11px var(--nb-font-mono, ui-monospace, monospace); text-anchor: middle; }
+  g[data-now-step] .dot { stroke: var(--on); }
+  g[data-now-step] text, g[data-done-step] text, g:not([data-painted]) text { fill: #f0f3f6; }
+  g[data-done-step] .dot, g:not([data-painted]) .dot { fill: var(--on); stroke: var(--on); }
+  @media (max-width: 48rem) { text { font-size: 14px; } }
+</style>

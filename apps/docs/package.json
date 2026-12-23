@@ -23,6 +23,7 @@
     "cf": "1.0.0-rc.7",
     "clsx": "^2.1.1",
     "pagefind": "^1.5.2",
+    "playwright-core": "1.63.0",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",

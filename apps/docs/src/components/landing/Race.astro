@@ -1,87 +1,38 @@
 ---
-// One pull request, raced: the same commands on both sides, each line printed at its recorded
-// time, and under them the one timeline (Timeline.astro). The dashed line is ci.ts done with
-// the whole pull request, while GitHub Actions goes on. Every time comes from the measured
-// files (race.ts); the replay is faster than the runs, and says how much.
-import Terminal from "./Terminal.astro"
-import Timeline, { type Lane, type Step } from "./Timeline.astro"
-import type { Line } from "./lines"
-import { story } from "./race"
-interface Props { example: string }
-const { example } = Astro.props
+// One pull request, raced: exactly the same commands on both sides, each line at its recorded
+// second. A side types its next command when its own checks are done. The runs, their links and
+// how they were measured are in src/data/race and src/data/race-facts.json.
+import Replay, { type Line } from "./Replay.astro"
+import { phasesOf, story } from "./race"
+interface Props { example: string; wide?: boolean }
+const { example, wide } = Astro.props
 const { results, github, effectCi } = story(example)
-const speed = Math.max(1, Math.round(github.total / 14)), at = (seconds: number) => Math.round(seconds * 1000 / speed)
+const first = results[0]
 const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
-const nice = [1, 2, 5, 10, 20, 30, 60].find(step => github.total / step <= 7) ?? 120
-// What a developer types at each step. After it, each side prints what its run did.
-const typed: Record<string, { both: string[]; github: string[]; effectCi: string[] }> = {
-  "open": { both: ["$ git switch -c feature", '$ git commit -am "feat: Change a source line"', "$ git push"], github: ["$ gh pr create --fill"], effectCi: [] },
-  "affects-something": { both: ['$ git commit -am "feat: Change one more"', "$ git push"], github: [], effectCi: [] },
-  "affects-nothing": { both: ['$ git commit -am "docs: Edit the README"', "$ git push"], github: [], effectCi: [] },
-  "merge-squash": { both: [], github: ["$ gh pr merge --squash"], effectCi: ["$ git switch main && git merge --squash feature && git commit", "$ git push"] },
+// The file each measured push really changed.
+const source = example === "zero-config" ? "app/index.js" : "src/main.tsx"
+const typed: Record<string, string[]> = {
+  "open": ["$ git switch -c feature", `$ git add ${source}`, "$ git commit", "$ git push"],
+  "affects-something": [`$ git add ${source}`, "$ git commit", "$ git push"],
+  "affects-nothing": ["$ git add README.md", "$ git commit", "$ git push"],
+  "merge-squash": ["$ git switch main", "$ git merge --squash feature", "$ git commit", "$ git push"],
 }
 const lines = (side: "github" | "effectCi"): Line[] => (side === "github" ? github : effectCi).parts.flatMap(part => {
-  const said = [...typed[part.id]!.both, ...typed[part.id]![side]].map(text => ({ text, at: at(part.from) }))
-  const did = part.checks.flatMap(check => {
+  const said = typed[part.id]!.map((text): Line => ({ text, at: part.from, kind: "cmd" }))
+  const did = part.checks.flatMap((check): Line[] => {
     const rows = part.rows.filter(row => row.group === check), last = rows.at(-1)!
-    if (last.how === "reused") return [{ text: `↺ ${check}  reused, ${last.detail?.startsWith("same code") ? "same code as on the branch" : "nothing it read changed"}`, at: at(last.end) }]
+    if (last.how === "reused") return [{ text: `⚡ ${check}  ${last.detail?.startsWith("same code") ? "same code as on the branch" : "nothing it read changed"}`, at: last.end, kind: "meta" }]
     const doing = rows.filter(row => side === "github" ? !/^(Post |Complete job|Set up job)/.test(row.name) : row.kind === "work")
-      .map(row => ({ text: `▸ ${check}  ${row.how === "waited" ? "waits for a runner" : side === "github" ? row.name.replace(/^Run (vp run|npm run|vp|npm) /, "$ $1 ").replace(/^Run /, "") : "runs"}`, at: at(row.start) }))
-    return [...doing, { text: `✓ ${check}`, at: at(last.end) }]
+      .map((row): Line => ({ text: `▸ ${check}${side === "effectCi" ? "" : `  ${row.how === "waited" ? "waits for a runner" : row.name.replace(/^Run (vp run|npm run|vp|npm) /, "$ $1 ").replace(/^Run /, "")}`}`, at: row.start, kind: "group" }))
+    return [...doing, { text: `✓ ${check}`, at: last.end, kind: "" }]
   }).sort((a, b) => a.at - b.at)
-  return [...said, ...did, { text: `✓ checks passed  ${s(part.total)}`, at: at(part.to) }]
+  return [...said, ...did, { text: `✓ checks passed in ${s(part.total)}`, at: part.to, kind: "ok" }]
 })
-const steps = (side: typeof github): Step[] => side.parts.flatMap(part => part.rows.map(row => ({
-  label: `${row.around ? "" : `${row.group}: `}${row.how === "waited" ? "waits for a runner" : row.how === "reused" ? "reused" : row.name.replace(/^Run /, "")}`,
-  start: row.start, end: row.end, track: row.around ? "all" as const : part.checks.indexOf(row.group) }))).sort((a, b) => a.start - b.start)
-const lanes: Lane[] = [
-  { name: "ci.ts", tone: "effect", steps: steps(effectCi), total: { at: effectCi.total, text: s(effectCi.total) } },
-  { name: "GitHub", tone: "github", steps: steps(github), total: { at: github.total, text: s(github.total) } },
-]
-const first = results[0], sample = results.some(result => result.sample)
-const sum = (side: "github" | "effectCi") => Math.round(results.reduce((total, { sides }) => total + (sides[side].machineSeconds ?? NaN), 0))
-const machine = Number.isFinite(sum("github") + sum("effectCi")) ? { github: sum("github"), effectCi: sum("effectCi") } : undefined
-// What was left out of the runs is said once.
-const cold = /image wasn't ready yet/
-const left = results.flatMap(({ runs, step, sides }) => [...runs.skipped ?? [], ...runs.repeats ?? []].filter(({ reason }) => !cold.test(reason)).map(({ side, reason }) => `${names(step)}, ${sides[side].label}: ${reason.replace(/^effect-ci: /, "")}`))
-// Read from the kept runs of this round: container.start took 9.0 to 9.2 s (next push: 0.1, 0.1 and 6.2 s).
-const firstStart = example === "zero-config" && first?.versions.effectCi === "0.1.309"
-const setup = [...new Set(results.flatMap(({ sides }) => sides.github.setup ?? []))]
-function names(step: string) { return ({ "open": "open", "affects-something": "source commit", "affects-nothing": "README commit", "merge-squash": "merge" })[step] ?? step }
+const side = (key: "github" | "effectCi") => {
+  const { parts, total } = key === "github" ? github : effectCi
+  return { total, phases: phasesOf(key, parts), lines: lines(key), parts: parts.map(({ id, from, to }) => ({ id, from, to })) }
+}
 ---
-{first && <div class="race">
-  <Terminal title={`one pull request, ${example}`} source={{ kind: "recorded", note: "The times and steps of real runs; the commands say what each push was" }} panes={[
-    { lines: lines("effectCi"), label: "ci.ts", done: at(effectCi.total), stamps: true, speed },
-    { lines: lines("github"), label: "GitHub Actions, the same app", done: at(github.total), stamps: true, speed },
-  ]}>
-    <Timeline lanes={lanes} max={github.total * 1.02} ms={1000 / speed} tick={{ every: nice, unit: "s" }} marker={{ at: effectCi.total }} />
-  </Terminal>
-  {sample && <p class="sample"><b>Sample data.</b> {first.note?.replace(/^Sample\. /, "")}</p>}
-  <div class="about">
-    <p>{speed > 1 && `Replayed ${speed}× faster. `}Each side types its next command when its checks are done; the typing isn't counted.</p>
-    <details>
-      <summary>How it was measured</summary>
-      <ul>
-        <li>{first.source}, {sample ? "" : `effect-ci ${first.versions.effectCi}, `}{first.date.slice(0, 10)}, {sample ? "" : "one real run each, "}dependencies unchanged. GitHub Actions reports whole seconds.</li>
-        {results.some(({ runs }) => runs.skipped?.some(({ reason }) => cold.test(reason))) && <li>ci.ts: a new project's first runs, before its image was ready, aren't shown.</li>}
-        {machine && <li>Machine time, how long the machines that ran the checks existed, idle time included: GitHub {machine.github} s, ours {machine.effectCi} s. Both have 4 vCPU; ours 4 GB of memory, GitHub's 16 GB. Our project image was already built.</li>}
-        {firstStart && <li>{example}'s first two steps include first starts of a new image (about 9 s and 6 s).</li>}
-        {setup.map(text => <li>GitHub Actions: {text}.</li>)}
-        {left.map(text => <li>{text}.</li>)}
-        <li>GitHub's runs: {results.filter(({ sides }) => sides.github.link).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={sides.github.link}>{names(step)}</a></>)}. Every event of ours: {results.filter(({ sides, step }) => sides.effectCi.link?.includes(step)).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={`/${sides.effectCi.link}`}>{names(step)}</a></>)}.</li>
-      </ul>
-    </details>
-  </div>
-</div>}
-
-<style>
-  .race { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; }
-  p, ul { margin: 0; padding: 0; list-style: none; }
-  .sample { padding: .55rem .8rem; border-radius: 6px; font-size: .84rem; line-height: 1.45; color: var(--nb-foreground); background: repeating-linear-gradient(-45deg, color-mix(in oklab, #f38020 16%, transparent) 0 10px, color-mix(in oklab, #f38020 8%, transparent) 10px 20px); }
-  .about { display: grid; gap: .3rem; font-size: .8rem; line-height: 1.5; color: var(--nb-muted-foreground); }
-  summary { cursor: pointer; width: fit-content; }
-  summary:focus-visible { outline: 2px solid #f38020; outline-offset: 2px; }
-  details ul { display: grid; gap: .3rem; max-width: 50rem; padding-top: .4rem; }
-  a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-  a:hover { color: var(--nb-foreground); }
-</style>
+{first && <Replay effect={side("effectCi")} github={side("github")} pace={github.total / 30} wide={wide}
+  label={`One pull request of ${example}, on Effect CI and on GitHub Actions`}
+  source={`${first.source}, effect-ci ${first.versions.effectCi}, ${first.date.slice(0, 10)}, one real run each, dependencies unchanged`} />}

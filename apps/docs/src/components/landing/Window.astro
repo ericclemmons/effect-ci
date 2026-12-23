@@ -4,21 +4,17 @@
 // stacked on narrow screens. `light`: the frame follows the site theme (white in light
 // mode), for editors and chat; terminals inside stay dark.
 // `gate`: the replay waits there (ms) until the reader answers (play.client.ts).
-// `source`: where the panel comes from, as an icon in the title bar. "recorded": a real run
-// or real CLI output, linked to where it was measured; "illustration": hand-written,
-// and not labelled: that an animation is drawn is obvious (Eric, 2026-12-23).
+// `source`: where the panel comes from. Never shown (Eric, 2026-12-23), kept as `data-source`.
 export type Source = { kind: "recorded" | "illustration"; href?: string; note?: string }
 /** `short`: the title on a phone, where there is no room for the whole one. */
 interface Props { title: string; short?: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number }
 const { title, short, split = false, play = true, light = false, source, gate } = Astro.props
-const Src = source?.href ? "a" : "span"
 ---
-<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined} data-gate={gate}>
+<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined} data-gate={gate} data-source={source?.note}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class:list={["title", { long: short }]}>{title}</span>
     {short && <span class="title short">{short}</span>}
-    {source?.kind === "recorded" && <Src class="src" href={source.href} title={source.note ?? "Recorded: a real run or real CLI output"}>● recorded{source.href && " ↗"}</Src>}
     {play && <button type="button" class="replay" data-replay-btn aria-label={title ? `Replay ${title}` : "Replay"}>↻ replay</button>}
   </figcaption>
   <div class="content"><slot /></div>
@@ -38,10 +34,6 @@ const Src = source?.href ? "a" : "span"
     .long { display: none; } .short { display: block; }
   }
   .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
-  .src { flex: none; font-size: .68rem; padding: .12rem .45rem; border-radius: 999px; border: 1px solid rgb(243 128 32 / .45); color: #ffa552; text-decoration: none; white-space: nowrap; }
-  a.src:hover { color: #fff; }
-  .light .src { color: #c2620c; border-color: color-mix(in oklab, #f38020 45%, var(--nb-border)); }
-  .light a.src:hover { color: var(--nb-foreground); }
   .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
   .light { background: var(--nb-background); border-color: var(--nb-border); color: var(--nb-foreground); }
   .light figcaption { background: var(--nb-card, var(--nb-background)); border-bottom-color: var(--nb-border); color: var(--nb-muted-foreground); }
