@@ -65,7 +65,9 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
 
 test("the command that answers a run is only made of plain names", () => {
   const event = { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: "run-1" }
-  assert.equal(CIInternal.approvalEventLines(event)[1], "   cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id run-1")
+  assert.deepEqual(CIInternal.approvalEventLines(event).slice(1, 3), [
+    `   cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id run-1 --body '{"decision":"yes"}'`,
+    `   After their no, the same with "no".`])
   for (const forged of ["", "x; rm -rf .", "$(id)", "a b", "--body", "x\n", undefined, 1])
     for (const name of Object.keys(event)) assert.deepEqual(CIInternal.approvalEventLines({ ...event, [name]: forged as string }), [], `${name}: ${forged}`)
 })

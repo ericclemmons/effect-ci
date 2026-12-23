@@ -479,7 +479,8 @@ remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
 remote: effect-ci:   🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:
-remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
+remote: effect-ci:      After their no, the same with "no".
 remote: effect-ci:      Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.
 ```
 

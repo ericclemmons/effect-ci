@@ -237,7 +237,7 @@ test("real git: a run that waits for approval says where to answer it, and the p
   assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }]);
 });
 /** The command that answers the run, once in the output. */
-const answersIt = /^(?![^]*events send[^]*events send)[^]* cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-app-[\w-]+\s*\n/;
+const answersIt = /^(?![^]*events send[^]*events send)[^]* cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-app-[\w-]+ --body '\{"decision":"yes"\}'\s*\n/;
 
 /** `effect-ci push` from this checkout's CLI, signed in to the host with an API token. */
 const cli = (setup: { dir: string; port: number }) => ({
@@ -342,7 +342,7 @@ test("effect-ci push without a terminal, as text and as JSON: says that a person
     const { bin, env } = cli(context);
     let asked = false;
     const result = await run(work, [bin, "push", `--format=${format}`], { command: process.execPath, env, onOutput: output => {
-      const id = output.match(/events send .* --instance-id (\S+)\s*\n/)?.[1];
+      const id = output.match(/events send .* --instance-id (\S+) --body/)?.[1];
       if (!id || asked) return;
       asked = true;
       void fetch(`http://127.0.0.1:${port}/runs/${id}/approvals/deploy-request`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "rejected" }) });
