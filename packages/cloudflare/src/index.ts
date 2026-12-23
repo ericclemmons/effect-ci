@@ -1,3 +1,4 @@
+import { approvalHoldMs } from "./approval-hold.ts"
 import { instanceSize, meteredContainer, type ContainerInstance, type ContainerUsage } from "./container-meter.ts"
 export type { ContainerInstance }
 import * as CI from "@effect-ci/ci"
@@ -89,6 +90,11 @@ const isLive = (revision?: { readonly id: string }) => revision?.id.startsWith("
 const forkCheckoutLost = "This fork's checkout is gone: its container stopped. Rerun the workflow"
 // Dependency and toolchain inputs. A prepared environment is saved again only when these change.
 const environmentFiles = /(^|\/)(pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|deno\.lock|Cargo\.lock|go\.sum|uv\.lock|poetry\.lock|Pipfile\.lock|Gemfile\.lock|composer\.lock|mise\.toml|\.tool-versions|\.nvmrc|\.node-version)$/
+const heldReason = "Its run never came back with an answer"
+/** The run came back: its Container isn't stopped for waiting too long any more. */
+const unheld = async (storage: DurableObjectStorage): Promise<void> => {
+  if ((await storage.get<{ readonly reason: string }>("stopBy"))?.reason === heldReason) await storage.delete("stopBy")
+}
 const uncheckpointedContainerLost = "Workspace has uncheckpointed changes but its container stopped; inspect the failed action, never restore an ancestor or rerun its commands automatically"
 
 export interface ContainerExecutionResult {
@@ -472,6 +478,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   /** Sends a launch's outcome to its run, retried, never polled; then forgets the outcome. */
   private async reportLaunch(key: string, instance: string, outcome: CheckOutcome): Promise<void> {
     const id = key.slice("check-launch:".length)
+    // It asked for an approval. Its run saves it, or goes on in it, before this: only a run that is gone leaves it here.
+    if (!this.launching.size && "exitCode" in outcome && outcome.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)))
+      await this.stopBy(Date.now() + approvalHoldMs + 30_000, heldReason)
     for (let attempt = 0; ; attempt++) {
       try {
         const record = await this.ctx.storage.get<LaunchRecord>(key)
@@ -509,6 +518,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!fresh) return this.spans.take()
     this.launching.add(key)
     this.stopped = undefined
+    await unheld(this.ctx.storage)
     if (!await this.ctx.storage.getAlarm()) await this.ctx.storage.setAlarm(Date.now() + this.launchHeartbeat)
     const { command, cwd, stepId, root } = launch
     // `CI.env` bindings: visible to the command only, redacted from its output (run).
@@ -1117,6 +1127,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const process = await this.container().exec(argv, execOptions)
     const output = await process.output()
     return { exitCode: output.exitCode, stderr: redact(decoder.decode(output.stderr)), stdout: redact(decoder.decode(output.stdout)), ...await killed(output.exitCode) }
+  }
+
+  /** Whether this check's Container is still the one that asked for an approval, with what it did there. */
+  async holds(): Promise<boolean> {
+    return this.container().running && !!await this.workingMutation()
   }
 
   /** Stops everything running in this workspace: a superseded check, whose workspace is discarded. */
@@ -1831,6 +1846,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!this.container().running && await this.workingMutation()) {
       throw new Error(uncheckpointedContainerLost)
     }
+    // Before the save: a long one must not be stopped halfway.
+    await unheld(this.ctx.storage)
     const snapshot = await this.container().snapshotContainer({ name })
     // A run waiting for an approval restores its checkpoint when answered; the host deletes it then.
     await this.tookSnapshot(snapshot, awaitsApproval(name) ? { keepMs: 7 * snapshotKeepMs } : {})
@@ -1894,7 +1911,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   }
 }
 
-/** The checkpoint a check takes before it asks for an approval (standalone-program.ts). */
+/** The checkpoint of a check that waits for an approval (standalone-program.ts). */
 const awaitsApproval = (checkpoint: string) => checkpoint.startsWith("awaiting approval")
 
 export type WorkspaceSnapshots = "every-action" | "when-needed"

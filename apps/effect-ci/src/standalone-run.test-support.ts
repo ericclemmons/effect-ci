@@ -60,6 +60,8 @@ export interface Platform {
   readonly files?: (name: string, path: string) => Promise<string | undefined>;
   /** Answers an approval the run asks for. */
   readonly onApproval?: (name: string) => string;
+  /** Whether a Container that asked for an approval is gone by the time the run comes back to it. */
+  readonly lost?: () => boolean;
   /** Resolves when the run gets the event that a Container slot is its own. Without it, at once. */
   readonly onSlot?: (type: string) => Promise<void>;
   /** Before each of the Workflow's steps, which waits for it. */
@@ -73,7 +75,7 @@ export interface Platform {
 }
 
 /** Runs `payload`: which Containers started, from which image, and which were released. */
-export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, files, tracesPlan, onSlot, onStep, onContainer }: Platform = {}, id = "run-1") => {
+export const run = async (payload: object, { plan = () => checks, planFails = false, environment = {}, objectEnvironment = {}, store = {}, report, onCommand, object: named, onLaunch, onApproval, lost, files, tracesPlan, onSlot, onStep, onContainer }: Platform = {}, id = "run-1") => {
   const started = new Set<string>(), released = new Set<string>(), calls: string[] = [], background: Promise<unknown>[] = [];
   const results = new Map<string, object>();
   const images = new Map<string, string | undefined>();
@@ -92,6 +94,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     }
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage" || method === "exists") return true;
+    if (method === "holds") return !lost?.();
     if (method === "checkpoint") return { id: `snapshot:${args[0]}`, name: args[0], size: 0 };
     if (method === "execute") return { exitCode: 0, stdout: "", stderr: "" };
     if (method === "readFile") return files ? files(name, args[0]) : String(args[0]).includes("effect-ci-plan") ? plan(name) : String(args[0]).includes("host-evidence") ? report : undefined;

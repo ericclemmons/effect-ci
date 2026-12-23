@@ -31,6 +31,7 @@ check ok queue.tla.ts
 check ok receipts.tla.ts
 check ok supersede.tla.ts
 check ok approval.tla.ts
+check ok approval-hold.tla.ts
 check ok events.tla.ts
 check ok supersede-events.tla.ts
 # F1: a refused take-back falls through to a main run (and main runs deploy whether landed or not).
@@ -49,6 +50,10 @@ mutant gate.tla.ts post-runs 's/const mainRun = \(c: C\) => \{ if \(landed\[c\]\
 mutant gate.tla.ts F1-create 's/^const gateCreate = true;/const gateCreate = false;/m'
 # F4: the approval runs the rerun's request, whatever the approver saw.
 mutant approval.tla.ts F4-by-step 's/const bound = request === shown;/const bound = true;/'
+# A step whose kept Container stopped asks again under the same question: the old answer lets it go on.
+mutant approval-hold.tla.ts hold-same-question 's/^const newQuestion = true;/const newQuestion = false;/m'
+# A quick yes counts though the Container that asked is gone: the step goes on in an empty one.
+mutant approval-hold.tla.ts hold-not-looked 's/^const looks = true;/const looks = false;/m'
 # A documented gap, not a fix: supersede may cancel with no trace yet or a stale prediction.
 mutant supersede.tla.ts supersede-gap 's#// export const cancelOnlyWhenInputsChanged#export const cancelOnlyWhenInputsChanged#'
 # Event-driven checks (#702): a retried launch runs its command again (no dedup by launch id).
