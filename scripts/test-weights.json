@@ -122,6 +122,8 @@
   "apps/effect-ci/src/runner-webhook.test.ts": [0.3],
   "apps/effect-ci/src/secret-grants.test.ts": [0.3],
   "apps/effect-ci/src/secret-proxy.test.ts": [0.3],
+  "apps/effect-ci/src/secrets-command.test.ts": [0.6],
+  "apps/effect-ci/src/secrets-end-to-end.test.ts": [2.5],
   "apps/effect-ci/src/self-host-profile.test.ts": [52.9,91,114.5,282.8,176,50.2],
   "apps/effect-ci/src/shared-host-images.test.ts": [5.5],
   "apps/effect-ci/src/shared-names-real-git.test.ts": [80.2],

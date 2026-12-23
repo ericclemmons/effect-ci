@@ -562,7 +562,7 @@ for (const imaged of [false, true]) test(`nothing after a deploy that a newer co
   const message = `CI_IMAGE_REQUIRED: this workflow runs in the host's "${label}" image (${path}), not "default"`;
   const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async (_goals: unknown, _cwd: unknown, _event: unknown, image: string) => ({ needed: [], refusals: [],
     planned: JSON.stringify(!imaged || image === label ? { plan: plannedSteps(nodes) } : { plan: { ...plannedSteps(nodes), error: { message } }, imaged: ["publish"] }) }) }) }) };
-  const start = (revision: string) => push("app", revision, imaged ? label : undefined, path, "refs/heads/main", undefined, { LOADER, EFFECT_CI_SECRET_TOKEN: "x" }, false, undefined, true);
+  const start = (revision: string) => push("app", revision, imaged ? label : undefined, path, "refs/heads/main", undefined, { LOADER, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: "x", hosts: ["api.example.com"] }) }, false, undefined, true);
   const files = { ...main, ".agents/ci.ts": "export default 1\n" }, older = commit(files), newer = commit({ ...files, "app.txt": "2" });
   landings.push(newer, older);
   await start(newer);

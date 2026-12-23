@@ -36,24 +36,24 @@ test("a host set up when only main could deploy lets each repository's default b
   assert.equal((await setup({}, own.live)).settings.EFFECT_CI_DEPLOY_REFS, "refs/heads/none");
 });
 
-test("setup with only a secret changes no setting: size, limits, people, image and tokens stay", async () => {
-  const first = await setup({ ...chosen, EFFECT_CI_SECRET_OTHER: "x" });
-  const rotated = await setup({ EFFECT_CI_SECRET_TOKEN: "new" }, first.live);
-  assert.equal(rotated.status, 0, rotated.stderr);
-  // It writes only this secret; Cloudflare keeps the others (packages/alchemy-cloudflare/src/providers.test.ts).
-  assert.deepEqual(rotated.settings, { ...first.settings, secrets: ["EFFECT_CI_SECRET_TOKEN"] });
-  // A login that can't manage account tokens: the deploy would leave the host's out, which deletes it.
-  const weak = { EFFECT_CI_SECRET_TOKEN: "new", SETUP_WEAK_LOGIN: "1" }, plain = await setup({}), stopped = await setup(weak, plain.live);
-  assert.notEqual(stopped.status, 0);
-  assert.match(stopped.stderr, /would delete the host's Containers token, which builds CI\.images\. Nothing was changed\./);
-  assert.deepEqual((await setup(weak)).settings.tokens, [], "a new host does without");
+test("setup writes none of a project's secrets, and refuses one in its environment before it changes anything", async () => {
+  const first = await setup({ ...chosen, EFFECT_CI_OUTBOUND_CREDENTIAL: "x" });
+  const again = await setup({ EFFECT_CI_OUTBOUND_CREDENTIAL: "new" }, first.live);
+  assert.equal(again.status, 0, again.stderr);
+  // It writes only this one; Cloudflare keeps the others (packages/alchemy-cloudflare/src/providers.test.ts).
+  assert.deepEqual(again.settings, { ...first.settings, secrets: ["EFFECT_CI_OUTBOUND_CREDENTIAL"] });
+  const refused = await setup({ EFFECT_CI_SECRET_API_TOKEN: "canary" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Setup takes no secrets, so nothing was changed\. Take EFFECT_CI_SECRET_API_TOKEN out of the environment, and once the host is up:\n {2}ci secrets set <name> --host/);
+  assert.doesNotMatch(refused.stderr, /canary/);
 });
 
-test("setup refuses a list of hosts that isn't host names, before it changes anything", async () => {
-  const refused = await setup({ EFFECT_CI_SECRET_API_TOKEN: "canary", EFFECT_CI_SECRET_HOSTS_API_TOKEN: "https://me:canary@api.example.com" });
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /EFFECT_CI_SECRET_HOSTS_API_TOKEN can't be used, so nothing was changed: it holds something that isn't a plain host name/);
-  assert.doesNotMatch(refused.stderr, /canary/);
+test("a login that can't manage account tokens never deletes the host's own", async () => {
+  // The deploy would leave it out, which deletes it.
+  const plain = await setup({}), stopped = await setup({ SETUP_WEAK_LOGIN: "1" }, plain.live);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /would delete the host's Containers token, which builds CI\.images\. Nothing was changed\./);
+  assert.deepEqual((await setup({ SETUP_WEAK_LOGIN: "1" })).settings.tokens, [], "a new host does without");
 });
 
 test("a host that deploys itself keeps its settings, from its own deploy and from a setup on any computer", async () => {

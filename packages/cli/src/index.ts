@@ -780,6 +780,8 @@ const help = (workflowId: string): string => `Effect CI: ${workflowId}
 Usage:
   ci setup [--name <host>]      Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   ci setup --plan               Preview infrastructure changes
+  ci secrets                    List the host's secrets and where each may go
+  ci secrets set <NAME> --host <host>  Set one, from stdin or a hidden prompt (ci secrets remove <NAME>)
   ci teardown [--name <host>]   List what setup created; --yes deletes it
   ci login [url]                Sign in to your Effect CI host (Cloudflare Access) and remember it
   ci git-credential get         Git's credential helper for the host (ci login installs it)
@@ -1482,7 +1484,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "teardown"].includes(command ?? "")) {
+    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1543,6 +1545,12 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await runInfrastructure(args.slice(1), { source: packagedSource(), format: format === "json" ? "json" : "text" })
+      return
+    }
+    if (args[0] === "secrets") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await (await import("./secrets.ts")).runSecrets(args.slice(1), format === "json" ? "json" : "text")
       return
     }
     if (args[0] === "teardown") {

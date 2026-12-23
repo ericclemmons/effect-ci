@@ -56,7 +56,7 @@ const hostOf = (artifacts: Artifacts, more: object, platform: (revision: string)
   let runs = 0;
   return async (revision: string, { token = "one", red = false }: { readonly token?: string; readonly red?: boolean } = {}) => {
     const host: Platform = {
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: token, ...more },
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: token, hosts: ["api.example.com"] }), ...more },
       store: { keptPlan: async (repo: string, ref: string) => structuredClone(plans.get(`${repo}/${ref}`)), keepPlan: async (repo: string, ref: string, plan: unknown) => { plans.set(`${repo}/${ref}`, structuredClone(plan)); } },
       object: (name, id) => name === "Branch" ? branch(id) : undefined, tracesPlan: true, ...platform(revision),
     };

@@ -642,6 +642,9 @@ the account and the most a project can get.
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
 | `ci setup [--name <host>] [--plan]` | Deploy or update your project's host on Cloudflare, `effect-ci-<project>` unless you name one, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, has the host build the image of the project you run it in, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
 | `ci setup --budget <dollars>` | Change what the host's Containers may cost a month, or `off`, and nothing else ([budget](../../apps/effect-ci/SELF-HOST.md#budget)). |
+| `ci secrets` | List the secrets on your host and where each may go, never a value ([secrets](../../apps/effect-ci/SELF-HOST.md#secrets)). |
+| `ci secrets set <NAME> --host <host>` | Set or replace a secret. It asks for the value without showing it, or reads it from stdin: `< token.txt`. `--host` is where it may go, such as `api.example.com`; repeat it for more. |
+| `ci secrets remove <NAME>` | Delete a secret. |
 | `ci teardown [--name <host>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. A host with other projects on it needs `--name`. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
 | `ci --env-file <path> push\|merge\|profile\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |

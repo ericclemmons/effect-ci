@@ -124,8 +124,8 @@ const approvals = (records: string[] = [], outputs: unknown[] = [], behind: Read
     const did: string[] = [];
     if (lands && !rerun) landed.splice(late ? 1 : 0, 0, revision);
     const { failure, output } = await run({ repository: url, revision, ...(queue ? { ref: `refs/effect-ci/queue/main/${revision}`, queue: { base: "main" } } : { ref }), ...(force ? { force } : {}), ...(schedule ? { schedule } : {}) }, {
-      plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: rotated } : {},
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: token, EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted", ...(dependencies ? { CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}),
+      plan: () => plan, objectEnvironment: rotated ? { EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: rotated, hosts: ["api.example.com"] }) } : {},
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_CLI_VERSION: version, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: token, hosts: ["api.example.com"] }), EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_DEPLOY_TOKEN: "minted", ...(dependencies ? { CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}),
         ...(signing ? { EFFECT_CI_RECEIPT_KEY: signing } : {}) },
       store: { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
         dependencyImage: async () => image && { image: { key: image.key, ref: "registry/app@sha256:1", name: "dependencies-1" } } },
@@ -406,7 +406,7 @@ const branching = () => {
     if (lands) landed.unshift(revision);
     await run({ repository: url, revision, ref: `refs/heads/${name}` }, {
       plan: () => JSON.stringify({ plan: plannedSteps(nodes.map(node => ({ ...node, target: node.id === "check-a" ? "checkA" : "checkB", ...(always ? { always } : {}) }))) }),
-      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version },
+      environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: "one", hosts: ["api.example.com"] }), EFFECT_CI_CLI_VERSION: version },
       store: { landed: async (_repo: string, branch: string, commit: string) => branch === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [] },
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
@@ -479,7 +479,7 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure, ends } = await run({ ...params, ...(force ? { force } : {}) }, {
-      plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store, ...(report ? { report } : {}), ...(more.onContainer ? { onContainer: more.onContainer } : {}),
+      plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: "one", hosts: ["api.example.com"] }), EFFECT_CI_CLI_VERSION: version }, store, ...(report ? { report } : {}), ...(more.onContainer ? { onContainer: more.onContainer } : {}),
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => { no?.(); return no ? "rejected" : "approved"; },
       onCommand: (_container, command) => { if (command.includes(CIInternal.undoVariable)) ran.push("undo"); },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {

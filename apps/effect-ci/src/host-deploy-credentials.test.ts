@@ -88,10 +88,10 @@ test("a step that reads its environment, or every process's, finds only placehol
   } finally { await runtime.dispose(); }
 });
 
-test("a workflow secret with hosts listed is a placeholder in every process; one without stays raw, as the operator's opt-in", async () => {
+test("a workflow secret with hosts listed is a placeholder in every process; only the host's own deploy credentials are real values", async () => {
   const output = await build({
     stdin: { resolveDir: new URL(".", import.meta.url).pathname, loader: "ts", contents: `
-      import {WorkspaceContainer} from './host-secrets.ts';
+      import {handedSecrets,WorkspaceContainer} from './host-secrets.ts';
       import {DurableObject} from 'cloudflare:workers';
       export class Probe extends DurableObject {
         constructor(ctx,env){
@@ -118,8 +118,8 @@ test("a workflow secret with hosts listed is a placeholder in every process; one
       }
       export default {async fetch(request,env,ctx){
         const stub=ctx.exports.Probe.getByName('workflow-secrets');
-        const given=await stub.run('cat /proc/*/environ',{GITHUB_TOKEN:env.EFFECT_CI_SECRET_GITHUB_TOKEN,NPM_TOKEN:env.EFFECT_CI_SECRET_NPM_TOKEN,EFFECT_CI_ENV:'GITHUB_TOKEN,NPM_TOKEN'});
-        const both=await stub.run('cat /proc/*/environ',{GITHUB_TOKEN:env.EFFECT_CI_SECRET_GITHUB_TOKEN,CLOUDFLARE_API_TOKEN:'private-run-token',CLOUDFLARE_ACCOUNT_ID:'fixture-account'});
+        const given=await stub.run('cat /proc/*/environ',{...handedSecrets(env),EFFECT_CI_ENV:'GITHUB_TOKEN,HOST_DEPLOY_TOKEN'});
+        const both=await stub.run('cat /proc/*/environ',{GITHUB_TOKEN:handedSecrets(env).GITHUB_TOKEN,CLOUDFLARE_API_TOKEN:'private-run-token',CLOUDFLARE_ACCOUNT_ID:'fixture-account'});
         const without=await stub.run('git clone https://github.com/acme/app.git',{GITHUB_REF:'refs/heads/feature'});
         return Response.json({given,both,without,calls:await stub.inspect()});
       }};
@@ -132,9 +132,8 @@ test("a workflow secret with hosts listed is a placeholder in every process; one
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: output.outputFiles[0].text } } },
     exports: { Probe: { type: "durable-object", storage: "sqlite" } },
     env: { EFFECT_CI_DEPLOY_ACCOUNT_ID: { type: "text", value: "fixture-account" },
-      EFFECT_CI_SECRET_GITHUB_TOKEN: { type: "text", value: "ghp_private_fixture" },
-      EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN: { type: "text", value: "api.github.com github.com" },
-      EFFECT_CI_SECRET_NPM_TOKEN: { type: "text", value: "npm_raw_fixture" } },
+      EFFECT_CI_SECRET_GITHUB_TOKEN: { type: "text", value: JSON.stringify({ value: "ghp_private_fixture", hosts: ["api.github.com", "github.com"] }) },
+      EFFECT_CI_SECRET_HOST_DEPLOY_TOKEN: { type: "text", value: "deploy_raw_fixture" } },
   } }] });
   try {
     const response = await runtime.dispatchFetch("https://fixture.invalid/");
@@ -142,14 +141,14 @@ test("a workflow secret with hosts listed is a placeholder in every process; one
     assert.equal(response.status, 200, body);
     const result = JSON.parse(body);
     const seen = (run: { stdout: string }) => JSON.parse(run.stdout) as Record<string, string>;
-    assert.equal(seen(result.given).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN");
-    assert.equal(seen(result.given).EFFECT_CI_ENV, "GITHUB_TOKEN,NPM_TOKEN", "CI.env still gates which steps get the placeholder");
+    assert.equal(seen(result.given).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN-end");
+    assert.equal(seen(result.given).EFFECT_CI_ENV, "GITHUB_TOKEN,HOST_DEPLOY_TOKEN", "CI.env still gates which steps get the placeholder");
     assert.equal(seen(result.given).NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
-    // No hosts listed: the operator chose a raw variable (an SSH key, a database password). Its output is still redacted.
-    assert.equal(result.given.stdout.includes("npm_raw_fixture"), false);
-    assert.equal(result.calls.find((call: any) => call.env?.NPM_TOKEN)?.env.NPM_TOKEN, "npm_raw_fixture");
+    // The host's own deploy stores it on the new host in a request's body. Its output is still redacted.
+    assert.equal(result.given.stdout.includes("deploy_raw_fixture"), false);
+    assert.equal(result.calls.find((call: any) => call.env?.HOST_DEPLOY_TOKEN)?.env.HOST_DEPLOY_TOKEN, "deploy_raw_fixture");
     // With a deploy token too, each has its own placeholder and proxy.
-    assert.equal(seen(result.both).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN");
+    assert.equal(seen(result.both).GITHUB_TOKEN, "effect-ci-secret-GITHUB_TOKEN-end");
     assert.equal(seen(result.both).CLOUDFLARE_API_TOKEN, "effect-ci-outbound-proxy");
     // A command without the secret still reaches GitHub through the host (unchanged), trusting its CA.
     assert.equal(seen(result.without).GITHUB_TOKEN, undefined);

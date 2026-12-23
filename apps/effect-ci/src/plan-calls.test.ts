@@ -83,7 +83,11 @@ test("a secret only the answer asks for: the step fails and says what to do, and
 test("a secret that isn't set, or is withheld: the step says that, not what a plan can't know", async t => {
   const { checks: [check], run } = await project(t, `const deploy = CI.step("deploy", function* () { yield* CI.secret("NOPE"); yield* ship() })\nexport default CI.on({ Push: () => deploy })`);
   assert.deepEqual(check!.secrets, ["NOPE"]);
-  for (const list of ["EFFECT_CI_ENV_UNSET", "EFFECT_CI_ENV_WITHHELD"]) assert.match((await run("--step=deploy", { [list]: "NOPE" })).text, /Missing required secret: NOPE\n/);
+  for (const [list, says] of [["EFFECT_CI_ENV_UNSET", /NOPE isn't set on this host\. Set it: ci secrets set NOPE --host <where it may go>\.\n/], ["EFFECT_CI_ENV_WITHHELD", /Missing required secret: NOPE\n/]] as const) {
+    const { text } = await run("--step=deploy", { [list]: "NOPE" });
+    assert.match(text, says);
+    assert.doesNotMatch(text, /isn't given to this step|SHIPPED/);
+  }
 });
 test("an approval after the call: the host knows it may be asked, and it is, before the secret and the command after it", async t => {
   const { checks: [check, after], run } = await project(t, `const deploy = CI.step("deploy", function* () { yield* answer; yield* CI.approval({ title: "Ship?" }); yield* CI.env("MY_TOKEN"); yield* ship() })

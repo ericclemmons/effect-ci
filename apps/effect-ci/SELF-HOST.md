@@ -679,54 +679,42 @@ built and deployed from the host too.
 
 ## Secrets
 
-Like a GitHub repository secret, set each secret once on the host Worker. Pass it
-to setup in the environment, and setup stores it as a Worker secret:
+Like a GitHub repository secret, set each one once, and say where it may go. No deploy is needed:
 
 ```sh
-EFFECT_CI_SECRET_GITHUB_TOKEN="$(cat token.txt)" \
-EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
-  ci setup
+ci secrets set API_TOKEN --host api.example.com   # asks for the value, or: < token.txt
+ci secrets                                        # each name and its hosts, never a value
+ci secrets remove API_TOKEN
 ```
 
-| Worker secret | What a run gets |
-| --- | --- |
-| `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
-| `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. Write only host names (`api.example.com`): setup refuses `https://…` and paths, and a host that can't read the list gives the secret to no step. |
-| `EFFECT_CI_EVENTS_SECRET` | Not given to runs. Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
-| `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
+A step that asks for it, with `CI.env("API_TOKEN")`, gets a placeholder. The value never enters the container:
 
-List hosts for every secret an HTTPS API takes. A secret with no hosts is a raw
-environment variable, as on a GitHub runner, for what isn't HTTPS (an SSH key, a
-database password): any code in that check's Container can read it.
+| The step sends the placeholder | What arrives |
+| --- | --- |
+| to `api.example.com` over HTTPS, in any header or in the address | The real value |
+| to `api.example.com`, in a body | The placeholder: a service may keep a body and show it to anyone |
+| to any other host, after a redirect too | The placeholder |
+
+When it stays a placeholder, the output names the secret and says what to do.
+
+- For a webhook, only the secret part is the secret: write `https://discord.com/api/webhooks/123/$DISCORD_TOKEN` and set `DISCORD_TOKEN`.
+- It works over HTTPS only. For a database, use its HTTP API if it has one: a password in a direct connection isn't filled in.
+- A new value reaches runs that start a few seconds later. To run the steps that use it now: `git commit --allow-empty -m "Rotate API_TOKEN" && ci push`.
+- Secrets belong to the host: every project on it can use them. Someone who can push a branch can make some services show a token.
+- There is no automatic `GITHUB_TOKEN`: `ci secrets set GITHUB_TOKEN --host api.github.com --host github.com`.
+
+The host also hides every value it holds in a step's output, for a service that answers with it. It matches the whole
+value, not a part of one.
 
 Setup leaves the host Worker's traces off. If you turn them on in Cloudflare's
-dashboard, they show the host's calls, and also the full address of every request
-it makes, with any secret that is part of one (a Discord webhook, a Telegram bot token).
+dashboard, they show the full address of every request the host makes, with any secret that is part of one.
 
-Runs start using it as soon as setup finishes. A later deploy without the
-variable keeps the secret, and passing it again replaces the value.
+Two more Worker secrets are for the host itself, not for steps. Setup keeps them:
 
-To change a secret, set the new value, then push an empty commit. The steps that
-use it run again:
-
-```sh
-EFFECT_CI_SECRET_NPM_TOKEN="$(cat token.txt)" ci setup &&
-  git commit --allow-empty -m "Rotate NPM_TOKEN" && ci push
-```
-
-Your other secrets, who may sign in and the host's limits stay as they are. Setup
-also moves the host to your CLI's version: if that changes it, every step runs
-again, not only those that use the secret. Reading the value from a file keeps it
-out of your shell history.
-
-The CLI keeps every host secret out of the commands it runs, except those after
-`CI.env` names it in the same step, and scrubs its value from their output.
-The host also scrubs every value it injected from command output, whatever the
-variable is called. Scrubbing matches the whole value; a command that prints
-part of a secret, or an encoded form, is not caught.
-
-The host has no automatic `GITHUB_TOKEN`: set `EFFECT_CI_SECRET_GITHUB_TOKEN`
-when a workflow needs one.
+| Worker secret | What it is for |
+| --- | --- |
+| `EFFECT_CI_EVENTS_SECRET` | Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
+| `EFFECT_CI_OUTBOUND_CREDENTIAL` | Set by `ci setup` when it is in its environment. The host puts it in requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 
 ## The workspace image
 
