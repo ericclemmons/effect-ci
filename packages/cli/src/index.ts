@@ -258,7 +258,7 @@ const pushedRun = async ({ lines, checks }: PushResult, ok: boolean, tookMs: num
   const totalMs = checks ? checks.ended - checks.stored : Math.round(Number(said ?? 0) * 1000), pushMs = Math.max(0, tookMs - totalMs)
   const followed = checks?.ran.runs ?? await runsIn(lines), id = followed[0] ?? checks?.earlier ?? (await runsIn(lines))[0], url = urls.find(url => id && url.endsWith(`/${id}`))
   // Why the host took an earlier pass, where it isn't that nothing they read changed.
-  const already = lines.map(line => /^✓ .*?: (already passed .+?)(?: \(|: https?:|$)/.exec(line)?.[1]).find(Boolean)
+  const already = lines.map(line => /^✓ .*?: (already passed .+?|reused from [0-9a-f]{7}: same code .+?)(?: \(|: https?:|$)/.exec(line)?.[1]).find(Boolean)
   return { ...(id ? { id } : {}), ok, totalMs, steps: checks ? hostSteps(checks.ran.steps, checks.stored, checks.ended) : [], calls: [],
     host: { ...(url ? { url } : {}), pushMs, ...(checks?.ran.containers ? { containers: checks.ran.containers } : {}), ...(superseded ? { superseded } : {}), ...(checks ? {} : { unsaid: true }), ...(ok && checks && !followed.length ? { earlier: true, ...(checks.commit ? { commit: checks.commit, why: "only the commit id changed" } : already ? { why: already } : {}) } : {}) } }
 }

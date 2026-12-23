@@ -14,7 +14,9 @@ import { splitPlan } from "./standalone-program.ts";
 import { dispatchArtifactsPush, forcedRun, landedRunId, startLandedRun, startQueueRun } from "./artifacts-push.ts";
 import { commitChecks } from "./commit-checks.ts";
 import { dependencyKey, type DependencySource } from "./dependency-image.ts";
-import { run } from "./standalone-run.test-support.ts";
+import { type CheckReceipt } from "@effect-ci/ci/input-evidence-match";
+import { queueNamespace, signReceipt } from "./check-receipts.ts";
+import { run, type Platform } from "./standalone-run.test-support.ts";
 
 type Entry = { readonly name: string; readonly type: string; readonly mode: string; readonly hash: string };
 const sha = (text: string) => createHash("sha1").update(text).digest("hex");
@@ -458,25 +460,26 @@ test("a new branch runs a check itself when main's pass may not be of the same t
 
 /** A commit from its branch's push through the merge queue to main, each run started as the host starts it. check-b is granted a secret. */
 /** `project`: its dependency image, on a host that has them. */
-const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }) => {
+/** `more`: what else the host has, and `onContainer`, every call to a run's Containers. */
+const landing = (project?: { image?: { readonly key: string; readonly ref: string; readonly name: string } }, more: { readonly environment?: object; readonly store?: object; readonly onContainer?: Platform["onContainer"] } = {}) => {
   const { commit, artifacts } = repository(), landed: string[] = [], slots: string[] = [], branches = new Map<string, BranchState>(), index = new Map<string, string>();
   const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git";
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
   const store = { landed: async (_repo: string, name: string, commit: string) => name === "main" && landed.includes(commit), landings: async () => landed, forRepository: async () => [],
     runFor: async (_repo: string, key: string) => index.get(key), setRunFor: async (_repo: string, key: string, id: string) => { index.set(key, id); }, dependencyImage: async () => project && { image: project.image },
-    acquire: async (_run: string, step: string) => { slots.push(step); return true; } };
+    acquire: async (_run: string, step: string) => { slots.push(step); return true; }, ...more.store };
   const binding = { get: async () => ({ ...await artifacts.get("app"), info: async () => ({ defaultBranch: "main", remote: url }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
-  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}) };
+  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: binding, ...(project ? { EFFECT_CI_DEPLOY_ACCOUNT_ID: "0".repeat(32), CLOUDFLARE_CONTAINERS_TOKEN: "containers" } : {}), ...more.environment };
   const created: Array<{ readonly id: string; readonly params: object }> = [], ended = new Map<string, string>();
   const workflow = { create: async (made: { id: string; params: object }) => { created.push(made); }, get: async (id: string) => { if (!ended.has(id)) throw Error("no such run"); return { status: async () => ({ status: ended.get(id) }) }; } } as never;
-  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void };
+  type Options = { readonly fails?: string; readonly traced?: boolean; readonly asks?: boolean; readonly always?: boolean; readonly force?: boolean; readonly version?: string; readonly names?: ReadonlyArray<string>; readonly reads?: string; readonly secrets?: ReadonlyArray<string>; readonly plan?: (container: string) => string; readonly no?: () => void; readonly report?: string };
   let said: ReadonlyArray<{ check: string; because?: object }> = [];
   /** Runs what the host started last: which checks ran. */
-  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no }: Options = {}) => {
+  const execute = async ({ id, params }: { readonly id: string; readonly params: object }, { fails, traced = true, asks = false, always = false, force = false, version = "1.2.3", names = [], reads = "app.txt", secrets = ["TOKEN"], plan, no, report }: Options = {}) => {
     const ran: string[] = [];
     const nodes = [{ id: "check-a", target: "checkA" }, { id: "check-b", target: "checkB", secrets }].map(node => ({ ...node, dependencies: [], after: [], ...(always ? { always } : {}) }));
     const { failure, ends } = await run({ ...params, ...(force ? { force } : {}) }, {
-      plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store,
+      plan: name => plan?.(name) ?? JSON.stringify({ plan: { plan: { nodes, next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id }) => ({ id, after: [], runs: [id] })) } } } }), environment: { ...environment, EFFECT_CI_SECRET_TOKEN: "one", EFFECT_CI_CLI_VERSION: version }, store, ...(report ? { report } : {}), ...(more.onContainer ? { onContainer: more.onContainer } : {}),
       object: (kind, id) => kind === "Branch" ? branch(id) : undefined, onApproval: () => { no?.(); return no ? "rejected" : "approved"; },
       onCommand: (_container, command) => { if (command.includes(CIInternal.undoVariable)) ran.push("undo"); },
       onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
@@ -600,7 +603,35 @@ test("the merge queue takes what a branch passed for the commit that squashes it
     assert.deepEqual(await byHand("feature", commit(tree)), both);
     assert.deepEqual(await queue(commit(tree)), both);
   });
-  await t.test("not when the branch's last commit took the pass from other files", async () => {
+  // The check's own run is of the commit before the branch's last one, which changed only the README.
+  const app = (text: string, more: object = {}) => ({ ...tree, "app.txt": text, ...more });
+  const pushes = async (files: object, last: object, { onMain = [tree] as ReadonlyArray<object>, squash = last, reads = "app.txt" } = {}) => {
+    const { commit, push, queue, land, landed } = landing();
+    await queue(commit(tree)); await land(commit(tree));
+    assert.deepEqual(await push("feature", commit(files as never), { reads }), both);
+    const answered = await push("feature", commit(last as never), { reads });
+    for (const moved of onMain.slice(1)) landed.unshift(commit(moved as never));
+    return { answered, ran: await queue(commit(squash as never), { reads }) };
+  };
+  const last = app("2", { "readme.txt": "2" });
+  await t.test("after a README change on top of what it ran on", async () =>
+    assert.deepEqual(await pushes(app("2"), last), { answered: [], ran: ["check-b"] }));
+  await t.test("from the README's own commit when it read that", async () =>
+    assert.deepEqual(await pushes(app("2"), last, { reads: "readme.txt" }), { answered: both, ran: ["check-b"] }));
+  await t.test("not when the commit it ran on has a file that the squash hasn't", async () =>
+    assert.deepEqual(await pushes(app("2", { "evil.txt": "1" }), app("2")), { answered: [], ran: both }));
+  await t.test("not when the commit it ran on has a file in an older version than main and the squash", async () =>
+    assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, { ...tree, "readme.txt": "2" }] })).ran, both));
+  await t.test("not when main, or a commit ahead in the queue, changed what it read", async () =>
+    assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, app("3")], squash: app("3", { "readme.txt": "2" }) })).ran, both));
+  await t.test("not when what landed last can't be compared", async () => {
+    const { commit, push, queue, landed } = landing();
+    await push("feature", commit(app("2") as never));
+    await push("feature", commit(last as never));
+    landed.unshift("f".repeat(40));
+    assert.deepEqual(await queue(commit(last as never)), both);
+  });
+  await t.test("not when nothing landed yet", async () => {
     const { commit, push, queue } = landing();
     await push("feature", commit(tree));
     assert.deepEqual(await push("feature", commit(readme)), []);
@@ -616,6 +647,46 @@ test("the merge queue takes what a branch passed for the commit that squashes it
     const { commit, queue } = landing();
     await queue(commit(tree));
     assert.deepEqual(await queue(commit(tree)), both);
+  });
+});
+
+// `evil.txt` makes the checks of its commit report whatever it likes. Its author deletes it, and squashes.
+test("what a forged commit reports never reaches the queue through the clean commit after it", async t => {
+  const forged = { ...tree, "evil.txt": "1" }, evidence = { root: ".", inputs: {}, env: {}, set: [] };
+  const report = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "check-a", command: "true", scope: "inputs" }, evidence });
+  await t.test("the forged pass answers the clean commit, and nothing on main", async () => {
+    const { commit, push, queue } = landing();
+    assert.deepEqual(await push("feature", commit(forged)), both);
+    assert.deepEqual(await push("feature", commit(tree)), [], "it fools its own branch");
+    assert.deepEqual(await queue(commit(tree)), both);
+  });
+  await t.test("the clean commit's checks run: they get no result of a step from an earlier run", async () => {
+    // Even receipts this host signed: the one of the forged commit's own run in the queue, and the same as its branch's.
+    const environment = { EFFECT_CI_RECEIPT_KEY: receiptKey, TASK_CACHE: {} }, receipts: CheckReceipt[] = [], calls: Array<readonly [string, string]> = [];
+    const { commit, push, queue, land } = landing(undefined, { environment, onContainer: (name, method, args) => { calls.push([name, `${method} ${JSON.stringify(args)}`]); },
+      store: { forRepository: async () => receipts, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } } });
+    const bad = commit(forged), clean = { ...tree, "app.txt": "2" }, given = () => {
+      const all = calls.splice(0), names = new Set(all.map(([name]) => name)), text = all.map(([, call]) => call).join("\n");
+      return { names, text, evidence: [...new Set([...text.matchAll(/<<'EFFECT_CI_EOF'\\n(.*?)\\nEFFECT_CI_EOF/g)].map(match => match[1]))] };
+    };
+    assert.deepEqual(await push("feature", bad, { report }), both);
+    assert.equal(receipts.length, 0, "the host signs nothing a branch's run reports");
+    await queue(bad, { report });
+    const first = given(), { subject } = receipts[0]!.claim;
+    assert.equal(subject.namespace, queueNamespace(bad));
+    for (const namespace of ["refs/heads/feature", "feature"]) receipts.push(await signReceipt(environment, { ...subject, namespace }, evidence, "host-run:forged"));
+    assert.deepEqual(await push("feature", commit(clean)), both, "they read what it changed");
+    const next = given();
+    assert.ok(first.names.size && next.names.size && [...next.names].every(name => !first.names.has(name)), "no Container of the forged run");
+    assert.deepEqual(next.evidence, ["[]"], "no step to replay");
+    assert.doesNotMatch(next.text, /EFFECT_CI_CACHE_|VP_REMOTE_CACHE_URL\\?":|forged/, "no task result to read");
+    const squash = commit(clean);
+    assert.deepEqual(await queue(squash), ["check-b"], "that pass is the clean commit's own");
+    assert.deepEqual(given().evidence, ["[]"]);
+    // The same receipt does count for main's run of the very commit it names, once that landed.
+    receipts.push(await signReceipt(environment, { ...subject, namespace: queueNamespace(squash) }, evidence, "host-run:own"));
+    await land(squash, { always: true });
+    assert.match(given().text, /host-run:own/);
   });
 });
 

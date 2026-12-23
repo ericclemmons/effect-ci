@@ -294,14 +294,27 @@ test("an answer says why: the commit passed on its branch or in the queue, or no
   assert.equal((await why(startLandedRun(environment, workflow, index, "app", "main", change, answered)))?.why, "already passed in the queue");
 });
 
-test("the queue takes what an earlier commit of the same branch passed, when no file differs", async t => {
+// A change that passes, a README change on top, and the branch lands: main gets the same files, whichever way.
+for (const how of ["squash", "rebase", "merge"] as const) test(`a branch landed by a ${how} runs nothing again, and says whose pass counts`, async () => {
+  const { commit, push, branch, index, workflow, environment, platform, created } = host({ shared: true }), base = commit();
+  await push(base);
+  const change = commit({ "app.txt": "v2" }, base), files = { "app.txt": "v2", "README.md": "2" }, readme = commit(files, change);
+  assert.deepEqual(await branch(change), ["test"]);
+  assert.equal(await branch(readme), "answered");
+  const rebased = how === "rebase" ? commit({ "app.txt": "v2" }, base) : undefined, runs = created.length;
+  const landing = commit(files, ...rebased ? [rebased] : how === "merge" ? [base, readme] : [base]);
+  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { why?: string; run: string } };
+  assert.deepEqual([start.answered?.why, start.answered?.run], [`reused from ${change.slice(0, 7)}: same code as on feature`, artifactsRunId("app", change)]);
+  assert.equal(created.length, runs);
+});
+test("the queue takes what an earlier commit of the same branch passed", async t => {
   await t.test("an empty commit on top of a branch's change", async () => {
     const { commit, branch, queue } = host(), change = { "app.txt": "v2" }, first = commit(change), empty = commit(change);
     assert.deepEqual(await branch(first), ["test", "ship", "smoke"]);
     assert.equal(await branch(empty), "answered");
     assert.deepEqual(await queue(empty), []);
   });
-  await t.test("not from a commit with another file, though no check read it", async () => {
+  await t.test("not from a commit with another file, when nothing landed to compare it with", async () => {
     const { commit, branch, queue } = host(), change = { "app.txt": "v2" }, readme = commit({ ...change, "README.md": "2" });
     await branch(commit(change));
     assert.equal(await branch(readme), "answered");
@@ -521,15 +534,17 @@ test("a Container the push started is released, with its slot, when its run reus
 test("a push reads what changed while the image of its project is chosen, not after", async () => {
   const at = host(), { commit, push } = at, files = { "package.json": "{}", "pnpm-lock.yaml": "1" }, first = commit(files as never);
   await push(first);
-  let read = () => {}, inTime: boolean | undefined;
+  // The image's choice reads the pushed commit once. What changed since the last one reads it too, and has that one from before.
+  const second = commit({ ...files, "app.txt": "v2" } as never);
+  let read = () => {}, inTime: boolean | undefined, reads = 0;
   const reading = new Promise<true>(resolve => { read = () => resolve(true); });
   const platform = (ran?: string[]) => {
     const base = at.platform(ran), { ARTIFACTS } = base.environment as { ARTIFACTS: { get(repo: string): Promise<{ readCommit(id: string): Promise<unknown> }> } };
-    const artifacts = { get: async (repo: string) => { const opened = await ARTIFACTS.get(repo); return { ...opened, readCommit: (id: string) => { if (id === first) read(); return opened.readCommit(id); } }; } };
+    const artifacts = { get: async (repo: string) => { const opened = await ARTIFACTS.get(repo); return { ...opened, readCommit: (id: string) => { if (id === second && ++reads === 2) read(); return opened.readCommit(id); } }; } };
     return { ...base, environment: { ...base.environment, ARTIFACTS: artifacts, CLOUDFLARE_CONTAINERS_TOKEN: "c", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32) },
       store: { ...base.store, dependencyImage: async () => { inTime ??= await Promise.race([reading, new Promise<false>(resolve => setTimeout(resolve, 500, false))]); return {}; } } };
   };
-  await pushAhead({ ...at, platform } as typeof at, commit({ ...files, "app.txt": "v2" } as never));
+  await pushAhead({ ...at, platform } as typeof at, second);
   assert.equal(inTime, true);
 });
 
