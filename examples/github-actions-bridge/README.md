@@ -7,7 +7,7 @@ when a check fails, so the pull request shows a red or green check. No GitHub
 App, no webhook.
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
   with: { fetch-depth: 0, persist-credentials: false }
 - run: git checkout -B "gh/pr-${{ github.event.pull_request.number }}"
 - run: npx --yes effect-ci push --force --format=text

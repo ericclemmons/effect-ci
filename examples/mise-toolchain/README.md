@@ -1,5 +1,8 @@
 # Run Node.js and Python versions set in Mise
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/local-container` is not on npm.
+
 Use the Node and Python versions already declared in `mise.toml`.
 
 Later commands use `mise.exec(...)`, so no shell activation is needed.

@@ -1,5 +1,8 @@
 # Restore workspace files after a temporary edit
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/local-container` is not on npm.
+
 Read project files through a workspace, then restore an exact revision after a
 temporary edit. The source fixture stays unchanged.
 
