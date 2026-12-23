@@ -5,13 +5,16 @@
  *
  * - A host's steps take turns. A step keeps its turn until it ends, with every step it uses: its build, then its deploy. The steps it
  *   starts take turns among themselves. So one command after another runs in the folder.
+ *   A server beside its tests can't: `whileOthersWait` ends that.
  * - On your own machine they go on running at the same time.
- * - On both, a step that uses the files of two steps, or of one while another replaced them, gets an error instead of whichever came
- *   last. A host looks at the files. Your own machine asks the tracer which files each command wrote; what it can't trace isn't seen,
- *   and neither is a step whose own files another step replaced: `lint` and `test` may well write the same file, and both be right.
+ * - A step that uses the files of two steps, or of one while another replaced them, gets an error instead of whichever came last. A host
+ *   compares the files before the step's command. Your own machine asks the tracer: the error comes after the command that read such a
+ *   file, because two steps may well write one that nobody reads. What it can't trace isn't seen, and neither is a step whose own files
+ *   another step replaced.
+ * - An install counts for neither: a build may generate again what a `postinstall` did.
  */
 import { createHash } from "node:crypto"
-import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs"
+import { type Dirent, lstatSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -28,15 +31,18 @@ interface Turn {
   readonly uses: Set<string>
   /** What it wrote, with its steps, and what each file held then. */
   wrote: Map<string, string>
-  /** It ran a command of its own. */
-  ran: boolean
-  ended: boolean
+  /** It put packages in node_modules. */
+  installs: boolean
 }
 interface Run {
   readonly root: string
   readonly together: boolean
   /** In the order they began. */
   readonly began: Array<Turn>
+  /** Waiting for their turn. */
+  readonly waiting: Set<Turn>
+  /** How long a command may print nothing while another step waits for it to end. */
+  readonly silence: number
 }
 /** The turns of what one step (or the workflow) starts. */
 interface Turns { readonly one: Semaphore.Semaphore; readonly open: Set<Turn>; readonly owner: Turn | undefined; readonly run: Run }
@@ -45,7 +51,7 @@ export const FolderTurns = Context.Reference<Turns | undefined>("@effect-ci/Fold
 
 const turnsIn = (run: Run, owner: Turn | undefined): Turns => ({ one: Semaphore.makeUnsafe(run.together ? Infinity : 1), open: new Set(), owner, run })
 /** The workflow's own steps, in the checkout at `root`. `together`: they run at the same time. */
-export const firstTurns = (root: string, together: boolean): Turns => turnsIn({ root, together, began: [] }, undefined)
+export const firstTurns = (root: string, together: boolean, silence = 10 * 60_000): Turns => turnsIn({ root, together, began: [], waiting: new Set(), silence }, undefined)
 
 const withOwners = (turn: Turn | undefined): ReadonlyArray<Turn> => turn ? [turn, ...withOwners(turn.within)] : []
 
@@ -80,76 +86,114 @@ const writtenSince = (root: string, since: number): Map<string, string> => {
   return files
 }
 
+/** A package, not a tool's own folder there, such as `.vite`. */
+const aPackage = /(^|\/)node_modules\/[^./]/
+const installedSince = (root: string, since: number): boolean => {
+  const folder = join(root, "node_modules")
+  try { return readdirSync(folder).some(name => !name.startsWith(".") && lstatSync(join(folder, name)).ctimeMs >= since - 50) } catch { return false }
+}
+
 /** What the current step's command wrote, as the tracer says: names from the root of the checkout. A host looks at the files instead. */
 export const noteWrites = (paths: Iterable<string>): Effect.Effect<void> => Effect.map(FolderTurns, (turns) => {
   const turn = turns?.owner
   if (!turn || !turns.run.together) return
   for (const path of paths) {
+    turn.installs ||= aPackage.test(path)
     const hash = unseen.test(path) ? undefined : contents(join(turns.run.root, path))
     if (hash !== undefined) turn.wrote.set(path, hash)
   }
 })
 
-/** The first file of `used` that isn't certainly its own any more, and the steps that may have written it. */
-const taken = (run: Run, turn: Turn, used: string): { readonly file: string; readonly by: ReadonlyArray<Turn> } | undefined => {
+/** The first file of `used` that isn't certainly its own any more, and the steps that may have written it. `read`: only these. */
+const taken = (run: Run, turn: Turn, used: string, read?: ReadonlySet<string>): { readonly file: string; readonly by: ReadonlyArray<Turn> } | undefined => {
   const from = run.began.find(({ id }) => id === used)
-  if (!from) return undefined
+  if (!from || from.installs) return undefined
   const owners = withOwners(turn), its = withOwners(from), inside = (each: Turn) => withOwners(each).includes(from)
   const beside = new Set([...owners, ...its].flatMap(each => [...each.beside]))
   // Not what this step is part of or did itself, nor a part of `used`. A step that used `used` may change its files after it, too.
-  const others = run.began.filter(other => !owners.includes(other) && !inside(other) && withOwners(other).some(each => beside.has(each)) &&
+  const others = run.began.filter(other => !other.installs && !owners.includes(other) && !inside(other) && withOwners(other).some(each => beside.has(each)) &&
     (run.together || its.includes(other) || run.began.indexOf(other) > run.began.indexOf(from)))
   if (!others.length) return undefined
-  const wrote = (each: Turn) => run.began.filter(other => withOwners(other).includes(each)).flatMap(({ wrote }) => [...wrote])
-  for (const [file, hash] of run.together ? wrote(from) : from.wrote) {
-    // Both wrote it at the same time, so each may have what the other wrote, whatever it holds now.
-    const both = run.together ? others.filter(other => !its.includes(other) && other.wrote.has(file)) : []
-    if (both.length) return { file, by: both }
-    if (contents(join(run.root, file)) === hash) continue
-    // Changed by one that ended and didn't write it: that was this step itself, or something outside the run.
-    const by = run.together ? turn.wrote.has(file) ? [] : others.filter(other => other.wrote.has(file) || !other.ended) : others.filter(other => !its.includes(other))
-    if (by.length || !run.together) return { file, by: by.length ? by : others }
+  const wrote = run.together ? run.began.filter(other => inside(other) && !other.installs).flatMap(({ wrote }) => [...wrote]) : from.wrote
+  for (const [file, hash] of wrote) {
+    if (read && !read.has(file)) continue
+    // Both wrote it, maybe at the same time: then each may have what the other wrote, whatever it holds now.
+    if (run.together) {
+      const both = others.filter(other => !its.includes(other) && other.wrote.has(file))
+      if (both.length) return { file, by: both }
+    } else if (contents(join(run.root, file)) !== hash) {
+      const by = others.filter(other => !its.includes(other))
+      return { file, by: by.length ? by : others }
+    }
   }
   return undefined
 }
-const checked = <E>(run: Run, turn: Turn, refused: (message: string) => E): Effect.Effect<void, E> => Effect.suspend(() => {
+const checked = <E>(turns: Turns | undefined, refused: (message: string) => E, read?: ReadonlySet<string>): Effect.Effect<void, E> => Effect.suspend(() => {
+  const turn = turns?.owner
+  if (!turn) return Effect.void
   for (const used of turn.uses) {
-    const { file, by } = taken(run, turn, used) ?? {}
+    const { file, by } = taken(turns.run, turn, used, read) ?? {}
     // A step stands for the steps inside it.
     const names = by?.filter(each => !withOwners(each.within).some(owner => by.includes(owner))).map(({ id }) => id)
-    if (file !== undefined) return Effect.fail(refused(`steps '${used}' and '${names!.join("' or '")}' both change ${file}, and '${turn.id}' uses it. ` + (run.together
+    if (file !== undefined) return Effect.fail(refused(`steps '${used}' and '${names!.join("' or '")}' both change ${file}, and '${turn.id}' ${read ? "read it, so it may have used the wrong one" : "uses it"}. ` + (read
       ? "On your own machine, steps that run at the same time share one folder: let each write to its own, or yield one after the other"
-      : "Steps used by one step share its folder: let each write to its own, or use each in a step of its own")))
+      : "Steps used by one step share its folder: let each write to its own, use each in a step of its own, or yield one after the other")))
     // From here on nobody else changes it: this step has the turn.
-    if (!run.together) turn.uses.delete(used)
+    if (!read) turn.uses.delete(used)
   }
   return Effect.void
 })
-/** Before a command of a step's own: the files it uses are those the steps it asked for wrote. */
-export const checkUses = <E>(refused: (message: string) => E): Effect.Effect<void, E> => Effect.flatMap(FolderTurns, (turns) => {
-  const turn = turns?.owner
-  if (!turn) return Effect.void
-  turn.ran = true
-  return checked(turns.run, turn, refused)
-})
+/** Before a command of a step's own, on a host: the files it uses are those the steps it asked for wrote. */
+export const checkUses = <E>(refused: (message: string) => E): Effect.Effect<void, E> => Effect.flatMap(FolderTurns, turns => turns?.run.together ? Effect.void : checked(turns, refused))
+/** After it, on your own machine: so are the files it read. */
+export const checkReads = <E>(read: Iterable<string>, refused: (message: string) => E): Effect.Effect<void, E> =>
+  Effect.flatMap(FolderTurns, turns => turns?.run.together ? checked(turns, refused, new Set(read)) : Effect.void)
+
+/** Runs a step's command, which says whenever it prints. A server never ends, so the step that needs it would never get its turn: with another
+ * step waiting, a command that prints nothing for ten minutes fails. Nothing says for certain that it is a server, so a shorter wait could
+ * fail a slow build. */
+export const whileOthersWait = <A, E, R>(command: (heard: () => void) => Effect.Effect<A, E, R>, refused: (message: string) => unknown): Effect.Effect<A, E, R> =>
+  Effect.flatMap(FolderTurns, (turns) => {
+    const run = turns?.run, id = turns?.owner?.id
+    if (!run || run.together || id === undefined) return command(() => {})
+    let last = Date.now()
+    const waits = () => [...new Set([...run.waiting].map(turn => turn.id))].map(name => `'${name}'`).join(", ")
+    const watch = Effect.gen(function* () {
+      for (;;) {
+        yield* Effect.sleep(Math.max(last + run.silence - Date.now(), 50))
+        if (Date.now() - last < run.silence) continue
+        if (run.waiting.size) {
+          const message = `'${id}' printed nothing for ${run.silence < 60_000 ? `${run.silence / 1000} seconds` : `${Math.round(run.silence / 60_000)} minutes`} while ${waits()} waited for it to end. ` +
+            `Steps used by one step share its folder and run one after the other. If '${id}' is a server, start it in the command that needs it: \`node server.js & npm test\``
+          // A race goes on without the one that failed, and says nothing.
+          yield* Effect.logWarning(message)
+          return yield* Effect.die(refused(message))
+        }
+        last = Date.now()
+      }
+    })
+    return Effect.raceFirst(command(() => { last = Date.now() }), watch)
+  })
 
 /** Runs `step` in its turn. `done`: it ran before, so this only gives its result. `uses`: steps whose files it uses without asking for them again. */
-export const inTurn = <A, E, R, E2>(id: string, { done, uses = [] }: { readonly done: () => boolean; readonly uses?: ReadonlyArray<string> }, step: Effect.Effect<A, E, R>, refused: (message: string) => E2): Effect.Effect<A, E | E2, R> =>
-  Effect.flatMap(FolderTurns, (turns): Effect.Effect<A, E | E2, R> => {
+export const inTurn = <A, E, R>(id: string, { done, uses = [] }: { readonly done: () => boolean; readonly uses?: ReadonlyArray<string> }, step: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.flatMap(FolderTurns, (turns): Effect.Effect<A, E, R> => {
     if (!turns) return step
-    const { run, open, owner } = turns, turn: Turn = { id, within: owner, beside: new Set(open), uses: new Set(uses), wrote: new Map(), ran: false, ended: false }
+    const { run, open, owner } = turns, turn: Turn = { id, within: owner, beside: new Set(open), uses: new Set(uses), wrote: new Map(), installs: false }
     for (const other of open) other.beside.add(turn)
     open.add(turn)
     owner?.uses.add(id)
-    return turns.one.withPermits(1)(Effect.suspend((): Effect.Effect<A, E | E2, R> => {
+    run.waiting.add(turn)
+    return turns.one.withPermits(1)(Effect.suspend((): Effect.Effect<A, E, R> => {
+      run.waiting.delete(turn)
       // Another asked for it first, and maybe still runs it.
       if (done() || run.began.some(other => other.id === id)) return step
       run.began.push(turn)
       const since = Date.now()
-      return step.pipe(Effect.provideService(FolderTurns, turnsIn(run, turn)), Effect.tap(() => Effect.suspend(() => {
-        if (run.together) return turn.ran ? checked(run, turn, refused) : Effect.void
-        if (withOwners(turn).some(each => each.beside.size)) turn.wrote = writtenSince(run.root, since)
-        return Effect.void
-      })), Effect.ensuring(Effect.sync(() => { turn.ended = true })))
-    })).pipe(Effect.ensuring(Effect.sync(() => { open.delete(turn) })))
+      return step.pipe(Effect.provideService(FolderTurns, turnsIn(run, turn)), Effect.tap(() => Effect.sync(() => {
+        if (run.together || !withOwners(turn).some(each => each.beside.size)) return
+        turn.installs = installedSince(run.root, since)
+        turn.wrote = writtenSince(run.root, since)
+      })))
+    })).pipe(Effect.ensuring(Effect.sync(() => { open.delete(turn); run.waiting.delete(turn) })))
   })

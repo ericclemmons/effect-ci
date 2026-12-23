@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
+const effect = import.meta.resolve("effect/Effect")
 const files = {
   "package.json": '{"name":"shared-folder","private":true,"type":"module"}',
   "package-lock.json": '{"name":"shared-folder","lockfileVersion":3,"requires":true,"packages":{"":{"name":"shared-folder"}}}\n',
@@ -32,15 +33,16 @@ const deploy = (name: string, out = "", of = build(name, out)) => CI.step("deplo
 `
 const workflow = (body: string) => `export default CI.workflow("w", function* () { ${body} })\n`
 
-const run = (t: test.TestContext, shape: string, host: boolean) => {
+const run = (t: test.TestContext, shape: string, host: boolean, extra: Record<string, string> = {}, own: Record<string, string> = {}) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-shared-folder-")))
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
   mkdirSync(join(root, ".agents"))
-  for (const [name, text] of Object.entries({ ...files, ".agents/ci.ts": common + shape })) writeFileSync(join(root, name), text)
+  mkdirSync(join(root, "dep"))
+  for (const [name, text] of Object.entries({ ...files, ...own, ".agents/ci.ts": common + shape })) writeFileSync(join(root, name), text)
   const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd: root, stdio: "ignore" })
   git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "one")
-  const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--format=text"], { cwd: root, encoding: "utf8",
-    env: { PATH: process.env.PATH!, HOME: join(root, "home"), CI: "1", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1" } : {}) } as unknown as NodeJS.ProcessEnv })
+  const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--format=text"], { cwd: root, encoding: "utf8", timeout: 30_000,
+    env: { PATH: process.env.PATH!, HOME: join(root, "home"), CI: "1", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1" } : {}), ...extra } as unknown as NodeJS.ProcessEnv })
   let shipped: ReadonlyArray<string> = []
   try { shipped = readFileSync(join(root, "shipped"), "utf8").trim().split("\n").sort() } catch { /* Nothing did. */ }
   return { ok: status === 0, output: stdout + stderr, shipped }
@@ -52,7 +54,7 @@ const shapes: Readonly<Record<string, { readonly shape: string; readonly host: R
   "two deploys inside one step": {
     shape: `const both = CI.all([deploy("app"), deploy("web")])
 const release = CI.step("release", function* () { yield* both })\n${workflow("yield* release")}`,
-    host: own("app", "web"), local: /'build-(app|web)' and 'build-(app|web)' both change dist\/\S+, and '\S+' uses it/ },
+    host: own("app", "web"), local: /'build-(app|web)' and 'build-(app|web)' both change dist\/\S+, and '\S+' read it/ },
   "two deploys made while the workflow runs": {
     shape: workflow('yield* CI.all([deploy("app"), deploy("web")])'),
     host: own("app", "web"), local: /both change dist\// },
@@ -62,7 +64,7 @@ const release = CI.step("release", function* () { yield* both })\n${workflow("yi
   "one step that uses two builds": {
     shape: `const app = build("app"), web = build("web")
 const release = CI.step("release", function* () { const [w] = yield* CI.all([app, web]); yield* w.exec("node ship.mjs app") })\n${workflow("yield* release")}`,
-    host: /'build-app' and 'build-web' both change dist\/\S+, and 'release' uses it/, local: /'build-(app|web)' and 'build-(app|web)' both change dist\/\S+, and 'release' uses it/ },
+    host: /'build-app' and 'build-web' both change dist\/\S+, and 'release' uses it/, local: /'build-(app|web)' and 'build-(app|web)' both change dist\/\S+, and 'release' read it/ },
   "a command after two builds": {
     shape: workflow('const [w] = yield* CI.all([build("app"), build("web")]); yield* w.exec("node ship.mjs app")'),
     host: /'build-app' and 'build-web' both change dist\//, local: /'build-(app|web)' and 'build-(app|web)' both change dist\// },
@@ -75,6 +77,10 @@ const release = CI.step("release", function* () { const [w] = yield* CI.all([app
 const both = CI.all([ship("app"), ship("web")])
 const release = CI.step("release", function* () { yield* both })\n${workflow("yield* release")}`,
     host: own("app", "web") },
+  "two steps that write the same file, and nobody uses it": {
+    shape: `const types = CI.step("types", function* () { const w = yield* CI.workspace; yield* w.exec("echo same > dist-info") })
+const app = CI.step("build-app", function* () { const w = yield* CI.workspace; return yield* w.exec("echo same > dist-info; node build.mjs app") })\n${workflow('yield* CI.all([types, deploy("app", "", app)])')}`,
+    host: own("app"), local: own("app") },
 }
 for (const [name, { shape, ...expected }] of Object.entries(shapes)) for (const where of ["host", "local"] as const) if (expected[where])
   test(`${name}: ${where === "host" ? "a host" : "your own machine"}`, { timeout: 60_000 }, t => {
@@ -92,5 +98,38 @@ test("on your own machine, independent steps still run at the same time", { time
   // Each waits for the other one to have started.
   const meets = (name: string, other: string) => `CI.step("${name}", function* () { const w = yield* CI.workspace; yield* w.exec("touch dist-${name}; for i in $(seq 100); do [ -e dist-${other} ] && exit 0; sleep 0.1; done; exit 1") })`
   const { ok, output } = run(t, workflow(`yield* CI.all([${meets("lint", "test")}, ${meets("test", "lint")}])`), false)
+  assert.equal(ok, true, output)
+})
+
+// A server never ends by itself, so on a host the tests beside it would wait for their turn without end.
+const beside = (first: string, how = "CI.all([server, tests])") => `import * as Effect from ${JSON.stringify(effect)}
+const step = (id: string, command: string) => CI.step(id, function* () { const w = yield* CI.workspace; yield* w.exec(command) })
+const server = step("server", ${JSON.stringify(first)}), tests = step("tests", "touch dist-stop")
+const check = CI.step("check", function* () { yield* ${how} })\n${workflow("yield* check")}`
+const serves = "until [ -e dist-stop ]; do sleep 0.1; done"
+for (const how of ["CI.all([server, tests])", "Effect.race(server, tests)"]) test(`a server beside its tests ends with an error that names both on a host: ${how}`, { timeout: 60_000 }, t => {
+  const { ok, output } = run(t, beside(serves, how), true, { EFFECT_CI_TURN_SILENCE_MS: "2000" })
+  if (how.startsWith("CI.all")) assert.equal(ok, false, output)
+  assert.match(output, /'server' printed nothing for 2 seconds while 'tests' waited for it to end\./)
+})
+test("a server beside its tests: your own machine runs both", { timeout: 60_000 }, t => {
+  const { ok, output } = run(t, beside(serves), false, { EFFECT_CI_TURN_SILENCE_MS: "2000" })
+  assert.equal(ok, true, output)
+})
+test("a slow command that prints isn't taken for a server", { timeout: 60_000 }, t => {
+  const { ok, output } = run(t, beside("for i in 1 2 3 4 5 6; do sleep 0.6; echo $i; done"), true, { EFFECT_CI_TURN_SILENCE_MS: "2000" })
+  assert.equal(ok, true, output)
+})
+
+for (const where of ["host", "local"] as const) test(`a build may generate again what the install did: ${where === "host" ? "a host" : "your own machine"}`, { timeout: 60_000 }, t => {
+  const dep = '"dependencies":{"dep":"file:./dep"}'
+  const { ok, output } = run(t, `const make = (id: string, command: string) => CI.step(id, function* () { const w = yield* CI.workspace; yield* w.exec(command) })
+const all = CI.all([make("build", "echo build > dist-types"), make("lint", "sleep 0.5; cat dist-types")])
+const check = CI.step("check", function* () { yield* all })\n${workflow("yield* check")}`, where === "host", {}, {
+    "package.json": `{"name":"shared-folder","private":true,"type":"module","scripts":{"postinstall":"echo install > dist-types"},${dep}}`,
+    "dep/package.json": '{"name":"dep","version":"1.0.0"}',
+    "package-lock.json": `{"name":"shared-folder","lockfileVersion":3,"requires":true,"packages":{"":{"name":"shared-folder","hasInstallScript":true,${dep}},"dep":{"version":"1.0.0"},"node_modules/dep":{"resolved":"dep","link":true}}}`,
+    ".gitignore": `${files[".gitignore"]}node_modules\n`,
+  })
   assert.equal(ok, true, output)
 })

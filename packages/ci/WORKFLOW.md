@@ -211,12 +211,18 @@ Error [CI_WORKFLOW_FAILED]: 2 steps failed:
 
 On a host, independent actions each get their own Container. Actions that one
 action uses share its folder, and so do actions made while the workflow runs. There
-they take turns, each with the actions it uses: a build, then its deploy. On your
-own machine every action shares one folder, and they still run at the same time.
+they take turns, each with the actions it uses: a build, then its deploy. Start a
+server in the command that needs it (`node server.js & npm test`): as an action of
+its own it never ends, so the run fails after ten silent minutes.
 
-If two of them write the same file and a later action uses it, the run fails and
-names both. Let each write to its own folder, or give each build its own deploy:
+On your own machine every action shares one folder, and they run at the same time.
+Deploy one at a time there.
+
+If two actions write the same file and a later one uses it, the run fails and names
+both. Let each write to its own folder, yield one after the other, or give each build
+its own deploy:
 [Deploy two environments](../../examples/workers-deploy/README.md#deploy-two-environments).
+Commands you start together inside one action aren't checked, like `a & b` in a shell.
 
 Two options change this:
 

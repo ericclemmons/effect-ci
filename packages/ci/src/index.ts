@@ -18,7 +18,7 @@ import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
-import { checkUses, FolderTurns, firstTurns, inTurn, noteWrites } from "./folder-turns.ts"
+import { checkReads, checkUses, FolderTurns, firstTurns, inTurn, noteWrites, whileOthersWait } from "./folder-turns.ts"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import { cameFrom, captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
@@ -1505,6 +1505,7 @@ const vitePlusRun = (
       replay.uncached = uncachedBefore
       replay.commands.push(ran({ root, record, ...printed }))
       yield* noteWrites(Object.keys(record.outputs))
+      yield* checkReads(Object.keys(record.files), message => new WorkflowOperationError(message)).pipe(Effect.orDie)
     }
     return result
   })
@@ -1720,7 +1721,9 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     }
     const result = outcome.result, ended = Date.now()
     const trace = Trace.rawTrace(readFileSync(run, "utf8"))
-    yield* noteWrites(trace.writes.map(path => relative(root, resolve(cwd, path))))
+    const named = (paths: ReadonlyArray<string>) => paths.map(path => relative(root, resolve(cwd, path)))
+    yield* noteWrites(named(trace.writes))
+    yield* checkReads(named(trace.reads), message => new WorkflowOperationError(message)).pipe(Effect.orDie)
     const reads = Trace.recordRun(root, cwd, label, trace, before, secretWrites, !!bindings, held)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
     const secret = reads && Trace.holdsSecret(secretWrites, root, reads)
@@ -2030,6 +2033,8 @@ export interface CommandExecutionRequest {
   readonly commandIndex?: number
   /** Its process here, once it runs: a local executor says so, for `ci profile`. */
   readonly onStart?: (pid: number) => void
+  /** It printed something, though a command with a secret shows it only at its end. */
+  readonly onHeard?: () => void
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void
   readonly options: WorkflowStepConfig
   readonly stepId: string
@@ -2388,7 +2393,7 @@ const runStep = <A>(
     const needed = yield* Needed
     const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
-    const asked = inTurn(id, { done: ran, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result, (message) => new WorkflowOperationError(message)).pipe(Effect.provideService(Asking, plainAsk),
+    const asked = inTurn(id, { done: ran, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
     const value = instead?.id === id ? instead.value as A : own
@@ -2851,7 +2856,7 @@ const inheritedEnvironment = (): NodeJS.ProcessEnv => {
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({
   supportsEnv: true,
-  execute: ({ bindings, command, declared, onOutput, onStart, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
+  execute: ({ bindings, command, declared, onHeard, onOutput, onStart, stepId, workspace }) => Effect.callback<CommandExecutionResult, CommandError>((resume) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
     const installed = hostInstalled()
@@ -2886,6 +2891,7 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
     if (child.pid !== undefined) onStart?.(child.pid)
 
     const forward = (stream: "stdout" | "stderr", chunk: string) => {
+      onHeard?.()
       const text = bindings ? chunk : scrubSecrets(chunk)
       if (stream === "stdout") {
         stdout.push(text)
@@ -3844,7 +3850,8 @@ const makeRuntime = (
             // Only a profile reads it, so nothing here may stop the command.
             const script = execOptions?.diagnostic || !callsRead() ? undefined : quietly(() => scriptOf(Trace.cacheRoot(workspace.cwd), workspace.cwd, written))
             let inside: ReturnType<NonNullable<typeof script>["follow"]> | undefined
-            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(written)}`, stepId, commandExecutor.execute({
+            return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(written)}`, stepId, whileOthersWait(onHeard => commandExecutor.execute({
+              onHeard,
               ...(script ? { onStart: (pid: number) => { inside = quietly(() => script.follow(pid)) } } : {}),
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
@@ -3871,7 +3878,7 @@ const makeRuntime = (
               stepId,
               workflowId,
               workspace,
-            }), async passed => {
+            }), message => new WorkflowOperationError(message)), async passed => {
               const found = await inside?.(passed)
               return found && { ...found, text: shortScript(redact(found.text)), ...(found.parts ? { parts: found.parts.slice(0, 20).map(part => ({ ...part, name: redact(part.name) })) } : {}) }
             }).pipe(
@@ -4379,7 +4386,7 @@ const interpret = <A>(
     /** What ends the workflow from outside its code. */
     const ends = [...(needed ? [needed.failed] : []), ...(waits ? [waits.stopped] : [])]
     // Every step the CLI runs is in one folder. With an executor, each has its own.
-    const turns = mode === "execute" && !options.executor && typeof process !== "undefined" ? firstTurns(Trace.cacheRoot(process.cwd()), !onHost()) : undefined
+    const turns = mode === "execute" && !options.executor && typeof process !== "undefined" ? firstTurns(Trace.cacheRoot(process.cwd()), !onHost(), Number(givenVariable("EFFECT_CI_TURN_SILENCE_MS")) || undefined) : undefined
     const evaluate = <A, E, R>(effect: Effect.Effect<A, E, R>) => runtime.root(effect).pipe(
       Effect.provideService(Needed, needed),
       Effect.provideService(Waiting, waits),
