@@ -777,24 +777,15 @@
  "examples/traced-cache/src/greeting.test.ts": {
   "typescript(TS2307)": 1
  },
- "examples/turbo-ci/.agents/ci.ts": {
-  "any-unknown-in-error-context": 4
- },
- "examples/turbo-ci/app/packages/admin/src/main.ts": {
+ "examples/turbo-ci/packages/admin/src/main.ts": {
   "no-throw": 1,
   "typescript(TS2307)": 1,
   "typescript(TS7006)": 1
  },
- "examples/turbo-ci/app/packages/web/src/main.ts": {
+ "examples/turbo-ci/packages/web/src/main.ts": {
   "no-throw": 1,
   "typescript(TS2307)": 1,
   "typescript(TS7006)": 2
- },
- "examples/turbo-ci/app/scripts/ci.mjs": {
-  "global-console": 1,
-  "global-json": 1,
-  "no-throw": 3,
-  "node-builtin-import": 1
  },
  "examples/turbo-distributed/.agents/ci.ts": {
   "any-unknown-in-error-context": 5

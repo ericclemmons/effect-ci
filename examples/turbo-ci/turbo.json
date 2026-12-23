@@ -2,16 +2,14 @@
   "$schema": "https://turborepo.com/schema.json",
   "agentGuidance": false,
   "tasks": {
+    "lint": {},
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tsconfig.json"],
-      "outputs": ["dist/**"],
-      "tags": ["ci"]
+      "outputs": ["dist/**"]
     },
-    "check": {
-      "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tsconfig.json"],
-      "tags": ["ci"]
+    "test": {
+      "dependsOn": ["build"]
     }
   }
 }

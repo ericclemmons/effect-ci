@@ -39,6 +39,7 @@ import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
 export { scriptChains, setsShell } from "./script-parts.ts"
+export { turboGoals } from "./turbo-graph.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
 export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
@@ -674,7 +675,8 @@ export const formatPlan = (plan: WorkflowPlan): string => {
         for (const entry of segment.commands) {
           // A command in the directory you ran from needs no cwd line; any other shows its path from here.
           const cwd = relative(process.cwd(), entry.cwd)
-          lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
+          // `web#build` names its package.
+          lines.push(`  $ ${entry.command}`, ...(cwd && node.tool !== "turborepo" ? [`    cwd: ${cwd}`] : []))
         }
       }
     })

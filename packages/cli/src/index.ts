@@ -1006,17 +1006,17 @@ export const loadProgram = async (
   args: ReadonlyArray<string> = process.argv.slice(2),
   cwd: string = process.cwd(),
 ): Promise<LoadedProgram> => {
-  const selected = extractWorkflow(args, cwd)
+  const selected = extractWorkflow(args, cwd), asked = () => { const { targets, command } = parseInvocation(selected.args); return [targets, command === "run"] as const }
   // A runner may select a marker-free package directory explicitly. Keep its
   // inferred workflow's working root identical to ordinary local discovery.
   if (lstatSync(selected.path).isDirectory()) {
     return { args: selected.args, path: join(selected.path, ".agents/ci.ts"),
-      program: inferJavaScriptProgram(selected.path) }
+      program: inferJavaScriptProgram(selected.path, ...asked()) }
   }
   // Empty markers also work in CommonJS packages, where import otherwise yields default {}.
   if (basename(selected.path).startsWith("ci.") && readFileSync(selected.path, "utf8").trim() === "") {
     return { args: selected.args, path: selected.path,
-      program: inferJavaScriptProgram(projectRoot(selected.path)) }
+      program: inferJavaScriptProgram(projectRoot(selected.path), ...asked()) }
   }
   reportCode(CIInternal.codeUsed)
   followWorkflowCode(pathToFileURL(selected.path).href)
@@ -1032,7 +1032,7 @@ export const loadProgram = async (
     return {
       args: selected.args,
       path: selected.path,
-      program: inferJavaScriptProgram(projectRoot(selected.path)),
+      program: inferJavaScriptProgram(projectRoot(selected.path), ...asked()),
     }
   }
 
@@ -1068,6 +1068,17 @@ const customShell = (root: string): boolean =>
   Object.keys(process.env).some(name => /^p?npm_config_(script_shell|shell_emulator)$/i.test(name)) ||
   [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
 
+/** The names Turborepo runs in this project: none unless it is Turborepo's root and names `turbo`. */
+const turboProject = (root: string, manifest: { readonly scripts?: Readonly<Record<string, string>>; readonly workspaces?: unknown; readonly dependencies?: object; readonly devDependencies?: object }): ReturnType<typeof CIInternal.turboGoals> => {
+  const config = ["turbo.json", "turbo.jsonc"].map(name => join(root, name)).find(existsSync), packages = join(root, "pnpm-workspace.yaml")
+  if (!config || !Object.hasOwn({ ...manifest.dependencies, ...manifest.devDependencies }, "turbo")) return {}
+  try {
+    return CIInternal.turboGoals(readFileSync(config, "utf8"), manifest.scripts ?? {}, !manifest.workspaces && !(existsSync(packages) && /^packages:/m.test(readFileSync(packages, "utf8"))))
+  } catch (error) {
+    throw new CliFailure("CI_TURBO_CONFIG_INVALID", ExitCode.usage, `Cannot read ${basename(config)}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** `asked`: the names a run or a plan was asked for. */
 const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [], runs = false): Program => {
   const manifestPath = join(root, "package.json")
@@ -1098,22 +1109,27 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [],
         `Cannot discover Vite+ tasks. Install project dependencies and check vite.config.ts. ${error instanceof Error ? error.message : String(error)}`)
     } finally { CIInternal.recordCall("load vite.config.ts", began) }
   }
-  const names = [...Object.keys(manifest.scripts ?? {}), ...tasks.names]
+  const scripts = manifest.scripts ?? {}, goals = CIInternal.onHost() ? {} : turboProject(root, manifest)
+  // Vite+ and Turborepo may both know a name: then Vite+ runs it, as without Turborepo.
+  const turbo = Object.fromEntries(Object.entries(goals).filter(([name]) => !tasks.names.includes(name)))
+  const names = [...new Set([...Object.keys(scripts), ...tasks.names, ...Object.keys(turbo)])]
 
   if (names.length === 0) {
     throw new CliFailure(
       "CI_ZERO_CONFIG_NO_TASKS",
       ExitCode.usage,
-      "Zero-config CI found no package.json scripts or Vite+ run.tasks",
+      "Zero-config CI found no package.json scripts, Vite+ run.tasks or Turborepo tasks",
     )
   }
 
+  const wanted = asked.length ? asked : names
   return CI.fromPackageJson(manifest, {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
     dependencySteps: tasks.known,
     // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
-    ...(!customShell(root) ? { chains: CIInternal.scriptChains(manifest.scripts ?? {}, tasks.dependencies, asked.length ? asked : names) } : {}),
+    ...(!customShell(root) ? { chains: CIInternal.scriptChains(Object.fromEntries(Object.entries(scripts).filter(([name]) => !Object.hasOwn(turbo, name))), tasks.dependencies, wanted) } : {}),
+    ...(Object.keys(turbo).length ? { turbo: { goals: turbo, asked: wanted } } : {}),
   })
 }
 

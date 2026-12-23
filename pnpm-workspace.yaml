@@ -7,6 +7,8 @@ packages:
   - examples/*
   # A standalone starter scaffolded with tiged; no lockfile, so it installs the latest effect-ci.
   - "!examples/vite-react-cloudflare"
+  # A Turborepo of its own, with its own lockfile.
+  - "!examples/turbo-ci"
   - examples/ordered-deploy/apps/*
   - examples/vite-plus-cache/app
   - examples/supersede-by-inputs/worker
