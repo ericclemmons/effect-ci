@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 
@@ -43,7 +43,7 @@ const run = (t: test.TestContext, shape: string, host: boolean, extra: Record<st
   git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-qm", "one")
   const trace = join(root, ".git/install.json")
   if (installed) {
-    for (const [name, text] of Object.entries(installed)) writeFileSync(join(root, name), text)
+    for (const [name, text] of Object.entries(installed)) { mkdirSync(dirname(join(root, name)), { recursive: true }); writeFileSync(join(root, name), text) }
     writeFileSync(trace, JSON.stringify({ scripts: [{ cwd: root, reads: [], readDirs: [], writes: Object.keys(installed).map(name => join(root, name)) }], links: {} }))
   }
   const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--format=text"], { cwd: root, encoding: "utf8", timeout: 30_000,
@@ -149,10 +149,10 @@ for (const [name, build, right] of [
 
 // What the real tools leave behind: lint, build and deploy of one project get no error, in either order.
 for (const [name, lint, build, ships, installed] of [
-  ["Nuxt: the install, lint and build each generate .nuxt", "mkdir -p dist-nuxt; echo types > dist-nuxt/types.d.ts", "rm -rf dist-nuxt dist-output; mkdir -p dist-nuxt dist-output; echo types > dist-nuxt/types.d.ts; echo built > dist-output/server", "dist-output/server", { "dist-types": "types\n" }],
+  ["Nuxt: the install, lint and build each generate .nuxt", "mkdir -p dist-nuxt; echo types > dist-nuxt/types.d.ts", "rm -rf dist-nuxt dist-output; mkdir -p dist-nuxt dist-output; echo types > dist-nuxt/types.d.ts; echo built > dist-output/server", "dist-output/server", { "dist-nuxt/types.d.ts": "types\n" }],
   ["Vite+: lint and build each keep a cache in node_modules", "mkdir -p node_modules/.vite; echo lint > node_modules/.vite/task", "mkdir -p node_modules/.vite dist-output; echo build > node_modules/.vite/task; echo built > dist-output/server", "dist-output/server", {}],
-] as const) for (const order of ["build, lint, deploy", "lint, build, deploy", "deploy, lint"]) test(`a host: ${name}; ${order}`, { timeout: 60_000 }, t => {
-  const { ok, output, shipped } = run(t, inRelease(`const lint = ${step("lint", lint)}, build = ${step("build", build)}, deploy = ${ship("deploy", "build", ships)}`, `yield* CI.all([${order}])`), true, {}, {}, installed)
+] as const) for (const order of ["Build, Lint, Deploy", "Lint, Build, Deploy", "Deploy, Lint"]) test(`a host: ${name}; ${order}`, { timeout: 60_000 }, t => {
+  const { ok, output, shipped } = run(t, inRelease(`const Lint = ${step("lint", lint)}, Build = ${step("build", build)}, Deploy = ${ship("deploy", "Build", ships)}`, `yield* CI.all([${order}])`), true, {}, {}, installed)
   assert.equal(ok, true, output)
   assert.deepEqual(shipped, ["deploy: built"], output)
 })
