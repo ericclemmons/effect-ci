@@ -93,7 +93,21 @@ get their own.
 
 ## Deploy two environments
 
-Give each environment a deploy of its own, with its own build:
+Give each environment a Worker of its own. With one name, staging and production
+would replace each other:
+
+```ts
+// cloudflare.config.ts
+export default defineConfig(({ mode }) => ({
+  worker: {
+    name: mode === "production" ? project.name : `${project.name}-${mode}`,
+    entrypoint: "./src/index.ts",
+    compatibilityDate: "2026-10-01",
+  },
+}))
+```
+
+Then give each a deploy step of its own, with its own build:
 
 ```ts
 const deploy = (mode: string) => {
@@ -120,7 +134,12 @@ const release = CI.workflow("release", function* () {
 
 On your host each deploy gets its own Container. Keep both in the workflow, as
 above: two builds inside one step share a folder and can still mix. On your own
-machine they always share one, so deploy one at a time: `effect-ci run staging`.
+machine they always share one, so deploy one at a time, and let the run use your
+token:
+
+```sh
+EFFECT_CI_ENV=CLOUDFLARE_API_TOKEN effect-ci run staging
+```
 
 How the build picks the environment depends on `@cloudflare/vite-plugin`:
 
