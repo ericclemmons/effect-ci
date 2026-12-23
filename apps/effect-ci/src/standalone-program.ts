@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
@@ -124,6 +125,7 @@ export const imageNeeds = [
   "[ -z \"$l\" ] || { echo \"this image can't run checks: it lacks $l. Start its Dockerfile FROM node:24-trixie-slim and end it as root, or add what it lacks.\" >&2; exit 1; }",
 ].join("\n");
 
+const cliItem = "npm install --global effect-ci@";
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
@@ -141,7 +143,7 @@ const setupItems = (cliVersion: string): ReadonlyArray<readonly [item: string, .
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
-  [`npm install --global effect-ci@${cliVersion}`, `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`],
+  [`${cliItem}${cliVersion}`, `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`],
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
@@ -164,7 +166,19 @@ const setupItems = (cliVersion: string): ReadonlyArray<readonly [item: string, .
     "rm /tmp/install-vp.sh; fi",
   "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp"],
 ];
-export const standaloneSetup = (cliVersion: string) => setupItems(cliVersion).flatMap(([, ...script]) => script).join("\n");
+/** In an image, as root: which setup ran to its end there, and its CLI's version. Asking each tool instead takes 0.8 s:
+ * npm and the CLI start Node.js. */
+export const setupDone = "/usr/local/share/effect-ci-setup";
+const setupTools = createHash("sha256").update(JSON.stringify(setupItems("any"))).digest("hex");
+/** For an image's build: what its base image says was set up is looked at again. */
+export const standaloneSetup = (cliVersion: string) => [...setupItems(cliVersion).flatMap(([, ...script]) => script),
+  `mkdir -p "$(dirname ${setupDone})" && echo '${setupTools} ${cliVersion}' > ${setupDone}`].join("\n");
+/** The same when a Container starts, saying when each item starts (`--profile`). A release needs no new image: only its CLI is set up. */
+const startSetup = (cliVersion: string) => {
+  const items = setupItems(cliVersion).map(([item, ...script]) => [item, script.join("\n")] as const);
+  return [`s="$(cat ${setupDone} 2>/dev/null || :)"`, `[ "$s" != '${setupTools} ${cliVersion}' ] || exit 0`,
+    `if [ "\${s%% *}" = ${setupTools} ]; then set -eu`, timedSetup(items.filter(([item]) => item.startsWith(cliItem))), "exit 0; fi", timedSetup(items)].join("\n");
+};
 
 export const standaloneContainerOptions = {
   image: "workspace",
@@ -193,8 +207,7 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   ...standaloneContainerOptions,
   image,
   user: "node",
-  // The same, saying when each item starts (`--profile`). An image built with it needs no times.
-  setupCommand: timedSetup(setupItems(cliVersion).map(([item, ...script]) => [item, script.join("\n")])),
+  setupCommand: startSetup(cliVersion),
   startCommand: `${startOvercommit}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
@@ -455,11 +468,16 @@ const installVariables = [
   `env -0 | tr '\\n\\0' ' \\n' | grep -vE '^(_|PWD|OLDPWD|SHLVL|VP_REMOTE_CACHE[A-Z_]*|p?npm_config_side_effects_cache)=|^NODE_EXTRA_CA_CERTS=/etc/cloudflare/' | LC_ALL=C sort > /workspace/${installVariablesName}`,
 ].join("\n");
 
+/** The install that is done here, and its folder. The CLI skips the same one, and deletes this before any command it runs. */
+const installedMark = `/workspace/${CIInternal.hostInstallName}`;
+const markInstalled = (install: string) => `printf '%s\\n' ${shellQuote(install)} "$PWD" > ${installedMark}`;
+
 /** `install`, unless the checkout kept the one its image holds: then that install's record is the check's. */
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
   "export CI=true",
+  `rm -f ${installedMark}`,
   traceInstall,
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
@@ -473,7 +491,7 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   `  n=$(LC_ALL=C comm -3 ${keptInstall}.variables /workspace/${installVariablesName} | tr -d '\\t' | cut -d= -f1 | sort -u | tr '\\n' ' ')`,
   `  [ -z "$n" ] || r="\${r:-other variables than for its image: $n}"`,
   "  if [ -z \"${r:-}\" ]; then",
-  `    cp ${keptInstall}.json $t.json; echo "dependencies: from the project's image, no install" >&2; exit 0`,
+  `    cp ${keptInstall}.json $t.json; ${markInstalled(install)}; echo "dependencies: from the project's image, no install" >&2; exit 0`,
   "  fi",
   `  git clean -ffdxq --exclude=/.effect-ci; xargs -0 rm -rf -- < ${keptInstall}.outside; rm -f ${keptInstall}`,
   "fi",
@@ -483,6 +501,7 @@ export const projectInstall = (install: string, folder = ".") => ["# effect-ci i
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",
+  markInstalled(install),
   ...(install === noInstall ? [] : ["echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2"]),
   ")"].join("\n");
 
@@ -802,28 +821,32 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return workspace;
       },
   );
-  /** The project's dependencies, installed from its lockfile, in this action's Container. */
-  const install = (repository: CI.Workspace, printed?: (output: { readonly stderr: string }) => void) => Effect.gen(function* () {
+  /** The project's dependencies, installed from its lockfile, in this action's Container. `then`: a command that runs with it. */
+  const install = (repository: CI.Workspace, printed?: (output: { readonly stderr: string }) => void, then?: string) => Effect.gen(function* () {
     const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
-    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(workspace));
-    if (nothing && root === ".") return yield* workspace.exec(projectInstall(noInstall), { [CIInternal.uncached]: true });
-    const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), shown);
+    // Each read is a step of the run (~80 ms), and nothing has changed this file since.
+    const files = { readFile: (path: string) => path === "package.json" ? Effect.succeed(packageJson) : workspace.readFile(path), exists: (path: string) => workspace.exists(path) };
+    const command = (install: string, folder?: string) => [projectInstall(install, folder), ...(then ? [then] : [])].join(" && ");
+    const without = then ? workspace.exec(then, { diagnostic: true }) : Effect.succeed(workspace);
+    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(files));
+    if (nothing && root === ".") return yield* workspace.exec(command(noInstall), { [CIInternal.uncached]: true });
+    const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(files).pipe(Effect.orElseSucceed(() => undefined));
+    if (own) return yield* workspace.exec(command(CI.lockedInstall[own]), shown);
+    if (root === "." && packageJson !== undefined) return yield* workspace.exec(command(CI.lockedInstall[yield* CI.packageManagerOf(files)]), shown);
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
     // selector drops the dependencies) plus the root's own dependencies, which it
     // always links. A directory with no package.json resolves modules through the
     // root, so it gets the root's closure.
-    if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
+    if (root === "." || (yield* repository.readFile("package.json")) === undefined) return yield* without;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
-    if (!manager) return workspace;
+    if (!manager) return yield* without;
     const shared = manager !== "pnpm" ? CI.lockedInstall[manager]
       : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`;
-    yield* repository.exec(projectInstall(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, root), shown);
+    yield* repository.exec(command(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, root), shown);
     return workspace;
   });
   // A push without an authored workflow runs the project's usual CI scripts.
@@ -887,33 +910,36 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     return true;
   };
 
+  /** Evidence from receipts this host signed and verified, as the command that writes it. The CLI reads it once at
+   * startup, before any project module, and reuses a check only when this checkout still has every input it names.
+   * A check's command is the same on every commit (its supersede key), so it always names the file. */
+  type Evidence = { readonly write: string };
+  const evidenceFor = (check: boolean): Effect.Effect<Evidence | undefined> => Effect.gen(function* () {
+    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted));
+    if (!evidence || (!check && !evidence.length)) return undefined;
+    const body = JSON.stringify(evidence);
+    if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
+    return { write: `cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF` };
+  });
+
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}) => {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}, written?: Evidence) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks, written), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks) => Effect.gen(function* () {
-    // Evidence from receipts this host signed and verified. The CLI reads it once at
-    // startup, before any project module, and reuses a check only when
-    // this checkout still has every input it names. A check's command is the same on
-    // every commit (its supersede key), so it always names the file.
-    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted));
-    const body = JSON.stringify(evidence ?? []);
-    if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
-    const named = evidence !== undefined && (check || evidence.length > 0);
-    const writeEvidence = (target: CI.Workspace) => named
-      ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
-      : Effect.succeed(target);
-    yield* writeEvidence(workspace);
+    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks, written?: Evidence) => Effect.gen(function* () {
+    const evidence = written ?? (yield* evidenceFor(check)), named = evidence !== undefined;
+    const writeEvidence = (target: CI.Workspace) => evidence ? target.exec(evidence.write, { diagnostic: true }) : Effect.succeed(target);
+    if (!written) yield* writeEvidence(workspace);
     const command = (approved: ReadonlyArray<HostApproval>) => goalsCommand(goals, check, named, approved, marks);
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
@@ -1123,8 +1149,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
-        return yield* runGoals(workspace, [check.target], true, check.secrets, { ...check, later: checksAfter(check, all) }).pipe(
+        // With the install: a command of its own takes 0.25 s.
+        const evidence = yield* evidenceFor(true);
+        const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)), evidence?.write);
+        return yield* runGoals(workspace, [check.target], true, check.secrets, { ...check, later: checksAfter(check, all) }, evidence).pipe(
           Effect.as({ check: check.target }),
           Effect.tapError(error => Effect.sync(() => {
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);

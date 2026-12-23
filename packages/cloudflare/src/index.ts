@@ -18,7 +18,7 @@ import * as Redacted from "effect/Redacted"
 import { bakedNodeModulesCheck, bakedNodeModulesMarker, cleanCheckoutCommand, imageInstallName, restoredBaseline, useImageInstall } from "./source-checkout.ts"
 import { containerShell } from "./container-shell.ts"
 import { machineFacts, machineScript, type MachineSource } from "./machine-facts.ts"
-import { execLine, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
+import { execLine, hostInstall, setupSpans, shownLine, type TimedSpan } from "./setup-times.ts"
 import { span, SpanLog } from "./spans.ts"
 export { span, SpanLog, spanSteps, type SpanAttributes } from "./spans.ts"
 export type { TimedSpan, Where } from "./setup-times.ts"
@@ -554,7 +554,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         } } satisfies SupersedeRun
         const result = checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
-          readFile: path => around.time("exec", "read back what it read", () => this.readFile(path, cwd, stepId, revision, options)),
+          readFile: path => this.readFile(path, cwd, stepId, revision, options),
+          readFiles: paths => around.time("exec", "read back what it read", () => this.readFiles(paths, cwd, stepId, revision, options)),
           interrupt: reason => this.interrupt(reason),
           because: why => { because = why },
         }) : await execute(command))
@@ -1269,6 +1270,23 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     return this.spans.take()
   }
 
+  /** The stored ancestor a checkout of `revision` starts from: only the commits after it come from upstream (or the store:
+   * the push prefetched them). Asked for once, as soon as the commit is known; with a token, those commits are fetched too. */
+  private gitAhead(repository: string, revision: string, token?: string): Promise<string | undefined> {
+    const packs = this.gitPackCache()
+    if (!packs) return Promise.resolve(undefined)
+    const started = Date.now(), key = `${repository} ${revision}`
+    const ask = () => checkoutBaseline(repository, revision, this.checkoutAncestors(repository, revision), packs).catch(() => undefined)
+    if (this.ahead?.key !== key) this.ahead = { key, baseline: ask() }
+    // Asked at the push, it may have come before the commit it could start from was stored: asked again for the checkout.
+    else if (token && !this.ahead.prefetch) this.ahead.baseline = this.ahead.baseline.then(found => found ?? ask())
+    const { ahead } = this
+    if (token) ahead.prefetch ??= ahead.baseline.then(baseline => prefetchCheckout(repository, revision, token, packs, fetch, baseline))
+      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
+    return ahead.baseline
+  }
+  private ahead: { readonly key: string; baseline: Promise<string | undefined>; prefetch?: Promise<void> } | undefined
+
   private async checkOut(
     repository: string,
     revision: string,
@@ -1280,14 +1298,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const started = Date.now()
     this.spans.attributes = { "ci.commit": revision }
     // The commit's pack, fetched while the Container starts: the fetch below reads it.
-    const packs = token ? this.gitPackCache() : undefined
-    // A stored ancestor's pack: only the commits after it come from upstream (or the store: the
-    // push prefetched them).
-    const baselineChoice = packs ? checkoutBaseline(repository, revision, this.checkoutAncestors(repository, revision), packs).catch(() => undefined)
-      : Promise.resolve(undefined)
-    const prefetch = packs && baselineChoice.then(baseline => prefetchCheckout(repository, revision, token!, packs, fetch, baseline))
-      .then(() => console.info("[phase] prefetch", { ms: Date.now() - started }), error => console.warn("[phase] prefetch failed", String(error)))
-    void prefetch
+    const baselineChoice = token ? this.gitAhead(repository, revision, token) : Promise.resolve(undefined)
+    this.ahead = undefined
     await this.ensureRunning(options)
     const running = Date.now()
     await this.markMutation()
@@ -1467,6 +1479,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * image provides the environment (tools, a prefetched dependency store); the
    * fork's own commands install from it. A lost fork checks out again. */
   async checkoutFork(...[revisionId, repository, revision, targetDirectory = defaultTargetDirectory, options = {}, token]: ForkCheckout): Promise<void> {
+    if (token) void this.gitAhead(repository, revision, token)
     // Started by startFork, its setup maybe still running: wait for it. A failed start is tried again.
     const { forking } = this
     this.forking = undefined
@@ -1490,7 +1503,7 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       if (early !== startedFrom(options)) await this.stopStarting("Its run starts from something else")
       await this.ctx.storage.delete(["ahead", "stopBy"])
     }
-    await this.fork(revisionId, revision, options)
+    await this.fork(revisionId, repository, revision, options)
   }
 
   /** `startFork` before the run asks: from the push that made the run. Nothing of the project is in it, no
@@ -1500,14 +1513,16 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (await this.ctx.storage.get("ahead") !== undefined || await this.ctx.storage.get("released") || this.forking || this.container().running) return
     await this.ctx.storage.put("ahead", startedFrom(options))
     await this.stopBy(Date.now() + keepMs, "Its run never used it")
-    await this.fork(revisionId, revision, options, ["workingMutation", "forkCheckout"])
+    await this.fork(revisionId, repository, revision, options, ["workingMutation", "forkCheckout"])
   }
 
-  private async fork(revisionId: string, revision: string, options: WorkspaceContainerOptions, stale = ["workingMutation", "forkCheckout", "stopBy"]): Promise<void> {
+  private async fork(revisionId: string, repository: string, revision: string, options: WorkspaceContainerOptions, stale = ["workingMutation", "forkCheckout", "stopBy"]): Promise<void> {
     this.spans.attributes = { "ci.commit": revision }
     if (this.forking?.revisionId !== revisionId) {
       if (this.container().running) return
       await this.ctx.storage.delete(stale)
+      // Needs no Container: what a checkout asks first is answered by the time it has one.
+      void this.gitAhead(repository, revision)
       const started = new Promise<void>(resolve => { this.onStarted = resolve })
       const done = this.ensureRunning(options).finally(() => { this.onStarted = undefined })
       const forking = this.forking = { revisionId, started, done }
@@ -1655,6 +1670,21 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     return response.stdout
+  }
+
+  /** `readFile` for several, in one command of the Container. */
+  private async readFiles(paths: ReadonlyArray<string>, cwd: string, stepId: string, revision?: ContainerSnapshotValue,
+    options: WorkspaceContainerOptions = {}): Promise<ReadonlyArray<string | undefined>> {
+    const wrong = paths.find(path => path.startsWith("/") || path.split("/").includes(".."))
+    if (wrong !== undefined) throw new Error(`Workspace path must be relative: ${wrong}`)
+    await this.materialize(stepId, revision, options)
+    // No file knows the mark, so none can pass for two.
+    const mark = crypto.randomUUID()
+    const { exitCode, stdout, stderr } = await this.run(["/bin/sh", "-euc",
+      'm=$1; shift; for p; do if [ -e "$p" ]; then printf "%s+" "$m"; cat -- "$p"; else printf "%s-" "$m"; fi; done', "sh", mark, ...paths], cwd)
+    const read = stdout.split(mark).slice(1)
+    if (exitCode !== 0 || read.length !== paths.length) throw new Error(stderr || `Could not read ${paths.join(", ")}`)
+    return read.map(text => text.startsWith("+") ? text.slice(1) : undefined)
   }
 
   async exists(
@@ -2309,7 +2339,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
                   ...(sup ? { supersede: { run: options.workspaceId, commit: options.revision, variables, context: events.context ?? null } } : {}) },
                   input, cachePolicy?.paths, stepContainer(stepId), environment, env)
-                return { exec: execLine(command) ?? shownLine(shown ?? command, CI.scrubSecrets), spans: spans ?? [] }
+                return { exec: execLine(command) ?? shownLine(shown ?? command, CI.scrubSecrets), ...(hostInstall(command) ? { install: true } : {}), spans: spans ?? [] }
               })
               try {
                 const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,

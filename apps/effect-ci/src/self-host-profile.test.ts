@@ -7,7 +7,7 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkEndLines, eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, unreadablePlan, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, unreadablePlan, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions, setupDone, standaloneSetup } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
@@ -178,6 +178,24 @@ test("a baked image's effect-ci CLI is kept only at the host's version", () => {
     assert.deepEqual(readdirSync(join(root, "lib")), ["effect-ci"], "nothing left beside it");
     rmSync(installed, { recursive: true });
     assert.match(run(), /installed .*effect-ci@0\.1\.2/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a Container of an image that is set up sets up nothing, and after a release only the CLI", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-setup-"));
+  try {
+    const here = (script: string) => script.replaceAll(setupDone, join(root, "share/setup"));
+    // What an image's build ends with.
+    const built = (version: string) => execFileSync("/bin/sh", ["-euc", here(standaloneSetup(version).split("\n").at(-1)!)]);
+    // Each item that would run, by its name.
+    const start = here(selfHostContainerOptions(undefined, "0.1.2").setupCommand).split("\n").flatMap(line =>
+      /^(s=|\[ "\$s"|if \[ "\$\{s%|exit 0; fi$)/.test(line) ? [line] : /^date '\+effect-ci-setup %s%3N (.+?)'/.exec(line)?.[1]!.replace(/.*/, "echo '$&'") ?? []).join("\n");
+    const run = () => execFileSync("/bin/sh", ["-c", start], { encoding: "utf8" }).trim().split("\n");
+    assert.ok(run().length > 9, "no image of ours");
+    built("0.1.1");
+    assert.deepEqual(run(), ["npm install --global effect-ci@0.1.2", "done"]);
+    built("0.1.2");
+    assert.deepEqual(run(), [""]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -48,11 +48,14 @@ export const shownLine = (shown: string, redact: (text: string) => string): stri
   return `$ ${first.slice(0, 200)}${more.length || first.length > 200 ? " …" : ""}`
 }
 
+/** Whether the command is the host's install. Only its check's end says whether it installed, or the image had it all. */
+export const hostInstall = (command: string): boolean => command.startsWith("# effect-ci install\n")
+
 /** The real line of a command the host itself wrote, without what it puts around it. */
 export const execLine = (command: string): string | undefined => {
   const own = /^# effect-ci ((?:run|plan)\b[^\n]*)\n/.exec(command)
   if (own) return `ci ${own[1]}`
   // The host's install: its first command, without what the host puts around it (standalone-program.ts projectInstall).
-  if (command.startsWith("# effect-ci install\n")) return /\|\| \{ (.+?)(?: && .*)?; exit \$\?; \}/.exec(command)?.[1]
+  if (hostInstall(command)) return /\|\| \{ (.+?)(?: && .*)?; exit \$\?; \}/.exec(command)?.[1]
   return /^cat > \/tmp\/effect-ci-trusted-evidence\.json(?= )/.exec(command)?.[0]
 }
