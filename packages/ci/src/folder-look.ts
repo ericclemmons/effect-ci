@@ -112,5 +112,6 @@ export const askHelper = (folder: string, patience = 120_000): Look => {
     answers.resume()
     asks.write(`${JSON.stringify(ask)}\n`)
   })
-  return ask => { const next = waiting.then(() => one(ask)); waiting = next.catch(() => {}); return next }
+  // After one that failed, all do: its late answer would be taken for the next one, and what it saw is lost.
+  return ask => { const next = waiting.then(() => one(ask)); waiting = next; next.catch(() => {}); return next }
 }

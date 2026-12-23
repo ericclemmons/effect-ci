@@ -38,7 +38,7 @@ export const folderFiles = (options: { readonly root: string; readonly look: Loo
   const start = Date.now(), installs = new Set<string>(), asked = new Set<string>(), ran = new Set<string>()
   let looks = 1, base: ReadonlyArray<readonly [string, Content]> | undefined
   /** Did something since the last look: what changed is its work. */
-  let wrote: string | undefined
+  let wrote: string | undefined, first = !earlier
   const step = (id: string): Step => steps.get(id) ?? steps.set(id, { uses: [], ended: new Set(), left: new Map() }).get(id)!
   if (earlier?.record) {
     looks = earlier.record.looks
@@ -53,7 +53,11 @@ export const folderFiles = (options: { readonly root: string; readonly look: Loo
     if (wrote === undefined) return
     await begin()
     const by = wrote, at = looks++
-    for (const [file, content] of await look({ root, changed: true, since: start })) {
+    const changed = await look({ root, changed: true, since: start })
+    // The first look has none before it, so it can't tell what is gone. Of the files known by then, it is asked.
+    const gone = first && now.size ? (await look({ root, files: [...now.keys()] })).filter(([, content]) => content === null) : []
+    first = false
+    for (const [file, content] of [...changed, ...gone]) {
       // It wasn't there for a step before either.
       if (content === null && !now.has(file)) continue
       now.set(file, [content, by])

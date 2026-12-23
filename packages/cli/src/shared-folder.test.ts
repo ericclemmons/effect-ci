@@ -158,6 +158,12 @@ for (const [name, lint, build, ships, installed] of [
   assert.deepEqual(shipped, ["deploy: built"], output)
 })
 
+test("a host: the first step removes a file of the host's install", { timeout: 60_000 }, t => {
+  const { ok, output } = run(t, inRelease(`const clean = ${step("clean", "rm dist-types")}`, `yield* clean; yield* ${ship("deploy", "CI.workspace", "dist-types")}`), true, {}, {}, { "dist-types": "install\n" })
+  assert.equal(ok, false, output)
+  assert.match(output, /'deploy' uses dist-types from 'install', but 'clean' removed it since/)
+})
+
 for (const [name, shape] of [["with a ci.ts", workflow(`yield* ${step("lint", "true")}`)], ["without one", ""]] as const) test(`a host: nothing looks at the checkout for one step after the host's install, ${name}`, { timeout: 60_000 }, t => {
   // In the helper's place: it keeps what it's asked, and never answers.
   const look = mkdtempSync(join(tmpdir(), "effect-ci-no-look-")), heard = join(look, "heard")

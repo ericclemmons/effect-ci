@@ -216,10 +216,11 @@ in the workflow. On a host each then gets its own Container:
 Actions that one action uses share its folder, and so do actions made while the
 workflow runs. On a host they take turns, each with the actions it uses. If an
 unrelated action changed a file that the next one needs, the run fails and names
-both. Three things it doesn't notice:
+both. Four things it doesn't notice:
 
 - Leftovers: `dist` may still hold files of an earlier build. Let each build empty it.
 - Files a build generates into `node_modules`.
+- A file from your repository that an unrelated action changed.
 - Files outside the project, like `/tmp`, and commands started together inside one
   action, like `a & b`.
 
