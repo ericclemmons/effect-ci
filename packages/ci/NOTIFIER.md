@@ -42,13 +42,14 @@ of the run.
 | Layer | Posts to | Host secret |
 | --- | --- | --- |
 | `Slack.layer({ channel })` from `effect-ci/slack` | The run card: a summary with progress, repository@commit and Dashboard; a thread reply with the steps and approval buttons. Both update in place | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
-| `Discord.layer` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_WEBHOOK_URL`, the channel's webhook |
+| `Discord.layer({ webhook })` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_TOKEN`, the last part of the channel's webhook; `webhook` is the address before it, `https://discord.com/api/webhooks/123` |
 | `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
-| `GoogleChat.layer` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_WEBHOOK_URL`, the space's incoming webhook |
+| `GoogleChat.layer({ webhook })` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_TOKEN`, the `token` in the space's incoming webhook; `webhook` is that address without `&token=…` |
 | `CI.notifier(id, fn)` | Whatever `fn` does | Any |
 
-The repository names only the channel. Tokens stay with whoever runs CI: your
-shell locally, the host's secrets remotely. Without one, the run still passes
+The repository names only the channel or the address. Tokens stay with whoever runs CI: your
+shell locally, your host's [secrets](../../apps/effect-ci/SELF-HOST.md#secrets) remotely
+(`ci secrets set DISCORD_TOKEN --host discord.com`). Without one, the run still passes
 and says why it didn't post:
 
 ```console

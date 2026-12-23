@@ -138,7 +138,7 @@ need them.
 | Import | Exports |
 | --- | --- |
 | `effect-ci/command-diagnostics` | Command error encoding, also on `CI` |
-| `effect-ci/discord` | `Discord.layer`: post each run to a Discord webhook ([CI.Notifier](./NOTIFIER.md)) |
+| `effect-ci/discord` | `Discord.layer({ webhook })`: post each run to a Discord webhook ([CI.Notifier](./NOTIFIER.md)) |
 | `effect-ci/directory-deployment` | `directoryDeployment`: local filesystem deployment destination with byte comparison |
 | `effect-ci/input-evidence` | `traceRun`, `inputEvidenceCheckCache`: reuse checks by traced inputs |
 | `effect-ci/paths` | `pathPatterns`, `pathFilter`, `pathsMatch`, `pathPrefixes` |

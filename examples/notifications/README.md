@@ -5,12 +5,22 @@ message up to date while it runs.
 
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
-Set the tokens in your shell, then run on `main`:
+Your Discord webhook's address ends in its token. Write the address without it in
+`.agents/ci.ts`. Set the tokens in your shell:
 
 ```sh
 export SLACK_BOT_TOKEN=xoxb-…
-export DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/…
+export DISCORD_TOKEN=…
 ```
+
+On your host, set them once instead:
+
+```sh
+ci secrets set SLACK_BOT_TOKEN --host slack.com
+ci secrets set DISCORD_TOKEN --host discord.com
+```
+
+Then run it on `main`:
 
 ```sh
 ci run
