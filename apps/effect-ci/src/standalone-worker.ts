@@ -596,16 +596,23 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     if (at.main && !await calls.time("worker", "nothingSince", () => nothingSince(exports, { ...at, main: at.main! }, kept, revision))) return undefined;
     const id = at.run;
     const timed = environment.ARTIFACTS ? { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) } : environment;
-    const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
-    const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
-    const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
-    const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
     const refused: AskedCommand[] = [];
-    const by = question && await answers(kept, async check => {
-      const earlier = await calls.time("worker", "reuse question", () => question.ask(check));
-      if (!earlier && kept.checks.includes(check)) refused.push(check);
-      return earlier;
-    }, question.changes) ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
+    let question: Awaited<ReturnType<typeof reuseQuestion>>;
+    const asking = async () => {
+      const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
+      const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
+      const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
+      question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
+      return question && { changes: question.changes, ask: async (check: AskedCommand) => {
+        const earlier = await calls.time("worker", "reuse question", () => question!.ask(check));
+        if (!earlier && kept.checks.includes(check)) refused.push(check);
+        return earlier;
+      } };
+    };
+    // Only the newest landing gets here (`nothingSince`). The queue's own candidates and other branches have no part in main's list.
+    const landing = at.main ? { commit: revision, coordinator: timedCalls(calls, "coordinator",
+      Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, at.main)) } : undefined;
+    const by = await answers(kept, asking(), landing) ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question!.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     const own = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { run: by.run, commit: by.commit, why: passedInQueue } : by;

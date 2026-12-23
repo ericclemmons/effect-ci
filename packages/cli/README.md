@@ -93,6 +93,7 @@ failed one `× <step>  <time>  failed`.
 
 - `status`: `ran`, `failed`, `cancelled`, `skipped`, or `waiting` for an approval. Reused steps are only named, but for one that is reused although the commit id changed:
   `{ "id": "build", "status": "reused", "commit": "7ffcb8d…", "why": { "reason": "commit-id-only" } }`. `commit` is the one it ran on.
+  No `steps` at all: the host didn't say what its checks did.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,

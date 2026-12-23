@@ -96,8 +96,8 @@ test("checks reused because only the commit id changed: from which commit, in th
   assert.equal(lines[3], "  ⚡ 1 reused  lint")
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
   const json = runJson(run)
-  assert.deepEqual(json.steps[0], { id: "build", status: "reused", commit, why: { reason: "commit-id-only" } })
-  assert.deepEqual([json.steps.map(({ id }) => id).length, json.reused?.length], [3, 3], "an ordinary reused one is only named")
+  assert.deepEqual(json.steps?.[0], { id: "build", status: "reused", commit, why: { reason: "commit-id-only" } })
+  assert.deepEqual([json.steps?.length, json.reused?.length], [3, 3], "an ordinary reused one is only named")
 
   assert.match(renderWaterfall({ ...run, steps: steps.slice(1, 3) }), /^✓ reused from 7ffcb8d: only the commit id changed · CI 10\.0 s/)
   const answered = { ...run, steps: [], host: { earlier: true, commit, why: "only the commit id changed" } } as const

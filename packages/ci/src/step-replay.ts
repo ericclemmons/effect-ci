@@ -148,6 +148,8 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
   }
   const changed = installed && Trace.changedInstall(root, installed)
   if (changed !== undefined) return changed
+  // A command ran a program the tracer can't see into: the step must end with the checkout that command ran on.
+  if (Trace.wholeCheckout in files && Trace.fileDigest(root, Trace.wholeCheckout) !== files[Trace.wholeCheckout]) return Trace.wholeCheckout
   return { ...(installed ? { installed } : {}), files, dirs, outputs, replaced: [...replaced], folders: [...folders], output: commands.filter(({ silent }) => !silent).map(({ record, stdout, stderr }) => ({ command: record!.command, stdout, stderr })) }
 }
 

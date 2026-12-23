@@ -62,7 +62,9 @@ export interface EndedRun {
     /** In the host's words, where it isn't that nothing they read changed. */
     readonly why?: string
     /** Its checks were left to a newer commit: not a pass, and nothing failed. */
-    readonly superseded?: boolean }
+    readonly superseded?: boolean
+    /** The host didn't say what its checks did: never the same as "none ran". */
+    readonly unsaid?: true }
   readonly steps: ReadonlyArray<StepTime>
   /** Each call's step; none for what `ci` did for the whole run. */
   readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number
@@ -158,9 +160,9 @@ export const followRun = (command: string, forced: boolean) => {
         const silent = !node.commands.length && !node.approvals?.length && node.kind !== "approval"
         // One without a command says it started only when it ends: its own work began once what it needs was there.
         const started = silent && known?.queued !== undefined ? Math.max(known.queued, ...before.flatMap(other => statuses.get(other)?.ended ?? [])) : known?.started
-        const time = known?.started === undefined || started === undefined ? {} : { startMs: since(started), durationMs: Math.max(0, Math.round((known.ended ?? Date.now()) - started)) }
+        const time = known?.started === undefined && !node.codeRan || started === undefined ? {} : { startMs: since(started), durationMs: Math.max(0, Math.round((known?.ended ?? Date.now()) - started)) }
         const needs = before.length ? { needs: before } : {}
-        if (reusedStatuses.has(now) || now === "complete" && node.tasks && node.tasks.reused === node.tasks.total && !node.tasks.otherCommands) {
+        if (reusedStatuses.has(now) && !node.codeRan || now === "complete" && node.tasks && node.tasks.reused === node.tasks.total && !node.tasks.otherCommands) {
           const last = earlier.flatMap(run => run.steps.filter(step => step.id === node.id).map(step => ({ run: run.id, step })))[0]
           const from = last?.step.status === "ran" ? { from: last.run, thenMs: last.step.durationMs } : last?.step.status === "reused" ? { from: last.step.from, thenMs: last.step.thenMs } : {}
           return [{ id: node.id, ...asks(node), status: "reused", ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]
@@ -228,7 +230,7 @@ export const runJson = (run: EndedRun, detail = false) => {
   }))
   const { host } = run
   return { run: { ...(run.id === undefined ? {} : { id: run.id }), where: host ? "host" as const : "local" as const, ...(host?.url ? { url: host.url } : {}), ...(host?.earlier ? { earlier: true as const } : {}), ...(host?.commit ? { commit: host.commit } : {}), ...(host?.why ? { why: host.why } : {}), ...(host?.superseded ? { superseded: true as const } : {}) },
-    ...(host?.pushMs === undefined ? {} : { pushMs: host.pushMs }), ciMs: run.totalMs, ...(host?.containers ? { containers: host.containers } : {}), ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), steps,
+    ...(host?.pushMs === undefined ? {} : { pushMs: host.pushMs }), ciMs: run.totalMs, ...(host?.containers ? { containers: host.containers } : {}), ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), ...(host?.unsaid ? {} : { steps }),
     ...(detail ? { calls: run.calls.filter(call => call.step === undefined) } : {}) }
 }
 

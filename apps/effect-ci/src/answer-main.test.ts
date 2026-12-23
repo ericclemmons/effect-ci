@@ -90,7 +90,10 @@ const host = ({ always = false, names = [], asks = false, shared = false }: Opti
   const queue = async (revision: string) => { const made = await started(startQueueRun(environment, workflow, index, "app", "main", revision, answered)); return made ? execute(made) : "answered"; };
   const land = async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision, answered)); };
   const commit = (files: Partial<Record<"app.txt" | "smoke.txt" | "README.md", string>> = {}) => { const id = sha(`${name} ${count++}`); commits.set(id, { "app.txt": "v1", "smoke.txt": "1", "README.md": "1", ...files }); return id; };
-  return { commit, platform, queue, land, execute, live, asked, answered, index, workflow, created, environment,
+  return { commit, platform, queue, /** Main's coordinator fails its next call of `method`. */ branchFails: (method: "push") => {
+      const [state] = [...branches].filter(([id]) => /branch/.test(id) && /main/.test(id)).map(([, each]) => each as BranchState), works = state!.push.bind(state!);
+      state![method] = async () => { state![method] = works; throw Error("the object restarted"); };
+    }, land, execute, live, asked, answered, index, workflow, created, environment,
     /** Queued, landed, and main's run done. */
     push: async (revision: string) => { const checked = await queue(revision), made = await land(revision); return [checked, made ? await execute(made) : "answered"]; },
     branch: async (revision: string, name = "feature") => { const made = await started(startArtifactsBranchRun(environment, workflow, index, "app", `refs/heads/${name}`, revision, answered)); return made ? execute(made) : "answered"; },
@@ -189,6 +192,48 @@ test("a commit with other source has nothing left to run on main only when the q
   const made = await land(commit({ "app.txt": "v3" }));
   assert.ok(made, "the queue never ran it, and main's last pass is of other source");
   assert.deepEqual(await execute(made), ["test"]);
+});
+
+for (const shared of [true, false]) test(`right after a source change lands${shared ? ", which the queue answered for main" : ""}: an empty commit and a README change run nothing, another change runs again`, async () => {
+  const { commit, push, live } = host({ shared }), rest = shared ? [] : ["ship", "smoke"], two = { "app.txt": "v2" };
+  await push(commit());
+  assert.deepEqual(await push(commit(two)), [["test"], shared ? "answered" : ["ship"]]);
+  assert.deepEqual(await push(commit(two)), none, "an empty commit");
+  assert.deepEqual(await push(commit({ ...two, "README.md": "2" })), none, "a README change");
+  assert.deepEqual(await push(commit({ "app.txt": "v3" })), [["test"], shared ? "answered" : ["ship"]]);
+  assert.deepEqual(await push(commit({ "app.txt": "v3" })), none);
+  if (rest.length) assert.deepEqual(live, ["v1", "v2", "v3"]);
+});
+
+test("a file changed and changed back is checked again each time, also when the queue answers for main", async () => {
+  const { commit, push } = host({ shared: true }), one = {}, two = { "app.txt": "v2" };
+  await push(commit(one));
+  for (const files of [two, one, two]) {
+    assert.deepEqual(await push(commit(files)), [["test"], "answered"]);
+    assert.deepEqual(await push(commit(files)), none);
+  }
+});
+
+test("a landing main's list can't take gets a run", async () => {
+  const { commit, push, created, branchFails } = host({ shared: true }), two = { "app.txt": "v2" };
+  await push(commit());
+  branchFails("push");
+  const runs = created.length;
+  assert.deepEqual(await push(commit(two)), [["test"], []], "a run, which takes the queue's pass");
+  assert.equal(created.length, runs + 2);
+  assert.deepEqual(await push(commit(two)), none);
+});
+
+test("main's list: a commit missing from it has everything after it, and one that landed twice hides nothing", async () => {
+  const state = new BranchState(storage()), attempt = (commit: string) => ({ id: `${commit}\nkey`, run: commit, key: "key", step: "step", label: "test", commit, state: "running", countsFor: [] }) as never;
+  const since = async (commit: string) => { await state.start(attempt(commit)); await state.update(`${commit}\nkey`, { state: "passed" }); return (await state.since(`${commit}\nkey`))?.commits; };
+  await state.push("a"); await state.push("b");
+  assert.deepEqual(await since("missing"), ["a", "b"]);
+  assert.deepEqual(await since("a"), ["b"]);
+  await state.push("b"); assert.deepEqual(await since("a"), ["b"], "its run started after it was answered");
+  await state.push("c"); await state.push("b");
+  assert.deepEqual(await since("a"), ["b", "c", "b"]);
+  assert.equal(await state.head(), "c", "only forward");
 });
 
 test("main is answered by its last run started, once it is green and every other run there ended", async t => {
