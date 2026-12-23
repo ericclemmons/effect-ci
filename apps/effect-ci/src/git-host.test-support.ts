@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import { basename, join } from "node:path";
 import { runWithDeadline } from "./deadline.test-support.ts";
-import type { Answered } from "./artifacts-push.ts";
+import type { Answered, RunIndex } from "./artifacts-push.ts";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { gitReader } from "./git-reader.test-support.ts";
 import { memoryQueues } from "./merge-queue.ts";
@@ -63,8 +63,10 @@ export interface StorageOptions {
   readonly calls?: boolean;
   /** What a run's Workflow says it did, before how it ended. */
   readonly told?: (id: string) => ReadonlyArray<object>;
-  /** The steps of a "ship" run that ask, all at once, with their questions. */
-  readonly questions?: Readonly<Record<string, string>>;
+  /** Where the host keeps a commit's newest attempt: without one, a failed run isn't run again. */
+  readonly index?: RunIndex;
+  /** What a "ship" run asks, all at once: a step and its question. */
+  readonly questions?: (run: string) => ReadonlyArray<readonly [step: string, title: string]>;
   /** How long a run's event stream takes to say its first event, in ms. */
   readonly eventsAfter?: number;
   /** Whether an earlier run answers a commit, so that it needs none. */
@@ -203,13 +205,13 @@ export const setup = async (options: StorageOptions = {}) => {
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
-  const questions = Object.entries(options.questions ?? { deploy: "Ship it?" }), asking = new Set<string>(), answers = new Map<string, number>();
+  const questionsOf = options.questions ?? (() => [["deploy", "Ship it?"]] as const), asking = new Set<string>(), answers = new Map<string, number>();
   const asked = (id: string): object[] => {
     if (states.get(id) === "waiting") asking.add(id);
-    return !asking.has(id) ? [] : questions.flatMap(([step, title], n) => [
-      { eventId: 2 * n + 1, type: "step_completed", timestamp: Date.now(), stepName: `approval:request:${step}-1`, output: { approval: { requestId: `${step}-request`, stepId: step, title, summary: "Lint and build passed.", path: `runs/${id}/approvals/${step}-request` } } },
-      { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}-1` },
-      ...(answers.has(`${id} ${step}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}`), stepName: `approval:${step}-1` }] : []),
+    return !asking.has(id) ? [] : questionsOf(id).flatMap(([step, title], n) => [
+      { eventId: 2 * n + 1, type: "step_completed", timestamp: Date.now(), stepName: `approval:request:${step}${n || ""}-1`, output: { approval: { requestId: `${step}${n || ""}-request`, stepId: step, title, summary: "Lint and build passed.", path: `runs/${id}/approvals/${step}${n || ""}-request` } } },
+      { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}${n || ""}-1` },
+      ...(answers.has(`${id} ${step}${n || ""}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}${n || ""}`), stepName: `approval:${step}${n || ""}-1` }] : []),
     ]);
   };
   /** Whoever reads a waiting run's events hears of its answer as it comes. */
@@ -222,7 +224,7 @@ export const setup = async (options: StorageOptions = {}) => {
       asked(id).forEach(send);
       listeners.set(id, (listeners.get(id) ?? new Set()).add(() => {
         const passed = states.get(id) === "complete";
-        if (passed) for (const [step] of questions) send({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } });
+        if (passed) for (const step of new Set(questionsOf(id).map(([step]) => step))) send({ type: "step_completed", timestamp: Date.now(), stepName: `check:"${step}"-1`, output: { check: step, result: "passed" } });
         if (states.get(id) !== "waiting") send({ type: passed ? "workflow_completed" : "workflow_errored", timestamp: Date.now() });
       }));
     }
@@ -239,7 +241,7 @@ export const setup = async (options: StorageOptions = {}) => {
       decisions.push({ path: request.url!, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}), body: decision });
       const [, id, step] = approval as unknown as [string, string, string];
       answers.set(`${id} ${step}`, Date.now());
-      if (decision.decision === "rejected" || questions.every(([step]) => answers.has(`${id} ${step}`))) states.set(id, decision.decision === "approved" ? "complete" : "errored");
+      if (decision.decision === "rejected" || questionsOf(id).every(([step], n) => answers.has(`${id} ${step}${n || ""}`))) states.set(id, decision.decision === "approved" ? "complete" : "errored");
       listeners.get(id)?.forEach(tell => tell());
       return void response.writeHead(200).end("{}");
     }
@@ -257,7 +259,7 @@ export const setup = async (options: StorageOptions = {}) => {
     } } : {};
     const answer = await gitEndpoint(new Request(`http://${request.headers.host}${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      ...calls, environment, workflow, queue, pollMs: 20, ...(options.answered ? { answered: options.answered } : {}),
+      ...calls, environment, workflow, queue, pollMs: 20, ...(options.index ? { index: options.index } : {}), ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();

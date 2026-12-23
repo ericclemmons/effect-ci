@@ -211,17 +211,20 @@ export const pushApprovalMarker = "::effect-ci-push-approval::"
 
 const shellWord = (value: string) => /^[A-Za-z0-9_][\w./:@%+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
 
-/** What a waiting question is asked about, for the command that answers it. */
+/** The one question a command answers: this request, of this run. Another run of the same commit may ask the same, or something else. */
+export const questionCode = (run: string, requestId: string): string => createHash("sha256").update(`${run}\n${requestId}`).digest("hex").slice(0, 6)
+
+/** What `ci approve` answers a waiting question by. */
 export interface Asked {
   readonly commit: string
   /** Unless it is the protected branch, where `ci approve` looks first. */
   readonly branch?: string
-  /** The question's name: only for a run that asked more than one, so that a yes never answers another. */
-  readonly question?: string
+  /** Its `questionCode`. */
+  readonly code: string
 }
 /** The command that passes on a person's answer. It is there to be copied into a shell. */
-export const answerCommand = (answer: "approve" | "reject", { commit, branch, question }: Asked): string =>
-  ["ci", answer, commit.slice(0, 7), ...(question === undefined ? [] : [shellWord(question)]), ...(branch === undefined ? [] : ["--branch", shellWord(branch)])].join(" ")
+export const answerCommand = (answer: "approve" | "reject", { commit, branch, code }: Asked): string =>
+  `ci ${answer} ${commit.slice(0, 7)}.${code}${branch === undefined ? "" : ` --branch ${shellWord(branch)}`}`
 /** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their answer. */
 export const answerLines = (asked: Asked): ReadonlyArray<string> => [
   "🤖 A person decides: ask them, and don't answer for them.",
@@ -234,9 +237,6 @@ export interface RunQuestion {
   readonly requestId: string
   readonly stepId: string
   readonly title: string
-  /** The host's route that answers it. */
-  readonly path: string
-  readonly detailsUrl?: string
   /** When its answer came. Without one it still waits, unless the run ended. */
   readonly answeredAt?: number
 }
@@ -251,9 +251,9 @@ export const runQuestions = (events: Iterable<{ readonly type?: string; readonly
       if (type !== "step_completed") continue
       let value = output
       if (typeof value === "string") { try { value = JSON.parse(value) } catch { continue } }
-      const { requestId, stepId, title, path, detailsUrl } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
-      if (typeof requestId !== "string" || typeof stepId !== "string" || typeof title !== "string" || typeof path !== "string" || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) continue
-      questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), path, ...(typeof detailsUrl === "string" ? { detailsUrl } : {}) })
+      const { requestId, stepId, title } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
+      if (typeof requestId !== "string" || typeof stepId !== "string" || typeof title !== "string") continue
+      questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " ") })
       continue
     }
     const question = questions.get(name)

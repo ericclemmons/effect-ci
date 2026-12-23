@@ -524,7 +524,7 @@ Enter leaves the run waiting, and the push keeps following it; main already move
 Ctrl-C undoes nothing. Answer it later with `ci approve`, or `ci reject`:
 
 ```console
-$ ci approve 99e6ae4
+$ ci approve 99e6ae4.3fa92c
 Approved: Ship it? for 99e6ae4 on main
 99e6ae4 on main: run https://<host>/runs/<run>
 …
@@ -532,9 +532,9 @@ Approved: Ship it? for 99e6ae4 on main
 ```
 
 It uses your sign-in to the host, follows the run to its end, and exits 1 when that fails.
-Without a commit it takes `HEAD`. A run on another branch than the protected one needs
-`--branch <name>`, unless you have it checked out. When a run asked more than one question it answers
-nothing and prints the command for each, such as `ci approve 99e6ae4 'Ship it?'`.
+The push prints the command: the commit, and the one question it answers. So a late yes never
+answers another question. `ci approve` alone answers nothing, and lists the command of each question
+that `HEAD` waits on.
 
 Without the CLI, the link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
@@ -556,7 +556,7 @@ remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   View on Cloudflare: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
 remote: effect-ci: 🤖 99e6ae4 is on main. Its run waits up to 7 days for a person: ask them "Ship it?", and don't answer for them.
-remote: effect-ci:    Only after their yes: ci approve 99e6ae4   (their no: ci reject 99e6ae4)
+remote: effect-ci:    Only after their yes: ci approve 99e6ae4.3fa92c   (their no: ci reject 99e6ae4.3fa92c)
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,
@@ -678,7 +678,7 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci approve [<commit>] [<question>] [--branch <branch>] [--to <remote>]` | Pass on a person's yes to the question the commit's run waits on, and follow the run to its end ([approvals](#approvals)). `ci reject` passes on a no. |
+| `ci approve <commit>.<question> [--branch <branch>] [--to <remote>]` | Pass on a person's yes to a question the commit's run waits on, and follow the run to its end ([approvals](#approvals)). Without the question it lists those that wait. `ci reject` passes on a no. |
 | `ci profile [<run or commit>]` | Show where CI's time went: every call, the commands inside a script with their times, and the time no call covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
 | `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |
 | `ci profile [<run or commit>] [<step>] --format=otlp` | The same run as an OpenTelemetry trace (OTLP JSON), for any viewer that opens one, such as Jaeger: `ci profile --format=otlp > trace.json`. The run, its steps, their calls and the commands inside a script, with OpenTelemetry's own names for CI (`cicd.pipeline.*`), and `effect_ci.reused` and `effect_ci.why`. It is only printed, never sent anywhere. A reused step has only the time it took to find out. |

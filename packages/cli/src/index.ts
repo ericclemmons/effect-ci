@@ -643,23 +643,24 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
     ...(unpushed ? { alongside: current } : {}) })
 }
 
-/** `ci approve [commit] [question]`, `ci reject …`: pass on a person's answer to the question a commit's run waits on,
+/** `ci approve <commit>.<question>`, `ci reject …`: pass on a person's answer to the question a commit's run waits on,
  * then follow the run to its end. The same route and sign-in as the question `ci push` asks in a terminal. */
 const runAnswer = async (command: "approve" | "reject", input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
-  const usage = `Use ci ${command} [<commit>] [<question>] [--branch <branch>] [--to <git remote>]`
+  const usage = `Use ci ${command} <commit>.<question> [--branch <branch>] [--to <git remote>]`
   const { values, positionals } = (() => {
     try { return parseArgs({ args: [...input], options: { format: { type: "string" }, branch: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }) }
     catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`) }
   })()
-  if (values.help) return console.log(`Usage: ci ${command} [<commit>] [<question>] [--branch <branch>] [--to <git remote>] [--format=text|json]
+  if (values.help) return console.log(`Usage: ci ${command} [<commit>[.<question>]] [--branch <branch>] [--to <git remote>] [--format=text|json]
 
 Pass on a person's ${command === "approve" ? "yes" : "no"} to the question a commit's run waits on, then follow the run
-to its end: exit 1 when it fails. The commit is HEAD unless named. Its run on the
-protected branch comes first, then the checked-out branch's; --branch names another.
-A run that asked more than one question needs the question's name.`)
-  if (positionals.length > 2 || values.format !== undefined && values.format !== "text" && values.format !== "json") throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, usage)
+to its end: exit 1 when it fails. The push that asked prints the command, such as
+ci ${command} 7b3e19d.3fa92c. Without the question it answers nothing and lists the commands
+of those that wait. The commit's run on the protected branch comes first, then the
+checked-out branch's; --branch names another.`)
+  if (positionals.length > 1 || values.format !== undefined && values.format !== "text" && values.format !== "json") throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, usage)
   const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
-  const [asked = "HEAD", question] = positionals, began = Date.now()
+  const [asked = "HEAD"] = positionals, began = Date.now(), [, named = asked, code] = /^(.+)\.([0-9a-f]{6})$/.exec(asked) ?? []
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `ci ${command} runs inside a Git repository`)
   const connection = hostConnection(cwd), origin = new URL(connection.remoteUrl).origin
@@ -668,10 +669,10 @@ A run that asked more than one question needs the question's name.`)
   const env = hostGitEnvironment(origin)
   const main = remoteHead(root, target, env)?.defaultBranch
   if (!main) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch`)
-  const find = () => gitOptional(root, "rev-parse", "--verify", "--quiet", "--end-of-options", `${asked}^{commit}`)
+  const find = () => gitOptional(root, "rev-parse", "--verify", "--quiet", "--end-of-options", `${named}^{commit}`)
   // The host may have landed it as another commit than the one pushed, which this clone doesn't have yet.
   const revision = find() ?? (gitFetch(root, target, `refs/heads/${values.branch ?? main}`, env), find())
-  if (!revision) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `There is no one commit ${asked} here or on ${values.branch ?? main}. ${usage}`)
+  if (!revision) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `There is no one commit ${named} here or on ${values.branch ?? main}. ${usage}`)
   const short = revision.slice(0, 7), current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   const branches = values.branch ? [values.branch] : [...new Set([main, ...(current ? [current] : [])])]
   for (const branch of branches) {
@@ -682,19 +683,16 @@ A run that asked more than one question needs the question's name.`)
     let answering: Promise<object> | undefined
     const answer = async (id: string) => {
       const { waiting, questions } = await (await import("./answer.ts")).questionsOf(`${origin}/runs/${id}/events`, connection.requestHeaders)
-      const on = { commit: revision, ...(branch === main ? {} : { branch }) }, names = new Set(questions.map(({ stepId, title }) => `${stepId}\n${title}`))
-      const chosen = question === undefined ? waiting : waiting.filter(({ title, stepId }) => title === question || stepId === question)
-      const said = question === undefined ? questions : questions.filter(({ title, stepId }) => title === question || stepId === question)
-      if (!waiting.length || !chosen.length && said.length)
-        return { answered: null, note: said.length ? `${said.map(({ title }) => title).join(", ")} for ${short} on ${branch} was answered before: nothing sent` : `Nothing waits for an answer for ${short} on ${branch}: nothing sent` }
-      if (chosen.length !== 1 || question === undefined && names.size > 1) {
-        const same = new Set(waiting.map(({ title }) => title)).size < waiting.length
-        const commands = waiting.map(({ title, stepId }) => ({ stepId, title, command: CIInternal.answerCommand(command, { ...on, question: same ? stepId : title }) }))
-        throw new CliFailure("CI_APPROVAL_AMBIGUOUS", ExitCode.workflowFailure,
-          `Nothing was answered: name the question ${short} on ${branch} waits on.\n${commands.map(({ title, command }) => `  ${title}  ${command}`).join("\n")}`, { waiting: commands })
+      const chosen = questions.find(({ requestId }) => CIInternal.questionCode(id, requestId) === code)
+      if (!waiting.length)
+        return { answered: null, note: chosen ? `${chosen.title} for ${short} on ${branch} was answered before: nothing sent` : `Nothing waits for an answer for ${short} on ${branch}: nothing sent` }
+      if (!chosen || !waiting.includes(chosen)) {
+        const commands = waiting.map(({ title, stepId, requestId }) => ({ stepId, title, command: CIInternal.answerCommand(command, { commit: revision, ...(branch === main ? {} : { branch }), code: CIInternal.questionCode(id, requestId) }) }))
+        throw new CliFailure("CI_APPROVAL_UNNAMED", ExitCode.workflowFailure,
+          `Nothing was answered: ${chosen ? `${chosen.title} was answered before` : code ? `no question of ${short} on ${branch} is ${asked}` : "say which question"}. It waits on:\n${commands.map(({ title, command }) => `  ${title}  ${command}`).join("\n")}`, { waiting: commands })
       }
-      const [{ path, title, stepId }] = chosen as [CIInternal.RunQuestion], decision = command === "approve" ? "approved" : "rejected"
-      const { ok, late, status } = await sendDecision(new URL(`/${path}`, origin), decision, { headers: connection.requestHeaders })
+      const { requestId, title, stepId } = chosen, decision = command === "approve" ? "approved" : "rejected"
+      const { ok, late, status } = await sendDecision(new URL(`/runs/${id}/approvals/${encodeURIComponent(requestId)}`, origin), decision, { headers: connection.requestHeaders })
       if (!ok && !late) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Could not record the answer (${status}): ${title} still waits`)
       return ok ? { answered: { decision, title, stepId }, note: `${decision === "approved" ? "Approved" : "Rejected"}: ${title} for ${short} on ${branch}` } : { answered: null, note: `${title} for ${short} on ${branch}: ${late}` }
     }
@@ -877,8 +875,8 @@ Usage:
                                 (on the default branch: it moves only once the commit passed)
   ci merge [-m <message>] [--into <branch>] [--to <git remote>]
                                 Squash this branch onto the default branch (pushing it first), only once it passed
-  ci approve [<commit>]         Pass on a person's yes to the question its run waits on, and follow the run
-  ci reject [<commit>]          The same with their no
+  ci approve <commit>.<question>  Pass on a person's yes to a question a run waits on, and follow the run
+  ci reject <commit>.<question>   The same with their no
   ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
   ci oidc [--service https://your-ci-host]
   ci oidc -- <deploy command>

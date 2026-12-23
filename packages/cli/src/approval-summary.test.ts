@@ -63,18 +63,18 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
   assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  View on Cloudflare: ${detailsUrl}\n`)
 })
 
-test("the command that answers a run is safe to copy into a shell, whatever a branch or a question is called", () => {
+test("the command that answers a run is safe to copy into a shell, whatever a branch is called", () => {
   const commit = "7b3e19d".padEnd(40, "0")
-  assert.equal(CIInternal.answerCommand("approve", { commit }), "ci approve 7b3e19d")
-  assert.equal(CIInternal.answerCommand("reject", { commit, branch: "feat/x", question: "Ship it?" }), "ci reject 7b3e19d 'Ship it?' --branch feat/x")
+  assert.equal(CIInternal.answerCommand("approve", { commit, code: "3fa92c" }), "ci approve 7b3e19d.3fa92c")
+  assert.equal(CIInternal.answerCommand("reject", { commit, code: "3fa92c", branch: "feat/x" }), "ci reject 7b3e19d.3fa92c --branch feat/x")
   for (const text of ["x; rm -rf .", "$(id)", "`id`", "it's $HOME", "a\"b", "--to"]) {
-    const command = CIInternal.answerCommand("approve", { commit, question: text, branch: text })
-    assert.deepEqual(spawnSync("bash", ["-c", `ci() { printf '%s\\n' "$@"; }; ${command}`], { encoding: "utf8" }).stdout.split("\n"), ["approve", "7b3e19d", text, "--branch", text, ""])
+    const command = CIInternal.answerCommand("approve", { commit, code: "3fa92c", branch: text })
+    assert.deepEqual(spawnSync("bash", ["-c", `ci() { printf '%s\\n' "$@"; }; ${command}`], { encoding: "utf8" }).stdout.split("\n"), ["approve", "7b3e19d.3fa92c", "--branch", text, ""])
   }
 })
 
 test("a run's questions: open until answered, and open again after something that was no answer", () => {
-  const ask = (step: string, title: string) => ({ type: "step_completed", stepName: `approval:request:${step}:${step}-1`, timestamp: 1, output: { approval: { requestId: `ci:${step}:${step}`, stepId: step, title, path: `runs/r/approvals/${step}` } } })
+  const ask = (step: string, title: string) => ({ type: "step_completed", stepName: `approval:request:${step}:${step}-1`, timestamp: 1, output: { approval: { requestId: `ci:${step}:${step}`, stepId: step, title } } })
   const wait = (type: string, step: string, timestamp: number, again = "") => ({ type: `wait_${type}`, stepName: `approval:${step}:${step}${again}-1`, timestamp })
   const open = (events: Parameters<typeof CIInternal.runQuestions>[0]) => CIInternal.runQuestions(events).map(({ stepId, answeredAt }) => [stepId, answeredAt])
   const both = [ask("deploy", "Ship it?"), wait("started", "deploy", 2), ask("announce", "Tell them?"), wait("started", "announce", 2)]

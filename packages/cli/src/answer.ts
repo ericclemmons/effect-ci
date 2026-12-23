@@ -4,7 +4,7 @@ import { parseEvents, type RunEvent } from "./profile.ts"
 /** The questions a run asked so far, and those that still wait. A run's event stream says what happened, then stays open:
  * once it is quiet, that was all. Its first event may take a few seconds. */
 export const questionsOf = async (url: string, headers: () => Promise<HeadersInit>, quietMs = 1000, firstMs = 10_000) => {
-  const response = await fetch(url, { headers: await headers(), signal: AbortSignal.timeout(30_000) })
+  const response = await fetch(url, { headers: await headers(), redirect: "error", signal: AbortSignal.timeout(30_000) })
   if (!response.ok || !response.body) throw new Error(`Could not read the run's questions (${response.status}); nothing was answered`)
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader(), events: RunEvent[] = []
   for (let buffer = ""; ;) {

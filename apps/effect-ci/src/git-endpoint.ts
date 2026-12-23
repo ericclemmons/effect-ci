@@ -650,10 +650,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   const asked = new Set<string>();
   /** With `leave`: each step's last request, shown at the end if nobody answered it. */
   const open = new Map<string, PushApproval>();
-  /** The names of all it asked. */
-  const questions = new Set<string>();
-  /** A second question makes the short command ambiguous: a yes to the first could then answer it. */
-  const askedOf = (approval: PushApproval): CIInternal.Asked => ({ commit: of.commit, ...(of.protected ? {} : { branch: of.branch }), ...(questions.size > 1 ? { question: approval.title } : {}) });
+  const askedOf = (approval: PushApproval): CIInternal.Asked => ({ commit: of.commit, ...(of.protected ? {} : { branch: of.branch }), code: CIInternal.questionCode(instanceId, approval.requestId) });
   let heard = Date.now();
   const left = () => leave && Date.now() - heard >= (leave.ms ?? quietMs) ? (context.ran?.waiting(instanceId) ?? []).flatMap(step => open.get(step) ?? []) : [];
   // An error's lines already shown: a check's error comes again in the run's (#839).
@@ -723,7 +720,6 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
-          questions.add(`${approval.stepId}\n${approval.title}`);
           if (leave) open.set(approval.stepId, approval);
           else for (const text of approvalLines(approval, askedOf(approval), context.tellCalls)) progress(text);
         }

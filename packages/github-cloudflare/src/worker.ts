@@ -435,7 +435,7 @@ const answeredBefore = async (instance: WorkflowInstance, requestId: string, sen
   const question = () => CIInternal.runQuestions(events).find(question => question.requestId === requestId)
   for (const until = Date.now() + 5000; Date.now() < until;) {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const next = await Promise.race([subscription.next(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1000) })])
+    const next = await Promise.race([subscription.next(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), events.length ? 1000 : until - Date.now()) })])
     clearTimeout(timer)
     if (!next || next.done) break
     events.push(next.value)
