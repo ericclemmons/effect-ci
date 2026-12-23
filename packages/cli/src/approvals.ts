@@ -246,6 +246,8 @@ export interface PushApproval extends PromptableApproval {
   readonly detailsUrl?: string
   /** What answers it with the person's own `cf`. */
   readonly event?: CIInternal.ApprovalEvent
+  /** The push ends and leaves the run waiting: nothing is asked here. */
+  readonly left?: true
 }
 
 const optional = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined
@@ -262,7 +264,7 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
   try { new URL(url); new URL(runUrl) } catch { return undefined }
   const [approveLabel, rejectLabel, detailsUrl] = [value.approveLabel, value.rejectLabel, value.detailsUrl].map(optional)
   return { requestId, stepId, title, summary, url, runUrl, ...(detailsUrl ? { detailsUrl } : {}), ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}),
-    ...(value.event ? { event: value.event as CIInternal.ApprovalEvent } : {}) }
+    ...(value.event ? { event: value.event as CIInternal.ApprovalEvent } : {}), ...(value.left === true ? { left: true } : {}) }
 }
 
 /** A pushed run's request and the one link that answers it, as the host's Git output shows them. */

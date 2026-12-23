@@ -108,7 +108,7 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   await until("no", waiting(2))
   await call({ op: "send", id: "no", type: question, payload: "no" })
   const refused = await until("no", seen => seen.status.status === "errored")
-  assert.match(refused.status.error!.message, /deploy web was rejected by Cloudflare dashboard/)
+  assert.match(refused.status.error!.message, /deploy web was rejected by someone signed in to Cloudflare/)
 })
 
 test("a machine is kept for a quick answer, and one that comes while it is being saved counts once, for that question", { timeout: 60_000 }, async t => {
@@ -141,7 +141,7 @@ test("only a clear yes is a yes, and a name is one short line", () => {
   for (const no of ["no", "No", "rejected", { decision: "rejected" }, { decision: "no" }]) assert.equal(says(no), "rejected", JSON.stringify(no))
   for (const unclear of [{ actor: "x" }, { approved: false }, { decision: "" }, { decision: null }, { decision: "maybe" }, "nope", "ok?", false, true, 0, 1, [], ["yes"]])
     assert.equal(says(unclear), undefined, JSON.stringify(unclear))
-  assert.equal(approvalAnswer("yes")!.actor, "Cloudflare dashboard")
+  assert.equal(approvalAnswer("yes")!.actor, "someone signed in to Cloudflare")
   assert.equal(approvalAnswer({ decision: "approved", actor: " \u001b[2J\n" })!.actor, "[2J")
   assert.equal(approvalAnswer({ decision: "approved", actor: `ada\n✓ deployed ${"x".repeat(500)}` })!.actor.length, 100)
 })
