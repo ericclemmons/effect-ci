@@ -1533,9 +1533,11 @@ test("a run that waits for an approval asks it, whatever the workflow does with 
     ["looked at as a result", "const end = yield* Effect.exit(release); if (Exit.isFailure(end)) yield* notify", yes, released],
     ["tried again", "yield* release.pipe(Effect.retry({ times: 2 }))", yes, released],
     ["a step with retries", 'yield* CI.step("again", function* () { yield* release }, { retries: { limit: 2, delay: 0 } })', yes, released],
-    ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    // Both are in this one folder: the release keeps its turn while it waits, so nothing changes the files it ships.
+    ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "asked", "released", "slow", "slow too", "smoked"]],
     ["given up on", 'yield* release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify))', yes, released],
-    ["given up on, beside another step", 'yield* CI.all([release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify)), slowUntilThen])', yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    // A step's own command doesn't wait for a turn. It runs again with the step, after the answer.
+    ["given up on, beside a command", 'yield* CI.step("all", function* () { yield* CI.all([release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify)), untilThen]) })', yes, ["shipped", "slow", "asked", "released", "smoked"]],
     // Cleanup runs when the run stops to wait, and again at its end (packages/ci/APPROVAL.md).
     ["with cleanup", "yield* release.pipe(Effect.ensuring(Effect.ignore(cleanup)))", yes, ["shipped", "cleaned", "asked", "released", "cleaned", "smoked"]],
     ["a no ends the run", "yield* release.pipe(Effect.catch(() => notify))", no, ["shipped", "asked"]],
@@ -1554,7 +1556,7 @@ const step = (id: string, text: string) => CI.step(id, function* () { yield* run
 const notify = step("notify", "notified"), cleanup = CI.always(step("cleanup", "cleaned"))
 const tooSlow = step("too slow", "slow too")
 const slow = CI.step("slow", function* () { yield* run("sleep 1; echo slow >> ${log}"); yield* tooSlow })
-const slowUntilThen = CI.step("slow", function* () { yield* run("until [ -e ${log}.gave-up ]; do sleep 0.1; done; echo slow >> ${log}"); yield* tooSlow })
+const untilThen = run("grep -q slow ${log} || { until [ -e ${log}.gave-up ]; do sleep 0.1; done; echo slow >> ${log}; }")
 const asking = Deferred.makeUnsafe<void>()
 const approve = CI.step("approve", function* () { yield* Deferred.succeed(asking, undefined); yield* CI.approval({ title: "${title}" }) })
 // What Effect.timeout does, but counted from the question, and only before the answer: the release takes as long as it needs.
