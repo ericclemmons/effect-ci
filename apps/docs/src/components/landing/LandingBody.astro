@@ -444,6 +444,8 @@ const eventLights = [
   /* The theme leads, its features follow: one big heading per theme, smaller ones inside it. */
   .chapter { display: grid; gap: .5rem; margin: 6rem 0 0; padding-top: 2.2rem; border-top: 2px solid var(--nb-foreground); font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
   .chapter em { font-style: normal; font-weight: 450; color: var(--nb-muted-foreground); font-size: clamp(1.1rem, 1.8vw, 1.3rem); line-height: 1.35; letter-spacing: -.01em; }
+  /* The docs link of a section without a title sits at the end of this line: keep its room free. */
+  .chapter:has(+ :global(.bare)) em { padding-right: 4.5rem; }
   .chapters :global(.nb-code-figure) { margin: 0; }
   .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; overflow: visible !important; white-space: pre-wrap !important; overflow-wrap: anywhere; }
   .chapters :global(pre.astro-code :is(code, code *)) { white-space: inherit !important; }
