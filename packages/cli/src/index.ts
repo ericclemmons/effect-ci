@@ -6,7 +6,7 @@ import { clonedDefaultBranch, gitFetch, gitPush, projectRemote, pushUntilFound, 
 import type { RunEvent, Timeline } from "./profile.ts"
 import type { PushedChecks, PushTimes } from "./push-times.ts"
 import { vitePlusAvailable, vitePlusTasks } from "./vite-plus.ts"
-import { cacheRoot, traceBinary } from "@effect-ci/ci/trace"
+import { cacheRoot, traceBinary, tracedEnvironment } from "@effect-ci/ci/trace"
 import { environmentCheckCache, hostTrustedCheckCache } from "./check-evidence.ts"
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
@@ -934,7 +934,8 @@ const projectName = (root: string): string => {
   return basename(root) || "ci"
 }
 
-const inferJavaScriptProgram = (root: string): Program => {
+/** `asked`: the names a run was asked for. */
+const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = []): Program => {
   const manifestPath = join(root, "package.json")
 
   if (!existsSync(manifestPath)) {
@@ -952,12 +953,16 @@ const inferJavaScriptProgram = (root: string): Program => {
     readonly devDependencies?: Readonly<Record<string, string>>
   }
   let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {} }
-  if (manifest.dependencies?.["vite-plus"] || manifest.devDependencies?.["vite-plus"]) {
+  // A script's step is the same whatever vite.config.ts says. Under a tracer, as on a host, a script runs as itself, not
+  // through Vite+: loading that file would take 0.6 s there and count as a file every check read.
+  const scriptsOnly = tracedEnvironment() && asked.length > 0 && asked.every(name => Object.hasOwn(manifest.scripts ?? {}, name))
+  if (!scriptsOnly && (manifest.dependencies?.["vite-plus"] || manifest.devDependencies?.["vite-plus"])) {
+    const began = Date.now()
     try { tasks = vitePlusTasks(root) }
     catch (error) {
       throw new CliFailure("CI_VITE_PLUS_CONFIG_INVALID", ExitCode.usage,
         `Cannot discover Vite+ tasks. Install project dependencies and check vite.config.ts. ${error instanceof Error ? error.message : String(error)}`)
-    }
+    } finally { CIInternal.recordCall("load vite.config.ts", began) }
   }
   const names = [...Object.keys(manifest.scripts ?? {}), ...tasks.names]
 
@@ -1536,7 +1541,7 @@ export const runCli = async (
       const invocation = parseInvocation(args, value => { format = value })
       if (invocation.command === "run") restoreEnvironment = CIInternal.hideEventVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
       let program: Program
-      try { program = inferJavaScriptProgram(resolve(cwd)) }
+      try { program = inferJavaScriptProgram(resolve(cwd), invocation.command === "run" ? invocation.targets : []) }
       catch (error) {
         if (invocation.help && error instanceof CliFailure &&
             ["CI_ZERO_CONFIG_UNSUPPORTED", "CI_ZERO_CONFIG_NO_TASKS"].includes(error.code)) {

@@ -18,7 +18,8 @@ export interface SlotWaiter {
 }
 
 export interface BudgetState {
-  readonly leases: Record<string, { readonly instance: string; readonly at: number }>;
+  /** `until`: taken before its run asked (`slotAhead`), and free again then unless the run asks. */
+  readonly leases: Record<string, { readonly instance: string; readonly at: number; readonly until?: number }>;
   readonly waiting: Array<SlotWaiter>;
 }
 
@@ -32,7 +33,10 @@ export const slotLease = 3 * 60 * 60_000;
 
 /** A slot for `key` now (true), or a place in the queue (false). Asking again changes nothing. */
 export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number, turn = 1, main = false): boolean => {
-  if (state.leases[key]) return true;
+  if (state.leases[key]) {
+    if (state.leases[key].until) state.leases[key] = { instance, at: now };
+    return true;
+  }
   if (state.waiting.some(waiter => waiter.key === key)) return false;
   if (Object.keys(state.leases).length < cap && !state.waiting.length) {
     state.leases[key] = { instance, at: now };
@@ -42,6 +46,16 @@ export const acquireSlot = (state: BudgetState, cap: number, key: string, instan
   state.waiting.splice(place < 0 ? state.waiting.length : place, 0, { key, instance, ...(turn > 1 ? { turn } : {}), ...(main ? { main } : {}) });
   return false;
 };
+
+/** A slot for a check whose run will ask for it soon: only one that is free with nobody waiting. */
+export const slotAhead = (state: BudgetState, cap: number, key: string, instance: string, now: number, keepMs: number): boolean => {
+  if (state.leases[key] || state.waiting.length || Object.keys(state.leases).length >= cap) return false;
+  state.leases[key] = { instance, at: now, until: now + keepMs };
+  return true;
+};
+
+/** When a slot nobody freed is reclaimed. */
+export const slotEnds = ({ at, until }: BudgetState["leases"][string], lease = slotLease) => until ?? at + lease;
 
 /** Grants freed slots to waiters, in their order: the runs to tell. */
 const grant = (state: BudgetState, cap: number, now: number): Array<SlotWaiter> => {
@@ -64,7 +78,7 @@ export const releaseSlot = (state: BudgetState, cap: number, key: string, now: n
 
 /** Slots held longer than `lease` (their run died without freeing them) are reclaimed. */
 export const expireSlots = (state: BudgetState, cap: number, lease: number, now: number): Array<SlotWaiter> => {
-  for (const [key, { at }] of Object.entries(state.leases)) if (now - at > lease) delete state.leases[key];
+  for (const [key, held] of Object.entries(state.leases)) if (now > slotEnds(held, lease)) delete state.leases[key];
   return grant(state, cap, now);
 };
 

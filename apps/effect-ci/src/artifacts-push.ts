@@ -177,9 +177,9 @@ type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
  * A failed or stopped run is never reused. */
 const startRun = async (
   workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
-  existing: ExistingRun, repo: string, index?: RunIndex, extra: Pick<RemoteWorkflowParameters, "queue" | "mustRun"> = {},
+  existing: ExistingRun, repo: string, index: RunIndex | undefined, earlier: Asked | undefined, extra: Pick<RemoteWorkflowParameters, "queue"> = {},
 ): Promise<RunStart> => {
-  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision, ...extra };
+  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision, ...extra, ...mustRun(earlier) };
   const { own, current, state, finished } = existing;
   const failed = state === "errored" || state === "terminated";
   if (state && !(failed && index)) return { instanceId: current, started: false, ...finished };
@@ -190,6 +190,7 @@ const startRun = async (
   if (!extra.queue && ref.startsWith("refs/heads/")) await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
   try {
     await workflow.create({ id, params });
+    earlier?.startAhead?.(id);
     console.info("[artifacts-run]", { id, ref });
     prefetchRunCheckout(repository, repo, revision);
     return { instanceId: id, started: true };
@@ -320,7 +321,7 @@ export async function dispatchArtifactsPush(
   if (refused) return { skipped: refused };
   // Asked while the run starts: the push waits for nothing more.
   const tree = treeOf(environment, event.source.repoName, event.payload.after).catch(() => undefined);
-  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, mustRun(earlier));
+  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, earlier);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
   if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
   return { instanceId: result.instanceId, started: result.started };
@@ -420,9 +421,11 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
 
 /** The checks a push already asked about, that no earlier pass answers: the run it starts asks about the others only. */
 export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
-const mustRun = (earlier: MustRun | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
+/** What a push learned that no earlier run answers. `startAhead`: starts the Containers of `mustRun.ahead`, once the run `id` exists. */
+export type Asked = MustRun & { readonly startAhead?: (id: string) => void };
+const mustRun = (earlier: Asked | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
-export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | MustRun | undefined>;
+export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | Asked | undefined>;
 
 /** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
@@ -435,7 +438,7 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   const tree = treeOf(environment, repo, revision).catch(() => undefined);
-  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, mustRun(earlier));
+  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, earlier);
   if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
   return "retry" in result ? undefined : result;
 };
@@ -448,7 +451,7 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
   const [at, existing] = await Promise.all([known ?? repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref: queueRef(branch, revision), revision, queue: { base: branch } });
   if (earlier && "run" in earlier) return { instanceId: earlier.run, started: false, answered: earlier };
-  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch }, ...mustRun(earlier) });
+  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, earlier, { queue: { base: branch } });
   return "retry" in result ? undefined : result;
 };
 
@@ -468,6 +471,7 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
     const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision, ...mustRun(earlier) };
     await index?.startPlan?.(repo, ref, id);
     await workflow.create({ id, params });
+    earlier?.startAhead?.(id);
     console.info("[artifacts-run] landed", { id, branch, revision });
     pinBase(remote, repo, revision);
     retireInstalledSnapshots();
@@ -614,7 +618,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Taken back all the same: an unchecked commit never stays on the branch. Pushed again, it runs.
   const { refused } = queued.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
-  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, queued, repo, index, { queue: { base: defaultBranch } });
+  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, queued, repo, index, undefined, { queue: { base: defaultBranch } });
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
   console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, base, after, instanceId: started.instanceId });
   return { instanceId: started.instanceId, started: started.started, gated: true };

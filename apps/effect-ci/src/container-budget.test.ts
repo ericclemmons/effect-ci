@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acquireSlot, emptyBudget, expireSlots, releaseSlot } from "./container-budget.ts";
+import { acquireSlot, emptyBudget, expireSlots, releaseSlot, slotAhead } from "./container-budget.ts";
 
 // COST-GUARD: a host runs at most `cap` check Containers at once, across all its runs. A check past
 // the cap waits for a slot (the host sends its run an event); it never polls and never fails for it.
@@ -31,6 +31,22 @@ test("a slot whose run died without releasing it is reclaimed after its lease, n
   assert.deepEqual(expireSlots(state, 1, 60_000, 30_000), []);
   assert.deepEqual(expireSlots(state, 1, 60_000, 60_001), [{ key: "live:test", instance: "live" }]);
   assert.deepEqual(Object.keys(state.leases), ["live:test"]);
+});
+
+test("a push takes only a free slot for its run, for a minute; once the run asks, it is the run's", () => {
+  const state = emptyBudget();
+  assert.equal(slotAhead(state, 2, "a:test", "a", 0, 60_000), true);
+  assert.equal(slotAhead(state, 2, "b:test", "b", 0, 60_000), true);
+  assert.equal(slotAhead(state, 2, "c:test", "c", 0, 60_000), false, "none is free");
+  assert.equal(acquireSlot(state, 2, "a:test", "a", 5_000), true);
+  assert.equal(acquireSlot(state, 2, "d:test", "d", 5_000), false);
+  // b's run never asked: a check that waits gets its slot. a's is kept as any other.
+  assert.deepEqual(expireSlots(state, 2, 3_600_000, 60_001), [{ key: "d:test", instance: "d" }]);
+  assert.deepEqual(Object.keys(state.leases).sort(), ["a:test", "d:test"]);
+  acquireSlot(state, 2, "e:test", "e", 60_002);
+  releaseSlot(state, 3, "never-held", 60_003);
+  acquireSlot(state, 3, "f:test", "f", 60_004);
+  assert.equal(slotAhead(state, 4, "g:test", "g", 60_005, 60_000), false, "another check waits for one");
 });
 
 test("a lower cap after a redeploy grants nothing until enough slots free", () => {
