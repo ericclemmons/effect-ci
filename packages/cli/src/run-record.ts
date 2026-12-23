@@ -9,7 +9,8 @@ import type { Timeline, TimelineRow, Where } from "./profile.ts"
 
 /** Why a step ran. Undefined where nothing knows for certain. */
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
-  | { readonly reason: "first-run" | "failed-before" | "forced" }
+  /** `no-earlier-pass`: a host knows of no pass it may reuse. */
+  | { readonly reason: "first-run" | "failed-before" | "forced" | "no-earlier-pass" }
   /** Reused: no file changed since `commit`. */
   | { readonly reason: "commit-id-only" }
   /** It didn't run: this step it needs failed. */
@@ -25,7 +26,7 @@ export interface StepTime {
   readonly title?: string
   /** The answer was no. */
   readonly rejected?: true
-  readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled" | "waiting"
+  readonly status: "ran" | "reused" | "failed" | "skipped" | "cancelled" | "waiting" | "running"
   /** From when `ci` started. Absent for a step that never started. */
   readonly startMs?: number
   readonly durationMs?: number
@@ -96,9 +97,10 @@ export const neededBy = (run: Pick<EndedRun, "steps">, id: string): ReadonlySet<
   return found
 }
 
-/** The checks of a push, from when the host had the code. */
-export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, needs, waitsFor, why, because, commit }) => {
-  const durationMs = start === undefined ? undefined : Math.max(0, (end ?? start) - start), before = start === undefined || own === undefined ? 0 : Math.max(0, own - start - (waitMs ?? 0))
+const open = (status: StepTime["status"]) => status === "running" || status === "waiting"
+/** The checks of a push, from when the host had the code. One not over yet has its time until `ended`. */
+export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number, ended?: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, needs, waitsFor, why, because, commit }) => {
+  const durationMs = start === undefined ? undefined : Math.max(0, (end ?? (open(status) ? ended : undefined) ?? start) - start), before = start === undefined || own === undefined ? 0 : Math.max(0, own - start - (waitMs ?? 0))
   return { id, status, ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}), ...(needs ? { needs } : {}), ...(commit ? { commit } : {}),
     ...(waitsFor ? { why: { reason: "waits-for" as const, step: waitsFor } } : why ? { why: { reason: "replaced" as const, name: why } } : because ? { why: because as StepWhy } : {}) }
 })
@@ -219,13 +221,13 @@ const uncovered = (runId: string, startMs: number, endMs: number): TimelineRow =
 
 /** A run for a program to read: `ci run --format=json`, and with every call `ci profile --format=json` (packages/cli/README.md). */
 export const runJson = (run: EndedRun, detail = false) => {
-  const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet)
+  const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet && !open(step.status))
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
   const steps = run.steps.filter(step => detail || step.status !== "reused" || step.why?.reason === "commit-id-only").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, commit, thenMs, waitMs, machineMs }) => ({
     id, ...(title === undefined ? {} : { title }), status, ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
     ...(commit === undefined ? {} : { commit }), ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
-    ...(startMs === undefined || durationMs === undefined ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),
+    ...(startMs === undefined || durationMs === undefined || status === "running" || status === "waiting" && run.host ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
   const { host } = run
