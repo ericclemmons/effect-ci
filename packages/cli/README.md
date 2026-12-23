@@ -49,12 +49,11 @@ $ ci run lint build
 ✓ build
 ✓ lint
 
-✓ passed in 2.1 s                                               ran 3 · reused 1
+✓ passed in 2.1 s                                                          ran 3
 
-  ⚡ 1 reused  checkout
-  install   0.1 s               ██  always runs: checks installed packages
-  lint      0.4 s                          ██████████  src/port.ts changed
-  build     0.9 s        src/port.ts changed  ███████████████████████  ← longest
+  install   0.1 s        █  always runs: checks installed packages
+  lint      0.4 s               ████  src/port.ts changed
+  build     0.9 s               █████████  ← longest  src/port.ts changed
 
 ci profile · every call
 ```
@@ -91,13 +90,14 @@ failed one `× <step>  <time>  failed`.
 }
 ```
 
-- `status`: `ran`, `failed`, `cancelled`, `skipped`, or `waiting` for an approval. Reused steps are only named, but for one that is reused although the commit id changed:
+- `status`: `ran`, `failed`, `cancelled`, `skipped`, `waiting` for an approval, or on a host `running`. A host's `running` and `waiting` have `durationMs` until the command ended. Reused steps are only named, but for one that is reused although the commit id changed:
   `{ "id": "build", "status": "reused", "commit": "7ffcb8d…", "why": { "reason": "commit-id-only" } }`. `commit` is the one it ran on.
   No `steps` at all: the host didn't say what its checks did.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
   `dependency-ran` (`step` gave it another value), `setting-changed` (`name`), `first-run`, `failed-before`,
   `not-reusable` (`name`: why its last pass doesn't count), `always` (`name`: what for, where effect-ci runs it itself), `forced`, `waits-for` (it didn't run),
+  `no-earlier-pass` (a host knows of no pass this check may reuse),
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
 - `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
@@ -166,9 +166,9 @@ variable set for the first time isn't noticed; `--force` runs everything again.
 $ ci run lint
 $ vp lint ⚡ cached
 …
-✓ passed in 1.1 s                                               ran 1 · reused 2
+✓ passed in 1.1 s                                               ran 1 · reused 1
 
-  ⚡ 2 reused  checkout, lint
+  ⚡ 1 reused  lint
   install  0.1 s             ███  always runs: checks installed packages
 ```
 
@@ -342,6 +342,8 @@ $ ci login https://<host>
 git now signs in to https://<host> with effect-ci (credential.https://<host>.helper)
 $ ci push
 remote: effect-ci: my-branch 5df4365: run https://<host>/runs/artifacts-my-app-5df4365…
+remote: effect-ci: ✓ lint: reused from 7ffcb8d: inputs unchanged
+remote: effect-ci: ✓ build: ran, src/port.ts changed
 remote: effect-ci: ✓ my-branch 5df4365: checks passed
  * [new branch]      my-branch -> my-branch
 ```
@@ -462,7 +464,7 @@ Push: function* () {
 
 Enter leaves the run waiting. The link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
-No payload approves, `"no"` rejects, and anything else leaves it waiting. The push
+No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
 Scripts send the same event, or `POST {"decision":"approved"}` or

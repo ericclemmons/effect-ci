@@ -10,7 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
-import type { HostStep } from "./run-steps.ts";
+import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
 import { installVariablesName, keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
@@ -519,8 +519,7 @@ const found = { npm: () => { const [file] = ["npm-shrinkwrap.json", "package-loc
   bun: () => under("bun.lock", "  \\"workspaces\\":", /^ {0,2}\\S/, ["    \\"" + folder + "\\""]) }
 process.exit(found.${manager}() ? 0 : 1)`)}`;
 
-/** The host's own steps: they run in the run's own Container, never a check's. */
-export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
+export { hostSteps };
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 

@@ -817,6 +817,15 @@ const becauseText = ({ reason, files, name, from, to }: Because): string =>
     : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before"
     : reason === "first-run" ? "its first run" : reason === "forced" ? "asked to run everything" : "it always runs"
 
+/** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
+const asksFirst: Because = { reason: "always", name: "asks for an approval" }
+/** An attempt that ended without a pass. One that stopped to ask for an approval didn't fail. */
+const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
+/** What a newer commit changed, for people. */
+const changedText = (input: string): string =>
+  input === "no trace yet" || input === "a record that can't be read" ? "nothing earlier to compare with on this version"
+    : input === "an unreadable diff" ? "what it changed couldn't be read" : `'${input}' changed`
+
 /** What differs from the check's last run, when it had another key: for people, never a decision. */
 const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Because | undefined> => {
   const step = checkStep(check), found = [await options.coordinator.previous(step, check.run)]
@@ -839,11 +848,13 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
   if (environment !== options.environment) return updated
   if (command !== (JSON.parse(checkKey(options, check)) as ReadonlyArray<string>)[3]) return { reason: "setting-changed", name: "command" }
   if (before.state === "running") return undefined
-  if (before.state !== "passed") return { reason: "failed-before" }
+  if (before.state !== "passed") return notPassed(before)
   const input = changedRead(before.reads, await changesFor(options, check, before.commit, check.commit))
   if (input !== undefined) return becauseOf({ input })
   const variable = await changedVariable(options, before, check)
-  return variable === undefined ? undefined : becauseOf({ input: variable, variable: true })
+  if (variable !== undefined) return becauseOf({ input: variable, variable: true })
+  // Nothing differs. What is given a secret may ship, so its pass on another branch, or before the queue, counts for no other run.
+  return before.state === "passed" && Object.values(check.variables ?? {}).some(({ secret }) => secret) ? { reason: "not-reusable", name: "it is given a secret" } : undefined
 }
 
 /** Where a reused pass comes from, and why it counts: for people, never a decision. */
@@ -1010,7 +1021,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   if (queued) return queued
   const main = options.mainRun && !earlier && !fresh ? await mainResult(options, check) : undefined
   if (main) return main
-  let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? { reason: "always" }
+  let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? { reason: "always" } : justApproved(check) ? asksFirst
     : fresh || earlier ? undefined : await whyAnew(options, check).catch(() => undefined)
   if (because && !fresh && because.reason !== "first-run") await say(`${becauseText(because)}: running on ${short(check.commit)}`)
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
@@ -1040,14 +1051,14 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
           await say(`passed on ${short(done.commit)}, counts for ${short(check.commit)}: inputs unchanged`)
           return done.result!
         }
-        because = since && "input" in since ? becauseOf(since) : !done.abandoned && done.state !== "passed" ? { reason: "failed-before" } : undefined
+        because = since && "input" in since ? becauseOf(since) : !done.abandoned && done.state !== "passed" ? notPassed(done) : undefined
         await say(`on ${short(done.commit)} ${done.state === "passed" && done.result && !done.abandoned ? `read '${read}', which ${short(since && "by" in since ? since.by : check.commit)} changed` : read}: running on ${short(check.commit)}`)
       } else {
         because = predicted in notReusable ? undefined : becauseOf({ input: predicted })
         await say(`running on ${short(earlier.commit)}, but ${short(check.commit)} changed '${predicted}': running on ${short(check.commit)}`)
       }
     }
-  } else if (earlier) because = { reason: "failed-before" }
+  } else if (earlier) because = notPassed(earlier)
   if (earlier && earlier.state !== "passed" && earlier.state !== "running") await say(`${earlier.state} on ${short(earlier.commit)}${earlier.cancelled ? ` (superseded by ${short(earlier.cancelled.by)})` : ""}: running on ${short(check.commit)}`)
 
   // Run it here, traced, and watch the branch for newer commits.
@@ -1137,7 +1148,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     const { head, input } = outcome.superseded
     running.catch(() => undefined)
     await check.interrupt(`Superseded by ${head}`).catch(() => undefined)
-    const reason = `superseded by ${short(head)}: '${input}' changed, cancelled; the run for ${short(head)} reruns it`
+    const reason = `superseded by ${short(head)}: ${changedText(input)}, cancelled; the run for ${short(head)} reruns it`
     await coordinator.update(id, { state: "cancelled", cancelled: { by: head, input } })
     await say(reason)
     return { exitCode: supersededExitCode, stdout: "", stderr: `effect-ci: ${reason}\n` }

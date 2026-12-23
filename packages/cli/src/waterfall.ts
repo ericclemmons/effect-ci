@@ -12,6 +12,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "setting-changed": return "from" in why ? `${why.name} ${why.from} → ${why.to}` : `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`
     case "first-run": return "first run"
+    case "no-earlier-pass": return "no earlier pass it may reuse"
     case "failed-before": return "failed before"
     case "commit-id-only": return "only the commit id changed"
     case "forced": return "--force"
@@ -19,6 +20,12 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "replaced": return cut(why.name, 40)
     case "not-reusable": return cut(why.name, 40)
   }
+}
+
+/** Why each of these steps ran, a line each: what `ci profile` says above their calls. */
+export const whyLines = (steps: ReadonlyArray<StepTime>): ReadonlyArray<string> => {
+  const said = steps.flatMap(step => { const why = step.status === "ran" || step.status === "failed" ? whyText(step.why) : undefined; return why ? [`${nameOf(step)} ran: ${why}`] : [] })
+  return said.length > most ? [...said.slice(0, most - 1), `and ${said.length - most + 1} more: --format=json`] : said
 }
 
 const nameOf = (step: StepTime) => step.title ?? step.id
@@ -32,8 +39,8 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const paint = (code: string, text: string) => colour && text ? `\x1b[${code}m${text}\x1b[39m` : text
   const orange = (text: string) => paint("38;5;208", text), grey = (text: string) => paint("90", text)
   const of = (status: StepTime["status"]) => run.steps.filter(step => step.status === status)
-  const ran = of("ran"), reused = of("reused"), failed = of("failed"), waiting = of("waiting"), idle = of("skipped")
-  const all = [...ran, ...failed, ...of("cancelled"), ...waiting].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
+  const ran = of("ran"), reused = of("reused"), failed = of("failed"), waiting = of("waiting"), running = of("running"), idle = of("skipped")
+  const all = [...ran, ...failed, ...of("cancelled"), ...waiting, ...running].filter(step => step.startMs !== undefined), loud = all.filter(step => !step.quiet)
   const timed = loud.length || reused.length ? loud : all
   // Two totals, never one sum: CI's begins when the host has the code.
   const { host } = run, took = host ? `${host.pushMs === undefined ? "" : `push ${seconds(host.pushMs)}, then `}CI ${seconds(run.totalMs)}` : seconds(run.totalMs)
@@ -45,8 +52,8 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const sameFiles = sources.length === 1 && !other.length ? from(sources[0]!) : undefined
   if (run.ok && !timed.length) return `✓ ${sameFiles ? sameFiles : host?.why ? host.why : reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
-  const longest = timed.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, timed[0]!)
-  const counts = [["ran", timed.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
+  const over = timed.filter(step => step.status !== "running" && step.status !== "waiting"), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0]!)
+  const counts = [["ran", over.length], ["still running", running.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
   const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : host?.superseded && !failed.length ? `↷ superseded · ${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
@@ -59,11 +66,13 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const left = 2 + names + 2 + times + 2, mark = "← longest"
   const allFirst = rows.every(step => step.why?.reason === "first-run" || step.why?.reason === "always")
   const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst && step.why?.reason === "first-run" ? "" : whyText(step.why) ?? ""
-  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
+  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   if (!rows.length) return `${lines[0]}${about}`
-  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(42, behind(why(rows[0]!))) : 0, 0)
+  // The longest, or the only one, always has its reason too: cut where a bar of 20 leaves no room.
+  const main = rows.length === 1 ? rows[0]! : longest, note = main ? behind(noteOf(main)) : 0
+  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), main ? note + Math.max(0, Math.min(42, behind(why(main)), width - left - note - 20)) : 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
   for (const commit of sourced) {
     const says = `  ${from(commit)}`
@@ -80,10 +89,11 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
     const bar = "░".repeat(before) + "█".repeat(length - before), failedHere = step.status === "failed", isLongest = step === longest && rows.length > 1
     const end = left + start + length
     const note = noteOf(step)
-    const says = why(step), after = says.length > 0 && says.length <= width - end - (note ? note.length + 2 : 0) - 2
+    const says = why(step), space = width - end - behind(note) - 2, fits = says.length > 0 && says.length <= space
     // Else before the bar, where it started late enough.
-    const lead = !after && says && says.length + 2 <= start ? `${grey(says)}  ` : "", gap = " ".repeat(lead ? start - says.length - 2 : start)
-    lines.push(`  ${cut(nameOf(step), names).padEnd(names)}  ${seconds(step.durationMs ?? 0).padStart(times)}  ${gap}${lead}${isLongest || failedHere ? orange(bar) : grey(bar)}${note ? `  ${orange(note)}` : ""}${after ? `  ${grey(says)}` : ""}`)
+    const lead = !fits && says && says.length + 2 <= start ? `${grey(says)}  ` : "", gap = " ".repeat(lead ? start - says.length - 2 : start)
+    const after = fits ? says : !lead && step === main && space > 6 ? cut(says, space) : ""
+    lines.push(`  ${cut(nameOf(step), names).padEnd(names)}  ${seconds(step.durationMs ?? 0).padStart(times)}  ${gap}${lead}${isLongest || failedHere ? orange(bar) : grey(bar)}${note ? `  ${orange(note)}` : ""}${after ? `  ${grey(after)}` : ""}`)
   }
   if (folded.length) lines.push(grey(`  ${folded.length} others  under ${seconds(Math.ceil(Math.max(...folded.map(step => step.durationMs ?? 0)) / 100) * 100)} each`))
   if (idle.length) lines.push(grey(cut(`  – ${idle.map(step => `${nameOf(step)}${step.why ? ` ${whyText(step.why)}` : ""}`).join(", ")}`, width)))

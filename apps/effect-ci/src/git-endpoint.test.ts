@@ -338,6 +338,37 @@ test("a push on top of a commit that fails ahead of it is not told it is checked
   assert.ok(progress.includes(`effect-ci: ${a} ahead did not land; ${b} contains it: checking ${b} again`), progress.join("\n"));
 });
 
+test("a run that failed with a commit ahead of it is never reported after the push heard of its next one", async t => {
+  const { states, created, workflow, commit, push, holdRuns, release, setEvents, restore } = host();
+  t.after(restore);
+  holdRuns();
+  // The run's last event comes, and the push looks up why it failed: the queue has the next run by then.
+  const asks = new Set<string>(), { get } = workflow;
+  setEvents(async id => {
+    while (states.get(id)?.includes(":")) await new Promise(resolve => setTimeout(resolve, 1));
+    if (id !== created[1]) return new Response("");
+    asks.add(id);
+    return new Response(`${JSON.stringify({ eventId: 1, type: "workflow_errored" })}\n`);
+  });
+  workflow.get = async id => {
+    if (asks.delete(id)) {
+      while (created.length < 3) await new Promise(resolve => setTimeout(resolve, 1));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return get(id);
+  };
+  const first = push("refs/heads/main", base, commit(base, { "broken.txt": 1 }, "broken"));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const top = commit(base, { "top.txt": 2 }, "top"), second = push("refs/heads/main", base, top);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  release();
+  const [, { progress, report }] = await Promise.all([first, second]);
+  assert.deepEqual(report, ["unpack ok", "ok refs/heads/main"]);
+  const next = progress.findIndex(line => line.includes("ahead did not land"));
+  assert.ok(next > 0, progress.join("\n"));
+  assert.deepEqual(progress.slice(next).filter(line => line.includes("checks failed")), [], progress.join("\n"));
+});
+
 test("a run waiting for approval at the front: pushes behind it hear why they wait, and a re-push joins its entry", async t => {
   const { refs, created, commit, push, history, holdForApproval, release, restore } = host();
   t.after(restore);
@@ -610,7 +641,7 @@ test("a push whose check a newer commit took over ends as superseded; with a fai
   };
   const a = end("check-a", { result: "cancelled", why: "superseded by afdd4f6: 'a/input.txt' changed" }), label = broken.slice(0, 7);
   assert.deepEqual(await lines("quick", a, end("check-b", { result: "passed" }), { type: "workflow_errored", error: error("check-a", 130, said) }),
-    ["↷ check-a: cancelled, superseded by afdd4f6: 'a/input.txt' changed", "✓ check-b: passed", `↷ quick ${label}: superseded by afdd4f6`]);
+    ["↷ check-a: cancelled, superseded by afdd4f6: 'a/input.txt' changed", "✓ check-b: ran", `↷ quick ${label}: superseded by afdd4f6`]);
   const both = await lines("other", a, end("check-b", { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkB" } }), { type: "workflow_errored", error: error("check-b", 1, "broken") });
   assert.equal(both.at(-1), `✗ other ${label}: checks failed: check-b`);
 });
@@ -789,14 +820,14 @@ test("a push says how each check ended, once, and a failed run names every check
   t.after(restore);
   let n = 0;
   const end = (check: string, output: object, image = "") => `${JSON.stringify({ eventId: ++n, type: "step_completed", stepName: `${image}${checkEndStep(check)}-1`, output: { check, ...output } })}\n`;
-  const body = end("lint", { result: "reused", commit: "7ffcb8d1".repeat(5), why: "only the commit id changed" }) + end("build", { result: "passed", dependencies: "ready" }) +
+  const body = end("lint", { result: "reused", commit: "7ffcb8d1".repeat(5), why: "only the commit id changed" }) + end("build", { result: "passed", dependencies: "ready", because: { reason: "inputs-changed", files: ["src/App.tsx"] } }) + end("types", { result: "passed", because: { reason: "no-earlier-pass" } }) +
     end("test 1 of 2", { result: "failed", dependencies: "installed", why: "no image has these dependencies yet",
       failure: { exitCode: 1, lines: [" FAIL  src/a.test.ts > adds", "✗ 1 of 9 failed"], target: "testOne" } }) + end("spelling", { result: "failed", optional: true }) +
     end("test 2 of 2", { result: "failed", dependencies: "ready" }, "image-0a1b:") + end("deploy", { result: "cancelled", why: "build failed" });
   setEvents(async (_id, cursor) => new Response(cursor === undefined ? body : ""));
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
-  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: passed, dependencies ready",
+  assert.deepEqual(said.filter(line => /^[✓×↷] /.test(line)), ["✓ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
     "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
     "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
   // What failed, how to see the rest, and apart from both, where its dependencies came from.
