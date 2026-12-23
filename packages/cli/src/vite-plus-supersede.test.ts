@@ -11,7 +11,8 @@ import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
-const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, ...withoutRemoteCache } = localRunEnv()
+// Without CI, as on a person's machine: this repository's tests run on GitHub too.
+const { VP_REMOTE_CACHE: _remote, VP_REMOTE_CACHE_URL: _remoteUrl, CI: _ci, ...withoutRemoteCache } = localRunEnv()
 const env = { ...withoutRemoteCache, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1" }
 const vitePlus = realpathSync(fileURLToPath(new URL("../../../examples/vite-plus-cache/app/node_modules/vite-plus", import.meta.url)))
 
