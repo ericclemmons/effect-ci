@@ -6,8 +6,8 @@ import Window from "./Window.astro"
 import Term from "./Term.astro"
 import type { Line } from "./lines"
 import type { Turn } from "./agent-demo"
-interface Props { title: string; chat: Turn[]; lines: Line[]; source?: import("./Window.astro").Source }
-const { title, chat, lines } = Astro.props
+interface Props { title: string; chat: Turn[]; lines: Line[]; beside?: Line[]; source?: import("./Window.astro").Source }
+const { title, chat, lines, beside = [] } = Astro.props
 ---
 <Window title={title} class="agent-loop" light source={Astro.props.source}>
   <div class="pair">
@@ -31,7 +31,10 @@ const { title, chat, lines } = Astro.props
         </li>)}
       </ol>
     </div>
-    <Term lines={lines} class="behind" />
+    <div class="terminals">
+      <Term lines={lines} class="behind" />
+      {beside.length > 0 && <div class="beside" data-at={(beside[0] as { at: number }).at - 300}><Term lines={beside} label="next to it, while the push keeps running" /></div>}
+    </div>
   </div>
 </Window>
 
@@ -39,6 +42,11 @@ const { title, chat, lines } = Astro.props
   .pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: 31rem; }
   .pair > * { min-width: 0; min-height: 0; }
   .pair :global(.behind .body) { max-height: none; min-height: 0; }
+  .terminals { display: flex; flex-direction: column; background: #0d1015; }
+  .terminals :global(.behind) { flex: 1; min-height: 0; }
+  .beside { flex: none; border-top: 1px solid #2b3340; }
+  .beside[data-pending] { display: none; }
+  .beside :global(.body) { min-height: 0; }
   .app { display: grid; background: var(--nb-background); }
   .chat { position: relative; list-style: none; margin: 0; padding: 1rem 1.1rem; display: grid; align-content: start; gap: .65rem; overflow-y: auto; scrollbar-width: thin; font: .88rem/1.45 system-ui, -apple-system, sans-serif; color: var(--nb-foreground); }
   .turn { transition: opacity .25s ease, transform .25s ease; }
