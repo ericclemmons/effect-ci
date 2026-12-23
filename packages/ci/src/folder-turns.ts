@@ -150,14 +150,19 @@ export const checkReads = <E>(read: Iterable<string>, refused: (message: string)
   Effect.flatMap(FolderTurns, turns => turns?.run.together ? checked(turns, refused, new Set(read)) : Effect.void)
 
 /** Runs a step's command, which says whenever it prints. A server never ends, so the step that needs it would never get its turn: with another
- * step waiting, a command that prints nothing for ten minutes fails. Nothing says for certain that it is a server, so a shorter wait could
+ * step waiting, the output says so after half a minute, and a command that prints nothing for ten minutes fails. Nothing says for certain that it is a server, so a shorter wait could
  * fail a slow build. */
 export const whileOthersWait = <A, E, R>(command: (heard: () => void) => Effect.Effect<A, E, R>, refused: (message: string) => unknown): Effect.Effect<A, E, R> =>
   Effect.flatMap(FolderTurns, (turns) => {
     const run = turns?.run, id = turns?.owner?.id
     if (!run || run.together || id === undefined) return command(() => {})
     let last = Date.now()
-    const waits = () => [...new Set([...run.waiting].map(turn => turn.id))].map(name => `'${name}'`).join(", ")
+    const waiting = () => [...new Set([...run.waiting].map(turn => turn.id))].map(name => `'${name}'`), waits = () => waiting().join(", ")
+    const tell = Effect.gen(function* () {
+      do yield* Effect.sleep(Math.min(30_000, run.silence / 4)); while (!run.waiting.size)
+      yield* Effect.logWarning(`${waits()} ${waiting().length > 1 ? "wait" : "waits"} for '${id}' to finish: they share a folder. If '${id}' never ends, start both in one command: \`node server.js & npm test\``)
+      return yield* Effect.never
+    })
     const watch = Effect.gen(function* () {
       for (;;) {
         yield* Effect.sleep(Math.max(last + run.silence - Date.now(), 50))
@@ -172,7 +177,7 @@ export const whileOthersWait = <A, E, R>(command: (heard: () => void) => Effect.
         last = Date.now()
       }
     })
-    return Effect.raceFirst(command(() => { last = Date.now() }), watch)
+    return Effect.raceFirst(command(() => { last = Date.now() }), Effect.raceFirst(watch, tell))
   })
 
 /** Runs `step` in its turn. `done`: it ran before, so this only gives its result. `uses`: steps whose files it uses without asking for them again. */

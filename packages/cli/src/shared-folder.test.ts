@@ -110,6 +110,7 @@ const serves = "until [ -e dist-stop ]; do sleep 0.1; done"
 for (const how of ["CI.all([server, tests])", "Effect.race(server, tests)"]) test(`a server beside its tests ends with an error that names both on a host: ${how}`, { timeout: 60_000 }, t => {
   const { ok, output } = run(t, beside(serves, how), true, { EFFECT_CI_TURN_SILENCE_MS: "2000" })
   if (how.startsWith("CI.all")) assert.equal(ok, false, output)
+  assert.match(output, /'tests' waits for 'server' to finish: they share a folder\./)
   assert.match(output, /'server' printed nothing for 2 seconds while 'tests' waited for it to end\./)
 })
 test("a server beside its tests: your own machine runs both", { timeout: 60_000 }, t => {
@@ -132,4 +133,9 @@ const check = CI.step("check", function* () { yield* all })\n${workflow("yield* 
     ".gitignore": `${files[".gitignore"]}node_modules\n`,
   })
   assert.equal(ok, true, output)
+})
+test("a quiet build that nobody waits for may take as long as it needs", { timeout: 60_000 }, t => {
+  const { ok, output } = run(t, beside("sleep 5", "Effect.andThen(server, tests)"), true, { EFFECT_CI_TURN_SILENCE_MS: "2000" })
+  assert.equal(ok, true, output)
+  assert.doesNotMatch(output, /share a folder|printed nothing/)
 })
