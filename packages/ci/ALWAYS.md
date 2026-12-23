@@ -40,6 +40,31 @@ A deploy can be reused like any step. Pipe it through `CI.always` when it must r
 every time, or when its target isn't a traced input, such as a token or account in
 the environment that differs between a branch and main.
 
+## Content from outside your repository
+
+A build that puts in content from a CMS gives something else when that content
+changes, though your files didn't. Ask for its version in a small `CI.always` step,
+and let the build yield it first:
+
+[`check for updates`](../../examples/workers-deploy/.agents/ci/content-updates.ts#symbol=contentVersion "source")
+
+[`build`](../../examples/workers-deploy/.agents/ci/content-updates.ts#symbol=build "source {2}")
+
+On the host, every run asks, nightly runs too. The build and the deploy after it
+run only when the answer differs from what their last run on that branch got.
+
+| What the step does | On the host |
+| --- | --- |
+| Returns the answer it got at that step's last run | the steps that yield it first can be reused |
+| Returns something else | they run |
+| Returns nothing, `null`, `""` or a secret | they run |
+| Fails | the run fails, and they don't run |
+| Asks with a command (`workspace.exec("curl …")`) | they run every time: that answer isn't compared |
+
+- Return what changed, such as a date or an id. A step that returns `"ok"` says that nothing did.
+- Keep `CI.always` on it. Without it, the host reuses this step too, and never asks again.
+- `ci run` on your machine asks each time too, and runs the build again when the answer changed.
+
 [Reusable lint](../../examples/verification-evidence/.agents/ci/actions.ts#symbol=lint "source")
 
 [Reuse](../../examples/verification-evidence)

@@ -89,26 +89,26 @@ export const makeDemandOrder = () => {
      * Records that the current sequence demands `id`, and returns what a first
      * demand must start after. A repeated demand adds no order to `id`; it only
      * completes before the sequence's next demand. `opens`: the body asks for it
-     * before it does anything else, and waits for it alone. Every demand runs inside `root`,
-     * so its fiber has a sequence.
+     * before it does anything else, and waits for it alone. `behind`: the steps it did before, and nothing
+     * else; undefined when that isn't sure. Every demand runs inside `root`, so its fiber has a sequence.
      */
-    demand: (id: string, live = true, reached: () => boolean = () => true): Effect.Effect<{ readonly before: ReadonlyArray<string>; readonly holds: boolean; readonly opens: boolean }> => Effect.yieldNow.pipe(
+    demand: (id: string, live = true, reached: () => boolean = () => true): Effect.Effect<{ readonly before: ReadonlyArray<string>; readonly holds: boolean; readonly opens: boolean; readonly behind: ReadonlyArray<string> | undefined }> => Effect.yieldNow.pipe(
       // A branch that demands always waits once, so its parent waits for it and
       // resumes before the next `Effect.all`, even when no action waits.
       Effect.andThen(Effect.withFiber((fiber) => {
         const sequence = sequences.get(fiber)!
-        const before = [...new Set(completed(sequence))], opens = !before.length && !sequence.busy && sequence.own && !raced.has(fiber)
+        const before = [...new Set(completed(sequence))], behind = !sequence.busy && sequence.own && !raced.has(fiber) ? before : undefined, opens = behind?.length === 0
         if (!live || !reached()) {
           // A use the event skips orders nothing: what comes next still waits for what came before it.
           // In a body only a skipped use asked for, the order of its own steps stands.
           if (live) { sequence.frontier = [...new Set([...before, id])]; sequence.forks.length = 0 }
-          return Effect.succeed({ before: before.filter((other) => other !== id), holds: false, opens })
+          return Effect.succeed({ before: before.filter((other) => other !== id), holds: false, opens, behind })
         }
         const first = !demanded.has(id)
         demanded.add(id)
         sequence.frontier = first ? [id] : [...new Set([...before, id])]
         sequence.forks.length = 0
-        return Effect.succeed({ before: first ? before : [], holds: true, opens })
+        return Effect.succeed({ before: first ? before : [], holds: true, opens, behind })
       })),
     ),
     /** The body is about to ask for its first steps, and waits for them all. */
