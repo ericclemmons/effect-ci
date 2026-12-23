@@ -35,7 +35,7 @@ effect-ci run deploy
 ```
 
 Both apps deploy, and their builds are reused. `cf deploy` gets `--dry-run` here, so
-nothing is sent: leave it out in your own project. A push without an `.agents/ci.ts`
+nothing is deployed: leave it out in your own project. A push without an `.agents/ci.ts`
 doesn't run `deploy`.
 
 - `effect-ci run --force` passes `--force` to Turborepo.
