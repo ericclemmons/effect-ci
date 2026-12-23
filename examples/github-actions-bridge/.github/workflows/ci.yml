@@ -1,6 +1,5 @@
-# Keep GitHub's triggers and PR checks; run the checks on your Effect CI host.
-# No GitHub App: the job pushes the commit to the host, the host runs it and
-# streams the run back, and `effect-ci push` exits 1 when a check failed.
+# GitHub keeps the code, the pull requests and the merge button. This one job
+# pushes each commit to your Effect CI host and passes or fails with its checks.
 # A pull request is pushed as gh/pr-<number>; a push to main goes to the host's protected main.
 name: CI
 on:

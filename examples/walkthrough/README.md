@@ -420,7 +420,81 @@ build ran: src/ changed
 CI total: 8.07 s, not covered: 0.93 s
 ```
 
-## 9. Ship with a human in the loop
+## 9. Push to main at the same time
+
+Pushes to main wait in line. Make three small branches, one with a type error:
+
+```sh
+git switch -c a main
+echo 'export const a = 1;' > src/a.ts
+git add . && git commit -m "feat: Add a"
+git switch -c b main
+echo 'export const b = 2;' > src/b.ts
+git add . && git commit -m "feat: Add b"
+git switch -c bad main
+echo 'export const bad: number = "3";' > src/bad.ts
+git add . && git commit -m "feat: Add bad"
+```
+
+Push all three to main at once, as three people would. Each push writes its own log:
+
+```sh
+git push cloudflare a:main 2> a.log &
+git push cloudflare b:main 2> b.log &
+git push cloudflare bad:main 2> bad.log &
+wait
+```
+
+`b` came first here, then `bad`, then `a` (effect-ci 0.1.303, trimmed):
+
+```console frame="terminal" tab="b.log"
+remote: effect-ci: queued for main: first in line
+remote: effect-ci: checking 715bb19 on main (eb2fc4c)
+remote: effect-ci: ✓ lint: ran, src/ changed, dependencies ready
+remote: effect-ci: ✓ build: ran, src/ changed, dependencies ready
+remote: effect-ci: ✓ main 715bb19: checks passed
+remote: effect-ci: ✓ main → 715bb19 (0.3 s)
+remote: effect-ci: CI 10.1 s · ci profile artifacts-queue-walkthrough-715bb19…
+   eb2fc4c..715bb19  b -> main
+```
+
+```console frame="terminal" tab="bad.log"
+remote: effect-ci: queued for main: 1 ahead of 191728c
+remote: effect-ci: rebased 191728c onto 715bb19 (the queue ahead) as b47af9d; checking it
+remote: effect-ci: × build: failed (exit 2), src/ changed
+…
+remote: effect-ci:   src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
+…
+remote: effect-ci: ✗ main 191728c: checks failed: build, lint
+remote: effect-ci: ✗ main was not updated: b47af9d did not pass
+ ! [remote rejected] bad -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-b47af9d…))
+```
+
+```console frame="terminal" tab="a.log"
+remote: effect-ci: queued for main: 2 ahead of 396c44a
+remote: effect-ci: rebased 396c44a onto b47af9d (the queue ahead) as 0ef2dfd; checking it
+…
+remote: effect-ci: b47af9d ahead did not land; checking 396c44a again without it
+remote: effect-ci: rebased 396c44a onto 715bb19 (main) as 920fa84; checking it
+remote: effect-ci: ✓ lint: ran, src/ changed, dependencies ready
+remote: effect-ci: ✓ build: ran, src/ changed, dependencies ready
+remote: effect-ci: ✓ main → 920fa84 (0.3 s)
+remote: effect-ci: 396c44a landed as 920fa84…; git fetch to see it
+remote: effect-ci: CI 17.6 s · ci profile artifacts-queue-walkthrough-0ef2dfd…
+```
+
+The host rebases each commit onto the ones ahead of it and checks them at the same
+time. Main still moves one commit at a time. `bad` is refused, so `a`, which was
+checked on top of it, is checked again without it.
+
+Your order may differ. The host moved main. Fetch it:
+
+```sh
+git switch main
+git pull
+```
+
+## 10. Ship with a human in the loop
 
 Add a deploy for main that waits for lint and build, then asks you:
 
@@ -518,7 +592,7 @@ When a yes still counts on the next run:
 [replay an approval](../../packages/ci/WORKSPACE.md). To ask after a preview:
 [Ask for approval in the middle of a step](../approval-split).
 
-## 10. Land a green branch
+## 11. Land a green branch
 
 Work on a branch, and push it:
 
@@ -562,11 +636,56 @@ remote: effect-ci: ✓ deploy: ran, it asks for approval each time, dependencies
 remote: effect-ci: ✓ 07ef611 on main: checks passed
 ```
 
-When others push to main too, commits wait in line, and the host rebases one that
-was built on an older main. [`ci merge`](../../packages/cli/README.md#land-on-main)
+[`ci merge`](../../packages/cli/README.md#land-on-main)
 squashes a whole branch into one commit and lands it.
 
-## 11. Clean up
+## Optional: keep GitHub
+
+Your code, pull requests and merge button stay on GitHub. Effect CI decides whether
+the check passes, on the pull request and again on main after the merge.
+
+Give a GitHub repository your host's address and token first, then push to it:
+
+```console frame="terminal"
+$ gh repo create walkthrough --private --source .
+$ gh variable set EFFECT_CI_REMOTE_URL --body https://effect-ci-walkthrough.<subdomain>.workers.dev
+$ (. ~/.config/effect-ci/effect-ci-walkthrough.env && printf %s "$CF_ACCESS_CLIENT_ID") | gh secret set CF_ACCESS_CLIENT_ID
+$ (. ~/.config/effect-ci/effect-ci-walkthrough.env && printf %s "$CF_ACCESS_CLIENT_SECRET") | gh secret set CF_ACCESS_CLIENT_SECRET
+$ curl -fsSL --create-dirs -o .github/workflows/ci.yml https://raw.githubusercontent.com/ericclemmons/effect-ci/main/examples/github-actions-bridge/.github/workflows/ci.yml
+$ git add .github && git commit -m "ci: Effect CI is the check"
+$ git push origin main
+```
+
+That push is on main, so its run asks to ship. Answer from the link in the job's log.
+
+Require the check on `main` ([step 4 of the example](../github-actions-bridge#set-up); a private
+repository needs a paid GitHub plan for it). Then change something on a branch and open
+a pull request. Its `effect-ci` check is the host's run:
+
+<!-- GAP: real output from the proof in effect-ci-github-baseline. -->
+
+```console frame="terminal"
+$ git switch -c readme
+$ echo "Checked by Effect CI, merged on GitHub." >> README.md
+$ git commit -am "docs: Say who checks"
+$ git push -u origin readme
+$ gh pr create --fill
+$ gh pr checks
+…
+```
+
+Merge it on GitHub. Main's push reuses the pull request's pass, and only main asks to ship:
+
+<!-- GAP: main's job log and its `ci profile` timeline. -->
+
+```console frame="terminal"
+$ gh pr merge --squash
+$ git switch main && git pull origin main
+$ ci profile $(git rev-parse HEAD)
+…
+```
+
+## 12. Clean up
 
 One command. It lists what goes, then asks twice: the host, then the site its runs deployed.
 
@@ -598,6 +717,14 @@ Deleted the live sites host effect-ci-walkthrough deployed:
 
 Only a site the host deployed itself, and deployed last, is offered. The code you pushed stays in
 your account ([what stays](../../apps/effect-ci/SELF-HOST.md#remove-the-host)).
+
+Did the optional GitHub part? Undo it there too:
+
+```sh
+gh secret delete CF_ACCESS_CLIENT_ID && gh secret delete CF_ACCESS_CLIENT_SECRET
+gh variable delete EFFECT_CI_REMOTE_URL
+gh api repos/{owner}/{repo}/rulesets --jq '.[] | select(.name == "Effect CI") | .id' | xargs -I % gh api -X DELETE repos/{owner}/{repo}/rulesets/%
+```
 
 Using another Effect CI host too? `ci login <its address>` makes it the default again.
 
