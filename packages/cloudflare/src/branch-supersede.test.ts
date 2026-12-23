@@ -735,3 +735,44 @@ test("a check that runs a CI.always step runs on every run: no pass counts for i
     assert.equal(await run("c4", { command, container, queue: false }), "ran", "nor main's pass on c1")
   }
 })
+
+test("a check's records go to its branch together: all are there before its command starts, and its own before its result leaves", async () => {
+  const state = newState(), seen: Array<string> = []
+  let going = 0, most = 0, dying = false
+  // As an Object with a disk: each write takes a while.
+  const write = async (name: string, work: () => Promise<unknown>) => {
+    most = Math.max(most, ++going)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    going--
+    if (dying && name === "start") throw Error("The branch's Object was reset")
+    await work()
+    seen.push(name)
+  }
+  const slow = new Proxy(state, { get: (target, key) => {
+    const value = Reflect.get(target, key, target) as unknown
+    if (typeof value !== "function") return value
+    return key === "start" || key === "update" || key === "log" ? (...given: ReadonlyArray<unknown>) => write(key, () => value.apply(target, given)) : value.bind(target)
+  } })
+  const options = { ...branch(state, "main"), coordinator: slow }
+  await state.push("c0")
+  const run = (name: string, commit: string) => runSuperseded({ ...options, subscribe: listener => options.subscribe(listener).finally(() => seen.push("watch")) }, {
+    stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit, interrupt: async () => {},
+    execute: async () => { seen.push("command"); return { exitCode: 0, stdout: "", stderr: "" } },
+    readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n"
+      : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+  })
+  await run("run0", "c0")
+  seen.push("result")
+  assert.deepEqual([...seen.slice(0, 3)].sort(), ["log", "start", "watch"])
+  assert.deepEqual([seen[3], [...seen.slice(4, 6)].sort(), seen[6]], ["command", ["log", "update"], "result"])
+  assert.equal(most, 2)
+  assert.equal((await state.attempt([...await state.storage.list({ prefix: "attempt:" })][0]![0].slice("attempt:".length)))?.state, "passed")
+
+  // Its record didn't make it: the command never starts, and nothing listens on.
+  dying = true
+  seen.length = 0
+  await state.push("c1")
+  await assert.rejects(run("run1", "c1"), /was reset/)
+  assert.ok(!seen.includes("command"))
+  assert.equal(state.listeners.size, 0)
+})
