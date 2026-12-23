@@ -478,6 +478,18 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
 };
 // A check's Container builds the same supersession for the checks it runs (check-launch.ts).
 HostContainer.supersedeWith = (async (environment, context, calls) => timedSupersede(await runSupersede(environment, context), calls)) as typeof HostContainer.supersedeWith;
+/** Read while the check's Container gets ready: the default branch's name, and what the commit changed since its parent. The isolate
+ * remembers both, so the check's questions find most of what they compare. They still ask everything themselves, when they always did. */
+HostContainer.prepareWith = async (environment, repository, revision) => {
+  const host = environment as Environment, repo = artifactsRepoName(host, repository);
+  if (!repo || !host.ARTIFACTS) return;
+  const changes = async () => {
+    using artifacts = await host.ARTIFACTS!.get(repo);
+    const parent = (await artifacts.readCommit(revision))?.parents[0];
+    if (parent) await Cloudflare.artifactsChanges(host.ARTIFACTS!, repo)(parent, revision);
+  };
+  await Promise.all([defaultRef(host, { trigger: "remote", repository, revision } as GitHubCloudflare.WorkflowParameters), changes()]);
+};
 
 /** The landed head's workflow manifest: which events its CI.on workflows handle (event-ingest.ts). */
 const eventRoutes = (environment: Environment): EventRoutes => async (repo, revision) => {

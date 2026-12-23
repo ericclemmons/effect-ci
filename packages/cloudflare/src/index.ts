@@ -628,6 +628,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
    * reads commits overrides it): a stored one is a checkout's baseline. */
   protected async *checkoutAncestors(_repository: string, _revision: string): AsyncGenerator<string> {}
 
+  /** The commit is known, and its check starts seconds later: a host may read now what the check's reuse
+   * questions compare. Reads only, and nothing waits for it. */
+  protected async prepareQuestions(_repository: string, _revision: string): Promise<void> {}
+
   async gitCheckoutFetch(request: Request, capability: string): Promise<Response> {
     const checkout = this.gitCheckout
     if (!checkout || checkout.capability !== capability || Date.now() >= checkout.expiresAt) return new Response("Git checkout inactive", { status: 403 })
@@ -1294,7 +1298,10 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     if (!packs) return Promise.resolve(undefined)
     const started = Date.now(), key = `${repository} ${revision}`
     const ask = () => checkoutBaseline(repository, revision, this.checkoutAncestors(repository, revision), packs).catch(() => undefined)
-    if (this.ahead?.key !== key) this.ahead = { key, baseline: ask() }
+    if (this.ahead?.key !== key) {
+      this.ahead = { key, baseline: ask() }
+      this.ctx.waitUntil(this.prepareQuestions(repository, revision).catch(error => console.warn("[supersede] not prepared", String(error))))
+    }
     // Asked at the push, it may have come before the commit it could start from was stored: asked again for the checkout.
     else if (token && !this.ahead.prefetch) this.ahead.baseline = this.ahead.baseline.then(found => found ?? ask())
     const { ahead } = this
