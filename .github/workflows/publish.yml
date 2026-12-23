@@ -53,9 +53,10 @@ jobs:
         run: |
           # npm's registry can lag a release by minutes, so also read the newest release tag.
           git fetch --quiet --tags origin
-          npm_latest=$(npm view effect-ci version 2>/dev/null || echo 0.0.0)
+          # All of npm's versions: one that failed before its tag was pushed is neither `latest` nor in Git.
+          npm_latest=$(npm view effect-ci versions --json 2>/dev/null | jq -r 'arrays[]' | sort -V | tail -1)
           tag_latest=$(git tag --list 'v[0-9]*' | sed 's/^v//' | sort -V | tail -1)
-          latest=$(printf '%s\n%s\n' "$npm_latest" "${tag_latest:-0.0.0}" | sort -V | tail -1)
+          latest=$(printf '%s\n%s\n' "${npm_latest:-0.0.0}" "${tag_latest:-0.0.0}" | sort -V | tail -1)
           current=$(node -p 'require("./package.json").version')
           # Keep a version set by hand if it's newer than npm's; otherwise bump npm's patch.
           if [ "$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)" != "$latest" ]; then
@@ -80,6 +81,7 @@ jobs:
         run: sh packages/effect-ci/starts-from-npm.sh "$(echo "$RUNNER_TEMP"/effect-ci-*.tgz)"
       # Not as `latest` yet: npm lists a release minutes before its download works. The last step moves it.
       - run: npm publish "$RUNNER_TEMP"/effect-ci-*.tgz --access public --tag next
+        id: publish
       # The tag is the commit this package was built from plus its version, even when main has moved on:
       # deploying the tag runs the same code on the host as in the CLI.
       - name: Tag and release what was published
@@ -129,7 +131,9 @@ jobs:
           # A release never runs the recipes on the live host; only a dispatch by hand does.
           gh workflow run docs.yml --ref main -f skip_recipes=true
       # Needs "Allow npm dist-tag" for this workflow in the package's settings on npmjs.com.
+      # Also when a step since then failed: the release is on npm, and must not stay on `next`.
       - name: Make it npm's latest once its download works
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
           VERSION: ${{ steps.version.outputs.next }}
         run: sh packages/effect-ci/move-latest.sh "$VERSION"
