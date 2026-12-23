@@ -47,6 +47,9 @@ and its time.
   the README, reuses the whole check.
 - After any other change every task runs: Turborepo's cache isn't kept between
   two pushes.
+- `cache: false` in `turbo.json` means a task always runs locally. On a push the
+  whole check is still reused when nothing it read has changed. To run something
+  on every push, use `CI.always` in an `.agents/ci.ts`.
 
 To give each task a Container of its own, see
 [the distributed recipe](../turbo-distributed).

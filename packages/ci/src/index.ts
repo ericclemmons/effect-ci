@@ -4609,6 +4609,9 @@ type ScriptSteps<Name extends string> = { readonly [Key in Name]: Effect.Effect<
  * Turborepo as a host starts it: without `git` in reach. With it, Turborepo compares every tracked file of the repository
  * with Git's list, so any change would look like an input of it; without it, it looks into the packages only and hashes the same
  * files to the same names. Its tasks have Git: each is started by the package manager, which gets the real PATH back.
+ *
+ * One difference: a file that is tracked and also in .gitignore isn't in the hash. Harmless as long as a host's Container has
+ * no Turborepo cache. Keep that cache between pushes, or use a remote cache on a host, and it is a wrong pass.
  */
 const turboWithoutGit = (cwd: string): string => {
   const root = Trace.cacheRoot(cwd), folder = join(Trace.recordsDirectory(root), "turbo"), bin = join(cwd, "node_modules/turbo")
