@@ -24,7 +24,7 @@ test("a list of hosts nobody can read is known as one, and setup refuses it", ()
   // One that can be read still counts on the host; setup wants all of them right.
   const both = { EFFECT_CI_SECRET_HOSTS_API_TOKEN: "api.example.com https://other.example.com" };
   assert.deepEqual(unreadableHosts(both), []);
-  assert.throws(() => refuseUnreadableHosts(both), /"https:\/\/other\.example\.com" isn't a plain host name/);
+  assert.throws(() => refuseUnreadableHosts(both), /it holds something that isn't a plain host name/);
   const fine = { EFFECT_CI_SECRET_HOSTS_API_TOKEN: "API.example.com, other.example.com\n", EFFECT_CI_SECRET_RAW: "https://a-value.example/", EFFECT_CI_SECRET_HOST_NAME: "" };
   assert.deepEqual(unreadableHosts(fine), []);
   refuseUnreadableHosts(fine);

@@ -29,13 +29,14 @@ export const secretHosts = (environment: object): Record<string, ReadonlyArray<s
 export const unreadableHosts = (environment: object): ReadonlyArray<string> =>
   hostLists(environment).filter(([name, hosts]) => !hosts.length && name !== "CLOUDFLARE_API_TOKEN").map(([name]) => name);
 
-/** `ci setup` stops here, before it changes anything, when a list of hosts holds anything but host names. */
+/** `ci setup` stops here, before it changes anything, when a list of hosts holds anything but host names. It never prints
+ * what it found: that may hold a password, or be the secret itself. */
 export const refuseUnreadableHosts = (environment: object): void => {
   for (const [key, value] of Object.entries(environment)) {
     if (!key.startsWith(hostsPrefix) || typeof value !== "string") continue;
     const hosts = listed(value), wrong = hosts.find(host => !usable(host));
     if (hosts.length && wrong === undefined) continue;
-    const why = wrong === undefined ? "it is empty" : reservedHosts.has(wrong) ? `${wrong} is only for the host's own deploys` : `"${wrong}" isn't a plain host name`;
+    const why = wrong === undefined ? "it is empty" : reservedHosts.has(wrong) ? `${wrong} is only for the host's own deploys, whose token a step gets with CI.env("CLOUDFLARE_API_TOKEN")` : "it holds something that isn't a plain host name";
     throw Error(`${key} can't be used, so nothing was changed: ${why}. Write only host names, with a space between two:\n  ${key}="api.example.com"`);
   }
 };

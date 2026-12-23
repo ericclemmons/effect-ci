@@ -50,9 +50,9 @@ test("setup with only a secret changes no setting: size, limits, people, image a
 });
 
 test("setup refuses a list of hosts that isn't host names, before it changes anything", async () => {
-  const refused = await setup({ EFFECT_CI_SECRET_API_TOKEN: "canary", EFFECT_CI_SECRET_HOSTS_API_TOKEN: "https://api.example.com" });
+  const refused = await setup({ EFFECT_CI_SECRET_API_TOKEN: "canary", EFFECT_CI_SECRET_HOSTS_API_TOKEN: "https://me:canary@api.example.com" });
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /EFFECT_CI_SECRET_HOSTS_API_TOKEN can't be used, so nothing was changed: "https:\/\/api\.example\.com" isn't a plain host name/);
+  assert.match(refused.stderr, /EFFECT_CI_SECRET_HOSTS_API_TOKEN can't be used, so nothing was changed: it holds something that isn't a plain host name/);
   assert.doesNotMatch(refused.stderr, /canary/);
 });
 

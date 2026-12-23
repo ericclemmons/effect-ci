@@ -934,7 +934,7 @@ const bindInput = (scope: { readonly stepId: string; readonly declared: Map<stri
 
 const notPlanned = "A host gives a step the secrets its plan asks for. A plan makes no network call: ask for this one before the step's own call, or outside what its answer decides."
 
-const unreadableHosts = (name: string) => `${name} goes to no step: this host can't read the list of hosts it is for. ` +
+const unreadableHosts = (name: string) => `${name} goes to no step: this host can't use the list of hosts it is for. ` +
   `Set the list again, with only host names: EFFECT_CI_SECRET_HOSTS_${name}="api.example.com" ci setup`
 
 /** What `CI.env` made, by name: `CI.optional` asks for it again. */
