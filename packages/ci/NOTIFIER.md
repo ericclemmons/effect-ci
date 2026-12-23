@@ -22,11 +22,11 @@ notifications: ✓ passed
 `ci run deploy` notifies wherever the default workflow does. `ci plan` never
 notifies.
 
-Slack gets one message too: progress, where the run came from, and only the steps that
-run or failed, or the question it waits on. The dashboard link has every step:
+Slack gets one message too: progress and where the run came from. The question and its
+buttons are in it only while it waits:
 
 ```text
-∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
+∗ shop · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
 
 Ship it?
@@ -34,12 +34,16 @@ Lint and build passed.
 [Approve] [Reject]
 ```
 
-An update makes no sound, so each question also gets one short message, with a link to
-the run's. It says who answered once someone does:
+Its thread gets a reply as each step finishes, with its time:
 
 ```text
-⏳ Ship it? waits for your answer: notifications
+✓ lint · 4s
+✓ build · 9s
+✓ Ship it? · approved by eric
+✓ deploy · 12s
 ```
+
+Slack notifies nobody of a change to a message, so nothing rings when a question comes up.
 
 `ci run` reads the number of steps from the text of `ci.ts`, so a message never runs a
 step's code. A step the text doesn't settle, such as one in a loop, counts when it starts.
@@ -51,7 +55,7 @@ of the run.
 
 | Layer | Posts to | Secret |
 | --- | --- | --- |
-| `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place: progress, repository@commit and Dashboard, what runs or failed, and a waiting question with its buttons. Each question also gets a short message of its own | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
+| `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place: progress, repository@commit and Dashboard, and a waiting question with its buttons. Each finished step is a reply in its thread, with its time | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer({ webhook })` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_TOKEN`, the last part of the channel's webhook; `webhook` is the address before it, `https://discord.com/api/webhooks/123` |
 | `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
 | `GoogleChat.layer({ webhook })` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_TOKEN`, the `token` in the space's incoming webhook; `webhook` is that address without `&token=…` |
@@ -87,7 +91,7 @@ fails when one is missing:
 | --- | --- | --- |
 | `Started` | The run starts | `workflow`, and when the run has them `repository`, `revision`, `url` (its page, such as the GitHub Actions run), `steps` (what it will do and ask, in order), as far as the text says |
 | `StepStarted` | A step starts to work | `workflow`, `step` |
-| `StepFinished` | A step passes, fails, replays from cache, or is skipped | `workflow`, `step`, `status` |
+| `StepFinished` | A step passes, fails, replays from cache, or is skipped | `workflow`, `step`, `status`, and `durationMs` for one that ran, without the time it waited for an answer |
 | `ApprovalRequested` | A step waits for approval | `workflow`, `step`, `request` (names the question), `title`, `summary`, `links` |
 | `ApprovalResolved` | Someone answers | `workflow`, `step`, `request`, `title`, `decision`, `actor` |
 | `Finished` | The run ends | `workflow`, `conclusion` |
