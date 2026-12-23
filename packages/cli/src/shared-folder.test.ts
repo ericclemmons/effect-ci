@@ -134,6 +134,26 @@ const check = CI.step("check", function* () { yield* all })\n${workflow("yield* 
   })
   assert.equal(ok, true, output)
 })
+// Whatever a step installs, a build is a build: the error names both, or each deploy ships its own.
+const installs = "npm install --no-audit --no-fund --install-links ./dep"
+const setup = `const setup = CI.step("setup", function* () { const w = yield* CI.workspace; return yield* w.exec("${installs}") })\n`
+const withInstall: Readonly<Record<string, string>> = {
+  "builds that use one install, then a deploy each": `${setup}const make = (name: string) => CI.step("build-" + name, function* () { const w = yield* setup; return yield* w.exec("node build.mjs " + name) })
+const A = make("app"), B = make("web")
+const release = CI.step("release", function* () { yield* CI.all([A, B]); yield* CI.all([deploy("app", "", A), deploy("web", "", B)]) })\n`,
+  "an install, then two builds and a deploy": `${setup}const A = build("app"), B = build("web")
+const release = CI.step("release", function* () { yield* setup; yield* CI.all([A, B]); yield* deploy("app", "", A) })\n`,
+  ...Object.fromEntries([["both install", "true"], ["only the first installs", 'name === "app"'], ["only the second installs", 'name === "web"']].map(([who, which]) => [`builds of which ${who} in the same command`,
+    `const make = (name: string) => CI.step("build-" + name, function* () { const w = yield* CI.workspace; return yield* w.exec((${which} ? "${installs} && " : "") + "node build.mjs " + name) })
+const A = make("app"), B = make("web")
+const release = CI.step("release", function* () { yield* CI.all([A, B]); yield* CI.all([deploy("app", "", A), deploy("web", "", B)]) })\n`])),
+}
+for (const [name, shape] of Object.entries(withInstall)) for (const where of ["host", "local"] as const) test(`${name}: ${where === "host" ? "a host" : "your own machine"}`, { timeout: 60_000 }, t => {
+  const { ok, output } = run(t, shape + workflow("yield* release"), where === "host", {}, { "dep/package.json": '{"name":"dep","version":"1.0.0"}', ".gitignore": `${files[".gitignore"]}node_modules\n` })
+  assert.equal(ok, false, output)
+  assert.match(output, /'build-(app|web)' and 'build-(app|web)' both change dist\//)
+})
+
 test("a quiet build that nobody waits for may take as long as it needs", { timeout: 60_000 }, t => {
   const { ok, output } = run(t, beside("sleep 5", "Effect.andThen(server, tests)"), true, { EFFECT_CI_TURN_SILENCE_MS: "2000" })
   assert.equal(ok, true, output)

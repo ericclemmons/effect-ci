@@ -11,10 +11,11 @@
  *   compares the files before the step's command. Your own machine asks the tracer: the error comes after the command that read such a
  *   file, because two steps may well write one that nobody reads. What it can't trace isn't seen, and neither is a step whose own files
  *   another step replaced.
- * - An install counts for neither: a build may generate again what a `postinstall` did.
+ * - A step whose commands are all installs counts for neither: a build may generate again what a `postinstall` did. One that installs and
+ *   builds counts.
  */
 import { createHash } from "node:crypto"
-import { type Dirent, lstatSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -31,8 +32,8 @@ interface Turn {
   readonly uses: Set<string>
   /** What it wrote, with its steps, and what each file held then. */
   wrote: Map<string, string>
-  /** It put packages in node_modules. */
-  installs: boolean
+  /** All its own commands so far are installs. Undefined: it ran none. */
+  installs: boolean | undefined
 }
 interface Run {
   readonly root: string
@@ -43,6 +44,8 @@ interface Run {
   readonly waiting: Set<Turn>
   /** How long a command may print nothing while another step waits for it to end. */
   readonly silence: number
+  /** On a host, what its installs wrote, and when: not what a step around them, or right after them, wrote. */
+  readonly installed: Map<string, number>
 }
 /** The turns of what one step (or the workflow) starts. */
 interface Turns { readonly one: Semaphore.Semaphore; readonly open: Set<Turn>; readonly owner: Turn | undefined; readonly run: Run }
@@ -51,7 +54,7 @@ export const FolderTurns = Context.Reference<Turns | undefined>("@effect-ci/Fold
 
 const turnsIn = (run: Run, owner: Turn | undefined): Turns => ({ one: Semaphore.makeUnsafe(run.together ? Infinity : 1), open: new Set(), owner, run })
 /** The workflow's own steps, in the checkout at `root`. `together`: they run at the same time. */
-export const firstTurns = (root: string, together: boolean, silence = 10 * 60_000): Turns => turnsIn({ root, together, began: [], waiting: new Set(), silence }, undefined)
+export const firstTurns = (root: string, together: boolean, silence = 10 * 60_000): Turns => turnsIn({ root, together, began: [], waiting: new Set(), silence, installed: new Map() }, undefined)
 
 const withOwners = (turn: Turn | undefined): ReadonlyArray<Turn> => turn ? [turn, ...withOwners(turn.within)] : []
 
@@ -64,8 +67,8 @@ const contents = (path: string): string | undefined => {
 }
 /** Dependencies, Git's own and Effect CI's own: nothing a step ships. */
 const unseen = /(^|\/)(node_modules|\.git|\.effect-ci)(\/|$)/
-/** The files below `root` written since `since`. */
-const writtenSince = (root: string, since: number): Map<string, string> => {
+/** The files below `root` written since `since`, without its installs' own. `installs`: they are those. */
+const writtenSince = ({ root, installed }: Run, since: number, installs: boolean): Map<string, string> => {
   const files = new Map<string, string>()
   const visit = (folder: string): void => {
     let entries: ReadonlyArray<Dirent>
@@ -76,9 +79,11 @@ const writtenSince = (root: string, since: number): Map<string, string> => {
       if (entry.isDirectory()) visit(path)
       else if (entry.isFile()) try {
         // The change time: `cp -p` and `tar` keep the other one. The file system's clock is a little behind.
-        if (statSync(path).ctimeMs < since - 50) continue
+        const { ctimeMs } = statSync(path), name = relative(root, path)
+        if (ctimeMs < since - 50 || installed.get(name) === ctimeMs) continue
+        if (installs) installed.set(name, ctimeMs)
         const hash = contents(path)
-        if (hash !== undefined) files.set(relative(root, path), hash)
+        if (hash !== undefined) files.set(name, hash)
       } catch { /* It is gone. */ }
     }
   }
@@ -86,19 +91,18 @@ const writtenSince = (root: string, since: number): Map<string, string> => {
   return files
 }
 
-/** A package, not a tool's own folder there, such as `.vite`. */
-const aPackage = /(^|\/)node_modules\/[^./]/
-const installedSince = (root: string, since: number): boolean => {
-  const folder = join(root, "node_modules")
-  try { return readdirSync(folder).some(name => !name.startsWith(".") && lstatSync(join(folder, name)).ctimeMs >= since - 50) } catch { return false }
-}
+/** One install and nothing after it: `npm ci`, `pnpm install --frozen-lockfile`, `yarn`. */
+const install = /^\s*(yarn|(npm|pnpm|yarn|bun|vp) (install|i|ci|clean-install)( [\w.:/@=,^~-]+)*)( --?[\w.:/@=,-]+)*\s*$/
+/** Before a command of the current step's own runs, or its kept result is used. */
+export const noteCommand = (command: string): Effect.Effect<void> => Effect.map(FolderTurns, (turns) => {
+  if (turns?.owner) turns.owner.installs = turns.owner.installs !== false && install.test(command)
+})
 
 /** What the current step's command wrote, as the tracer says: names from the root of the checkout. A host looks at the files instead. */
 export const noteWrites = (paths: Iterable<string>): Effect.Effect<void> => Effect.map(FolderTurns, (turns) => {
   const turn = turns?.owner
   if (!turn || !turns.run.together) return
   for (const path of paths) {
-    turn.installs ||= aPackage.test(path)
     const hash = unseen.test(path) ? undefined : contents(join(turns.run.root, path))
     if (hash !== undefined) turn.wrote.set(path, hash)
   }
@@ -184,7 +188,7 @@ export const whileOthersWait = <A, E, R>(command: (heard: () => void) => Effect.
 export const inTurn = <A, E, R>(id: string, { done, uses = [] }: { readonly done: () => boolean; readonly uses?: ReadonlyArray<string> }, step: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.flatMap(FolderTurns, (turns): Effect.Effect<A, E, R> => {
     if (!turns) return step
-    const { run, open, owner } = turns, turn: Turn = { id, within: owner, beside: new Set(open), uses: new Set(uses), wrote: new Map(), installs: false }
+    const { run, open, owner } = turns, turn: Turn = { id, within: owner, beside: new Set(open), uses: new Set(uses), wrote: new Map(), installs: undefined }
     for (const other of open) other.beside.add(turn)
     open.add(turn)
     owner?.uses.add(id)
@@ -196,9 +200,8 @@ export const inTurn = <A, E, R>(id: string, { done, uses = [] }: { readonly done
       run.began.push(turn)
       const since = Date.now()
       return step.pipe(Effect.provideService(FolderTurns, turnsIn(run, turn)), Effect.tap(() => Effect.sync(() => {
-        if (run.together || !withOwners(turn).some(each => each.beside.size)) return
-        turn.installs = installedSince(run.root, since)
-        turn.wrote = writtenSince(run.root, since)
+        if (run.together || !turn.installs && !withOwners(turn).some(each => each.beside.size)) return
+        turn.wrote = writtenSince(run, since, turn.installs === true)
       })))
     })).pipe(Effect.ensuring(Effect.sync(() => { open.delete(turn); run.waiting.delete(turn) })))
   })

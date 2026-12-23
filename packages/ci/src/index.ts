@@ -18,7 +18,7 @@ import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
-import { checkReads, checkUses, FolderTurns, firstTurns, inTurn, noteWrites, whileOthersWait } from "./folder-turns.ts"
+import { checkReads, checkUses, FolderTurns, firstTurns, inTurn, noteCommand, noteWrites, whileOthersWait } from "./folder-turns.ts"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import { cameFrom, captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
@@ -1144,6 +1144,7 @@ export class Workspace {
       if (own?.replay) yield* own.replay.gate
       const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
       // Not an error to go on from: the step would ship files that aren't those it asked for.
+      yield* noteCommand(command)
       yield* checkUses(message => new WorkflowOperationError(message)).pipe(Effect.orDie)
       const declared = own?.declared.size ? Object.fromEntries(own.declared) : undefined
       if (runtime.mode === "execute") for (const name of EventInputs.hiddenNamed(command))
@@ -3306,7 +3307,7 @@ const makeRuntime = (
               stepReads.set(id, [stored])
               work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 10, command: "" } })])
               return Effect.andThen(noteWrites(Object.keys(stored.outputs)), Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
-                Effect.logInfo(`${command} ⚡ cached`).pipe(
+                Effect.andThen(noteCommand(command), Effect.logInfo(`${command} ⚡ cached`)).pipe(
                   Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true })).pipe(
                 Effect.andThen(Effect.die(new StepReplayed(decodeStepValue(root, stored.value)))))
             }),
