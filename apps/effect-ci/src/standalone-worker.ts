@@ -423,10 +423,9 @@ const plainEnvironment = (environment: Environment, parameters: GitHubCloudflare
   EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
   ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
   ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
-  // Where this host is (not secret): a deploy step in the project deploys the host itself.
-  ...hostIdentity(environment),
-  // Whose images that deploy may remove (workflow-images.ts placeImages).
-  ...repositoryOnHost(environment, parameters.repository),
+  // Where this host is (not secret), and whose images a deploy may remove (workflow-images.ts placeImages): a step in the
+  // project may deploy the host itself. It gets the ones it names with CI.env.
+  ...hostIdentity(environment), ...repositoryOnHost(environment, parameters.repository),
   ...(environment.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: environment.EFFECT_CI_CLI_PACKAGE } : {}),
 });
 

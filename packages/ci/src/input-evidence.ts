@@ -3,6 +3,7 @@ import { createHash, sign, verify } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { CheckCache, CheckCacheRequest } from "./index.ts"
+import { onHost, stepEnvironment } from "./step-environment.ts"
 import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
@@ -12,6 +13,9 @@ import {
 } from "./input-evidence-match.ts"
 
 export * from "./input-evidence-match.ts"
+
+/** What the steps' commands get here. */
+const commandVariables = (): NodeJS.ProcessEnv => onHost() ? stepEnvironment(process.env) : process.env
 
 export interface InputEvidenceCheckCacheOptions {
   /** A Git checkout whose notes ref stores the evidence. Push the ref to share it. */
@@ -136,7 +140,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
     cwd,
     // The CLI's own environment holds secrets its commands never get, and Vite+ sends the remote cache a
     // plain hash of each variable a task declares. The run it just cached is in the local cache.
-    env: { ...process.env, VP_REMOTE_CACHE: "off" },
+    env: { ...commandVariables(), VP_REMOTE_CACHE: "off" },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
     maxBuffer: 16 * 1024 * 1024,
@@ -197,7 +201,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
       } else inputs[path] = input
     }
     for (const name of fingerprint?.env ?? []) {
-      if (process.env[name] !== undefined) return undefined
+      if (commandVariables()[name] !== undefined) return undefined
       env[name] = null
     }
   }
@@ -208,7 +212,7 @@ export const traceRun = (cwd: string, task: string): InputEvidence | undefined =
   const directory = relative(realpathSync(plan.workspaceRoot), realpathSync(cwd))
   for (const path of writes ?? []) try { made.set(realpathSync(resolve(plan.workspaceRoot, path)), digestFile(resolve(plan.workspaceRoot, path))) } catch { /* a folder, or gone */ }
   return { root: relative(realpathSync(cwd), realpathSync(plan.workspaceRoot)) || ".", ...(directory ? { directory } : {}),
-    inputs, env, set: setVariables(process.env), ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
+    inputs, env, set: setVariables(commandVariables()), ...(lockfile ? { lockfile } : {}), ...(writes ? { writes } : {}) }
 }
 
 /** A local checkout as the matcher sees it. */
@@ -223,7 +227,7 @@ export const localEvidenceFileSystem = (root: string): EvidenceFileSystem => ({
   },
   sha256: path => digestFile(resolve(root, path)),
   entries: path => readdirSync(resolve(root, path)),
-  set: setVariables(process.env),
+  set: setVariables(commandVariables()),
   packageManager: () => packageManager(root),
 })
 

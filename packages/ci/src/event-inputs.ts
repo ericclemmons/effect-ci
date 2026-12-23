@@ -20,6 +20,12 @@ export const eventVariables: ReadonlySet<string> = new Set([
   "GITHUB_SHA", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH",
 ])
 
+/** What a host says about itself, no secret: a step that names one is compared by it, like by the event's. */
+export const hostNames: ReadonlySet<string> = new Set(["EFFECT_CI_HOST_NAME", "EFFECT_CI_HOST_REPOSITORY", "EFFECT_CI_DEPLOY_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"])
+
+/** Whether `CI.env(name)` is a value the host compares, and no secret. */
+export const isInput = (name: string): boolean => eventVariables.has(name) || hostNames.has(name)
+
 /** The ones this process was given and hides. Shared by every loaded copy of the SDK. */
 const hidden: Map<string, string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/hiddenVariables")] ??= new Map()) as Map<string, string>
 
@@ -102,7 +108,7 @@ export const conditionFields = (condition: Condition): ReadonlyArray<string> =>
 
 /** Tells the host which of the variables it gives a run an event field came from. */
 export const reportField = (field: string): void => {
-  const from = eventVariables.has(field) ? [field] : field === "_tag" ? ["EFFECT_CI_EVENT"] : field === "ref" ? ["GITHUB_REF"]
+  const from = isInput(field) ? [field] : field === "_tag" ? ["EFFECT_CI_EVENT"] : field === "ref" ? ["GITHUB_REF"]
     : ["EFFECT_CI_EVENT", "GITHUB_REF", "EFFECT_CI_EVENT_PAYLOAD", "EFFECT_CI_REVISION"]
   for (const name of from) readVariables.add(name)
 }
@@ -112,7 +118,7 @@ const open = /^(_tag|ref|sha|EFFECT_CI_EVENT|EFFECT_CI_REVISION|EFFECT_CI_BASE_R
 
 /** What `event` has in `field` (or a variable's value), as a hash. */
 const digest = (event: Event, field: string): string => {
-  const value = eventVariables.has(field) ? eventVariable(field)
+  const value = isInput(field) ? eventVariable(field)
     : field === "*" ? event : (event as unknown as Record<string, unknown>)[field]
   const text = JSON.stringify(value) ?? ""
   return open.test(field) ? createHash("sha256").update(text).digest("hex") : Trace.keyed(text)

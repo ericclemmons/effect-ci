@@ -45,8 +45,7 @@ import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
-import { projectNodeHome } from "./project-node.ts"
-import { stepEnvironment } from "./step-environment.ts"
+import { onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, planWhy, presentCacheHits, untracedHits } from "./vite-plus.ts"
@@ -874,8 +873,18 @@ export const secret = (
   })
 }
 
-/** Bind a host-approved secret, or what started the run (`GITHUB_REF`), to subsequent commands in this step
- * attempt. What started the run is an input of the step: another value runs it again. */
+/** Gives the step's next commands a value the host compares. Planning gives none. */
+const bindInput = (scope: { readonly stepId: string; readonly declared: Map<string, string> }, name: string) => Effect.gen(function* () {
+  const runtime = yield* Runtime
+  if (runtime.mode === "plan") return
+  runtime.readEvent(scope.stepId, name)
+  const value = EventInputs.eventVariable(name)
+  if (value !== undefined) scope.declared.set(name, value)
+  else if (EventInputs.hostNames.has(name)) return yield* Effect.fail(new SecretError(name, `${name} isn't set. A host sets it for the steps it runs.`))
+})
+
+/** Bind a host-approved secret, what started the run (`GITHUB_REF`), or what a host says about itself (`EFFECT_CI_HOST_NAME`)
+ * to subsequent commands in this step attempt. All but the secret are inputs of the step: another value runs it again. */
 export const env = (name: string) => Effect.gen(function* () {
   yield* gateReplay
   const scope = yield* StepEnvironment
@@ -883,18 +892,13 @@ export const env = (name: string) => Effect.gen(function* () {
     name === "EFFECT_CI_EVENT_FD" || name === "EFFECT_CI_ENV") {
     return yield* Effect.fail(new SecretError(name, "CI.env requires a valid variable name inside a step or action body"))
   }
-  if (EventInputs.eventVariables.has(name)) {
-    const runtime = yield* Runtime
-    if (runtime.mode === "plan") return
-    runtime.readEvent(scope.stepId, name)
-    const value = EventInputs.eventVariable(name)
-    if (value !== undefined) scope.declared.set(name, value)
-    return
-  }
+  if (EventInputs.isInput(name)) return yield* bindInput(scope, name)
   if ((yield* Runtime).mode === "execute" && (!scope.supported || !(yield* SecretStore).allowEnv?.includes(name))) {
     return yield* Effect.fail(new SecretError(name, `Host does not allow CI.env(${name})`))
   }
   scope.bindings.set(name, yield* secret(name))
+  // A host gives its deploy token together with the account it is for: `cf deploy` needs both. The account is compared.
+  if (name === "CLOUDFLARE_API_TOKEN" && (yield* Runtime).mode === "execute" && onHost() && process.env.CLOUDFLARE_ACCOUNT_ID) yield* bindInput(scope, "CLOUDFLARE_ACCOUNT_ID")
 })
 
 export class RollbackError extends Error {
@@ -2613,12 +2617,7 @@ const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_H
   "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
-  if (process.env.EFFECT_CI_HOST_WORKSPACE === "1") {
-    const given = stepEnvironment(process.env)
-    // The Node.js the project names is first (its install put it there). The CLI stays on the host's own.
-    const node = `${projectNodeHome}/current/bin`
-    return existsSync(node) ? { ...given, PATH: `${node}:${given.PATH ?? ""}` } : given
-  }
+  if (onHost()) return stepEnvironment(process.env)
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
   for (const name of markedSecrets.names) delete inherited[name]
   for (const name of hostControl) delete inherited[name]

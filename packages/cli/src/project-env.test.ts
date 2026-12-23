@@ -111,3 +111,33 @@ export default CI.workflow("x", function* () { yield* CI.Workspace.local(".").ex
     assert.deepEqual(await run({ VP_REMOTE_CACHE_URL: "http://cache.ci" }), [...plain, "VP_REMOTE_CACHE_URL=http://cache.ci"].sort())
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test("on a host, CI.env gives a step what the host says about itself, and tells the host it was read", async () => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-plain-names-"))
+  try {
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, ".agents"), { recursive: true })
+    const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
+    const named = `import * as CI from ${JSON.stringify(sdk)}
+const say = 'echo "saw: $EFFECT_CI_HOST_NAME,$EFFECT_CI_DEPLOY_ACCOUNT_ID"'
+export default CI.workflow("x", function* () { yield* CI.step("named", function* () { yield* CI.env("EFFECT_CI_HOST_NAME"); yield* CI.Workspace.local(".").exec(say) }) })`
+    await writeFile(join(root, ".agents/ci.ts"), named)
+    const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url)), read = join(root, "read.json")
+    const { EFFECT_CI_HOST_VARIABLES: _, ...inherited } = process.env
+    const run = (env: Readonly<Record<string, string | undefined>>) => spawnSync(process.execPath, [bin, "run", "--force", "--format=text"], { cwd: root, encoding: "utf8",
+      env: { ...inherited, AI_AGENT: "", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOST_NAME: "ci", EFFECT_CI_DEPLOY_ACCOUNT_ID: "account", EFFECT_CI_HOST_VARIABLES: read, ...env } })
+    const listed = run({})
+    assert.equal(listed.status, 0, listed.stderr)
+    assert.match(listed.stdout + listed.stderr, /saw: ci,\n/)
+    assert.deepEqual(JSON.parse(await readFile(read, "utf8")), ["EFFECT_CI_HOST_NAME"])
+    await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
+export default CI.workflow("x", function* () { yield* CI.step("deploys", function* () { yield* CI.env("CLOUDFLARE_API_TOKEN"); yield* CI.Workspace.local(".").exec('echo "account: $CLOUDFLARE_ACCOUNT_ID"') }) })`)
+    const deploys = run({ EFFECT_CI_ENV: "CLOUDFLARE_API_TOKEN", CLOUDFLARE_API_TOKEN: "made-up-token", CLOUDFLARE_ACCOUNT_ID: "0123" })
+    assert.match(deploys.stdout + deploys.stderr, /account: 0123/)
+    assert.deepEqual(JSON.parse(await readFile(read, "utf8")), ["CLOUDFLARE_ACCOUNT_ID"])
+    await writeFile(join(root, ".agents/ci.ts"), named)
+    const unset = run({ EFFECT_CI_HOST_NAME: undefined })
+    assert.notEqual(unset.status, 0)
+    assert.match(unset.stdout + unset.stderr, /EFFECT_CI_HOST_NAME isn't set/)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
