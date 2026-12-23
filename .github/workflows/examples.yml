@@ -49,8 +49,11 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - run: node packages/effect-ci/build.ts
+      - run: echo "NODE_24=$(command -v node)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
         with:
           node-version: 22.19.0
       - run: node packages/effect-ci/dist/effect-ci.js --version
-      - run: node --test packages/cli/src/node-version.test.ts packages/cli/src/actions-push.test.ts apps/effect-ci/src/default-branch.test.ts apps/effect-ci/src/git-endpoint-real-git.test.ts
+      - run: node --test packages/cli/src/node-version.test.ts packages/cli/src/actions-push.test.ts
+      # The host is Worker code (Node.js 24, as workerd); only the CLI it answers runs on 22.19.
+      - run: EFFECT_CI_CLI_NODE="$(command -v node)" "$NODE_24" --test apps/effect-ci/src/default-branch.test.ts apps/effect-ci/src/git-endpoint-real-git.test.ts
