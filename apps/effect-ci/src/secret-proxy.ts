@@ -1,9 +1,10 @@
 // Secrets that never enter the container. `ci secrets set GITHUB_TOKEN --host api.github.com` stores one Worker secret,
 // `EFFECT_CI_SECRET_<NAME>`: the value and the hosts it may go to. Every process sees only the placeholder
-// `effect-ci-secret-GITHUB_TOKEN-end`, and the host's outbound HTTPS proxy puts the real value in its place on requests to
+// `effect-ci-secret-<NAME>-end`, and the host's outbound HTTPS proxy puts the real value in its place on requests to
 // those hosts, and no others: in every header and in the address, never in the body. Sent anywhere else, the placeholder
 // is useless.
 
+import { sendUpload, type Unfilled } from "./refused-upload.ts";
 import type { StoredSecret } from "./stored-secrets.ts";
 
 /** A name holds no `-`, so one placeholder is never part of another (API and API_KEY). */
@@ -35,14 +36,17 @@ const basic = (text: string) => `Basic ${btoa(String.fromCharCode(...new TextEnc
 export class SecretProxy {
   private readonly secrets: ReadonlyArray<WithheldSecret>;
   private readonly upstream: (request: Request) => Promise<Response>;
+  private readonly unfilled: ReadonlyArray<Unfilled>;
   /** The secrets a request took to one of their hosts. */
   private readonly sent = new Set<string>();
   /** What the command's output says about a placeholder that stayed one. */
   private readonly stayed = new Map<string, string>();
   constructor(secrets: ReadonlyArray<WithheldSecret>,
     // Workers' fetch needs its global receiver: keep the default call in the global scope.
-    upstream: (request: Request) => Promise<Response> = request => fetch(request)) {
-    this.secrets = secrets; this.upstream = upstream;
+    upstream: (request: Request) => Promise<Response> = request => fetch(request),
+    /** The host's secrets that no upload to Cloudflare may have a placeholder of: also those of other steps, whose files this one may send. */
+    unfilled: ReadonlyArray<Unfilled> = secrets.map(({ name }) => ({ name, text: secretPlaceholder(name) }))) {
+    this.secrets = secrets; this.upstream = upstream; this.unfilled = unfilled;
   }
 
   /** Lines for the command's output: each secret whose placeholder stayed one, and what to do. Never a value. */
@@ -91,9 +95,9 @@ export class SecretProxy {
     url.pathname = fill(url.pathname, inPath);
     url.search = fill(url.search, inQuery);
     // Never follow a redirect with a secret: the client follows it, through this proxy again.
-    const response = await this.upstream(new Request(url, { method: request.method, headers, redirect: "manual",
+    const response = await sendUpload(new Request(url, { method: request.method, headers, redirect: "manual",
       ...(request.method === "GET" || request.method === "HEAD" || !request.body ? {}
-        : { body: this.watched(request.body, request.headers.get("content-length"), url.host), duplex: "half" } as RequestInit) }));
+        : { body: this.watched(request.body, request.headers.get("content-length"), url.host), duplex: "half" } as RequestInit) }), { unfilled: this.unfilled, refused: (name, why) => { this.stayed.set(`${name} body ${url.host}`, why); } }, this.upstream);
     // A service that answers with the address it was asked, such as a redirect to another host: the client would send the value on.
     const withdraw = (text: string) => this.secrets.filter(({ value }) => value.length >= 4).reduce((result, secret) => writtenForms(secret.value).reduce((out, form) => out.replaceAll(form, secretPlaceholder(secret.name)), result), text);
     const told = [...response.headers].filter(([name, value]) => name !== "set-cookie" && withdraw(value) !== value);

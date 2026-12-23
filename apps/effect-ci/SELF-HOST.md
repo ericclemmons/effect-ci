@@ -697,10 +697,19 @@ A step that asks for it, with `CI.env("API_TOKEN")`, gets a placeholder. The val
 | to `api.example.com`, in a body | The placeholder: a service may keep a body and show it to anyone |
 | to any other host, after a redirect too | The placeholder |
 
-When it stays a placeholder, the output names the secret and says what to do.
+When it stays a placeholder, the output names the secret and says what to do. A deploy to Cloudflare's Workers or Pages that would
+upload one is stopped, and the step fails:
 
-- A step that writes the placeholder to a file passes, and the push names the file and the secret. An `.npmrc` works like that. A value in a
-  browser bundle isn't a secret: put it in a file of the project, such as `.env.production`, or write it in the command.
+- **A secret of the Worker** is set once on the Worker, not in CI. Take it out of the deploy, then run
+  `cf workers secrets update SENTRY_DSN --worker my-app`. A deploy keeps it. With Alchemy, deploy once without it first: that deploy
+  deletes a secret an earlier one uploaded.
+- **A value for the browser** isn't a secret: put it in a file of the project, such as `.env.production`, or write it in the command.
+- **Not seen:** another cloud, a container image, a compressed file, a file Cloudflare already has, and a value the build changed first.
+- `cf` tries a page file five more times before it stops, about 30 seconds.
+
+Good to know:
+
+- A step that writes the placeholder to a file passes, and the push names the file and the secret. An `.npmrc` works like that.
 - For a webhook, only the secret part is the secret: write `https://discord.com/api/webhooks/123/$DISCORD_TOKEN` and set `DISCORD_TOKEN`.
 - It works over HTTPS only. For a database, use its HTTP API if it has one: a password in a direct connection isn't filled in.
 - A new value reaches runs that start a few seconds later. To run the steps that use it now: `git commit --allow-empty -m "Rotate API_TOKEN" && ci push`.
