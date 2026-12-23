@@ -93,7 +93,7 @@ failed one `× <step>  <time>  failed`.
 
 - `status`: `ran`, `failed`, `cancelled`, `skipped`, `waiting` for an approval, or on a host `running`. A host's `running` and `waiting` have `durationMs` until the command ended. A failed one with `rejected` got a no to its approval. A reused step says why too:
   `{ "id": "build", "status": "reused", "commit": "7ffcb8d…", "why": { "reason": "inputs-unchanged" } }`. `commit` is the one it ran on, on a host.
-  Other reasons for it: `same-commit`, `commit-id-only`, `same-code` (`name`: the branch that passed with it), `previously-approved`.
+  Other reasons for it: `same-commit`, `commit-id-only`, `previously-approved`.
   No `steps` at all: the host didn't say what its checks did.
 - `why.reason` is what the reuse decision found first:
   `inputs-changed` (`files`: at most three, the deciding one first; `fileCount`: all of them, once the step passed),
@@ -437,8 +437,7 @@ remote: effect-ci: ✓ main → 7c1f0aa (<seconds>)
 remote: effect-ci: ✓ 7c1f0aa on main: checks passed (<seconds>)
 ```
 
-One that passed on its branch says so: `already passed on <branch>`, or for each check
-`reused from 648c636: same code as on <branch>`.
+One that passed on its branch says so: `already passed on <branch>`.
 
 Once main moves, the push follows main's own run: deploys happen there, and their
 [approvals](#approvals) ask there. A branch run that is still going then keeps

@@ -13,8 +13,6 @@ export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pas
   | { readonly reason: "first-run" | "failed-before" | "forced" | "no-earlier-pass" | "asks-approval" }
   /** Reused: no file changed since `commit`; it ran on this very commit; nothing it read changed; a person approved the same before. */
   | { readonly reason: "commit-id-only" | "same-commit" | "inputs-unchanged" | "previously-approved" }
-  /** Reused: the branch called this passed with the same code. */
-  | { readonly reason: "same-code"; readonly name: string }
   /** It didn't run: this step it needs failed. */
   | { readonly reason: "waits-for"; readonly step: string }
   /** The host's own version. */

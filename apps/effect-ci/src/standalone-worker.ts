@@ -622,7 +622,7 @@ const passedOnBranch = async (environment: Environment, exports: unknown, repo: 
   // The branch's last push started no run: an earlier one of that branch answered it.
   for (const run of pushed?.runs ?? []) {
     const by = await runIndex(exports).answeredBy?.(run).catch(() => undefined);
-    if (by) return { run: by.run, commit: by.commit, reused: reused.map(({ check }) => ({ check, commit: by.commit, why: `same code as on ${pushed!.branch}` })) };
+    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}`, reused };
   }
   // Its checks passed one by one, over more than one run.
   return { run: first, commit, reused };

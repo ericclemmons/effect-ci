@@ -6,7 +6,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { BranchState, runSuperseded, type BranchEvent } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { artifactsRunId, landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type RunIndex } from "./artifacts-push.ts";
+import { answeredLines, artifactsRunId, landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
 import { commitsChecks } from "./commit-checks.ts";
 import { imageFoundation } from "./dependency-image.ts";
 import { plannedSteps } from "./plan.test-support.ts";
@@ -28,11 +28,11 @@ const storage = () => {
 };
 const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", main = "refs/heads/main";
 type Started = { readonly id: string; readonly params: { readonly revision: string } };
-type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean; readonly first?: object; readonly two?: boolean;
+type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean; readonly first?: object; readonly two?: boolean | "smoke.txt";
   /** The host plans with no Container: what `ci.ts` asks for on another branch than main, given what it asks for when it is as described below. */ readonly sandbox?: (plan: any) => object };
 
 /** One host. `test` reads app.txt; `ship`, granted a secret, only runs on main and makes the commit's app.txt live;
- * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. `first`: what else `test` is planned with. `two`: `lint` starts beside it. */
+ * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. `first`: what else `test` is planned with. `two`: `lint` starts beside it, and reads app.txt too, or this file. */
 const host = ({ always = false, names = [], asks = false, shared = false, first = {}, two = false, sandbox }: Options = {}) => {
   const commits = new Map<string, Files>(), trees = new Map<string, ReadonlyArray<object>>(), parentsOf = new Map<string, ReadonlyArray<string>>(), store = new Host({ storage: storage() }, {});
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: url }), log: async () => [],
@@ -67,7 +67,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
     tracesPlan: true, object: (name, id) => name === "Branch" ? branch(id) : undefined, onApproval: () => "approved",
     onLaunch: async ({ stepId, command, root, cwd, supersede }, options) => {
       if (!supersede) return;
-      const files = commits.get(supersede.commit)!, plan = stepId === "project workflow", reads = [`${root}/${plan ? ".agents/ci.ts" : stepId === "smoke" ? "smoke.txt" : "app.txt"}`];
+      const files = commits.get(supersede.commit)!, plan = stepId === "project workflow", reads = [`${root}/${plan ? ".agents/ci.ts" : stepId === "smoke" || stepId === "lint" && two === "smoke.txt" ? "smoke.txt" : "app.txt"}`];
       const asking = asks && stepId === "ship" && !command.includes(CIInternal.approvedRequestPrefix), exitCode = asking ? 4 : stepId === "smoke" && files["smoke.txt"] === "red" ? CIInternal.checkExit.own : 0;
       const { listeners } = options.coordinator as unknown as { readonly listeners: Set<(event: BranchEvent) => void> };
       return runSuperseded({ ...options, subscribe: async listener => { listeners.add(listener); return async () => { listeners.delete(listener); }; } }, { stepId, command, root, cwd, run: supersede.run, commit: supersede.commit, variables: supersede.variables, interrupt: async () => {},
@@ -309,9 +309,24 @@ for (const how of ["squash", "rebase", "merge"] as const) for (const readmeFirst
   assert.equal(await branch(readme), "answered");
   const rebased = how === "rebase" ? commit({ "app.txt": "v2" }, base) : undefined, runs = created.length;
   const landing = commit(files, ...rebased ? [rebased] : how === "merge" ? [base, readme] : [base]);
-  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { reused?: ReadonlyArray<object>; run: string } };
-  assert.deepEqual([start.answered?.reused, start.answered?.run], [[{ check: "test", commit: change, why: "same code as on feature" }], artifactsRunId("app", change)]);
+  const start = await startQueueRun(environment, workflow, index, "app", "main", landing, pushed => answer(pushed, platform())) as { answered?: { reused?: ReadonlyArray<object>; run: string; why?: string } };
+  assert.deepEqual([start.answered?.reused, start.answered?.run], [[{ check: "test", commit: change, why: "inputs unchanged" }], artifactsRunId("app", change)]);
+  assert.equal(start.answered?.why, "already passed on feature");
   assert.equal(created.length, runs);
+});
+test("a landed branch names the commit each check ran on, and says it once", async () => {
+  const { commit, push, branch, index, workflow, environment, answered } = host({ shared: true, two: "smoke.txt" }), base = commit();
+  await push(base);
+  const both = commit({ "app.txt": "v2", "smoke.txt": "2" }, base), files = { "app.txt": "v3", "smoke.txt": "2" }, tested = commit(files, both), readme = commit({ ...files, "README.md": "2" }, tested);
+  assert.deepEqual([await branch(both), await branch(tested), await branch(readme)], [["test", "lint"], ["test"], "answered"]);
+  const landing = commit({ ...files, "README.md": "2" }, base), by = async (start: Promise<object | undefined>) => (await start as { answered: AnsweredBy }).answered;
+  const queued = await by(startQueueRun(environment, workflow, index, "app", "main", landing, answered));
+  await index.setLanded("app", "main", landing);
+  const landed = await by(startLandedRun(environment, workflow, index, "app", "main", landing, answered));
+  const said = answeredLines("1234567", queued);
+  assert.deepEqual([...said, ...answeredLines("1234567 on main", landed, "", said)], [
+    `⚡ test: reused from ${tested.slice(0, 7)}: inputs unchanged`, `⚡ lint: reused from ${both.slice(0, 7)}: inputs unchanged`,
+    "✓ 1234567: already passed on feature", "✓ 1234567 on main: already passed in the queue"]);
 });
 test("the queue takes what an earlier commit of the same branch passed", async t => {
   await t.test("an empty commit on top of a branch's change", async () => {

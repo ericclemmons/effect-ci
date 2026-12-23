@@ -95,12 +95,12 @@ test("a waterfall of many steps keeps the longest and the failed ones, says how 
 
 test("checks reused because only the commit id changed: from which commit, in the text and the JSON", () => {
   const commit = "7ffcb8d1".repeat(5), reused = { status: "reused", commit, because: { reason: "commit-id-only" } } as const
-  const steps = hostSteps([{ id: "lint", status: "reused", commit: "a".repeat(40), because: { reason: "same-code", name: "retitle" } }, { id: "build", ...reused }, { id: "a check with a long name, so that it has to be cut", ...reused }, { id: "test", status: "ran", start: 700, own: 3700, end: 9700 }], 0)
+  const steps = hostSteps([{ id: "lint", status: "reused", commit: "a".repeat(40), because: { reason: "inputs-unchanged" } }, { id: "build", ...reused }, { id: "a check with a long name, so that it has to be cut", ...reused }, { id: "test", status: "ran", start: 700, own: 3700, end: 9700 }], 0)
   const run = { ok: true, totalMs: 10_000, steps, calls: [], host: { url: "https://host.example/runs/1" } }, lines = renderWaterfall(run).split("\n")
-  assert.deepEqual(lines.slice(2, 5).map(line => line.replace(/ {2,}/g, "  ")), ["  ⚡ lint  reused from aaaaaaa: same code as on retitle", "  ⚡ build  reused from 7ffcb8d: only the commit id changed", "  ⚡ a check with a long nam…  reused from 7ffcb8d: only the commit id changed"])
+  assert.deepEqual(lines.slice(2, 5).map(line => line.replace(/ {2,}/g, "  ")), ["  ⚡ lint  reused from aaaaaaa: inputs unchanged", "  ⚡ build  reused from 7ffcb8d: only the commit id changed", "  ⚡ a check with a long nam…  reused from 7ffcb8d: only the commit id changed"])
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
   const json = runJson(run)
-  assert.deepEqual(json.steps?.[0], { id: "lint", status: "reused", commit: "a".repeat(40), why: { reason: "same-code", name: "retitle" } })
+  assert.deepEqual(json.steps?.[0], { id: "lint", status: "reused", commit: "a".repeat(40), why: { reason: "inputs-unchanged" } })
   assert.deepEqual(json.steps?.[1], { id: "build", status: "reused", commit, why: { reason: "commit-id-only" } })
   assert.deepEqual([json.steps?.length, json.reused?.length], [4, 3])
   assert.ok(!JSON.stringify(json).includes("⚡"))

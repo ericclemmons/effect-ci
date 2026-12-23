@@ -18,7 +18,6 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "same-commit": return "same commit"
     case "inputs-unchanged": return "inputs unchanged"
     case "previously-approved": return "previously approved"
-    case "same-code": return `same code as on ${why.name}`
     case "commit-id-only": return "only the commit id changed"
     case "forced": return "--force"
     case "always": return `always runs${why.name ? `: ${why.name}` : ""}`

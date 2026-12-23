@@ -39,9 +39,8 @@ export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project work
 
 /** A check that an earlier pass answered, from the host's words for why (packages/cloudflare/src/branch-supersede.ts `ReusedFrom`). */
 export const reusedStep = (id: string, { commit, why = "" }: { readonly commit?: string | undefined; readonly why?: string | undefined }): HostStep => {
-  const name = /^same code as on (.+)$/.exec(why)?.[1];
-  const reason = name ? "same-code" : why === "only the commit id changed" ? "commit-id-only" : ["same commit", "inputs unchanged", "previously approved"].includes(why) ? why.replace(" ", "-") : undefined;
-  return { id, status: "reused", ...(commit ? { commit } : {}), ...(reason ? { because: { reason, ...(name ? { name } : {}) } } : {}) };
+  const reason = why === "only the commit id changed" ? "commit-id-only" : ["same commit", "inputs unchanged", "previously approved"].includes(why) ? why.replace(" ", "-") : undefined;
+  return { id, status: "reused", ...(commit ? { commit } : {}), ...(reason ? { because: { reason } } : {}) };
 };
 
 /** Why a check ran, in a few words. */
