@@ -30,3 +30,11 @@ test("a run whose plan failed, is cut off or is missing starts no check, landed,
       assert.deepEqual(started, ["run-1"]);
     }
 });
+
+test("a run ends only once its checks' Containers stopped, though no check waits for that", async () => {
+  let stopped = 0;
+  const { failure, started } = await run({ ref: "refs/heads/feature" }, { store: { release: async () => { await new Promise(resolve => setTimeout(resolve, 200)); stopped++; } } });
+  assert.equal(failure, undefined, String(failure));
+  assert.ok(stopped > 0);
+  assert.equal(stopped, started.filter(name => name.includes(":step=")).length);
+});
