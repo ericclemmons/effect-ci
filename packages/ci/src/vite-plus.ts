@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import { toolCache } from "./input-evidence-match.ts"
 import type { Why } from "./internal.ts"
 
 /** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
   readonly plan?: RunPlan["plan"]
+  readonly program?: string
   readonly cache?: {
     readonly status: "hit" | "changed" | "unknown" | "noBaseline" | "error" | "disabled"
     readonly baseline?: {
       readonly durationMs: number
-      readonly fingerprint?: { readonly env?: ReadonlyArray<string>; readonly inputs?: Readonly<Record<string, { readonly type: string }>> }
+      readonly fingerprint?: { readonly env?: ReadonlyArray<string>; readonly inputs?: Readonly<Record<string, { readonly type: string; readonly entries?: ReadonlyArray<string> }>> }
       readonly outputs?: ReadonlyArray<string> | "notDownloaded"
     }
     readonly changes?: ReadonlyArray<
@@ -243,6 +245,50 @@ export const planInputs = (body: string, root: string): { files: Record<string, 
   visit(plan.plan)
   return baseline ? { files, dirs } : undefined
 }
+
+/**
+ * What the tasks of a run that just passed read, wrote and used, from the plan Vite+ makes right after it. A string
+ * says why that isn't known: Vite+ doesn't cache one of them, saw one read nothing, or something changed since.
+ */
+export const planTrace = (body: string, root: string): string | Record<"reads" | "readDirs" | "writes" | "env", ReadonlyArray<string>> => {
+  const plan = parseRunPlan(body), base = plan.workspaceRoot ?? root
+  const reads: Array<string> = [], readDirs: Array<string> = [], writes: Array<string> = [], env: Array<string> = []
+  const visit = (tasks: RunPlan["plan"]): string | undefined => {
+    for (const [id, task] of Object.entries(tasks)) for (const step of task.steps) {
+      if (step.plan) {
+        const why = visit(step.plan)
+        if (why !== undefined) return why
+        continue
+      }
+      const { cache } = step, baseline = cache?.baseline, inputs = baseline?.fingerprint?.inputs
+      if (!cache || !inputs || !step.program || baseline?.outputs === "notDownloaded") return `Vite+ doesn't cache ${id}`
+      // "unknown": an earlier task writes files it reads. It lists what changed all the same.
+      if ((cache.status !== "hit" && cache.status !== "unknown") || cache.changes?.length || cache.changesPartial) return `what ${id} read changed since`
+      reads.push(resolve(base, step.program))
+      for (const [path, { entries }] of Object.entries(inputs)) (entries ? readDirs : reads).push(resolve(base, path))
+      for (const path of baseline.outputs ?? []) writes.push(resolve(base, path))
+      env.push(...baseline.fingerprint?.env ?? [])
+    }
+    return undefined
+  }
+  const [blind] = untracedHits(body)
+  return blind ? `Vite+ saw ${blind} read no project file` : visit(plan.plan) ?? { reads, readDirs, writes, env }
+}
+
+/** A path that is no input or output of a run: Vite+'s cache, or a tool's own that the run wrote. */
+export const vitePlusOwn = (path: string, wrote: ReadonlySet<string>): boolean => /\/node_modules\/\.vite\/task-cache(\/|$)/.test(path) ||
+  (wrote.has(path) && toolCache(path))
+
+/**
+ * What a tool generates in a dot folder of node_modules, such as `.prisma/client` or `.tmp/app.tsbuildinfo`: an
+ * output like any other, not an install, which would write packages too.
+ */
+export const generatedFile = (path: string): boolean =>
+  /\/node_modules\/\.(?!pnpm\/|bin\/)[^/]+\/[^/]/.test(path) && !toolCache(path)
+
+/** A name pattern such as "MY_*" in a config's text. Those for `VITE_` and `CLOUDFLARE_` are in every step's key. */
+export const envPattern = (text: string): string | undefined =>
+  [...text.matchAll(/["'`]!?(\w*\*[\w*]*)["'`]/g)].map(match => match[1]!).find(name => !/^(VITE|CLOUDFLARE)_/.test(name))
 
 // `vpr <task>` or `vp run [--cache] <task>`, and nothing else.
 const aliasCommand = /^(?:vpr|vp\s+run(?:\s+--cache)?)\s+([\w:.@/-]+)$/
