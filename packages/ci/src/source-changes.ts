@@ -13,7 +13,7 @@ export type SourceChanges =
   | { readonly status: "known"; readonly paths: ReadonlyArray<string>; readonly base: string; readonly head: string }
   | { readonly status: "unknown"; readonly reason: "unavailable" | "no-baseline" | "plan" }
 
-// Plain checks, and their Effect Schemas in source-schemas.ts: `effect/Schema` is a third of what `ci run` would load to start.
+// Plain checks, for the same values as the Effect Schemas in source-schemas.ts (source-changed.oracle.ts law 7): `effect/Schema` is a third of what `ci run` would load to start.
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value)
 const isText = (value: unknown): value is string => typeof value === "string" && value !== ""
 
@@ -25,10 +25,10 @@ const isRepositoryPath = (path: unknown): boolean => isText(path) &&
   !path.startsWith("/") && !path.includes("\0") && path.split("/").every(part => part !== "." && part !== "..")
 
 /** GitHub caps a comparison's file list at 3,000, so a list that long may be missing changes. */
-const MAX_PATHS = 2999
+export const MAX_PATHS = 2999
 
 export const isSourceChanges = (value: unknown): value is SourceChanges => isRecord(value) && (value.status === "known"
-  ? isText(value.base) && isText(value.head) && Array.isArray(value.paths) && value.paths.length <= MAX_PATHS && value.paths.every(isRepositoryPath)
+  ? isText(value.base) && isText(value.head) && Array.isArray(value.paths) && value.paths.length <= MAX_PATHS && [...value.paths].every(isRepositoryPath)
   : value.status === "unknown" && (value.reason === "unavailable" || value.reason === "no-baseline" || value.reason === "plan"))
 
 export interface SourceQueries extends SourceService {
