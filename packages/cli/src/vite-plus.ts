@@ -6,6 +6,8 @@ import { join } from "node:path"
 export const vitePlusTasks = (root: string): {
   readonly names: ReadonlyArray<string>
   readonly dependencies: Readonly<Record<string, ReadonlyArray<string>>>
+  /** The tasks whose every dependency is in `dependencies`: none in another package, and none that is a pattern. */
+  readonly known: ReadonlyArray<string>
 } => {
   const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
     const { loadConfigFromFile } = await import("vite-plus")
@@ -24,7 +26,8 @@ export const vitePlusTasks = (root: string): {
         (!dependency.includes("#") || dependency.startsWith(packageName + "#")))
         .map(dependency => dependency.includes("#") ? dependency.slice(packageName.length + 1) : dependency)
     ]))
-    console.log("\\nEFFECT_CI_VITE_TASKS=" + JSON.stringify({ names: Object.keys(tasks), dependencies }))
+    const known = Object.keys(tasks).filter(name => dependencies[name].length === (tasks[name]?.dependsOn ?? []).length)
+    console.log("\\nEFFECT_CI_VITE_TASKS=" + JSON.stringify({ names: Object.keys(tasks), dependencies, known }))
   `], {
     cwd: root,
     encoding: "utf8",

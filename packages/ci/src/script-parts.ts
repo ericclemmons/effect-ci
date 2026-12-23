@@ -1,4 +1,5 @@
 /** What is inside a project's command, for `ci profile`: its script's text, and when each command in it ran. */
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import type { CallScript, ScriptPart } from "./internal.ts"
@@ -9,19 +10,19 @@ const builtins = new Set([":", "[", "cd", "echo", "exit", "export", "false", "pr
 /** What follows isn't one command after the other, each a process of its own. */
 const reserved = new Set(["!", "{", "}", "case", "do", "done", "elif", "else", "eval", "exec", "fi", "for", "function", "if", "source", ".", "then", "time", "trap", "until", "wait", "while"])
 
-interface Command { readonly text: string; readonly words: ReadonlyArray<string>; readonly shell: boolean; /** The words are what the process gets: no variable or pattern in them. */ readonly literal: boolean }
+interface Command { readonly text: string; readonly words: ReadonlyArray<string>; readonly shell: boolean; /** The words are what the process gets: no variable or pattern in them. */ readonly literal: boolean; /** What joins it to the next one: `&&`, `||` or `;`. */ readonly then?: string; /** Where the next one starts in the script. */ readonly next: number }
 
 /** The commands of a script that runs one after the other (`a && b; c`). Undefined for anything else: a pipe, `&`, a subshell, a loop. */
 export const commandsOf = (script: string): ReadonlyArray<Command> | undefined => {
   const commands: Command[] = []
   let words: string[] = [], word: string | undefined, literal = true, from = 0
   const endWord = () => { if (word !== undefined) words.push(word); word = undefined }
-  const endCommand = (at: number): boolean => {
+  const endCommand = (at: number, then?: string): boolean => {
     endWord()
     const text = script.slice(from, at).trim()
     const program = words.findIndex(each => !/^[A-Za-z_]\w*=/.test(each)), own = program < 0 ? [] : words.slice(program)
     if (!text || own.length && reserved.has(own[0]!)) return false
-    commands.push({ text, words: own, shell: !own.length || builtins.has(own[0]!), literal })
+    commands.push({ text, words: own, shell: !own.length || builtins.has(own[0]!), literal, next: at + (then?.length ?? 0), ...(then ? { then } : {}) })
     words = []; literal = true
     return true
   }
@@ -43,7 +44,7 @@ export const commandsOf = (script: string): ReadonlyArray<Command> | undefined =
       if (script[at + 1] === undefined || script[at + 1] === "\n") return undefined
       word = (word ?? "") + script[++at]
     } else if (char === ";" || script.startsWith("&&", at) || script.startsWith("||", at)) {
-      if (!endCommand(at)) return undefined
+      if (!endCommand(at, char === ";" ? char : char + char)) return undefined
       if (char !== ";") at++
       from = at + 1
     } else if (/[|&()<>`\n#]/.test(char) || char === "$" && script[at + 1] === "(") return undefined
@@ -193,4 +194,68 @@ export const scriptOf = (root: string, cwd: string, command: string): { readonly
     const ended = follow(pid, text, name)
     return async passed => { const answer = await ended(); return { ...script, ...(answer ? { parts: partsOf(commands, answer.ran, passed && !answer.vitePlus) } : {}) } }
   } }
+}
+
+/** A script that starts with others: `npm run build && cf deploy` is the step `build`, then `cf deploy`. */
+export interface ScriptChain {
+  /** The names it starts with, each once the one before it passed. */
+  readonly first: ReadonlyArray<string>
+  /** Who runs them, as the script says it. */
+  readonly manager: string
+  /** What is left of it. Empty when it only starts others. */
+  readonly rest: string
+  readonly script: string
+}
+
+/**
+ * The scripts that start with other steps. Only what is certain: every command joined by `&&`, and the first ones exactly
+ * `npm run <name>` or `pnpm run <name>`. A script with its own `pre` or `post` script stays whole.
+ *
+ * A step runs once in a run. So one after the first counts only when nothing else asks for it, or for what it needs: in
+ * `npm run clean && npm run build`, a `build` that also ran beside `clean` wouldn't be the one the script means.
+ */
+export const scriptChains = (scripts: Readonly<Record<string, string>>, tasks: Readonly<Record<string, ReadonlyArray<string>>>, asked: ReadonlyArray<string>): Readonly<Record<string, ScriptChain>> => {
+  const has = (name: string) => Object.hasOwn(scripts, name)
+  const found = new Map<string, { readonly manager: string; readonly names: ReadonlyArray<string>; readonly commands: ReadonlyArray<Command>; readonly script: string }>()
+  for (const [name, script] of Object.entries(scripts)) {
+    const commands = has(`pre${name}`) || has(`post${name}`) ? undefined : commandsOf(script)
+    if (!commands || commands.some(({ then }) => then !== undefined && then !== "&&") || commands.at(-1)!.then) continue
+    const names: string[] = []
+    let manager = ""
+    for (const { text } of commands) {
+      const [, runner, other] = /^(npm|pnpm) run ([\w:.-]+)$/.exec(text) ?? []
+      if (!runner || !other || !has(other) || manager && manager !== runner) break
+      manager = runner
+      names.push(other)
+    }
+    if (manager) found.set(name, { manager, names, commands, script })
+  }
+  const needs = (name: string) => [...found.get(name)?.names ?? [], ...tasks[name] ?? []]
+  const below = (from: string, all = new Set<string>()) => { if (!all.has(from)) { all.add(from); for (const other of needs(from)) below(other, all) } return all }
+  const reached = new Set(asked.flatMap(name => [...below(name)]))
+  const chains: Record<string, ScriptChain> = {}
+  for (const [name, { manager, names, commands, script }] of found) {
+    const alone = (other: string, at: number) => {
+      const own = below(other)
+      return names.indexOf(other) === at && names.lastIndexOf(other) === at && ![...own].some(each => asked.includes(each) ||
+        [...reached].some(user => !own.has(user) && needs(user).includes(each) && !(user === name && each === other)))
+    }
+    let count = 0
+    while (count < names.length && !below(names[count]!).has(name) && (count === 0 || alone(names[count]!, count))) count++
+    if (count) chains[name] = { first: names.slice(0, count), manager, rest: script.slice(commands[count - 1]!.next).trim(), script }
+  }
+  return chains
+}
+
+const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+
+/**
+ * What is left of a script whose first commands already ran. The package manager itself starts it, so it has the
+ * environment, folder and exit code it has in the script: it is given a shell that leaves out what ran.
+ */
+export const restCommand = (folder: string, name: string, { manager, script, rest }: ScriptChain): { readonly command: string; readonly file: string; readonly text: string } => {
+  // A package.json that changed since runs as it is now.
+  const text = `#!/bin/sh\nunset npm_config_script_shell pnpm_config_script_shell\n[ "$2" = ${quoted(script)} ] || exec sh "$@"\nexec sh -c ${quoted(rest)}\n`
+  const file = join(folder, `rest-${createHash("sha256").update(text).digest("hex").slice(0, 16)}.sh`)
+  return { file, text, command: manager === "npm" ? `npm run ${name} --script-shell=${quoted(file)}` : `pnpm --config.script-shell=${quoted(file)} run ${name}` }
 }
