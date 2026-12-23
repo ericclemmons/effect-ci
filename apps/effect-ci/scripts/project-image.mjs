@@ -10,7 +10,7 @@ import { packageCacheEnvironment } from "@effect-ci/ci/internal"
 import { useImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts"
 import { dependencyBase, dependencyDockerfile } from "../src/dependency-image.ts"
 import { writtenBuildCommand } from "../src/host-images.ts"
-import { projectInstall } from "../src/standalone-program.ts"
+import { projectInstall, setupDone, standaloneSetup } from "../src/standalone-program.ts"
 
 const cli = process.argv[2], image = "dependencies-0123456789ab"
 const yarn = createRequire(import.meta.url).resolve("@yarnpkg/cli-dist/bin/yarn.js"), yarnPath = ".yarn/releases/yarn.cjs"
@@ -36,7 +36,7 @@ for (const [manager, install, linker] of [["pnpm", "pnpm install --frozen-lockfi
     // As a host's checkout: without what making the lockfile left (Yarn's `.yarn/install-state.gz`).
     git("clean", "-ffdxq", "--exclude=/ci/cli.tgz")
     const started = Date.now()
-    const built = spawnSync("sh", ["-c", writtenBuildCommand(image, dependencyDockerfile({ key: "a", cliVersion: "latest", base }, install), base)], { cwd: root, encoding: "utf8", env: { ...process.env, BUILDKIT_PROGRESS: "plain" } })
+    const built = spawnSync("sh", ["-c", writtenBuildCommand(image, dependencyDockerfile({ key: "a", cliVersion: "latest", setup: standaloneSetup("latest"), base }, install), base)], { cwd: root, encoding: "utf8", env: { ...process.env, BUILDKIT_PROGRESS: "plain" } })
     console.log(built.stdout.slice(-3000), built.stderr.slice(-6000))
     assert.equal(built.status, 0)
     assert.match(built.stdout + built.stderr, /commits that change nothing this install read use it/, "it was traced")
@@ -44,6 +44,7 @@ for (const [manager, install, linker] of [["pnpm", "pnpm install --frozen-lockfi
     console.log(execFileSync("docker", ["history", "--format", "{{.Size}}\t{{printf \"%.90s\" .CreatedBy}}", `effect-ci/${image}`], { encoding: "utf8" }))
     // What a pull moves.
     if (manager === "pnpm") console.log(execFileSync("sh", ["-c", `docker save effect-ci/${image} | gzip -1 | wc -c`], { encoding: "utf8" }).trim(), "bytes compressed")
+    assert.match(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", setupDone], { encoding: "utf8" }), /^[0-9a-f]{64} latest\n$/, "a check's Container sets up nothing in it")
     // The record itself: what the project's own script read.
     const record = JSON.parse(execFileSync("docker", ["run", "--rm", `effect-ci/${image}`, "cat", "/workspace/.effect-ci-image-install.json"], { encoding: "utf8" }))
     console.log(JSON.stringify({ never: record.never, untraced: record.trace.untraced, reads: record.reads, outside: record.outside, variables: record.variables.split("\n").map(line => line.split("=")[0]) }))
