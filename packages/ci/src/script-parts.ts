@@ -120,18 +120,23 @@ const follower = (port: Port, { execFile }: Pick<typeof import("node:child_proce
     const pause = (ms: number) => over ? undefined : new Promise<void>(resolve => { const timer = setTimeout(resolve, ms); wake = () => { clearTimeout(timer); resolve() } })
     stops.set(id, () => { over = true; wake() })
     try {
+      // Vite+ is the shell of the scripts it runs.
+      const isVitePlus = (line: string) => name !== undefined && /\/(?:vp|vite-plus)(?:\.js)? run (?:.* )?/.test(line) && line.endsWith(` ${name}`)
+      const isShell = (line: string) => /^(?:\S*\/)?(?:ba|da|a|k|z)?sh /.test(line) ? line.endsWith(text) : isVitePlus(line)
       // Package managers take a moment to start it.
-      for (let wait = 30; !over && shell === undefined && lives(root) && Date.now() - began < 10_000; wait = Math.min(200, wait * 1.3)) {
-        const children = await childrenNow()
-        for (const { pid, line } of await linesOf([root, ...below(root, children)])) {
-          // The innermost: a shell around it may have the same words at its end. Vite+ is the shell of the scripts it runs.
-          const plus = name !== undefined && /\/(?:vp|vite-plus)(?:\.js)? run (?:.* )?/.test(line) && line.endsWith(` ${name}`)
-          if (/^(?:\S*\/)?(?:ba|da|a|k|z)?sh /.test(line) ? line.endsWith(text) : plus) { shell = pid; vitePlus = plus }
+      const find = async () => {
+        for (let wait = 30; !over && shell === undefined && lives(root) && Date.now() - began < 10_000; wait = Math.min(200, wait * 1.3)) {
+          const children = await childrenNow()
+          // The innermost: a shell around it may have the same words at its end.
+          for (const { pid, line } of await linesOf([root, ...below(root, children)])) if (isShell(line)) { shell = pid; vitePlus = isVitePlus(line) }
+          if (shell === undefined) await pause(wait)
         }
-        if (shell === undefined) await pause(wait)
       }
-      for (let wait = 10; !over && shell !== undefined && lives(shell);) {
+      await find()
+      for (let wait = 10; !over && shell !== undefined && (lives(shell) || !seen.size);) {
         const at = Date.now(), children = (await childrenNow())(shell), fresh = children.filter(pid => !seen.has(pid))
+        // A command looks like its shell until it starts its own program: then what was found was the command, not the shell.
+        if (!seen.size && !(await linesOf([shell])).some(({ line }) => isShell(line))) { shell = undefined; await find(); continue }
         for (const pid of fresh) seen.set(pid, { lines: new Set(), start: at })
         wait = fresh.length ? 10 : Math.min(100, wait * 1.5)
         for (const { pid, line } of await linesOf(children)) seen.get(pid)?.lines.add(line)
