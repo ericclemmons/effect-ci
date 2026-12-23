@@ -47,7 +47,7 @@ import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { projectNodeHome } from "./project-node.ts"
 import { makeTurboToolchain } from "./turbo.ts"
-import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
+import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, planWhy, presentCacheHits, untracedHits } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -117,6 +117,7 @@ export interface ExecOptions {
   /** The host's secrets this command is granted, by name (a host program sets it). */
   readonly [grantedSecrets]?: ReadonlyArray<string>
   readonly [commandPrinted]?: (output: { readonly stdout: string; readonly stderr: string }) => void
+  readonly [before]?: CommandBefore
   /** The command a plan shows instead. Set by `workspace.exec` with Vite+. */
   readonly [displayedCommand]?: string
   readonly [vitePlusTasks]?: true
@@ -1837,7 +1838,17 @@ const localSource: SourceService = {
   reference: { kind: "local", path: process.cwd() },
 }
 
+/** A command that runs right before another, without its secrets. The other one doesn't start when it fails. */
+export interface CommandBefore {
+  readonly command: string
+  readonly workspace: Workspace
+  /** Told what it printed, once it passed. */
+  readonly printed?: (output: { readonly stdout: string; readonly stderr: string }) => void
+}
+
 export interface CommandExecutionRequest {
+  /** Only from an executor that `runsBefore`. A failure is that command's own CommandError. */
+  readonly before?: CommandBefore
   readonly bindings?: CommandBindings
   /** What started the run, by variable, where the step declares it. Not secret. */
   readonly declared?: Readonly<Record<string, string>>
@@ -1872,6 +1883,8 @@ export interface CommandExecutor {
   /** Told each step's options as its body starts, before it reads a file or runs a command:
    * a host sizes the step's Container from them (`memory`). Called again on every replay. */
   readonly prepareStep?: (stepId: string, options: StepOptions) => void
+  /** Whether it runs a request's `before` itself, in one go with the command. Else it gets that as a request of its own. */
+  readonly runsBefore?: (stepId: string) => boolean
   readonly execute: (
     request: CommandExecutionRequest,
   ) => Effect.Effect<CommandExecutionResult, CommandFailure>
@@ -3559,6 +3572,15 @@ const makeRuntime = (
         const node = nodes.get(stepId)
         if (!node) return Effect.die(new Error(`Missing plan node for ${stepId}`))
 
+        const first = execOptions?.[before]
+        if (first && !commandExecutor.runsBefore?.(stepId)) {
+          const { [before]: _, ...rest } = execOptions
+          return runtime.execute(stepId, first.workspace, first.command, { [uncached]: true, ...(first.printed ? { [commandPrinted]: first.printed } : {}) }).pipe(
+            Effect.andThen(runtime.execute(stepId, workspace, command, rest)))
+        }
+        // It counts as a command of the step either way, so a command keeps its place, which names it on a host.
+        if (first) node.commands.push({ command: first.command, cwd: first.workspace.cwd })
+
         node.commands.push({ command: execOptions?.[displayedCommand] ?? command, cwd: workspace.cwd,
           ...(execOptions?.trace === false ? { trace: false as const } : {}) })
         const commandIndex = node.commands.length
@@ -3616,6 +3638,7 @@ const makeRuntime = (
             return recorded(execOptions?.diagnostic ? undefined : `$ ${scrubSecrets(execOptions?.[displayedCommand] ?? command)}`, stepId, commandExecutor.execute({
               ...(bindings ? { bindings } : {}),
               ...(execOptions?.[declaredEnv] ? { declared: execOptions[declaredEnv] } : {}),
+              ...(first ? { before: first } : {}),
               ...(execOptions?.[grantedSecrets] ? { secrets: execOptions[grantedSecrets] } : {}),
               command,
               ...(execOptions?.[displayedCommand] ? { shown: execOptions[displayedCommand] } : {}),
@@ -4263,16 +4286,20 @@ const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInsta
   manager === "npm" ? !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE) : installStands(workspace, lockedInstall[manager])
 
 /** This very install is the one the host ran, or kept from the image, in this folder: no command ran since, and no code
- * of a step wrote to its files. So it isn't started. */
+ * of a step wrote to what it read or removed what it made. So it isn't started. */
 const installStands = (workspace: Workspace, command: string): boolean => {
-  const mark = hostInstalled()
+  const mark = hostInstalled(), trace = process.env.EFFECT_CI_INSTALL_TRACE
   const manager = lockfileManagers.find(name => lockedInstall[name] === command)
-  if (!mark || !manager) return false
+  if (!mark || !trace || !manager) return false
   try {
     const { ctimeMs } = statSync(mark)
-    return readFileSync(mark, "utf8") === `${command}\n${workspace.cwd}\n`
-      && ["package.json", "node_modules", ...lockfileNames[manager]].map(file => statSync(join(workspace.cwd, file), { throwIfNoEntry: false }))
-        .every(file => !file || file.ctimeMs <= ctimeMs)
+    const { untraced, scripts } = JSON.parse(readFileSync(trace, "utf8")) as { readonly untraced?: string; readonly scripts: ReadonlyArray<{ readonly reads: ReadonlyArray<string> }> }
+    // Such as Bun's: nobody knows which files it read.
+    if (untraced || readFileSync(mark, "utf8") !== `${command}\n${workspace.cwd}\n${existsSync(join(workspace.cwd, "node_modules")) ? "node_modules\n" : ""}`) return false
+    // Also one that wasn't there, such as an .npmrc. Git's own files and effect-ci's change with any check.
+    const read = scripts.flatMap(({ reads }) => reads).filter(path => !/\/(\.git|\.effect-ci|node_modules)\//.test(path))
+    return ["package.json", "node_modules", ...lockfileNames[manager]].map(file => join(workspace.cwd, file)).concat([...new Set(read)])
+      .every(file => (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) <= ctimeMs)
   } catch { return false }
 }
 const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const

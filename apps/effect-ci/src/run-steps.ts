@@ -22,6 +22,13 @@ export interface HostStep {
   readonly why?: string;
 }
 
+/** When the install in a check's launch ended, from the check's own result: its command began then. */
+export const installEnd = (output: unknown): number | undefined => {
+  const spans = (output as { readonly spans?: ReadonlyArray<{ readonly install?: true; readonly end?: unknown } | null> } | null | undefined)?.spans;
+  const end = Array.isArray(spans) ? spans.find(span => span?.install)?.end : undefined;
+  return typeof end === "number" ? end : undefined;
+};
+
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 
 type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number };
@@ -51,6 +58,8 @@ export class RunSteps {
       const { result, why, because, after } = (value ?? {}) as { readonly result?: string; readonly why?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
+      const installed = installEnd(value);
+      if (installed !== undefined && step.own !== undefined) step.own = Math.min(timestamp, Math.max(step.own, installed));
       const [, needed] = result === "cancelled" && /^(.+) (?:failed|was cancelled)$/.exec(why ?? "") || [];
       step.status = result === "passed" ? "ran" : result === "reused" || result === "failed" ? result : needed ? "skipped" : "cancelled";
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
