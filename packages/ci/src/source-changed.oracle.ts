@@ -72,6 +72,7 @@ import { differs, oracleProperty, pass, type Observation, type Verdict } from "@
 import * as Effect from "effect/Effect"
 import * as Glob from "effect/Glob"
 import * as Schema from "effect/Schema"
+import { isSourceChanges, isSourceComparison } from "./source-changes.ts"
 import * as fc from "fast-check"
 import type * as CI from "./index.ts"
 
@@ -715,11 +716,11 @@ const validComparison = (value: Record<string, unknown>) => typeof value.base ==
 oracleProperty({
   id: "source-changes/schemas",
   law: {
-    statement: "For every value, Schema.is(SourceChanges) is true exactly for a known result with non-empty base and head and a list of fewer than 3,000 repository-relative paths (non-empty, not absolute, no NUL, no `.` or `..` segment), or an unknown result with reason \"unavailable\", \"no-baseline\" or \"plan\"; Schema.is(SourceComparison) is true exactly for { base: string, head?: string, mergeBase?: boolean }.",
+    statement: "For every value, Schema.is(SourceChanges) is true exactly for a known result with non-empty base and head and a list of fewer than 3,000 repository-relative paths (non-empty, not absolute, no NUL, no `.` or `..` segment), or an unknown result with reason \"unavailable\", \"no-baseline\" or \"plan\"; Schema.is(SourceComparison) is true exactly for { base: string, head?: string, mergeBase?: boolean }; the plain checks isSourceChanges and isSourceComparison say the same.",
     authority: `${DECISION}: SourceComparison and SourceChanges are Effect Schemas that accept exactly the values laws 1 and 6 call valid. Shapes: the SourceComparison and SourceChanges types in src/source-changes.ts and packages/ci/SOURCE.md.`,
     limits: "Keys outside the shape, and a key present with the value undefined, are not generated.",
   },
-  owns: ["src/source-changes.ts#SourceChanges", "src/source-changes.ts#SourceComparison", "src/source-changes.ts#RepositoryPath"],
+  owns: ["src/source-schemas.ts#SourceChanges", "src/source-schemas.ts#SourceComparison", "src/source-schemas.ts#RepositoryPath", "src/source-changes.ts#isSourceChanges", "src/source-changes.ts#isSourceComparison"],
   histories: {
     arbitrary: fc.record<SchemaHistory>({
       status: fc.constantFrom("known", "unknown", "partial", "null"),
@@ -753,13 +754,13 @@ oracleProperty({
   },
   driver: async (history, observe) => {
     const { changes, comparison } = candidates(history)
-    const ci = await loadCI().catch(() => undefined)
+    const ci = await import("./source-schemas.ts").catch(() => undefined)
     // A schema that cannot be used is an observed error, judged by the law.
-    const accepts = (schema: () => Schema.Top, value: unknown) => {
-      try { return ci ? Schema.is(schema())(value) : LOAD_FAILED } catch (error) { return `throws: ${String(error)}` }
+    const accepts = (schema: () => Schema.Top, plain: (value: unknown) => boolean, value: unknown) => {
+      try { return !ci ? LOAD_FAILED : Schema.is(schema())(value) === plain(value) ? plain(value) : "the Schema and the plain check disagree" } catch (error) { return `throws: ${String(error)}` }
     }
-    observe("changes", accepts(() => ci!.SourceChanges, changes))
-    observe("comparison", accepts(() => ci!.SourceComparison, comparison))
+    observe("changes", accepts(() => ci!.SourceChanges, isSourceChanges, changes))
+    observe("comparison", accepts(() => ci!.SourceComparison, isSourceComparison, comparison))
   },
   check: (_history, trace, expected) => {
     const owed = expected as { changes: boolean; comparison: boolean }

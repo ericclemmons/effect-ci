@@ -143,7 +143,8 @@ need them.
 | `effect-ci/input-evidence` | `traceRun`, `inputEvidenceCheckCache`: reuse checks by traced inputs |
 | `effect-ci/paths` | `pathPatterns`, `pathFilter`, `pathsMatch`, `pathPrefixes` |
 | `effect-ci/slack` | `Slack.layer({ channel })`: post each run to a Slack channel ([CI.Notifier](./NOTIFIER.md)) |
-| `effect-ci/source-changes` | `SourceComparison`, `SourceChanges`, `makeSourceQueries` |
+| `effect-ci/source-changes` | `isSourceComparison`, `isSourceChanges`, `makeSourceQueries` |
+| `effect-ci/source-schemas` | `SourceComparison`, `SourceChanges`: their Effect Schemas |
 | `effect-ci/task-cache` | `taskCacheProgram`, `taskCachePaths`: discover task-runner cache paths |
 | `effect-ci/vite-plus` | `parseRunPlan`, `cacheLog`: read `vp run` plans |
 

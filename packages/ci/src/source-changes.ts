@@ -1,35 +1,35 @@
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
-import * as Schema from "effect/Schema"
 import type { CommandExecutor, Event, SourceService } from "./index.ts"
 import { pathPatterns, pathsMatch } from "./paths.ts"
 
 /** Explicit committed comparison. Use mergeBase for a PR's branch-point diff. */
-export const SourceComparison = Schema.Struct({
-  base: Schema.String,
-  head: Schema.optionalKey(Schema.String),
-  mergeBase: Schema.optionalKey(Schema.Boolean),
-})
-export type SourceComparison = typeof SourceComparison.Type
+export interface SourceComparison {
+  readonly base: string
+  readonly head?: string
+  readonly mergeBase?: boolean
+}
+export type SourceChanges =
+  | { readonly status: "known"; readonly paths: ReadonlyArray<string>; readonly base: string; readonly head: string }
+  | { readonly status: "unknown"; readonly reason: "unavailable" | "no-baseline" | "plan" }
+
+// Plain checks, for the same values as the Effect Schemas in source-schemas.ts (source-changed.oracle.ts law 7): `effect/Schema` is a third of what `ci run` would load to start.
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value)
+const isText = (value: unknown): value is string => typeof value === "string" && value !== ""
+
+export const isSourceComparison = (value: unknown): value is SourceComparison => isRecord(value) && typeof value.base === "string" &&
+  (!("head" in value) || typeof value.head === "string") && (!("mergeBase" in value) || typeof value.mergeBase === "boolean")
 
 /** Repository-relative: not empty, not absolute, no NUL, and no `.` or `..` segment. */
-const RepositoryPath = Schema.NonEmptyString.check(Schema.makeFilter(path =>
-  !path.startsWith("/") && !path.includes("\0") && path.split("/").every(part => part !== "." && part !== "..")))
+const isRepositoryPath = (path: unknown): boolean => isText(path) &&
+  !path.startsWith("/") && !path.includes("\0") && path.split("/").every(part => part !== "." && part !== "..")
 
 /** GitHub caps a comparison's file list at 3,000, so a list that long may be missing changes. */
-const MAX_PATHS = 2999
+export const MAX_PATHS = 2999
 
-export const SourceChanges = Schema.Union([
-  Schema.Struct({
-    status: Schema.Literal("known"),
-    paths: Schema.Array(RepositoryPath).check(Schema.isMaxLength(MAX_PATHS)),
-    base: Schema.NonEmptyString,
-    head: Schema.NonEmptyString,
-  }),
-  Schema.Struct({ status: Schema.Literal("unknown"), reason: Schema.Literals(["unavailable", "no-baseline", "plan"]) }),
-])
-export type SourceChanges = typeof SourceChanges.Type
+export const isSourceChanges = (value: unknown): value is SourceChanges => isRecord(value) && (value.status === "known"
+  ? isText(value.base) && isText(value.head) && Array.isArray(value.paths) && value.paths.length <= MAX_PATHS && [...value.paths].every(isRepositoryPath)
+  : value.status === "unknown" && (value.reason === "unavailable" || value.reason === "no-baseline" || value.reason === "plan"))
 
 export interface SourceQueries extends SourceService {
   readonly changes: (comparison?: SourceComparison) => Effect.Effect<SourceChanges, unknown>
@@ -40,16 +40,14 @@ export interface SourceQueries extends SourceService {
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const sha = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
 const unavailable = { status: "unknown", reason: "unavailable" } as const
-const decodeChanges = Schema.decodeUnknownOption(SourceChanges)
-/** A provider's result as the SourceChanges schema reads it, with paths as a sorted set; anything else is unavailable. */
-const normalize = (value: unknown): SourceChanges => Option.match(decodeChanges(value), {
-  onNone: () => unavailable,
-  onSome: changes => changes.status === "known" ? { ...changes, paths: [...new Set(changes.paths)].sort() } : changes,
-})
+/** A provider's result, with paths as a sorted set; anything that isn't one is unavailable. */
+const normalize = (value: unknown): SourceChanges => !isSourceChanges(value) ? unavailable
+  : value.status === "known" ? { status: "known", base: value.base, head: value.head, paths: [...new Set(value.paths)].sort() }
+  : { status: "unknown", reason: value.reason }
 
 /** Fixed, read-only Git query shared by local and native source providers. */
 export function gitSourceChangesCommand(selected: SourceComparison, revision = "HEAD"): string | undefined {
-  if (!Schema.is(SourceComparison)(selected)) return undefined
+  if (!isSourceComparison(selected)) return undefined
   const target = selected.head ?? revision
   if (!selected.base || typeof target !== "string" || !target || /[\x00-\x1f]/.test(selected.base + target)) return undefined
   return [
