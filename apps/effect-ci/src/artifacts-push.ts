@@ -52,7 +52,8 @@ export interface RunIndex {
 }
 /** A green run, and its commit. */
 export interface AnsweredBy { readonly run: string; readonly commit: string; /** Why the push started no run, unless it is `nothingChanged`. */ readonly why?: string;
-  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true }
+  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true 
+  /** This commit's own checks, when `run` had others: main's, which may deploy too. */ readonly checks?: ReadonlyArray<string> }
 export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
