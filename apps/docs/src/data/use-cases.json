@@ -1,6 +1,6 @@
 {
  "format": 3,
- "made": "2026-12-23T07:19:31.823Z",
+ "made": "2026-12-23T07:27:19.356Z",
  "final": false,
  "rule": "From the push to the last result, on both sides, waiting for a machine included. Both sides warm. One run per side; none was repeated.",
  "costRule": "GitHub: private repository, past the included usage, every job up to a full minute, $0.006 a minute. Effect CI: Containers, Git storage and Workers, at the lowest and the highest Cloudflare can bill; its $5 plan not included.",
@@ -1646,7 +1646,7 @@
     {
      "id": "app-turborepo",
      "title": "Monorepo with Turborepo",
-     "why": "Turborepo's cache is already there.",
+     "why": "Turborepo starts seconds after the push.",
      "docs": "turborepo",
      "change": "One line in `packages/web`",
      "status": "earlier run",

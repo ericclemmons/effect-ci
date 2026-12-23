@@ -10,10 +10,10 @@ export type Case = Pair & { id: string; title: string; why: string; docs: string
   whole?: { github?: { seconds: number }; effectCi?: { seconds: number }; timesFaster?: number; cheaper?: { percentLow: number } }; steps?: Record<string, Pair> }
 const groups = data.groups as unknown as { id: string; title: string; line: string; rows: Case[] }[]
 const ran = (row: Pair) => row.github?.status === "passed" && row.effectCi?.status === "passed"
-// Earlier runs with a bill were timed without GitHub's wait for a machine: they don't follow the table's rule.
-const otherRule = (row: Case) => row.status === "earlier run" && row.github?.billedMinutes !== undefined
-/** A preview shows every row; any other build only those with a real run on both sides, timed by the rule. */
-export const useCases = groups.map(group => ({ ...group, rows: group.rows.filter(row => preview || ran(row) && !otherRule(row)).map(row => ({ ...row, ran: ran(row) })) }))
+/** A preview shows every row; any other build only the measured ones: `earlier run` holds a place, from
+ *  older releases and partly without GitHub's wait for a machine. */
+export const useCases = groups.map(group => ({ ...group, rows: group.rows.filter(row => preview || row.status === "measured" && ran(row)).map(row => ({ ...row, ran: ran(row) })) }))
+  .filter(({ rows }) => rows.length > 0)
 export const { rule, costRule } = data
 /** Where a row's `docs` leads. */
 export const docs: Record<string, string> = {
@@ -29,10 +29,11 @@ export const compared = (github: number, effectCi: number) => {
   // Less than a second is no run at all: a ratio of it says nothing.
   return { ours, text: effectCi < 1 ? "nothing runs" : `${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1).replace(/\.0$/, "")}× ${ours ? "faster" : "slower"}` }
 }
-/** The median whole pull request over the apps, once each has one. The hero then takes its number from here. */
-const apps = groups.find(({ id }) => id === "apps")!.rows, times = apps.flatMap(row => row.whole?.timesFaster ?? []).sort((a, b) => a - b), half = times.length >> 1
-const ratio = times.length % 2 ? times[half]! : (times[half - 1]! + times[half]!) / 2
-export const whole = data.final && times.length === apps.length ? { ratio, median: compared(ratio, 1).text, apps: apps.length } : undefined
+/** The typical whole pull request over the apps, once every row is measured. The hero then takes its number from here. */
+// Rounded down once, so the hero and the table say the same.
+const typical = (data.summary.whole as { median?: number }).median, median = typical && Math.floor(typical * 10) / 10
+if (data.final && !median) throw new Error("The final use-cases.json has no summary.whole.median")
+export const whole = data.final && median ? { ratio: median, median: compared(median, 1).text } : undefined
 
 const key = (side: "github" | "effectCi", span: Span): Phase["key"] =>
   /^Waits/.test(span.phase) ? "wait" : /^Saves|^Uploads|^Post |^Complete job/.test(span.phase) ? "wrapup" : /^Takes in|^GitHub creates/.test(span.phase) ? "push"

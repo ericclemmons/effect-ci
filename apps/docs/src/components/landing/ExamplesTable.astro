@@ -8,8 +8,6 @@ import { phases, preview } from "./race"
 const s = (n: number) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}s`
 const open = "▒▒▒"
 const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", readme: "Edit the README", merged: "Merge" }
-// Our side doesn't keep Turborepo's cache yet, so the file's reason isn't true for it.
-const whys: Record<string, string> = { "app-turborepo": "Turborepo starts seconds after the push." }
 ---
 <section class="projects" id="projects" aria-labelledby="projects-title">
   <h2 id="projects-title">Real projects, real runs</h2>
@@ -21,7 +19,7 @@ const whys: Record<string, string> = { "app-turborepo": "Turborepo starts second
     <div class="board">
       <div class="row head" aria-hidden="true"><span></span><span>GitHub Actions</span><span>Effect CI</span><span>Faster</span><span>Cheaper</span><span></span></div>
       {rows.map(row => {
-        const name = <span class="name"><b>{row.title}</b><small>{whys[row.id] ?? row.why}</small></span>
+        const name = <span class="name"><b>{row.title}</b><small>{row.why}</small></span>
         if (!row.ran) return <div class="project row waits">{name}<span class="num"><small>GitHub Actions</small>{open}</span><span class="num"><small>Effect CI</small>{open}</span><span class="times">{open}</span><span class="num"><small>Cheaper</small>{open}</span><span class="open none"></span></div>
         const github = row.github!, effectCi = row.effectCi!, result = compared(github.seconds, effectCi.seconds), max = Math.max(github.seconds, effectCi.seconds)
         const steps = Object.entries(row.steps ?? {}).filter(([, step]) => step.github && step.effectCi)
