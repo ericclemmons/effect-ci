@@ -147,7 +147,7 @@ test("a Cloudflare alert's worker is the one Worker it names, else the policy's 
   // "Workers alert" in Cloudflare's schema: data.scripts[].script_name.
   assert.equal(await worker({ alert_type: "string", scripts: [{ script_name: "checkout-api", request_count_value: 0 }] }), "checkout-api");
   // An Issue's alert (workers_observability_real_time_issue) isn't in that schema. These are the fields of one
-  // Cloudflare sent on 2026-10-14 (test/apps/repair-events/README.md, "Native authentic Issue capture").
+  // Cloudflare sent on 2026-10-14 (test/apps/repair-events/src/live-issue.test.ts checks them on that alert).
   const issue = (...names: ReadonlyArray<string>) => ({ state_event: "ALERT_STATE_EVENT_START", issue: { count: "1", type: "ISSUE_TYPE_EXCEPTION",
     title: "Error: boom · at fetch (index.js)", services: names.map(name => ({ name, type: "SERVICE_TYPE_WORKER" })) } });
   assert.equal(await worker(issue("checkout-api")), "checkout-api");
