@@ -514,6 +514,16 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
 };
 
+test("a step with an approval says it always runs, to ask: never that it failed before", async () => {
+  const { commit, queue, land, said } = landing(), asks = { reason: "always", name: "asks for an approval" }
+  for (const [files, says] of [[tree, asks], [{ ...tree, "app.txt": "2" }, asks], [{ ...tree, "app.txt": "2" }, asks]] as const) {
+    const revision = commit(files)
+    await queue(revision, { asks: true })
+    await land(revision, { asks: true })
+    assert.deepEqual(said()["check-b"], says)
+  }
+});
+
 test("the merge queue takes what the commit's own push passed, and main takes it too, but never a step that is granted a secret", async () => {
   const { commit, push, queue, land } = landing(), revision = commit(tree);
   assert.deepEqual(await push("feature", revision), both);

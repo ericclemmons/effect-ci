@@ -113,7 +113,7 @@ test("a push's waterfall: two totals, each check lighter until its own command b
     { id: "docs", status: "ran", start: 700, own: 1500, end: 3000 }], 0)
   const lines = renderWaterfall({ ok: true, totalMs: 10_000, steps, host: { url: "https://host.example/runs/1", pushMs: 1400 } }).split("\n")
   assert.match(lines[0]!, /^✓ passed · push 1\.4 s, then CI 10\.0 s +ran 3 · reused 1$/)
-  assert.match(lines.find(line => line.startsWith("  test"))!, /^ {2}test +9\.0 s +░+█+ {2}← longest$/)
+  assert.match(lines.find(line => line.startsWith("  test"))!, /^ {2}test +9\.0 s +░+█+ {2}← longest {2}src\/a\.ts changed$/)
   assert.match(lines.find(line => line.startsWith("  build"))!, /░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/)
   assert.match(lines.find(line => line.startsWith("  docs"))!, /░+█+$/, "nothing where the host doesn't know")
   // Nothing ran, or a newer commit has its checks: in the host's words, and never as a failure.
@@ -137,5 +137,13 @@ test("a check whose run was still going when the push stopped following it says 
   assert.match(lines.find(line => line.startsWith("  test"))!, /8\.0 s .*█ {2}still running$/); assert.match(lines.find(line => line.startsWith("  lint"))!, /← longest$/)
   assert.ok(lines.every(line => line.length <= 80), lines.join("\n"))
   const json = runJson(run)
-  assert.deepEqual([json.longest, json.steps[1]], ["lint", { id: "test", status: "running", durationMs: 8000 }])
+  assert.deepEqual([json.longest, json.steps?.[1]], ["lint", { id: "test", status: "running", durationMs: 8000 }])
+})
+
+test("the longest check says why it ran too, cut where there is no room for all of it", () => {
+  const row = (id: string, file: string) => renderWaterfall({ ok: true, totalMs: 18_200, steps: [{ id: "lint", status: "ran", startMs: 4000, durationMs: 7500 },
+    { id, status: "ran", startMs: 4000, durationMs: 14_100, why: { reason: "inputs-changed", files: [file], fileCount: 1 } }] }).split("\n").find(line => line.includes("←"))!
+  assert.match(row("build", "src/App.tsx"), /█{10,} {2}← longest {2}src\/App\.tsx changed$/)
+  const long = row("a-check-with-a-very-long-name", "packages/web/src/components/App.tsx")
+  assert.match(long, /█{10,} {2}← longest {2}packages.*…$/); assert.ok(long.length <= 80, long)
 })

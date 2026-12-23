@@ -49,12 +49,11 @@ $ ci run lint build
 ✓ build
 ✓ lint
 
-✓ passed in 2.1 s                                               ran 3 · reused 1
+✓ passed in 2.1 s                                                          ran 3
 
-  ⚡ 1 reused  checkout
-  install   0.1 s               ██  always runs: checks installed packages
-  lint      0.4 s                          ██████████  src/port.ts changed
-  build     0.9 s        src/port.ts changed  ███████████████████████  ← longest
+  install   0.1 s        █  always runs: checks installed packages
+  lint      0.4 s               ████  src/port.ts changed
+  build     0.9 s               █████████  ← longest  src/port.ts changed
 
 ci profile · every call
 ```

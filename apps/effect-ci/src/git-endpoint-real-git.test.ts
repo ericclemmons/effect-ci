@@ -380,8 +380,8 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal(shown.status, 0, shown.output);
   const end = shown.output.slice(shown.output.search(/^✓ passed/m));
   assert.match(end, /^✓ passed · push \d+\.\d s, then CI \d+\.\d s +ran 2 · reused 1\n\n {2}⚡ 1 reused {2}lint\n/, shown.output);
-  assert.match(end, /^ {2}test {4}8\.0 s .*░+█+ {2}← longest$/m, end);
-  assert.match(end, /^ {2}e2e {5}4\.0 s .*░+█+$/m, end);
+  assert.match(end, /^ {2}test {4}8\.0 s .*░+█+ {2}← longest {2}src\/a\.ts changed$/m, end);
+  assert.match(end, /^ {2}e2e {5}4\.0 s .*░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/m, end);
   assert.ok(end.endsWith(`\n${url}\nci profile · every call\n`), end);
   assert.ok(!/remote: effect-ci: (calls |CI )/.test(shown.output), "only once, and no line for the CLI alone");
   assert.ok(end.split("\n").every(line => line.length <= 80 || line === url), end);

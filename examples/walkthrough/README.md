@@ -147,9 +147,9 @@ $ vp build ⚡ cached
 …
 vp run: 2/2 cache hit (100%), 2/2 successful.
 
-✓ passed in <…> s                                               ran 1 · reused 2
+✓ passed in <…> s                                               ran 1 · reused 1
 
-  ⚡ 2 reused  checkout, build
+  ⚡ 1 reused  build
   install  0.1 s                                ███
 ```
 

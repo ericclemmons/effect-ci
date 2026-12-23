@@ -37,7 +37,7 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
     case "failed-before": return "it didn't pass before";
     case "first-run": return "its first run";
     case "forced": return "asked to run everything";
-    case "always": return "it always runs";
+    case "always": return `it always runs${name ? `: ${name}` : ""}`;
     case "no-earlier-pass": return "nothing earlier to reuse";
   }
 };

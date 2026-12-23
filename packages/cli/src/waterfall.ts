@@ -70,7 +70,9 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   if (!rows.length) return `${lines[0]}${about}`
-  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(42, behind(why(rows[0]!))) : 0, 0)
+  // The longest, or the only one, always has its reason too: cut where a bar of 20 leaves no room.
+  const main = rows.length === 1 ? rows[0]! : longest, note = main ? behind(noteOf(main)) : 0
+  const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), main ? note + Math.max(0, Math.min(42, behind(why(main)), width - left - note - 20)) : 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
   for (const commit of sourced) {
     const says = `  ${from(commit)}`
@@ -87,10 +89,11 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
     const bar = "░".repeat(before) + "█".repeat(length - before), failedHere = step.status === "failed", isLongest = step === longest && rows.length > 1
     const end = left + start + length
     const note = noteOf(step)
-    const says = why(step), after = says.length > 0 && says.length <= width - end - (note ? note.length + 2 : 0) - 2
+    const says = why(step), space = width - end - behind(note) - 2, fits = says.length > 0 && says.length <= space
     // Else before the bar, where it started late enough.
-    const lead = !after && says && says.length + 2 <= start ? `${grey(says)}  ` : "", gap = " ".repeat(lead ? start - says.length - 2 : start)
-    lines.push(`  ${cut(nameOf(step), names).padEnd(names)}  ${seconds(step.durationMs ?? 0).padStart(times)}  ${gap}${lead}${isLongest || failedHere ? orange(bar) : grey(bar)}${note ? `  ${orange(note)}` : ""}${after ? `  ${grey(says)}` : ""}`)
+    const lead = !fits && says && says.length + 2 <= start ? `${grey(says)}  ` : "", gap = " ".repeat(lead ? start - says.length - 2 : start)
+    const after = fits ? says : !lead && step === main && space > 6 ? cut(says, space) : ""
+    lines.push(`  ${cut(nameOf(step), names).padEnd(names)}  ${seconds(step.durationMs ?? 0).padStart(times)}  ${gap}${lead}${isLongest || failedHere ? orange(bar) : grey(bar)}${note ? `  ${orange(note)}` : ""}${after ? `  ${grey(after)}` : ""}`)
   }
   if (folded.length) lines.push(grey(`  ${folded.length} others  under ${seconds(Math.ceil(Math.max(...folded.map(step => step.durationMs ?? 0)) / 100) * 100)} each`))
   if (idle.length) lines.push(grey(cut(`  – ${idle.map(step => `${nameOf(step)}${step.why ? ` ${whyText(step.why)}` : ""}`).join(", ")}`, width)))
