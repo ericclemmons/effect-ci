@@ -6,6 +6,7 @@
 //
 // `views` are the right pane's tabs; each is the slot with its id. A file or a terminal with
 // a `view` belongs to that tab and changes with it (one ci.ts line per place that asks).
+// No files: the view takes the full width. Several terminals without a view sit side by side.
 // `gate`: the replay waits there until the reader answers (play.client.ts).
 import { Code } from "../ui/code"
 import Window, { type Source } from "./Window.astro"
@@ -14,12 +15,13 @@ import Term from "./Term.astro"
 import type { Line } from "./lines"
 interface Props {
   title: string; source?: Source; gate?: number
-  files: ReadonlyArray<{ name: string; code: string; lang: string; view?: string }>
+  files?: ReadonlyArray<{ name: string; code: string; lang: string; view?: string }>
   views?: ReadonlyArray<{ id: string; label: string }>; viewsLabel?: string
-  terminals: ReadonlyArray<{ lines: ReadonlyArray<Line>; view?: string }>
+  terminals: ReadonlyArray<{ lines: ReadonlyArray<Line>; view?: string; label?: string }>
 }
-const { title, source, gate, files, views = [], viewsLabel = "View", terminals } = Astro.props
-const names = [...new Set(files.map(file => file.name))]
+const { title, source, gate, files = [], views = [], viewsLabel = "View", terminals } = Astro.props
+// One column of files per view, as each view can have its own.
+const columns = (views.length ? views.map(view => view.id) : [undefined]).map(view => ({ view, files: files.filter(file => !file.view || file.view === view) }))
 const slots = await Promise.all(views.map(async view => ({ ...view, html: await Astro.slots.render(view.id) })))
 // Room for the longest ending, so an answer never makes the window jump.
 const rows = Math.max(...terminals.map(({ lines }) => {
@@ -30,21 +32,21 @@ const minHeight = `calc(${rows} * 1.6 * .76rem + 1.5rem)`
 const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "data-off": view !== views[0]?.id ? "" : undefined } : {}
 ---
 <Window title={title} class="ide" light source={source} gate={gate}>
-  <div class:list={["grid", { beside: !views.length }]} data-tabs>
-    <div class="files">
-      <TabBar label="Files" group="file" tabs={names.map(name => ({ id: name, label: name }))} />
-      <div class="stack editor" data-stack>
-        {names.map((name, i) => <div class="stack" data-stack data-tab-panel={`file:${name}`} data-off={i > 0 ? "" : undefined}>
-          {files.filter(file => file.name === name).map(file => <div {...panel(file.view)}><Code code={file.code} lang={file.lang as "ts"} /></div>)}
-        </div>)}
-      </div>
-    </div>
+  <div class:list={["grid", { beside: !views.length, wide: !files.length }]} data-tabs>
+    {files.length > 0 && <div class="stack" data-stack>
+      {columns.map(({ view, files }) => <div class="files" {...panel(view)}>
+        <TabBar label="Files" group={`file-${view ?? ""}`} tabs={files.map(file => ({ id: file.name, label: file.name }))} />
+        <div class="stack editor" data-stack>
+          {files.map((file, i) => <div data-tab-panel={`file-${view ?? ""}:${file.name}`} data-off={i > 0 ? "" : undefined}><Code code={file.code} lang={file.lang as "ts"} /></div>)}
+        </div>
+      </div>)}
+    </div>}
     {views.length > 0 && <div class="views">
       <TabBar label={viewsLabel} group="view" tabs={views} />
       <div class="stack stage" data-stack>{slots.map(view => <div {...panel(view.id)} set:html={view.html} />)}</div>
     </div>}
-    <div class="stack terminal" data-stack>
-      {terminals.map(terminal => <div {...panel(terminal.view)}><Term lines={terminal.lines} minHeight={minHeight} maxHeight="none" /></div>)}
+    <div class:list={["terminal", terminals.length > 1 && !terminals[0]!.view ? "side" : "stack"]} data-stack>
+      {terminals.map(terminal => <div {...panel(terminal.view)}><Term lines={terminal.lines} label={terminal.label} minHeight={minHeight} maxHeight="none" /></div>)}
     </div>
   </div>
 </Window>
@@ -55,8 +57,10 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
   .views { background: color-mix(in oklab, var(--nb-foreground) 2.5%, var(--nb-background)); }
   .terminal { grid-column: 1 / -1; background: #0d1015; }
   .beside .terminal { grid-column: auto; }
+  .wide .views { grid-column: 1 / -1; }
   /* Tabs change what is seen, never the window's size: every panel takes the same place. */
-  .stack { display: grid; min-width: 0; }
+  .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .stack > * { grid-area: 1 / 1; min-width: 0; }
   .stack [data-off] { visibility: hidden; }
   .editor, .stage { flex: 1; background: var(--nb-background); }
@@ -67,7 +71,7 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
   .grid .editor :global(pre.astro-code) { margin: 0; padding: .9rem 1rem 1.1rem; border: 0; border-radius: 0; background: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .78rem; line-height: 1.6; }
   .editor :global(.nb-code-figure)::before { display: none; }
   @media (max-width: 760px) {
-    .grid { grid-template-columns: minmax(0, 1fr); }
+    .grid, .side { grid-template-columns: minmax(0, 1fr); }
     .grid .editor :global(pre.astro-code) { font-size: .7rem; }
   }
 </style>

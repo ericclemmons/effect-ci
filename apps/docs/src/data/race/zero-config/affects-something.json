@@ -1,0 +1,414 @@
+{
+  "format": 1,
+  "sample": false,
+  "example": "zero-config",
+  "step": "affects-something",
+  "change": "Push one more source line to it",
+  "source": "examples/zero-config @ e1479d55",
+  "date": "2026-12-23T04:16:32.481Z",
+  "versions": {
+    "effectCi": "0.1.303"
+  },
+  "runs": {
+    "count": 1,
+    "shown": {
+      "github": "only run",
+      "effectCi": "first warm run"
+    },
+    "skipped": [
+      {
+        "side": "effectCi",
+        "reason": "effect-ci: the project's image wasn't ready yet (a new project builds it in the background after its first landing; ready about 3-4 min later), so this side's first run installed dependencies without it. That run stays in the raw data; shown is the first run with the image, on a new branch with the same kind of change."
+      }
+    ]
+  },
+  "sides": {
+    "github": {
+      "label": "GitHub Actions",
+      "status": "passed",
+      "total": 18.8,
+      "rows": [
+        {
+          "name": "Waits for a runner",
+          "group": "test",
+          "start": 4.8,
+          "end": 10.8,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "test",
+          "start": 10.8,
+          "end": 11.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "test",
+          "start": 11.8,
+          "end": 12.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "group": "test",
+          "start": 12.8,
+          "end": 12.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm ci",
+          "group": "test",
+          "start": 12.8,
+          "end": 13.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm test",
+          "group": "test",
+          "start": 13.8,
+          "end": 13.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "group": "test",
+          "start": 13.8,
+          "end": 13.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "test",
+          "start": 13.8,
+          "end": 13.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "test",
+          "start": 13.8,
+          "end": 13.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Waits for a runner",
+          "group": "build",
+          "start": 4.8,
+          "end": 12.8,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "build",
+          "start": 13.8,
+          "end": 14.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "build",
+          "start": 14.8,
+          "end": 15.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "group": "build",
+          "start": 15.8,
+          "end": 17.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm ci",
+          "group": "build",
+          "start": 17.8,
+          "end": 17.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm run build",
+          "group": "build",
+          "start": 17.8,
+          "end": 18.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "group": "build",
+          "start": 18.8,
+          "end": 18.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "build",
+          "start": 18.8,
+          "end": 18.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "build",
+          "start": 18.8,
+          "end": 18.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Waits for a runner",
+          "group": "lint",
+          "start": 4.8,
+          "end": 10.8,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "lint",
+          "start": 11.8,
+          "end": 12.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "lint",
+          "start": 12.8,
+          "end": 12.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "group": "lint",
+          "start": 12.8,
+          "end": 13.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm ci",
+          "group": "lint",
+          "start": 13.8,
+          "end": 14.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm run lint",
+          "group": "lint",
+          "start": 14.8,
+          "end": 14.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "group": "lint",
+          "start": 14.8,
+          "end": 14.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "lint",
+          "start": 14.8,
+          "end": 14.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "lint",
+          "start": 14.8,
+          "end": 14.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        }
+      ],
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244630569",
+      "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
+      "base": "life/zero-config/base-main"
+    },
+    "effectCi": {
+      "label": "ci.ts",
+      "status": "passed",
+      "total": 5,
+      "link": "race/zero-config/affects-something.effect-ci.ndjson",
+      "rows": [
+        {
+          "name": "Hands out the checks",
+          "group": "",
+          "start": 0,
+          "end": 2.4,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other"
+        },
+        {
+          "name": "Starts the check, compares what it read last time",
+          "group": "lint",
+          "start": 2.4,
+          "end": 2.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other"
+        },
+        {
+          "name": "Gets ready: Container, code, the image's packages",
+          "group": "lint",
+          "start": 2.8,
+          "end": 2.9,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "detail": "The Container was prepared from the push, while the run started: 1.2 s for Container start, checkout and the image's packages (nothing installed)"
+        },
+        {
+          "name": "Runs lint, records what it read",
+          "group": "lint",
+          "start": 2.9,
+          "end": 4.2,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work"
+        },
+        {
+          "name": "Starts the check, compares what it read last time",
+          "group": "test",
+          "start": 2.4,
+          "end": 2.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other"
+        },
+        {
+          "name": "Gets ready: Container, code, the image's packages",
+          "group": "test",
+          "start": 2.8,
+          "end": 2.9,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "detail": "The Container was prepared from the push, while the run started: 1.1 s for Container start, checkout and the image's packages (nothing installed)"
+        },
+        {
+          "name": "Runs test, records what it read",
+          "group": "test",
+          "start": 2.9,
+          "end": 4.3,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work"
+        },
+        {
+          "name": "Starts the check, compares what it read last time",
+          "group": "build",
+          "start": 2.4,
+          "end": 2.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other"
+        },
+        {
+          "name": "Gets ready: Container, code, the image's packages",
+          "group": "build",
+          "start": 2.8,
+          "end": 2.9,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "detail": "The Container was prepared from the push, while the run started: 1.5 s for Container start, checkout and the image's packages (nothing installed)"
+        },
+        {
+          "name": "Runs build, records what it read",
+          "group": "build",
+          "start": 2.9,
+          "end": 4.8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work"
+        },
+        {
+          "name": "Saves the results",
+          "group": "Then",
+          "start": 4.8,
+          "end": 5,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other"
+        }
+      ]
+    }
+  }
+}

@@ -9,42 +9,11 @@
 import Ide from "./Ide.astro"
 import ShipPlan from "./ShipPlan.astro"
 import type { Line } from "./lines"
+import { ci, steps } from "./ship"
 import { logo } from "../logo"
 import dashboard from "./approval-dashboard.png"
 
 const gate = 3600
-const steps = `import * as CI from "effect-ci"
-
-export const lint = CI.step("lint", function* () {
-  const workspace = yield* CI.workspace
-
-  yield* workspace.exec("pnpm lint")
-})
-
-export const build = CI.step("build", function* () {
-  const workspace = yield* CI.workspace
-
-  return yield* workspace.exec("pnpm build")
-})`
-const ci = (importLine = "", layer = "") => `import * as CI from "effect-ci"
-${importLine}import { build, lint } from "./ci.steps.ts"
-
-const deploy = CI.step("deploy", function* () {
-  const approval = yield* CI.Approval
-  const [, workspace] = yield* CI.all([lint, build])
-
-  yield* approval.request({ title: "Ship it?" })
-  yield* CI.env("CLOUDFLARE_API_TOKEN")
-  yield* workspace.exec("pnpm exec cf deploy --prebuilt")
-})
-
-export default CI.on({
-  Push: function* () {
-    yield* CI.all([lint, build])
-    yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
-  },
-  MergeQueue: CI.all([lint, build]),
-})${layer}`
 const views = [
   { id: "terminal", label: "Terminal" },
   { id: "dashboard", label: "Dashboard" },

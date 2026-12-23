@@ -37,7 +37,8 @@ export const races = (example: string) => steps.map(step => ({ ...step,
 export const lanes = (side: Side) => {
   const bars = new Map<string, { name: string; result?: string; rows: Row[] }>()
   for (const row of side.rows ?? []) {
-    const key = row.change ?? row.group
+    // What the host does around the checks shares one lane.
+    const key = row.change ?? (["", "Then"].includes(row.group) && side.label === "ci.ts" ? "host" : row.group)
     const change = side.changes?.find(change => change.label === row.change)
     const bar = bars.get(key) ?? { name: key || "run", ...(change ? { result: `${change.status} ${change.total.toFixed(1)} s` } : {}), rows: [] }
     bar.rows.push(row)

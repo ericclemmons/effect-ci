@@ -14,11 +14,12 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   let rest = homepage.slice(homepage.indexOf('class="landing"'))
   // The race draws measured files only (src/components/landing/race.ts refuses samples), each with
   // its release, date and condition; a preview build (DOCS_PREVIEW=1) may show samples, marked.
-  const race = homepage.match(/<section class="wow" id="race"[^]*?(?=<section class="matrix")/)?.[0] ?? ""
+  for (const [race] of homepage.matchAll(/<section class="wow"[^]*?(?=<section class="matrix"|<section class="end")/g)) {
   rest = rest.replace(race, "")
   if (process.env.DOCS_PREVIEW !== "1" && time.test(race.replace(/<[^>]+>/g, ""))) {
     assert.match(race, /effect-ci \d+\.\d+\.\d+, 20\d\d-\d\d-\d\d, (one real run each, )?dependencies unchanged/, "the race names its release, date and condition")
     assert.doesNotMatch(race, /Sample data/, "samples stay out of a build that could be published")
+  }
   }
   for (const id of ["nothing-changed", "waterfall"]) {
     const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
@@ -59,7 +60,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
   assert.match(landing, /Prototype[^]*?Effect Days[^]*?December 2026/, "the prototype banner leads")
   // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
-  const story = ["Effect Days", "CI for agentic scale", "25×", 'id="themes"', 'class="hub"', 'id="feature-matrix"', 'id="push-errors"', 'id="planning"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="ask"', 'id="protected-main"', 'id="merge-queue"', 'id="least-privilege"', 'id="zero-config"', 'id="flywheel"', 'id="try-it"']
+  const story = ["Effect Days", "CI for agentic scale", "25×", 'id="themes"', 'class="hub"', 'id="feature-matrix"', 'id="push-errors"', 'id="planning"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="ask"', 'id="protected-main"', 'id="merge-queue"', 'id="least-privilege"', 'id="zero-config"', 'id="any-event"', 'id="more-races"', 'id="try-it"']
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.match(landing, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →/, "the agent demo")
@@ -79,7 +80,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const split = /class="panes[^"]*\btwo\b|class="window[^"]*\bide\b/
   assert.ok(sections.filter(([html]) => split.test(html)).length >= 3, "demos are one split window")
   assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
-  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="waterfall"')), split, "planning has no GitHub equivalent")
+  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="waterfall"')), /GitHub/, "planning has no GitHub equivalent")
   // A preview keeps a place for the profile recording.
   for (const [html, id] of sections) if (id !== "profile" || process.env.DOCS_PREVIEW !== "1") assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)
   assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
@@ -89,7 +90,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // One window: the code, the plan with its question, the terminal that waits. Every place that asks answers it.
   const asks = landing.slice(landing.indexOf('id="ask"'), landing.indexOf('id="agent-output"'))
   assert.match(asks, /class="window[^"]*\bide\b[^>]*data-gate="\d+"/, "the run waits")
-  for (const tab of ["file:ci.ts", "file:ci.steps.ts", "view:terminal", "view:dashboard", "view:slack", "view:phone"]) assert.ok(asks.includes(`data-tab-for="${tab}"`), tab)
+  for (const tab of ["file-terminal:ci.ts", "file-terminal:ci.steps.ts", "file-slack:ci.ts", "view:terminal", "view:dashboard", "view:slack", "view:phone"]) assert.ok(asks.includes(`data-tab-for="${tab}"`), tab)
   assert.ok(asks.match(/data-answer="yes"/g).length >= 4, "the terminal, dashboard, Slack and phone each say yes")
   assert.match(asks, /Approve\? \[y\/n, Enter to answer later\][^]*?data-answer="yes"[^]*?data-answer="no"/, "y and n answer the prompt")
   assert.doesNotMatch(asks, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")

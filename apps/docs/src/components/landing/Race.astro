@@ -4,11 +4,12 @@
 // from a measured file (race.ts). The replay is faster than the runs, and says how much.
 import Window from "./Window.astro"
 import TabBar from "./TabBar.astro"
-import { doing, lanes, races } from "./race"
+import { doing, lanes, races, type Result } from "./race"
 interface Props { example: string }
 const { example } = Astro.props
 const tabs = races(example)
 const nice = (span: number) => [1, 2, 5, 10, 20, 30, 60, 120, 300].find(step => span / step <= 6) ?? 600
+const notes = ({ runs, sides }: Result) => ["GitHub Actions reports whole seconds, so a short step can show no bar.", ...[...runs.skipped ?? [], ...runs.repeats ?? []].map(left => `${sides[left.side].label}: ${left.reason.replace(/^effect-ci: /, "")}`)]
 const kinds = [["wait", "waits"], ["machine", "sets up the machine"], ["install", "installs"], ["work", "your checks"]] as const
 const drawn = tabs.map(tab => {
   if (!tab.result) return { ...tab, sides: [], span: 0, speed: 1, ticks: [] as number[] }
@@ -18,7 +19,6 @@ const drawn = tabs.map(tab => {
   return { ...tab, span, speed, ticks: Array.from({ length: Math.floor(span / tick) + 1 }, (_, i) => i * tick),
     sides: [{ tone: "github", ...github }, { tone: "effect", ...effectCi }] }
 })
-const eventsFile = (result: { example: string; step: string }) => `/race/${result.example}/${result.step}.effect-ci.ndjson`
 ---
 {drawn.length > 0 && <Window title="GitHub Actions and ci.ts on one clock" light play={false} class="race">
   <div data-tabs>
@@ -37,8 +37,8 @@ const eventsFile = (result: { example: string; step: string }) => `/race/${resul
             {side.total === undefined ? <p class="doing">Not measured yet</p> : <>
               <p class="doing" aria-hidden="true">
                 {doing(side).map(said => <span data-at={said.from * 1000 / tab.speed} data-until={said.to * 1000 / tab.speed} data-pending>{said.text}</span>)}
-                <span data-at={side.total * 1000 / tab.speed}>{side.link || (side.tone === "effect" && !tab.result!.sample)
-                  ? <a href={side.tone === "effect" ? eventsFile(tab.result!) : side.link}>{side.tone === "effect" ? "Every event of this run" : "Open this run"}</a>
+                <span data-at={side.total * 1000 / tab.speed}>{side.link
+                  ? <a href={side.tone === "effect" ? `/${side.link}` : side.link}>{side.tone !== "effect" ? "Open this run" : side.link.includes(tab.id) ? "Every event of this run" : "Every event of the run it reused"}</a>
                   : side.status}</span>
               </p>
               <p class="clock"><b data-clock={side.total} data-speed={tab.speed} data-stopped>{side.total.toFixed(1)}</b> s</p>
@@ -55,12 +55,13 @@ const eventsFile = (result: { example: string; step: string }) => `/race/${resul
               })}{lane.rows.at(-1)?.how === "reused" && <em data-at={lane.rows.at(-1)!.end * 1000 / tab.speed} style={`left:${lane.rows.at(-1)!.end / tab.span * 100}%`}>reused, same files</em>}</span>
             </li>)}
           </ul>}
-          {side.setup && <p class="setup">{side.setup}</p>}
+          {side.setup && tab.id === "affects-nothing" && <p class="setup">{side.setup}</p>}
         </section>)}
         <div class="axis" aria-hidden="true"><span class="lane"></span><span class="track">{tab.ticks.map(tick => <i style={`left:${tick / tab.span * 100}%`}>{tick} s</i>)}</span></div>
         <div class="foot">
           <ul class="legend">{kinds.map(([kind, label]) => <li><i class={kind === "wait" ? "waited" : kind}></i>{label}</li>)}</ul>
-          <p>{tab.speed > 1 && `Replayed ${tab.speed}× faster. `}{tab.result.source}, {tab.result.sample ? "" : `effect-ci ${tab.result.versions.effectCi}, `}{tab.result.date.slice(0, 10)}, {tab.result.sample ? "" : "one real run each, "}dependencies unchanged{[...tab.result.runs.skipped ?? [], ...tab.result.runs.repeats ?? []].map(left => `. Not shown: a run of ${tab.result!.sides[left.side].label}, ${left.reason}`)}</p>
+          <details><summary>How it was measured</summary><ul>{notes(tab.result).map(note => <li>{note}</li>)}</ul></details>
+          <p>{tab.speed > 1 && `Replayed ${tab.speed}× faster. `}{tab.result.source}, {tab.result.sample ? "" : `effect-ci ${tab.result.versions.effectCi}, `}{tab.result.date.slice(0, 10)}, {tab.result.sample ? "" : "one real run each, "}dependencies unchanged</p>
         </div>
       </>}
     </div>)}
@@ -117,6 +118,10 @@ const eventsFile = (result: { example: string; step: string }) => `/race/${resul
   .axis { margin-top: -.7rem; }
   .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; font-size: .76rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   .foot p { flex: 1 1 20rem; text-align: right; }
+  details { flex: 0 1 auto; }
+  summary { cursor: pointer; }
+  summary:focus-visible { outline: 2px solid #f38020; outline-offset: 2px; }
+  details ul { max-width: 44rem; display: grid; gap: .3rem; padding-top: .4rem; }
   .legend { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; }
   .legend li { display: flex; align-items: center; gap: .4rem; }
   .legend i { width: 1rem; height: .7rem; }

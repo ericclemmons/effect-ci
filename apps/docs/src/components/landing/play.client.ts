@@ -54,7 +54,7 @@ for (const root of roots) {
 }
 // Tabs ([data-tabs]): a button shows the panels with its name and replays them. A name can
 // carry its group ("view:slack"): then only that group's panels change, and another file
-// ("file:…") is only looked at, so nothing replays. Arrow keys move between tabs.
+// ("file-…:…") is only looked at, so nothing replays. Arrow keys move between tabs.
 for (const tabs of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
   const buttons = [...tabs.querySelectorAll<HTMLElement>("[data-tab-for]")]
   const panels = [...tabs.querySelectorAll<HTMLElement>("[data-tab-panel]")]
@@ -74,7 +74,7 @@ for (const tabs of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
       if (root) off ? stop(root) : restart(root)
     }
     const around = tabs.closest<HTMLElement>("[data-play]")
-    if (around && group(name) !== "file") restart(around)
+    if (around && !group(name).startsWith("file")) restart(around)
   }
   for (const button of buttons) {
     button.addEventListener("click", () => choose(button))
