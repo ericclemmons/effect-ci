@@ -28,11 +28,11 @@ const storage = () => {
 };
 const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", main = "refs/heads/main";
 type Started = { readonly id: string; readonly params: { readonly revision: string } };
-type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean; readonly first?: object };
+type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean; readonly first?: object; readonly two?: boolean };
 
 /** One host. `test` reads app.txt; `ship`, granted a secret, only runs on main and makes the commit's app.txt live;
- * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. `first`: what else `test` is planned with. */
-const host = ({ always = false, names = [], asks = false, shared = false, first = {} }: Options = {}) => {
+ * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. `first`: what else `test` is planned with. `two`: `lint` starts beside it. */
+const host = ({ always = false, names = [], asks = false, shared = false, first = {}, two = false }: Options = {}) => {
   const commits = new Map<string, Files>(), trees = new Map<string, ReadonlyArray<object>>(), parentsOf = new Map<string, ReadonlyArray<string>>(), store = new Host({ storage: storage() }, {});
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: url }), log: async () => [],
     readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: parentsOf.get(id) ?? [] }; },
@@ -51,7 +51,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   const index = Object.fromEntries(["runFor", "setRunFor", "landed", "setLanded", "landings", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing", "answeredBy", "setAnswered", "setPendingMerge", "takePendingMerge"]
     .map(name => [name, store[name].bind(store)])) as unknown as Required<RunIndex> & { endPlan(repo: string, ref: string, run: string): Promise<void>; keptPlan(repo: string, ref: string): Promise<{ readonly commit: string } | undefined>; keepPlan(repo: string, ref: string, plan: object): Promise<void> };
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one" };
-  const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}), ...first }, ...(shared ? [] : [
+  const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}), ...first }, ...(two ? [{ id: "lint", target: "lint", dependencies: [], after: [] }] : []), ...(shared ? [] : [
     { id: "ship", target: "ship", dependencies: [], after: ["test"], secrets: ["TOKEN"], ...skipped }, { id: "smoke", target: "smoke", dependencies: [], after: ["ship"], ...skipped }])]) });
   const live: string[] = [], name = crypto.randomUUID();
   /** What `ship` of a commit waits for before it ends. */
@@ -363,14 +363,15 @@ test("a run asks no check again that its push just asked, and runs what the push
 });
 
 /** Pushes a commit to `feature`: its run, and what the push called before that run started. */
-const pushAhead = async ({ platform, environment, workflow, index, created }: ReturnType<typeof host>, revision: string, free = true) => {
-  const calls: unknown[][] = [], work: Promise<unknown>[] = [], base = platform();
-  const object = (name: string, id: string) => name === "WorkspaceContainer" ? { startAhead: async (...args: unknown[]) => { calls.push(["start", id, ...args]); }, checkoutAhead: async (...args: unknown[]) => { calls.push(["checkout", id, ...args]); } }
-    : name === "Host" ? { ...base.store, acquireAhead: async (...args: unknown[]) => { assert.equal(created.at(-1)?.params.revision, revision, "its run exists"); calls.push(["slot", ...args]); return free; } } : base.object?.(name, id);
-  assert.ok(await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision,
-    pushed => answer(pushed, { ...base, object, later: made => { work.push(made); } })));
+const pushAhead = async ({ platform, environment, workflow, index, created }: ReturnType<typeof host>, revision: string, free = true, makes = true) => {
+  const calls: unknown[][] = [], woken: string[] = [], work: Promise<unknown>[] = [], base = platform();
+  const object = (name: string, id: string) => name === "WorkspaceContainer" ? { wake: async () => { woken.push(id); }, startAhead: async (...args: unknown[]) => { calls.push(["start", id, ...args]); }, checkoutAhead: async (...args: unknown[]) => { calls.push(["checkout", id, ...args]); }, stopAhead: async () => { calls.push(["stop", id]); } }
+    : name === "Host" ? { ...base.store, acquireAhead: async (...args: unknown[]) => { calls.push(["slot", ...args]); return free; }, release: async (...args: unknown[]) => { calls.push(["free", ...args]); } } : base.object?.(name, id);
+  const result = await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision,
+    pushed => answer(pushed, { ...base, object, later: made => { work.push(made); } }));
+  if (makes) assert.ok(result);
   await Promise.all(work);
-  return { made: created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string>; readonly dependencies?: { readonly key?: string; readonly imageRef?: string } } } }, calls };
+  return { made: created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string>; readonly dependencies?: { readonly key?: string; readonly imageRef?: string } } } }, calls, woken, result };
 };
 /** That run: what it did with the Container of `test`. */
 const runAhead = async ({ platform }: ReturnType<typeof host>, { id, params }: Started, more: Platform = {}) => {
@@ -399,6 +400,59 @@ test("a push starts the Container of a check that must run, its slot first, and 
     assert.equal(own.filter(([method]) => method === "release").length, 1);
     assert.equal(freed.filter(step => step === "test").length, 1);
     assert.notEqual(await branch(commit({ "app.txt": app })), undefined);
+  }
+});
+
+test("the Container starts while its run is still being made, in an Object that woke while the push was asking", async () => {
+  const at = host({ shared: true, two: true }), { commit, push, created } = at;
+  await push(commit());
+  const order: string[] = [], base = at.platform(), revision = commit({ "app.txt": "v2" }), work: Promise<unknown>[] = [];
+  let make = () => {}, tokens = 0;
+  const making = new Promise<void>(resolve => { make = resolve; }), repo = await at.environment.ARTIFACTS.get("app");
+  const environment = { ...at.environment, ARTIFACTS: { get: async () => Object.assign(Object.create(repo as object), { createToken: async () => { tokens++; return { plaintext: "read" }; } }) } } as never;
+  const object = (name: string, id: string) => name === "WorkspaceContainer" ? { wake: async () => { order.push("wake"); }, startAhead: async () => { order.push("start"); }, checkoutAhead: async () => { order.push("checkout"); } }
+    : name === "Host" ? { ...base.store, acquireAhead: async () => { order.push("slot"); return true; } } : base.object?.(name, id);
+  const workflow = { ...at.workflow as object, create: async (made: Started) => { order.push("create"); await making; created.push(made); } } as never;
+  const started = startArtifactsBranchRun(environment, workflow, at.index, "app", "refs/heads/feature", revision, async pushed => {
+    const said = await answer(pushed, { ...base, environment, object, later: made => { work.push(made); } });
+    order.push("asked");
+    return said;
+  });
+  while (order.filter(each => each === "checkout").length < 2) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.deepEqual(order, ["wake", "wake", "asked", "create", "slot", "slot", "start", "start", "checkout", "checkout"]);
+  assert.equal(tokens, 1, "one read token for every checkout");
+  assert.notEqual(created.at(-1)?.params.revision, revision, "no run yet");
+  make();
+  assert.ok(await started);
+  await Promise.all(work);
+});
+
+test("an unchanged push takes no slot and starts no Container; a landing wakes nothing", async () => {
+  const at = host(), { commit, push, index, workflow, environment, platform, created } = at;
+  await push(commit());
+  await pushAhead(at, commit({ "app.txt": "v2" })).then(({ made }) => at.execute(made));
+  const seen: string[] = [], base = platform(), runs = created.length;
+  const watched: Answered = pushed => answer(pushed, { ...base, later: () => {}, object: (name, id) => name === "WorkspaceContainer" ? new Proxy({}, { get: (_, method) => async () => { seen.push(String(method)); } })
+    : name === "Host" ? { ...base.store, acquireAhead: async () => { seen.push("slot"); return true; } } : base.object?.(name, id) });
+  const answeredBy = await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", commit({ "app.txt": "v2" }), watched);
+  assert.ok("answered" in answeredBy!);
+  assert.deepEqual(seen, ["wake"]);
+  const next = commit();
+  await at.queue(next);
+  await index.setLanded("app", "main", next);
+  await startLandedRun(environment, workflow, index, "app", "main", next, watched);
+  assert.deepEqual([seen, created.length], [["wake"], runs]);
+});
+
+test("a run that can't be made stops the Container its push started, and frees its slot; one that another push made keeps it", async () => {
+  for (const [what, exists] of [["no run", false], ["another push made it", true]] as const) {
+    const at = host(), { commit, push } = at;
+    await push(commit());
+    const revision = commit({ "app.txt": "v2" }), id = artifactsRunId("app", revision);
+    let there = false;
+    const { calls, result } = await pushAhead({ ...at, workflow: { create: async () => { there = exists; throw Error("no"); }, get: async (wanted: string) => { if (wanted !== id || !there) throw Error("instance.not_found"); return { status: async () => ({ status: "queued" }) }; } } as never }, revision, true, false);
+    assert.deepEqual(calls.map(([call]) => call).sort(), exists ? ["checkout", "slot", "start"] : ["checkout", "free", "slot", "start", "stop"], what);
+    assert.deepEqual(result, exists ? { instanceId: id, started: false } : undefined, what);
   }
 });
 
