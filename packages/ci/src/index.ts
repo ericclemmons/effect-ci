@@ -18,6 +18,7 @@ import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
+import { checkUses, FolderTurns, firstTurns, inTurn, noteWrites } from "./folder-turns.ts"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import { cameFrom, captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
@@ -195,6 +196,8 @@ interface StepDefinition<A = unknown> {
   readonly id: string
   /** Made while a workflow ran, not when its file loaded: it may hold what the workflow gave it. */
   readonly inline?: true
+  /** A command in the workflow: the steps that gave it its workspace. */
+  readonly uses?: () => ReadonlyArray<string>
   /** A command of the workflow's own. */
   readonly command?: true
   /** The body's source text and arguments: part of its replay key. Absent: never replayed. */
@@ -1132,7 +1135,7 @@ export class Workspace {
         giveWorkspace(runtime, id, workspace)
         // It runs in a workspace an earlier step may have returned, so it can't run by itself.
         // The node fails only as its command does: a workflow body is never inside a native checkpoint.
-        return yield* (runStep<Workspace>({ id, inline: true, command: true, options: {}, body: workspace.exec(command, options) }) as
+        return yield* (runStep<Workspace>({ id, inline: true, command: true, uses: () => cameFrom(runtime, workspace).from, options: {}, body: workspace.exec(command, options) }) as
           Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep>)
       }
       yield* ownWorkspace(runtime, stepId, workspace, `exec(${JSON.stringify(command)})`)
@@ -1140,6 +1143,8 @@ export class Workspace {
       const own = scope?.stepId === stepId ? scope : undefined
       if (own?.replay) yield* own.replay.gate
       const bindings = own?.bindings.size ? new Map(own.bindings) : undefined
+      // Not an error to go on from: the step would ship files that aren't those it asked for.
+      yield* checkUses(message => new WorkflowOperationError(message)).pipe(Effect.orDie)
       const declared = own?.declared.size ? Object.fromEntries(own.declared) : undefined
       if (runtime.mode === "execute") for (const name of EventInputs.hiddenNamed(command))
         if (!own?.declared.has(name) && !own?.bindings.has(name)) yield* Effect.logWarning(EventInputs.hiddenNote(name))
@@ -1499,6 +1504,7 @@ const vitePlusRun = (
     else {
       replay.uncached = uncachedBefore
       replay.commands.push(ran({ root, record, ...printed }))
+      yield* noteWrites(Object.keys(record.outputs))
     }
     return result
   })
@@ -1714,6 +1720,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     }
     const result = outcome.result, ended = Date.now()
     const trace = Trace.rawTrace(readFileSync(run, "utf8"))
+    yield* noteWrites(trace.writes.map(path => relative(root, resolve(cwd, path))))
     const reads = Trace.recordRun(root, cwd, label, trace, before, secretWrites, !!bindings, held)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
     const secret = reads && Trace.holdsSecret(secretWrites, root, reads)
@@ -2380,7 +2387,8 @@ const runStep = <A>(
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
     const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
-    const asked = (waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
+    const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
+    const asked = inTurn(id, { done: ran, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result, (message) => new WorkflowOperationError(message)).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
     const value = instead?.id === id ? instead.value as A : own
@@ -3291,9 +3299,9 @@ const makeRuntime = (
               replayed = true
               stepReads.set(id, [stored])
               work.set(id, [ran({ root, silent: true, stdout: "", stderr: "", record: { ...stored, version: 10, command: "" } })])
-              return Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
+              return Effect.andThen(noteWrites(Object.keys(stored.outputs)), Effect.forEach(stored.output, ({ command, stdout, stderr }) =>
                 Effect.logInfo(`${command} ⚡ cached`).pipe(
-                  Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true }).pipe(
+                  Effect.andThen(replayOutput("stdout", stdout)), Effect.andThen(replayOutput("stderr", stderr))), { discard: true })).pipe(
                 Effect.andThen(Effect.die(new StepReplayed(decodeStepValue(root, stored.value)))))
             }),
           }
@@ -4370,11 +4378,14 @@ const interpret = <A>(
     if (waits) Object.assign(runtime, { execute: (...args: Parameters<typeof execute>) => waits.command(args[0], execute(...args)) } satisfies Pick<RuntimeShape, "execute">)
     /** What ends the workflow from outside its code. */
     const ends = [...(needed ? [needed.failed] : []), ...(waits ? [waits.stopped] : [])]
+    // Every step the CLI runs is in one folder. With an executor, each has its own.
+    const turns = mode === "execute" && !options.executor && typeof process !== "undefined" ? firstTurns(Trace.cacheRoot(process.cwd()), !onHost()) : undefined
     const evaluate = <A, E, R>(effect: Effect.Effect<A, E, R>) => runtime.root(effect).pipe(
       Effect.provideService(Needed, needed),
       Effect.provideService(Waiting, waits),
       Effect.provideService(Runtime, runtime),
       Effect.provideService(CurrentStep, "$workflow"),
+      Effect.provideService(FolderTurns, turns),
       Effect.provideService(PolicyBody, false),
       Effect.provideService(Attempt, 1),
       Effect.provideService(Source, askedSource(runtime, workflowSource(sourceQueries), (question, answer) => runtime.receive("$workflow", question, answer))),
@@ -4728,8 +4739,9 @@ const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | Curren
   })
 
   let before: Steps = new Map(), failure: { readonly error: unknown } | undefined
+  // Turborepo orders its own tasks.
   for (const at of runs.keys()) {
-    const { last, error } = yield* turboRun(at, before, failure !== undefined)
+    const { last, error } = yield* turboRun(at, before, failure !== undefined).pipe(Effect.provideService(FolderTurns, undefined))
     before = last
     if (error !== undefined) failure ??= { error }
   }

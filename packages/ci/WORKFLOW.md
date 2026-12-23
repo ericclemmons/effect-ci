@@ -209,6 +209,15 @@ Error [CI_WORKFLOW_FAILED]: 2 steps failed:
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'test'
 ```
 
+On a host, independent actions each get their own Container. Actions that one
+action uses share its folder, and so do actions made while the workflow runs. There
+they take turns, each with the actions it uses: a build, then its deploy. On your
+own machine every action shares one folder, and they still run at the same time.
+
+If two of them write the same file and a later action uses it, the run fails and
+names both. Let each write to its own folder, or give each build its own deploy:
+[Deploy two environments](../../examples/workers-deploy/README.md#deploy-two-environments).
+
 Two options change this:
 
 ```ts
