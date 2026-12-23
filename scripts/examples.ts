@@ -260,7 +260,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
     const started = Date.now()
     // As the host does for a commit its queue landed: main's last green run may answer for it.
     const answered = on === "main" && kept && await answers(kept, Promise.resolve({ ask: reuse, changes: (from) => changes(from, revision) }), { commit: revision, coordinator: options.coordinator })
-    if (!answered) reused.length = 0
+    if (!answered) reused.length = steps.length = 0
     if (!answered && on !== "queue") await options.coordinator.push(revision)
     if (!answered) try {
       await CI.runPromise(program.workflow, {
