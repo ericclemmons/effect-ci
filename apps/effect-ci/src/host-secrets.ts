@@ -15,6 +15,7 @@ import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import type { SpanLog, SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
+import type { Host } from "./host-object.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
 import { landedOnly } from "./secret-grants.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
@@ -110,6 +111,10 @@ export class WorkspaceContainer extends Base {
 
   protected override runOver(instance: string): Promise<boolean> {
     return runEnded((this.ctx.exports as unknown as { EffectCIWorkflow: Parameters<typeof runEnded>[0] }).EffectCIWorkflow, instance);
+  }
+
+  protected override async freeSlot(instance: string, stepId: string): Promise<void> {
+    await (this.ctx.exports as unknown as { Host: DurableObjectNamespace<Host> }).Host.getByName("host").release(instance, stepId);
   }
 
   /** How the host builds a run's branch supersession; standalone-worker.ts sets it, as its Workflow does. */

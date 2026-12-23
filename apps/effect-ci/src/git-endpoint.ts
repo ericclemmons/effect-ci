@@ -12,7 +12,7 @@ import * as CIInternal from "@effect-ci/ci/internal";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { replacedBy } from "./commit-checks.ts";
 import { supersededBy } from "./superseded.ts";
-import { answeredLines, reusedLine, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, followedRun, followRefs, runOutcome, runState, setupRefs, startArtifactsBranchRun,
+import { answeredLines, reusedLine, branchHead, queueRef, descends, dropCandidate, dropRef, landedRunId, receivePack, refusedByBudget, followedRun, followRefs, outcomeOf, mayExist, runState, setupRefs, startArtifactsBranchRun,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
@@ -633,8 +633,9 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         // never a rejection.
         const main = landedRunId(repo, branch, landed);
         if (status.done.by) answered(status.done.by);
-        if (!status.done.answered && await runState(context.workflow, main).catch(() => undefined))
-          await follow(context, main, progress, `${short(landed)} on ${branch}`, { branch, commit: landed, protected: true }, context.unwatched ? {} : undefined, undefined, async () => await context.waiting?.(repo, branch, main) ?? []).catch(() => undefined);
+        if (!status.done.answered && await mayExist(context.workflow, main))
+          await follow(context, main, progress, `${short(landed)} on ${branch}`, { branch, commit: landed, protected: true }, context.unwatched ? {} : undefined, undefined, async () => await context.waiting?.(repo, branch, main) ?? [])
+            .catch(error => progress(`✗ ${short(landed)} on ${branch}: couldn't follow its run: ${String(error).slice(0, 120)}`));
         return undefined;
       }
       return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;
@@ -670,6 +671,16 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   using waits = containerWaits(progress, context.containerWaitMs);
   /** How the run ended, once its events say so. */
   let ended: RunEvent | undefined;
+  /** Its questions, and their answers. */
+  const questions: RunEvent[] = [];
+  /** How many times in a row the run itself couldn't be asked: neither a pass, nor known to have failed. */
+  let silent = 0;
+  const ask = async () => {
+    const state = ended ? ended.type!.slice("workflow_".length) : await runState(context.workflow, instanceId).catch(() => undefined);
+    silent = state === undefined || state === "unknown" ? silent + 1 : 0;
+    return state;
+  };
+  const over = (state: string | undefined) => outcomeOf(state) !== "running" || silent > 5;
   /** Print the run's events after `cursor`. Live Workflows' event stream does not end when the run does: its last
    * event ends the reading, and whenever it is quiet for `ms` `stop` decides whether to go on. Returns how many it read. */
   const read = async (stop: () => Promise<boolean>, ms = quietMs): Promise<number> => {
@@ -681,7 +692,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     // Stopped while the request was on its way: the listener came too late to hear it.
     if (signal?.aborted) cancel();
     let buffer = "", count = 0;
-    let next = reader.read();
+    // A stopped run takes its stream with it. How the run ended is asked of the run, never read from that.
+    const chunk = () => reader.read().catch(() => ({ done: true as const, value: undefined }));
+    let next = chunk();
     for (;;) {
       const quiet = Symbol("quiet");
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -693,7 +706,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         news = false;
         continue;
       }
-      next = reader.read();
+      next = chunk();
       const { done, value } = result;
       buffer += value ?? "";
       const lines = buffer.split("\n");
@@ -709,6 +722,7 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         waits.saw(event);
         context.ran?.saw(instanceId, event);
         if (/^workflow_(completed|errored|terminated)$/.test(event.type ?? "")) ended = event;
+        if (typeof event.stepName === "string" && event.stepName.startsWith("approval:")) questions.push(event);
         const end = checkEndOf(event);
         if (end) {
           if (end.result === "failed" && !end.optional) failures.add(end.check);
@@ -739,14 +753,20 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     return count;
   };
   for (let attempt = 0; attempt < 400 && !signal?.aborted; attempt++) {
-    const outcome = ended ? ended.type === "workflow_completed" ? "passed" : "failed" : await runOutcome(context.workflow, instanceId);
-    if (signal?.aborted) break;
+    const state = await ask(), outcome = ended ? ended.type === "workflow_completed" ? "passed" : "failed" : outcomeOf(state);
+    if (signal?.aborted || silent > 5) break;
     if (outcome !== "running") {
       waits.stop();
       // Whatever the run said that this push hasn't shown yet: all of it, when the run ended
       // before the push got to follow it (a busy host).
       // Right after a run's end, its first event can take more than 2 s.
       if (!ended) await read(async () => true, 5 * quietMs);
+      if (state === "terminated") {
+        context.ran?.saw(instanceId, { type: "workflow_terminated", timestamp: Date.now() });
+        const open = CIInternal.runQuestions(questions).filter(({ answeredAt }) => answeredAt === undefined);
+        for (const { stepId } of open) progress(`${stepId} was not approved: its run was stopped`);
+        if (!open.length) progress("its run was stopped before it ended");
+      }
       // A failed run: its error carries the failed command's output tail, which the event stream may not have sent.
       let superseded: string | undefined;
       if (outcome === "failed") {
@@ -771,10 +791,11 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       context.last?.push(...leavingLines(asks.map(approval => ({ approval, asked: askedOf(approval) })), of));
       return "waiting" as const;
     }
-    const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
+    const count = await read(async () => over(await ask()));
     // A stream with nothing new yet: wait before asking again.
     if (count <= 0 && !signal?.aborted) await new Promise(resolve => setTimeout(resolve, quietMs));
   }
+  if (!signal?.aborted) progress(`✗ ${label}: couldn't ask its run how it ended, so this isn't a pass: ${context.runUrl(instanceId)}`);
   return "running" as const;
 }
 

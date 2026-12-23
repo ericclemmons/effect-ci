@@ -89,6 +89,9 @@ export class RunSteps {
     const asks = question === undefined ? undefined : this.#steps.get(this.#questions.get(`${run} ${question}`) ?? "");
     if (asks && (type === "wait_started" || type === "wait_completed")) asks.approval = type === "wait_started";
     if (/^workflow_(completed|errored|terminated)$/.test(type ?? "")) this.#ended.add(run);
+    // It runs no more code, so no step of it says how it ended.
+    if (type === "workflow_terminated") for (const step of this.#steps.values()) if (step.run === run && !step.status && step.start !== undefined && !hostSteps.has(step.id!))
+      Object.assign(step, { status: "cancelled", why: "its run was stopped", ...(timestamp === undefined ? {} : { end: timestamp }) });
     if (type === "step_completed" && typeof stepName === "string" && stepName.includes("approval:request:")) {
       const { stepId } = (outputOf(output) as { readonly approval?: { readonly stepId?: string } } | undefined)?.approval ?? {};
       if (!stepId || typeof timestamp !== "number") return;
