@@ -8,7 +8,7 @@ import * as Cron from "effect/Cron";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import type { Answered, ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
 import type { Host } from "./host-object.ts";
-import { BranchQueue, type MergeQueue, type QueueState } from "./merge-queue.ts";
+import { BranchQueue, type MergeQueue, type QueueState, type QueueWait } from "./merge-queue.ts";
 import { callLines, timedCalls, type Calls } from "./timed-calls.ts";
 import { nextTick, startScheduledRun, type ScheduleAlarm, type ScheduleState } from "./repository-schedule.ts";
 
@@ -96,8 +96,8 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
   /** A push to it is still being stored: start this Object and its queue meanwhile. */
   async wake(repo: string, branch: string, origin?: string) { await this.#open(repo, branch, origin).wake(); }
 
-  async poll(repo: string, branch: string, id: string, seen: number, origin?: string) {
-    const status = await this.#open(repo, branch, origin).poll(id, seen);
+  async poll(repo: string, branch: string, id: string, seen: number, origin?: string, wait?: QueueWait) {
+    const status = await this.#open(repo, branch, origin).poll(id, seen, wait);
     await this.#keepMoving();
     return status;
   }
@@ -110,10 +110,12 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     await this.ctx.storage.put("queue:quiet", 0);
     const queue = this.#open(where.repo, where.branch, where.origin);
     if (passed) queue.passed(passed);
-    await this.#keepMoving(passed ? 0 : 1000);
+    // The alarm stays: should this Object restart first, it moves the queue.
+    await this.#keepMoving(1000);
+    if (passed) this.ctx.waitUntil(this.#queueAlarm("nudge").catch(error => console.warn("[merge-queue] its alarm goes on", String(error))));
   }
 
-  async #queueAlarm() {
+  async #queueAlarm(from = "alarm") {
     const where = await this.ctx.storage.get<Where>("queue:where");
     if (!where) return;
     const received = Date.now(), before = JSON.stringify(await this.ctx.storage.get("queue:state"));
@@ -121,7 +123,7 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     const changed = JSON.stringify(await this.ctx.storage.get("queue:state")) !== before;
     await this.ctx.storage.put("queue:quiet", changed ? 0 : (await this.ctx.storage.get<number>("queue:quiet") ?? 0) + 1);
     await this.#keepMoving();
-    this.#say("alarm", received);
+    this.#say(from, received);
   }
 
   // The repository's schedule (repository-schedule.ts), on its default branch's Object.
@@ -162,10 +164,11 @@ export const nudgeQueue = (namespace: DurableObjectNamespace<Branch>, repo: stri
 
 /** The queue for `repo`'s `branch`, on the host at `origin`. */
 export const mergeQueue = (namespace: DurableObjectNamespace<Branch>, repo: string, branch: string, origin?: string): MergeQueue => {
-  const stub = branchObject(namespace, repo, branch);
+  // A stub each: one whose Object restarted (a deploy) answers no more.
+  const stub = () => branchObject(namespace, repo, branch);
   return {
-    enqueue: push => stub.enqueue(repo, branch, { ...push }, origin),
-    poll: (id, seen) => stub.poll(repo, branch, id, seen, origin) as Promise<Awaited<ReturnType<MergeQueue["poll"]>>>,
+    enqueue: push => stub().enqueue(repo, branch, { ...push }, origin),
+    poll: (id, seen, wait) => stub().poll(repo, branch, id, seen, origin, wait) as Promise<Awaited<ReturnType<MergeQueue["poll"]>>>,
   };
 };
 

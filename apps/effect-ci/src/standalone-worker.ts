@@ -15,7 +15,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, 
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
-import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type Minting, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
@@ -217,7 +217,7 @@ HostContainer.deleteSnapshots = async (environment, ids) => {
   if (!containersApiEnabled(host)) return undefined;
   const sweep = `snapshot-sweep-${Date.now()}`;
   try {
-    return await deleteSnapshots({ accountId: host.EFFECT_CI_DEPLOY_ACCOUNT_ID!, token: await imageToken(host, sweep) }, ids);
+    return await deleteSnapshots({ accountId: host.EFFECT_CI_DEPLOY_ACCOUNT_ID!, token: await containersToken(host, sweep, async () => {}) }, ids);
   } finally {
     if (deployCredentialsEnabled(host)) await revokeRunCredentials(host, sweep);
   }
@@ -400,6 +400,9 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}` : held[name] ?? null]));
 };
 
+/** Writes down in the host's Object that a run mints a token: its end asks there whether there is anything to revoke. */
+const minting = (exports: unknown): Minting => run => imageStore(exports).minting(run);
+
 /** What identifies a run's event to runEnvironment. */
 const runEventOf = (parameters: GitHubCloudflare.WorkflowParameters) => ({
   ...(parameters.ref ? { ref: parameters.ref } : {}),
@@ -426,7 +429,7 @@ const givenPlain = async (environment: Environment, exports: unknown, parameters
   const event = runEventOf(parameters), held = hostSecrets(environment);
   const deploys = deployTokenFor(environment, { ...event, landed: await ("event" in event ? landedEventRun : hostLandedRun)(environment, exports, parameters) });
   // The commit too: a check's event has it, from the checkout.
-  const plain = { EFFECT_CI_REVISION: parameters.revision, ...await runEnvironment(environment, { instanceId: "", ...event, landed: false }), ...plainEnvironment(environment, parameters),
+  const plain = { EFFECT_CI_REVISION: parameters.revision, ...await runEnvironment(environment, { instanceId: "", ...event, landed: false }, minting(exports)), ...plainEnvironment(environment, parameters),
     ...(deploys ? { CLOUDFLARE_ACCOUNT_ID: environment.EFFECT_CI_DEPLOY_ACCOUNT_ID! } : {}) };
   return Object.fromEntries(Object.entries(plain).filter(([name]) => !Object.hasOwn(held, name) && name !== deployTokenName));
 };
@@ -711,7 +714,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       // An unchanged check, by what it read, starts no Container at all.
       { containers: runContainers(environment as unknown as Environment),
         ...projectEvent(parameters),
-        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, instanceId, handle),
+        releaseCheckpoint: handle => releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle),
         // Each check checks the commit out in its own Container; the run has one only when its plan needs it.
         checkout: Cloudflare.runCheckout(workspace, parameters.revision, checkoutDirectory),
         releasePlan: () => releaseContainer(exports, workspace, "Planned"),
@@ -792,7 +795,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // EFFECT_CI_IMAGE tells CI.image which host image this run is in.
     // An image build's push step alone gets a 15-minute registry push credential.
     commandEnvironment: async (environment, parameters, run) => GitHubCloudflare.runBuild(parameters) && run.stepId === `push ${GitHubCloudflare.runBuild(parameters)}`
-      ? registryPushEnvironment(environment as unknown as Environment, run.instanceId)
+      ? registryPushEnvironment(environment as unknown as Environment, run.exports, run.instanceId)
       // The project's own steps: its plan (`project workflow`) and each check it forks.
       : run.stepId !== "checkout"
       ? { ...await (async () => {
@@ -803,7 +806,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             ? await landedEventRun(environment as unknown as Environment, run.exports, parameters)
             : await hostLandedRun(environment as unknown as Environment, run.exports, parameters));
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
-            { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed });
+            { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed }, minting(run.exports));
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
         })(),
@@ -829,22 +832,22 @@ const hostRegistry = (environment: Environment) =>
 /** Deletes a run's approval checkpoint (a Container snapshot) with the run's own short-lived
  * Containers token. 404 (already gone) and 409 (in use, or a parent) leave it to the platform's
  * 30-day TTL, as does a host without a Containers token. */
-const releaseSnapshot = async (environment: Environment, instanceId: string, handle: CI.WorkspaceCheckpointHandle): Promise<void> => {
+const releaseSnapshot = async (environment: Environment, exports: unknown, instanceId: string, handle: CI.WorkspaceCheckpointHandle): Promise<void> => {
   const id = (handle.value as { readonly id?: unknown } | undefined)?.id;
   if (handle.provider !== "cloudflare-container" || typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id) ||
     !containersApiEnabled(environment)) return;
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}/containers/snapshots/${id}`, {
-    method: "DELETE", headers: { authorization: `Bearer ${await imageToken(environment, instanceId)}` },
+    method: "DELETE", headers: { authorization: `Bearer ${await imageToken(environment, exports, instanceId)}` },
   });
   console.info("[approval-checkpoint] released", { instanceId, snapshot: id, status: response.status });
 };
 /** The images API needs Workers Containers Write: the account's Containers token, or the run's own, revoked when it ends. */
-const imageToken = (environment: Environment, instanceId: string) => containersToken(environment, instanceId);
+const imageToken = (environment: Environment, exports: unknown, instanceId: string) => containersToken(environment, instanceId, minting(exports));
 
 /** The push step's environment: where to push, and a login that expires on its own. */
-const registryPushEnvironment = async (environment: Environment, instanceId: string): Promise<Record<string, string>> => {
+const registryPushEnvironment = async (environment: Environment, exports: unknown, instanceId: string): Promise<Record<string, string>> => {
   const target = hostRegistry(environment);
-  const credential = await registryCredential(target, await imageToken(environment, instanceId), ["push", "pull"]);
+  const credential = await registryCredential(target, await imageToken(environment, exports, instanceId), ["push", "pull"]);
   return { EFFECT_CI_REGISTRY_USER: credential.username, EFFECT_CI_REGISTRY_PASSWORD: credential.password,
     EFFECT_CI_REGISTRY_REPOSITORY: `${target.host}/${target.repository}` };
 };
@@ -875,7 +878,7 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
       build,
       publish: async name => {
         const target = hostRegistry(environment);
-        const token = await imageToken(environment, instanceId);
+        const token = await imageToken(environment, exports, instanceId);
         const ref = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
         await prepareImage(target, ref, token);
         await store.recordImage(name, ref, Date.now());
@@ -885,7 +888,7 @@ const imageHost = (environment: Environment, exports: unknown, instanceId: strin
         const stale = staleImages(await store.builtImages(), keep, Date.now());
         if (!stale.length) return [];
         const target = hostRegistry(environment);
-        const credential = await registryCredential(target, await imageToken(environment, instanceId), ["push", "pull"]);
+        const credential = await registryCredential(target, await imageToken(environment, exports, instanceId), ["push", "pull"]);
         const usedAt = new Map(stale.map(image => [image.name, image.usedAt]));
         return deleteImages(target, [...usedAt.keys()], name => store.forgetImage(name, usedAt.get(name)!), credential);
       },
@@ -970,7 +973,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
     built = await run();
     const ref = await step.do("prepare the dependency image", { retries: { limit: 0, delay: "1 second" }, timeout: "15 minutes" }, async () => {
       const target = hostRegistry(environment);
-      const token = await imageToken(environment, instanceId);
+      const token = await imageToken(environment, exports, instanceId);
       const pushed = await pushedImage(target, name, await registryCredential(target, token, ["pull"]));
       return prepareImage(target, pushed, token, { attempts: 150 });
     });
@@ -986,7 +989,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
       const replaced = await store.replacedDependencyImages(Date.now() - day);
       if (!replaced.length) return;
       const target = hostRegistry(environment);
-      const credential = await registryCredential(target, await imageToken(environment, instanceId), ["push", "pull"]);
+      const credential = await registryCredential(target, await imageToken(environment, exports, instanceId), ["push", "pull"]);
       await deleteImages(target, replaced, name => store.forgetDependencyImage(name), credential);
     } catch (error) { console.warn("[dependencies] cleanup failed", String(error)); }
   });
@@ -997,7 +1000,7 @@ const buildDependencies = async <A>(environment: Environment, exports: unknown, 
 export class EffectCIWorkflow extends RunWorkflow {
   /** The run once: as pushed, in its CI.image, or building one. A failed one may leave the Container
    * that planned it, and a build its own. Released beside what follows: it delays no revocation. */
-  async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep) {
+  async #attempt(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, step: WorkflowStep, keeping: Array<Promise<unknown>>) {
     let done = false;
     // A step of its own for each check's end: a push, and /runs/<id>/events, read it there.
     const ends: Array<Promise<unknown>> = [], ended: Array<CheckEnd> = [];
@@ -1015,10 +1018,10 @@ export class EffectCIWorkflow extends RunWorkflow {
       done = GitHubCloudflare.runBuild(event.payload) === undefined;
       const { plan, asked } = planned, checks = plan?.checks.flatMap(id => asked.get(id) ?? []);
       // Green, and it asked about every check it planned: a forced run, or one that left a check to another commit, didn't.
-      if (plan && checks?.length === plan.checks.length) await step.do("keep the plan", async () => {
+      if (plan && checks?.length === plan.checks.length) keeping.push(step.do("keep the plan", async () => {
         const environment = this.env as unknown as Environment, at = await keptBranch(environment, event.payload);
         if (at) await imageStore(this.ctx.exports).keepPlan(at.repo, at.keep, { run: event.instanceId, commit: event.payload.revision, root: projectRoot(environment), plan, checks });
-      }).catch(error => console.warn("[answer] plan not kept", String(error)));
+      }).catch(error => console.warn("[answer] plan not kept", String(error))));
       const repo = artifactsRepoName(this.env as unknown as Environment, event.payload.repository), branch = event.payload.ref?.replace(/^refs\/heads\//, "");
       return repo && branch ? markReplaced(result, replacedChecks.get(payload) ?? {}, commit => landedRunId(repo, branch, commit)) : result;
     }
@@ -1030,6 +1033,8 @@ export class EffectCIWorkflow extends RunWorkflow {
   override async run(event: Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, steps: WorkflowStep) {
     const step = Cloudflare.spanSteps(steps, { "ci.run": event.instanceId, "ci.commit": event.payload.revision });
     let passed = false, main: string | undefined;
+    /** Ends beside the run's last steps, and before anything lands: a landing takes the plan along (host-object.ts `setLanded`). */
+    const keeping: Array<Promise<unknown>> = [];
     try {
       // The project's workflow may ask for its own image (CI.image), like `runs-on`:
       // it runs once more, from a fresh checkout and with its own step names, in that image.
@@ -1039,7 +1044,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       if (GitHubCloudflare.runBuild(event.payload)) {
         if (!dependencyBuild(event.payload)) throw new Error("Only a dependency image is built in a run of its own");
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
-          () => this.#attempt(event, prefixedSteps(step, "build: ")));
+          () => this.#attempt(event, prefixedSteps(step, "build: "), keeping));
       }
       if (event.payload.trigger === "remote" && event.payload.mustRun?.ahead) startedAhead.set(event.instanceId, new Set(event.payload.mustRun.ahead));
       // Beside the steps before the plan, not after them.
@@ -1052,7 +1057,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       }
       const build = async (required: IdentifiedImage) => {
         await this.#attempt({ ...event, payload: { ...event.payload, build: required } as unknown as GitHubCloudflare.WorkflowParameters },
-          prefixedSteps(step, `build ${required.image}:`));
+          prefixedSteps(step, `build ${required.image}:`), keeping);
       };
       const root = projectSelection(event.payload)?.root ?? environment.EFFECT_CI_PROJECT_ROOT ?? ".";
       // Before any Container starts: they start from the project's dependency image when it has one.
@@ -1067,7 +1072,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, checked: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
-        (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step),
+        (event, image) => this.#attempt(event as Readonly<WorkflowEvent<GitHubCloudflare.WorkflowParameters>>, image ? prefixedSteps(step, `${image}:`) : step, keeping),
         // An image whose content wasn't readable has a name of this run alone: no later run could use one built on it.
         async (needed): Promise<DependencyChoice> => needed.name === await unreadImageName(event.instanceId, needed.path) ? { reason: "the host couldn't read its CI.image's files" }
           : choose(`${needed.image}: dependencies`, needed));
@@ -1084,20 +1089,30 @@ export class EffectCIWorkflow extends RunWorkflow {
       // One that passed says so once its credentials are revoked; its instance reads complete only after it returns.
       const queue = event.payload.trigger === "remote" ? (event.payload.queue as { readonly base?: unknown } | undefined)?.base : undefined;
       const repo = artifactsRepoName(environment, event.payload.repository);
+      const store = imageStore(this.ctx.exports), queued = event.payload.trigger === "remote" ? event.payload.queue : undefined;
+      // Asked beside each other, so a run with neither ends without a step for them. No answer counts as yes.
+      const [minted, pending] = await Promise.all([
+        deployCredentialsEnabled(environment) && store.minted(event.instanceId).catch(() => true),
+        !!repo && !!queued && store.pendingMerge(repo, event.payload.revision).then(merge => !!merge, () => true),
+        ...keeping]);
       // Never lost for good: whoever asks whether it still goes asks its instance too.
-      if (repo && main) await imageStore(this.ctx.exports).endPlan(repo, main, event.instanceId).catch(error => console.warn("[answer] end not recorded", String(error)));
+      if (repo && main) await store.endPlan(repo, main, event.instanceId).catch(error => console.warn("[answer] end not recorded", String(error)));
       await settleRun({
         passed,
         revoke: async () => {
-          if (deployCredentialsEnabled(environment))
+          if (minted)
             await step.do("revoke deploy credentials", { retries: { limit: 5, delay: "5 seconds", backoff: "exponential" } },
-              () => revokeRunCredentials(environment, event.instanceId));
+              async () => {
+                const revoked = await revokeRunCredentials(environment, event.instanceId);
+                await store.revoked(event.instanceId);
+                return revoked;
+              });
         },
         // A plain git push the host took back off the default branch lands now that it passed. Only its
         // MergeQueue run lands it: any other run of the commit checked another event.
         land: async () => {
-          if (repo && event.payload.trigger === "remote" && event.payload.queue) {
-            const run = { queue: event.payload.queue };
+          if (repo && pending) {
+            const run = { queue: queued };
             await step.do("land pending merge", () => landPendingMerge(environment, runIndex(this.ctx.exports), repo, event.payload.revision,
               effectCIWorkflow({ exports: this.ctx.exports }) as unknown as Parameters<typeof landPendingMerge>[4], run, answered(environment, this.ctx.exports, undefined, work => this.ctx.waitUntil(work))));
           }
