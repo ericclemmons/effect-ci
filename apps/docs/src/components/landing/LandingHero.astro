@@ -1,10 +1,12 @@
 ---
-// The landing page's first screen: what this is and why now. The two numbers are drawn, one
-// square per unit, and link to who measured them.
-const why = [
-  { big: "25×", from: 1, text: "the CI jobs in six months,", link: "at Anthropic", href: "https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" },
-  { big: ">40%", from: 15, text: "of pull requests on GitHub are started by agents,", link: "September 2026", href: "https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/" },
-]
+// The landing page's first screen: what this is and why now, beside what it is built from.
+// How much less time, and how much less machine time, is calculated from the race files by the
+// build, never typed. Without machine times in the files only a preview keeps their place.
+import CloudflareHub from "./CloudflareHub.astro"
+import { less, preview } from "./race"
+const { time, machine, examples } = less()
+const words = ["no", "one", "two", "three", "four", "five"][examples] ?? examples
+const on = `Every step of one pull request on ${words} small example apps, one run each, dependencies unchanged`
 ---
 <header class="hero">
   <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
@@ -13,21 +15,21 @@ const why = [
     <span class="arrow" aria-hidden="true">→</span>
   </a>
 
-  <div class="copy">
-    <h1>CI for agentic scale</h1>
-    <p class="lead">Agents push all day. Effect CI runs only the checks a commit affects, answers in the push itself, and <code>main</code> only moves when they pass.</p>
-    <div class="cta">
-      <a class="primary" href="/walkthrough/">Start the walkthrough</a>
-      <a href="/install/">Install Effect CI</a>
+  <div class="first">
+    <div class="copy">
+      <h1>CI for agentic scale</h1>
+      <p class="lead">Agents increased <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">CI jobs 25× at Anthropic</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">over 40% of pull requests on GitHub</a>.
+        On {words} small apps, <a href="#race" title={on}>one pull request</a> took Effect CI {time}% less time{machine !== undefined ? ` and ${machine}% less machine time` : preview && <> and <mark>▒▒%</mark> less machine time</>} than GitHub Actions.</p>
+      <div class="cta">
+        <a class="primary" href="/walkthrough/">Start the walkthrough</a>
+        <a href="/install/">Install Effect CI</a>
+      </div>
+    </div>
+    <div class="host" id="self-host">
+      <CloudflareHub />
+      <p>One host, on your Cloudflare account, with a <a href="/apps/effect-ci/self-host/">monthly budget for Containers</a> on by default.</p>
     </div>
   </div>
-
-  <ul class="why" aria-label="Why now">
-    {why.map(({ big, from, text, link, href }) => <li>
-      <span class="squares" aria-hidden="true">{Array.from({ length: 25 }, (_, i) => <i class:list={{ on: i >= from }}></i>)}</span>
-      <p><b>{big}</b> {text} <a href={href}>{link}</a></p>
-    </li>)}
-  </ul>
 </header>
 
 <style>
@@ -36,23 +38,17 @@ const why = [
   .banner:hover { border-color: #f38020; }
   .pill { flex: none; font: 700 .68rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; padding: .35rem .5rem; border-radius: 999px; background: #f38020; color: #1a0e02; }
   .arrow { margin-left: auto; color: var(--nb-muted-foreground); }
-  .cta { align-items: center; }
-  .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.1rem; }
+  .first { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 2.5rem; align-items: center; padding-block: 2.5rem 1rem; }
+  h1 { margin: 0 0 1.1rem; font-size: clamp(2.6rem, 5.4vw, 4.3rem); line-height: .98; letter-spacing: -.045em; font-weight: 720; text-wrap: balance; color: var(--nb-foreground); }
+  .lead { margin: 0 0 1.6rem; max-width: 34rem; font-size: clamp(1.08rem, 1.5vw, 1.2rem); line-height: 1.55; color: var(--nb-muted-foreground); text-wrap: pretty; }
+  .lead a { color: var(--nb-foreground); text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 3px; }
+  .lead mark { padding: 0 .2em; border: 1px dashed #f38020; background: none; color: #e0700f; }
+  .cta { display: flex; flex-wrap: wrap; gap: .6rem; }
   .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
   .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
   .cta a:hover { border-color: var(--nb-foreground); }
-  .copy { padding-block: clamp(2.5rem, 7vw, 5rem) 2.5rem; }
-  h1 { margin: 0 0 1.3rem; font-size: clamp(2.9rem, 8.4vw, 6.4rem); line-height: .95; letter-spacing: -.05em; font-weight: 720; text-wrap: balance; color: var(--nb-foreground); }
-  .lead { margin: 0 0 1.8rem; max-width: 38rem; font-size: clamp(1.1rem, 1.7vw, 1.3rem); line-height: 1.5; color: var(--nb-muted-foreground); text-wrap: pretty; }
-  .lead code { font-size: .9em; }
-  .why { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem 3rem; margin: 0; padding: 0; list-style: none; }
-  .squares { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 3px; }
-  .squares i { aspect-ratio: 1; background: color-mix(in oklab, var(--nb-foreground) 22%, var(--nb-background)); }
-  .squares .on { background: #f38020; }
-  .why p { margin: .7rem 0 0; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
-  .why b { font-size: 1.5rem; font-weight: 700; letter-spacing: -.03em; }
-  .why a { white-space: nowrap; color: inherit; text-decoration: underline; text-decoration-color: var(--nb-muted-foreground); text-underline-offset: 3px; }
-  .why a:hover { text-decoration-color: #f38020; }
-  @media (max-width: 760px) { .why { grid-template-columns: minmax(0, 1fr); } }
+  .host p { max-width: 30rem; margin: .6rem auto 0; font-size: .82rem; line-height: 1.5; text-align: center; color: var(--nb-muted-foreground); text-wrap: balance; }
+  .host p a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 900px) { .first { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 520px) { .banner { font-size: .85rem; } }
 </style>

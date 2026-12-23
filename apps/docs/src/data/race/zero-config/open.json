@@ -298,19 +298,31 @@
       ],
       "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244511301",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
-      "base": "life/zero-config/base-main"
+      "base": "life/zero-config/base-main",
+      "machineSeconds": 25.0,
+      "machineHow": "3 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 4.1,
+      "total": 5.4,
       "link": "race/zero-config/open.effect-ci.ndjson",
       "rows": [
         {
-          "name": "Hands out the checks",
+          "name": "Takes in the push, sends the answer (not measured apart)",
           "group": "",
           "start": 0,
-          "end": 2.1,
+          "end": 1.3,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "detail": "The CLI's time from the end of the push to the answer, less what the run's events place; the events can't tell before from after"
+        },
+        {
+          "name": "Hands out the checks",
+          "group": "",
+          "start": 1.3,
+          "end": 3.4,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -318,8 +330,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "lint",
-          "start": 2.1,
-          "end": 2.4,
+          "start": 3.4,
+          "end": 3.7,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -327,8 +339,8 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "lint",
-          "start": 2.4,
-          "end": 2.5,
+          "start": 3.7,
+          "end": 3.8,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -337,8 +349,8 @@
         {
           "name": "Runs lint, records what it read",
           "group": "lint",
-          "start": 2.5,
-          "end": 3.9,
+          "start": 3.8,
+          "end": 5.2,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -346,8 +358,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "test",
-          "start": 2.1,
-          "end": 2.4,
+          "start": 3.4,
+          "end": 3.7,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -355,8 +367,8 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "test",
-          "start": 2.4,
-          "end": 2.5,
+          "start": 3.7,
+          "end": 3.8,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -365,8 +377,8 @@
         {
           "name": "Runs test, records what it read",
           "group": "test",
-          "start": 2.5,
-          "end": 3.9,
+          "start": 3.8,
+          "end": 5.2,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -374,8 +386,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "build",
-          "start": 2.1,
-          "end": 2.5,
+          "start": 3.4,
+          "end": 3.8,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -383,8 +395,8 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "build",
-          "start": 2.5,
-          "end": 2.6,
+          "start": 3.8,
+          "end": 3.9,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -393,8 +405,8 @@
         {
           "name": "Runs build, records what it read",
           "group": "build",
-          "start": 2.6,
-          "end": 4,
+          "start": 3.9,
+          "end": 5.3,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -402,8 +414,8 @@
         {
           "name": "Saves the results",
           "group": "Then",
-          "start": 4,
-          "end": 4.1,
+          "start": 5.3,
+          "end": 5.4,
           "status": "passed",
           "how": "ran",
           "kind": "other"

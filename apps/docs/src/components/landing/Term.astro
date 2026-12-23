@@ -7,9 +7,11 @@
 import { timed, stamp, type Line } from "./lines"
 interface Props {
   lines: ReadonlyArray<Line>; step?: number; stamps?: boolean; tone?: "effect" | "github"
+  /** The replay's speed: stamps show the run's own time. */
+  speed?: number
   label?: string; done?: number; height?: string; minHeight?: string; maxHeight?: string; class?: string
 }
-const { lines, step, stamps = false, tone = "effect", label, height, minHeight, maxHeight } = Astro.props
+const { lines, step, stamps = false, speed = 1, tone = "effect", label, height, minHeight, maxHeight } = Astro.props
 const rows = timed(lines, step)
 const done = Astro.props.done ?? rows.at(-1)?.at ?? 0
 const style = [height && `height:${height}`, minHeight && `min-height:${minHeight}`, maxHeight && `max-height:${maxHeight}`].filter(Boolean).join(";") || undefined
@@ -17,7 +19,7 @@ const style = [height && `height:${height}`, minHeight && `min-height:${minHeigh
 <div class:list={["pane", tone, Astro.props.class, { stamps }]} data-pane data-done={done}>
   {label && <div class="who">{label}</div>}
   <pre class="body" style={style}>{rows.map((row, i) => <span class:list={["l", row.kind]} data-on={row.on} hidden={row.on !== undefined && row.on !== "yes"} data-at={row.at} data-mark={row.mark || undefined}
-    data-final={i === rows.length - 1 || undefined}>{stamps && <span class="ts">{stamp(row.at)}</span>}<span class="tx">{row.text || " "}{row.answers && <Fragment> <button type="button" data-answer="yes" aria-label="Answer y: approve">y</button> <button type="button" data-answer="no" aria-label="Answer n: reject">n</button></Fragment>}</span></span>)}</pre>
+    data-final={i === rows.length - 1 || undefined}>{stamps && <span class="ts">{stamp(row.at * speed)}</span>}<span class="tx">{row.text || " "}{row.answers && <Fragment> <button type="button" data-answer="yes" aria-label="Answer y: approve">y</button> <button type="button" data-answer="no" aria-label="Answer n: reject">n</button></Fragment>}</span></span>)}</pre>
 </div>
 
 <style>

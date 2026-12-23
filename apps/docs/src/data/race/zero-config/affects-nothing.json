@@ -302,7 +302,9 @@
       ],
       "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244709434",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
-      "base": "life/zero-config/base-main"
+      "base": "life/zero-config/base-main",
+      "machineSeconds": 20.0,
+      "machineHow": "3 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
@@ -313,7 +315,7 @@
         {
           "name": "lint",
           "group": "lint",
-          "start": 0,
+          "start": 0.0,
           "end": 0.8,
           "status": "passed",
           "how": "reused",
@@ -323,7 +325,7 @@
         {
           "name": "test",
           "group": "test",
-          "start": 0,
+          "start": 0.0,
           "end": 0.8,
           "status": "passed",
           "how": "reused",
@@ -333,7 +335,7 @@
         {
           "name": "build",
           "group": "build",
-          "start": 0,
+          "start": 0.0,
           "end": 0.8,
           "status": "passed",
           "how": "reused",

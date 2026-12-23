@@ -1,7 +1,7 @@
 ---
-// Below the hero, the page zooms in: what makes Effect CI different (Themes), the whole
-// development cycle raced against GitHub Actions (Race), then each feature with its proof
-// running, in the order of that cycle. Effect CI output is copied from the walkthrough, the CLI reference, an example's
+// Below the hero: one pull request raced against GitHub Actions (Race), what makes Effect CI
+// different (the table, a row per theme), then one h2 per theme in the table's order with its
+// features as h3, each with its proof running. Effect CI output is copied from the walkthrough, the CLI reference, an example's
 // recorded run or the replay data. GitHub snippets are minimal, standard Actions syntax.
 // No times or costs here but in the race and its measured files (CLAIMS, 2026-12-21): a number comes back only from a host run a user
 // would get today, linked to its run id. Durations are trimmed from recorded output.
@@ -14,7 +14,6 @@ import Ide from "./Ide.astro"
 import Approvals from "./Approvals.astro"
 import MergeQueue from "./MergeQueue.astro"
 import AgentLoop from "./AgentLoop.astro"
-import Themes from "./Themes.astro"
 import Race from "./Race.astro"
 import { preview } from "./race"
 import OnGitHub from "./OnGitHub.astro"
@@ -216,14 +215,14 @@ const shards = [1, 2, 3, 4].map(n =>
 )
 
 export default CI.on(["Push", "MergeQueue"], CI.all(shards))`
-// The feature matrix: what typical CI leaves to you, in the order of the sections below.
+// What makes Effect CI different: a row per theme, in the order of the sections below.
 const matrix = [
-  { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
-  { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
-  { name: "Reuse", href: "#speed", typical: "Cache keys and concurrency groups, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
-  { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
-  { name: "Protected main", href: "#green-main", typical: "Branch protection, required checks, a merge queue to set up", effect: "On by default: main moves only when checks pass; branches can fail" },
-  { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
+  { name: "Agents first", href: "#agents", typical: "Push, open the Actions tab, search the log", effect: "git push answers: what failed, why, and the next command" },
+  { name: "Less work", href: "#speed", typical: "Cache keys and path filters, by hand", effect: "A check runs again only when something it read changed" },
+  { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your package.json scripts are the CI", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
+  { name: "Any event", href: "#events", typical: "A pipeline, from push to deploy", effect: "A loop any event can start: a flag, an alert, your own webhook" },
+  { name: "Protected main", href: "#green-main", typical: "Branch rules, required checks and a queue to set up", effect: "On by default: a push lands when its checks pass" },
+  { name: "You're in the loop", href: "#approvals", typical: "Environments with required reviewers", effect: "See the plan before, say yes during, get the timeline after" },
 ]
 // A loop, not a line (EVENTS-1, #800, #806, #817): examples/event-routing's .agents/ci.ts, run
 // locally with EFFECT_CI_EVENT (recorded, trimmed). A host takes each of these today.
@@ -250,15 +249,13 @@ const eventRuns = [
 ---
 <div class="chapters">
 
-<Themes />
-
 <section class="wow" id="race" aria-labelledby="race-title">
   <h2 id="race-title">One pull request, from open to <code>main</code>.</h2>
   <Race example="vite-react-cloudflare" />
 </section>
 
 <section class="matrix" id="feature-matrix" aria-labelledby="feature-matrix-title">
-  <h2 id="feature-matrix-title">Today's CI makes you build it. Effect CI does it by default.</h2>
+  <h2 id="feature-matrix-title">What makes Effect CI different</h2>
   <div class="rows" role="table" aria-label="Today's CI vs Effect CI">
     <div class="row head" role="row"><span role="columnheader"></span><span role="columnheader">Today's CI</span><span role="columnheader">Effect CI</span></div>
     {matrix.map(row => <a class="row" role="row" href={row.href}>
@@ -279,46 +276,7 @@ const eventRuns = [
 
 <OnGitHub />
 
-<h2 class="chapter" id="plan">Plan and profile <em>What will happen. Then where the time went, and why.</em></h2>
-
-<Section id="planning" wide title="See every step and condition before anything runs."
-  docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
-  <Ide title="before you push" files={[{ name: "ci.ts", lang: "ts", code: ci() }, { name: "ci.steps.ts", lang: "ts", code: steps }]}
-    views={[{ id: "plan", label: "Plan" }]} source={{ kind: "recorded", note: "Real ci plan output for this ci.ts, on main" }}
-    terminals={[{ lines: [
-      "$ ci plan",
-      "○ install", "  $ pnpm install --frozen-lockfile",
-      "○ build depends on install", "  $ pnpm build",
-      "○ lint depends on install", "  $ pnpm lint",
-      "⏸ Ship it? depends on build, lint",
-      "○ deploy if approved", "  if: ref in [refs/heads/main]", "  secrets: CLOUDFLARE_API_TOKEN", "  $ pnpm exec cf deploy --prebuilt",
-    ].map((text, i) => ({ text, at: i ? 500 + i * 160 : 0 })) }]}>
-    <div slot="plan" class="drawing"><Graph bare title="ci plan" rows={2} w={112} gx={26}
-      nodes={[
-        { id: "install", label: "install", col: 0, row: 0, at: 660, mark: "○" },
-        { id: "build", label: "build", col: 1, row: 1, at: 980, mark: "○" },
-        { id: "lint", label: "lint", col: 1, row: 0, at: 1300, mark: "○" },
-        { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1620, state: "wait", note: "asks you" },
-        { id: "deploy", label: "deploy", col: 3, row: 0, at: 1780, mark: "○", note: "only on main" },
-      ]}
-      edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]} /></div>
-  </Ide>
-</Section>
-
-<Section id="waterfall" wide title="See why it took that long, or why it failed."
-  docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
-  <Ide title="two pushes, dependencies unchanged" across="Timeline" viewsLabel="Question" views={[{ id: "slow", label: "Why did it take that long?" }, { id: "failed", label: "Why did it fail?" }]}
-    source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.303, commits eb2fc4c and ec82506, 2026-12-22; one run each, lines left out, replayed 2× faster" }} terminals={profileTerminals}>
-    <Lanes slot="slow" groups={profileLanes} span={8000} speed={2} axis={1} />
-    <Lanes slot="failed" groups={failedLanes} span={8000} speed={2} axis={1} />
-  </Ide>
-</Section>
-
-{preview && <Section id="profile" wide title="CI got slow. Your agent finds out why, and fixes it.">
-  <p class="gap">Place for a recording: <code>ci profile</code> shows where the time went, an agent fixes it, the next run is faster.</p>
-</Section>}
-
-<h2 class="chapter" id="speed">Reuse <em>Don't start over.</em></h2>
+<h2 class="chapter" id="speed">Less work <em>Don't start over.</em></h2>
 
 <Section id="nothing-changed" wide title="Nothing your checks read changed? Nothing runs."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
@@ -366,40 +324,54 @@ const eventRuns = [
   {preview && <p class="gap">Place for a timeline of a big suite, one container against many. Not measured yet on today's version.</p>}
 </Section>
 
-<h2 class="chapter" id="approvals">In the loop <em>A human or an agent, asked where they already are.</em></h2>
+<h2 class="chapter" id="zero-config-chapter">Zero config <em>Delete the YAML.</em></h2>
 
-<Section id="ask" wide title="Nothing ships until someone says yes."
-  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
-  <p slot="pitch">This run waits for you. Answer it in the terminal, in Cloudflare's dashboard, <a href="/examples/notifications/">in Slack</a> or on your phone.</p>
-  <Approvals />
+<Section id="zero-config" wide title="Your `package.json` is the CI config."
+  docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
+  <Ide title="no ci.ts, no YAML" across="Plan" views={zeroViews} viewsLabel="Project" files={zeroFiles} terminals={zeroTerminals}
+    source={{ kind: "recorded", note: "Real local ci run output (vite-plus 1.11.1, turbo 2.11.10); lines left out" }}>
+    <div slot="package" class="drawing"><Graph bare title="ci plan" rows={3} w={150} gx={70}
+      nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 860 }, ...([["build", 3904], ["lint", 4268], ["test", 4042]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at }))]}
+      edges={[["install", "build"], ["install", "lint"], ["install", "test"]]} /></div>
+    <div slot="vite-plus" class="drawing"><Graph bare title="ci plan" rows={3} w={150} gx={70}
+      nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 782 }, ...([["build", 2096], ["lint", 2456], ["test", 2428]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at, note: "core → web, admin" }))]}
+      edges={[["install", "build"], ["install", "lint"], ["install", "test"]]} /></div>
+    <div slot="turbo" class="drawing"><Graph bare title="ci plan" rows={2} w={150} gx={70}
+      nodes={[{ id: "install", label: "install", col: 0, row: .5, at: 2882 }, ...([["build", 6002], ["check", 6098]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at, note: "core → web, admin" }))]}
+      edges={[["install", "build"], ["install", "check"]]} /></div>
+  </Ide>
+</Section>
 
-  <div id="agent-output">
-  <Terminal title="the same question, asked two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent; lines and fields left out" }} panes={[
-    { label: "Human in the loop: a prompt", lines: [
-      { text: "$ ci run", at: 0 },
-      { text: "▸ lint  $ pnpm lint", at: 400 },
-      { text: "✓ lint", at: 600 },
-      { text: "▸ build  $ pnpm build", at: 700 },
-      { text: "✓ build", at: 1000 },
-      { text: "⏸ Approval requested: Ship it?", at: 1200 },
-      { text: "  Deploys dist/ to production.", at: 1200 },
-      { text: "Approve? [y/N] n", at: 2200, mark: true },
-      { text: "× Ship it?  rejected", at: 2300 },
-    ] },
-    { label: "Agent in the loop: JSON, and the command that answers", tone: "effect", lines: [
-      { text: "$ ci run", at: 0 },
-      { text: "{", at: 1200 },
-      { text: "  \"ok\": false,", at: 1200 },
-      { text: "  \"error\": {", at: 1200 },
-      { text: "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",", at: 1200 },
-      { text: "    \"message\": \"ci approval waits for approval: Ship it?\\n  Deploys dist/ to production.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\"", at: 1200 },
-      { text: "  }", at: 1200 },
-      { text: "}", at: 1200 },
-      { text: "$ EFFECT_CI_APPROVAL_SHIP_IT=approved ci run", at: 2200, mark: true },
-      { text: "{ \"ok\": true }", at: 3000 },
-    ] },
+<Section id="automatic-caching" wide title="Caching is built in. A cache miss says why."
+  docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
+  <Terminal title="touch, then change" source={{ kind: "recorded", note: "Local ci run build" }} lines={[
+    "$ touch src/port.ts",
+    "$ ci run build",
+    { text: "▸ build  $ pnpm run build", at: 1430 },
+    { text: "  build   │ $ vp build ⚡ cached", at: 1517 },
+    { text: "✓ build", at: 1521 },
+    { text: "", at: 1700 },
+    { text: "$ echo \"// change\" >> src/port.ts", at: 1900 },
+    { text: "$ ci run build", at: 2300 },
+    { text: "▸ build  $ pnpm run build", at: 2891 },
+    { text: "  build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 2966 },
+    { text: "✓ build", at: 3099 },
   ]} />
-  </div>
+</Section>
+
+<h2 class="chapter" id="events">Any event <em>A loop, not a line.</em></h2>
+
+<Section id="any-event" wide title="Anything can start your `ci.ts`, not only code."
+  docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
+  <Ide title="one ci.ts, every event" files={[{ name: "ci.ts", lang: "ts", code: eventRouting.slice(eventRouting.indexOf("export default")).replaceAll(/ ([?:]) (?=announce|rollback|Effect)/g, "\n    $1 ") }]}
+    views={[{ id: "loop", label: "Events" }]} terminals={[{ lines: eventRuns }]}
+    source={{ kind: "recorded", note: "Local ci run of examples/event-routing; the Slack reaction has no handler, so nothing runs", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
+    <EventLoop slot="loop" stops={loopStops} joins={loopJoins} />
+  </Ide>
+  <ul class="explain">
+    <li><b>✓</b> A flag or alert runs only code that landed on <code>main</code>.</li>
+    <li><b>↺</b> Each delivery runs once. A retried delivery doesn't run twice.</li>
+  </ul>
 </Section>
 
 <h2 class="chapter" id="green-main">Protected <code>main</code> <em>A push lands when its checks pass.</em></h2>
@@ -471,55 +443,78 @@ const eventRuns = [
   </ul>
 </Section>
 
-<h2 class="chapter" id="zero-config-chapter">Zero config <em>Delete the YAML.</em></h2>
+<h2 class="chapter" id="approvals">You're in the loop <em>Plan before, approve during, profile after.</em></h2>
 
-<Section id="zero-config" wide title="Your `package.json` is the CI config."
-  docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="no ci.ts, no YAML" across="Plan" views={zeroViews} viewsLabel="Project" files={zeroFiles} terminals={zeroTerminals}
-    source={{ kind: "recorded", note: "Real local ci run output (vite-plus 1.11.1, turbo 2.11.10); lines left out" }}>
-    <div slot="package" class="drawing"><Graph bare title="ci plan" rows={3} w={150} gx={70}
-      nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 860 }, ...([["build", 3904], ["lint", 4268], ["test", 4042]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at }))]}
-      edges={[["install", "build"], ["install", "lint"], ["install", "test"]]} /></div>
-    <div slot="vite-plus" class="drawing"><Graph bare title="ci plan" rows={3} w={150} gx={70}
-      nodes={[{ id: "install", label: "install", col: 0, row: 1, at: 782 }, ...([["build", 2096], ["lint", 2456], ["test", 2428]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at, note: "core → web, admin" }))]}
-      edges={[["install", "build"], ["install", "lint"], ["install", "test"]]} /></div>
-    <div slot="turbo" class="drawing"><Graph bare title="ci plan" rows={2} w={150} gx={70}
-      nodes={[{ id: "install", label: "install", col: 0, row: .5, at: 2882 }, ...([["build", 6002], ["check", 6098]] as const).map(([label, at], row) => ({ id: label, label, col: 1, row, at, note: "core → web, admin" }))]}
-      edges={[["install", "build"], ["install", "check"]]} /></div>
+<Section id="planning" wide title="See every step and condition before anything runs."
+  docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
+  <Ide title="before you push" files={[{ name: "ci.ts", lang: "ts", code: ci() }, { name: "ci.steps.ts", lang: "ts", code: steps }]}
+    views={[{ id: "plan", label: "Plan" }]} source={{ kind: "recorded", note: "Real ci plan output for this ci.ts, on main" }}
+    terminals={[{ lines: [
+      "$ ci plan",
+      "○ install", "  $ pnpm install --frozen-lockfile",
+      "○ build depends on install", "  $ pnpm build",
+      "○ lint depends on install", "  $ pnpm lint",
+      "⏸ Ship it? depends on build, lint",
+      "○ deploy if approved", "  if: ref in [refs/heads/main]", "  secrets: CLOUDFLARE_API_TOKEN", "  $ pnpm exec cf deploy --prebuilt",
+    ].map((text, i) => ({ text, at: i ? 500 + i * 160 : 0 })) }]}>
+    <div slot="plan" class="drawing"><Graph bare title="ci plan" rows={2} w={112} gx={26}
+      nodes={[
+        { id: "install", label: "install", col: 0, row: 0, at: 660, mark: "○" },
+        { id: "build", label: "build", col: 1, row: 1, at: 980, mark: "○" },
+        { id: "lint", label: "lint", col: 1, row: 0, at: 1300, mark: "○" },
+        { id: "ship", label: "Ship it?", col: 2, row: 0, at: 1620, state: "wait", note: "asks you" },
+        { id: "deploy", label: "deploy", col: 3, row: 0, at: 1780, mark: "○", note: "only on main" },
+      ]}
+      edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]} /></div>
   </Ide>
 </Section>
 
-<Section id="automatic-caching" wide title="Caching is built in. A cache miss says why."
-  docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Terminal title="touch, then change" source={{ kind: "recorded", note: "Local ci run build" }} lines={[
-    "$ touch src/port.ts",
-    "$ ci run build",
-    { text: "▸ build  $ pnpm run build", at: 1430 },
-    { text: "  build   │ $ vp build ⚡ cached", at: 1517 },
-    { text: "✓ build", at: 1521 },
-    { text: "", at: 1700 },
-    { text: "$ echo \"// change\" >> src/port.ts", at: 1900 },
-    { text: "$ ci run build", at: 2300 },
-    { text: "▸ build  $ pnpm run build", at: 2891 },
-    { text: "  build   │ $ vp build ○ cache miss: 'src/port.ts' modified, executing", at: 2966 },
-    { text: "✓ build", at: 3099 },
+<Section id="ask" wide title="Nothing ships until someone says yes."
+  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
+  <p slot="pitch">This run waits for you. Answer it in the terminal, in Cloudflare's dashboard, <a href="/examples/notifications/">in Slack</a> or on your phone.</p>
+  <Approvals />
+
+  <div id="agent-output">
+  <Terminal title="the same question, asked two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent; lines and fields left out" }} panes={[
+    { label: "Human in the loop: a prompt", lines: [
+      { text: "$ ci run", at: 0 },
+      { text: "▸ lint  $ pnpm lint", at: 400 },
+      { text: "✓ lint", at: 600 },
+      { text: "▸ build  $ pnpm build", at: 700 },
+      { text: "✓ build", at: 1000 },
+      { text: "⏸ Approval requested: Ship it?", at: 1200 },
+      { text: "  Deploys dist/ to production.", at: 1200 },
+      { text: "Approve? [y/N] n", at: 2200, mark: true },
+      { text: "× Ship it?  rejected", at: 2300 },
+    ] },
+    { label: "Agent in the loop: JSON, and the command that answers", tone: "effect", lines: [
+      { text: "$ ci run", at: 0 },
+      { text: "{", at: 1200 },
+      { text: "  \"ok\": false,", at: 1200 },
+      { text: "  \"error\": {", at: 1200 },
+      { text: "    \"code\": \"CI_APPROVAL_UNAVAILABLE\",", at: 1200 },
+      { text: "    \"message\": \"ci approval waits for approval: Ship it?\\n  Deploys dist/ to production.\\n🤖 To approve, rerun with EFFECT_CI_APPROVAL_SHIP_IT=approved ci run, or EFFECT_CI_APPROVAL=approved for every step\"", at: 1200 },
+      { text: "  }", at: 1200 },
+      { text: "}", at: 1200 },
+      { text: "$ EFFECT_CI_APPROVAL_SHIP_IT=approved ci run", at: 2200, mark: true },
+      { text: "{ \"ok\": true }", at: 3000 },
+    ] },
   ]} />
+  </div>
 </Section>
 
-<h2 class="chapter" id="events">Events <em>A loop, not a line.</em></h2>
-
-<Section id="any-event" wide title="Anything can start your `ci.ts`, not only code."
-  docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
-  <Ide title="one ci.ts, every event" files={[{ name: "ci.ts", lang: "ts", code: eventRouting.slice(eventRouting.indexOf("export default")).replaceAll(/ ([?:]) (?=announce|rollback|Effect)/g, "\n    $1 ") }]}
-    views={[{ id: "loop", label: "Events" }]} terminals={[{ lines: eventRuns }]}
-    source={{ kind: "recorded", note: "Local ci run of examples/event-routing; the Slack reaction has no handler, so nothing runs", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
-    <EventLoop slot="loop" stops={loopStops} joins={loopJoins} />
+<Section id="waterfall" wide title="See why it took that long, or why it failed."
+  docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
+  <Ide title="two pushes, dependencies unchanged" across="Timeline" viewsLabel="Question" views={[{ id: "slow", label: "Why did it take that long?" }, { id: "failed", label: "Why did it fail?" }]}
+    source={{ kind: "recorded", note: "Trial host, effect-ci 0.1.303, commits eb2fc4c and ec82506, 2026-12-22; one run each, lines left out, replayed 2× faster" }} terminals={profileTerminals}>
+    <Lanes slot="slow" groups={profileLanes} span={8000} speed={2} axis={1} />
+    <Lanes slot="failed" groups={failedLanes} span={8000} speed={2} axis={1} />
   </Ide>
-  <ul class="explain">
-    <li><b>✓</b> A flag or alert runs only code that landed on <code>main</code>.</li>
-    <li><b>↺</b> Each delivery runs once. A retried delivery doesn't run twice.</li>
-  </ul>
 </Section>
+
+{preview && <Section id="profile" wide title="CI got slow. Your agent finds out why, and fixes it.">
+  <p class="gap">Place for a recording: <code>ci profile</code> shows where the time went, an agent fixes it, the next run is faster.</p>
+</Section>}
 
 <section class="wow" id="more-races" aria-labelledby="more-races-title">
   <h2 id="more-races-title">The same race, with only a <code>package.json</code>.</h2>

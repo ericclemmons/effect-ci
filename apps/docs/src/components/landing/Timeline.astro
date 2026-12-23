@@ -1,0 +1,112 @@
+---
+// ERIC'S TIMELINE: he chose this look (2026-12-23), after a redesign had replaced it by accident
+// (#900). Every timeline on the page is this component. Don't restyle it or draw another one
+// without asking him; scripts/home.test.mjs checks it.
+// The one timeline: a time-axis header, then one compact lane per row on the same scale.
+// Every step is a ghost segment that fills in as the shared clock runs (engine.ts: --p
+// from data-start/data-end); overlapping steps take another track (`all`: every track). The label shows the
+// step running now; the total prints at the end. A dashed marker (Effect CI done, a second
+// commit) runs through the header and every lane. Times are in units; `ms` is replay ms per
+// unit. Used under terminals (traces), in the case-study replay, and for the case study.
+export type Step = { label: string; start: number; end: number; state?: "ok" | "cancelled"; track?: number | "all"; tone?: "effect" | "github" }
+export type Lane = { name: string; tone: "effect" | "github"; steps: Step[]; total: { at: number; text: string }; href?: string }
+interface Props {
+  lanes: Lane[]; max: number; ms?: number; tick?: { every: number; unit: string }
+  marker?: { at: number; label?: string } | { at: number; label?: string }[]; label?: string; tail?: string; class?: string
+}
+const { lanes, max, ms = 1000, tick } = Astro.props
+const markers = Astro.props.marker ? [Astro.props.marker].flat() : []
+const pct = (n: number) => `${Math.min(100, (n / max) * 100)}%`
+const at = (n: number) => Math.round(n * ms)
+const clear = (t: number) => markers.every(marker => !marker.label || Math.abs(t - marker.at) > max * 0.03)
+const ticks = tick ? Array.from({ length: Math.floor(max / tick.every) + 1 }, (_, i) => Number((i * tick.every).toFixed(4))) : []
+const style = [Astro.props.label && `--lane-label:${Astro.props.label}`, Astro.props.tail && `--lane-tail:${Astro.props.tail}`].filter(Boolean).join(";") || undefined
+---
+<div class:list={["timeline", Astro.props.class]} style={style} data-span={Math.round(max * ms)}>
+  <b class="scrub" aria-hidden="true"></b>
+  {(tick || markers.length > 0) && <div class="head" aria-hidden="true">
+    <span></span>
+    <span class="axis">
+      {ticks.map((t, i) => clear(t) && <em class:list={["t", { odd: i % 2 === 1 }]} style={`--x:${pct(t)}`}>{t}{tick!.unit}</em>)}
+      {markers.map(marker => <b class="flag" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}>{marker.label}</b>)}
+    </span>
+    <span></span>
+  </div>}
+  {lanes.map(lane => {
+    const tracks = 1 + Math.max(0, ...lane.steps.map(step => typeof step.track === "number" ? step.track : 0))
+    const Name = lane.href ? "a" : "b"
+    return <div class:list={["lane", lane.tone, { tracks: tracks > 1 }]} style={tracks > 1 ? `--tracks:${tracks}` : undefined}>
+      <span class="label">
+        <Name class="name" href={lane.href}>{lane.name}</Name>
+        <span class="now">
+          {lane.steps.map(step => <span data-at={at(step.start)}>{step.label}</span>)}
+          <span class="done" data-at={at(lane.total.at)}><em>{lane.total.text}</em></span>
+        </span>
+      </span>
+      <span class="track" role="img" aria-label={`${lane.name}: ${lane.steps.map(step => step.label).join(", ")}, ${lane.total.text}`}>
+        {markers.map(marker => <b class="marker" style={`--x:${pct(marker.at)}`} data-at={at(marker.at)}></b>)}
+        {lane.steps.map(step => <span class:list={["seg", step.state, step.tone, { all: step.track === "all" }]} style={`--l:${pct(step.start)};--w:${pct(step.end - step.start)};--t:${typeof step.track === "number" ? step.track : 0}`}
+          title={step.label} tabindex="0" data-start={at(step.start)} data-end={at(step.end)}><i></i></span>)}
+      </span>
+      <span class="total" data-at={at(lane.total.at)}>{lane.total.text}</span>
+    </div>
+  })}
+</div>
+
+<style>
+  .timeline { --lane-label: 14rem; --lane-tail: 4.6rem; display: grid; grid-template-columns: var(--lane-label) minmax(0, 1fr) var(--lane-tail); column-gap: .8rem;
+    padding: .5rem .8rem .55rem; border-top: 1px solid var(--nb-border); background: var(--nb-background); color: var(--nb-foreground); font: .74rem/1.4 var(--nb-font-mono, ui-monospace, monospace); }
+  .head, .lane { display: contents; }
+  .head > * { padding-block: .1rem .35rem; }
+  .axis { position: relative; min-height: 1.1rem; }
+  .t { position: absolute; left: var(--x); top: 50%; transform: translate(-50%, -50%); font-style: normal; font-size: .68rem; color: var(--nb-muted-foreground); white-space: nowrap; }
+  .t:first-child { transform: translate(0, -50%); }
+  .flag { position: absolute; left: var(--x); top: -.2rem; bottom: -.4rem; display: flex; align-items: center; padding: 0 .4rem; border-left: 2px dashed #f38020; background: var(--nb-background); color: #e0700f; font-weight: 600; font-size: .7rem; white-space: nowrap; transition: opacity .2s; z-index: 1; }
+  .flag:empty { padding: 0; background: none; }
+  .lane > * { padding-block: .3rem; }
+  .label { display: flex; gap: .5rem; min-width: 0; align-items: baseline; }
+  .name { flex: none; font-weight: 700; color: inherit; text-decoration: none; }
+  a.name:hover { text-decoration: underline; text-decoration-color: #f38020; text-underline-offset: 3px; }
+  .effect .name, .effect .total { color: #e0700f; }
+  .github .name, .github .total { color: var(--nb-muted-foreground); }
+  .now { position: relative; flex: 1; min-width: 0; height: 1.05rem; }
+  .now span { position: absolute; inset: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--nb-background); transition: opacity .15s; }
+  .track { position: relative; align-self: stretch; min-height: 1.1rem; }
+  .seg { position: absolute; top: .3rem; bottom: .3rem; left: var(--l); width: var(--w); min-width: 3px; border-radius: 2px; outline: none; }
+  .tracks .track { min-height: calc(var(--tracks) * .75rem + .6rem); }
+  .tracks .seg:not(.all) { --h: calc((100% - .6rem) / var(--tracks)); top: calc(.3rem + var(--t) * var(--h)); bottom: auto; height: calc(var(--h) - 1px); }
+  .seg::before { content: ""; position: absolute; inset: 0; border-radius: 2px; border: 1px solid color-mix(in oklab, var(--nb-foreground) 22%, transparent); background: color-mix(in oklab, var(--nb-foreground) 5%, transparent); }
+  .seg i { position: absolute; inset: 0; border-radius: 2px; transform-origin: left; transform: scaleX(var(--p, 1)); }
+  .effect .seg i { background: #f38020; }
+  .github .seg i { background: color-mix(in oklab, var(--nb-foreground) 40%, transparent); }
+  /* A step's own tone wins over its lane's (the case study: orange part, gray rest). */
+  .seg.seg.effect i { background: #f38020; }
+  .seg.seg.github i { background: color-mix(in oklab, var(--nb-foreground) 40%, transparent); }
+  .seg.cancelled i { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--nb-foreground) 40%, transparent) 0 3px, transparent 3px 6px) !important; }
+  .seg:hover i, .seg:focus-visible i { filter: brightness(1.15); }
+  .seg:focus-visible { outline: 2px solid #f38020; outline-offset: 1px; }
+  .total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; transition: opacity .2s; }
+  .marker { position: absolute; top: -.35rem; bottom: -.35rem; left: var(--x); border-left: 2px dashed #f38020; transition: opacity .2s; z-index: 1; pointer-events: none; }
+  [data-pending] { opacity: 0; }
+  /* Hover scrubbing (play.client.ts): a line follows the pointer across the lanes. */
+  .timeline { position: relative; }
+  .scrub { display: none; position: absolute; top: 0; bottom: 0; left: var(--scrub-x, 0); border-left: 1px solid var(--nb-foreground); opacity: .5; pointer-events: none; z-index: 2; }
+  .timeline.scrubbing .scrub { display: block; }
+  .timeline:not(.axis-only) .track { cursor: col-resize; }
+  .done em { display: none; font-style: normal; }
+  @media (max-width: 760px) {
+    .timeline { --lane-label: 7.5rem; --lane-tail: 1.6rem; }
+    .t.odd { display: none; }
+    .timeline:not(.keep) .lane .name { font-size: 0; align-self: center; }
+    .timeline:not(.keep) .lane .name::before { content: ""; display: block; width: .55rem; height: .55rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 40%, transparent); }
+    .timeline:not(.keep) .effect .name::before { background: #f38020; }
+    .timeline:not(.keep) .total { visibility: hidden; }
+    .timeline:not(.keep) .done em { display: inline; font-weight: 700; }
+    .keep { grid-template-columns: minmax(0, 1fr); }
+    .keep .head > :first-child, .keep .head > :last-child { display: none; }
+    .keep .lane { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .6rem; }
+    .keep .lane .track { grid-column: 1 / -1; order: 1; min-height: 1rem; }
+    .keep .now { display: none; }
+    .effect .done em { color: #e0700f; }
+  }
+</style>

@@ -189,19 +189,31 @@
       ],
       "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244528591",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
-      "base": "life/vite-react-cloudflare/base-main"
+      "base": "life/vite-react-cloudflare/base-main",
+      "machineSeconds": 31.0,
+      "machineHow": "2 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 10.5,
+      "total": 11.9,
       "link": "race/vite-react-cloudflare/open.effect-ci.ndjson",
       "rows": [
         {
-          "name": "Hands out the checks",
+          "name": "Takes in the push, sends the answer (not measured apart)",
           "group": "",
           "start": 0,
-          "end": 2.2,
+          "end": 1.4,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "detail": "The CLI's time from the end of the push to the answer, less what the run's events place; the events can't tell before from after"
+        },
+        {
+          "name": "Hands out the checks",
+          "group": "",
+          "start": 1.4,
+          "end": 3.6,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -209,8 +221,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "lint",
-          "start": 2.2,
-          "end": 2.6,
+          "start": 3.6,
+          "end": 4.0,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -218,8 +230,8 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "lint",
-          "start": 2.6,
-          "end": 2.7,
+          "start": 4.0,
+          "end": 4.1,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -228,8 +240,8 @@
         {
           "name": "Runs lint, records what it read",
           "group": "lint",
-          "start": 2.7,
-          "end": 5.2,
+          "start": 4.1,
+          "end": 6.6,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -237,8 +249,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "build",
-          "start": 2.2,
-          "end": 2.6,
+          "start": 3.6,
+          "end": 4.0,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -246,8 +258,8 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "build",
-          "start": 2.6,
-          "end": 2.7,
+          "start": 4.0,
+          "end": 4.1,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -256,8 +268,8 @@
         {
           "name": "Runs build, records what it read",
           "group": "build",
-          "start": 2.7,
-          "end": 10.4,
+          "start": 4.1,
+          "end": 11.8,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -265,8 +277,8 @@
         {
           "name": "Saves the results",
           "group": "Then",
-          "start": 10.4,
-          "end": 10.5,
+          "start": 11.8,
+          "end": 11.9,
           "status": "passed",
           "how": "ran",
           "kind": "other"

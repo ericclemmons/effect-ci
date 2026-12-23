@@ -6,7 +6,7 @@ import Window from "./Window.astro"
 import Term from "./Term.astro"
 import type { Line } from "./lines"
 import type { Source } from "./Window.astro"
-export type Pane = { lines: ReadonlyArray<Line>; label?: string; tone?: "effect" | "github"; done?: number; stamps?: boolean; height?: string }
+export type Pane = { lines: ReadonlyArray<Line>; label?: string; tone?: "effect" | "github"; done?: number; stamps?: boolean; speed?: number; height?: string }
 interface Props { title: string; panes?: Pane[]; lines?: ReadonlyArray<Line>; step?: number; class?: string; labels?: "always" | "narrow"; source?: Source }
 const { title, step, labels = "always" } = Astro.props
 const panes: Pane[] = Astro.props.panes ?? [{ lines: Astro.props.lines ?? [] }]
@@ -14,7 +14,7 @@ const panes: Pane[] = Astro.props.panes ?? [{ lines: Astro.props.lines ?? [] }]
 <Window title={title} class:list={["terminal-window", Astro.props.class]} source={Astro.props.source}>
   <div class:list={["panes", `labels-${labels}`, { two: panes.length > 1 }]}>
     {panes.map((pane, i) => <Term lines={pane.lines} step={step} label={pane.label} tone={pane.tone ?? (i === 0 ? "effect" : "github")}
-      done={pane.done} stamps={pane.stamps} height={pane.height} />)}
+      done={pane.done} stamps={pane.stamps} speed={pane.speed} height={pane.height} />)}
   </div>
   <slot />
 </Window>
