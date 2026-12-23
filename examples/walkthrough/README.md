@@ -297,7 +297,7 @@ Error [CI_COMMAND_FAILED]: Command failed (2): pnpm build
 
 Commit and push with Git. The push waits for the checks, moves main, then
 follows main's own run. The first push after a setup takes about 3 minutes, because
-the host's machines start from nothing. Later ones take about a minute:
+the host's machines start from nothing. Later ones are much faster:
 
 ```console frame="terminal"
 $ git add .
@@ -327,26 +327,25 @@ Now push a commit that changes nothing, then one that changes only the README:
 $ git commit --allow-empty -m "chore: Change nothing"
 $ git push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking <commit> on main (<commit>)
-remote: effect-ci: ✓ <commit>: reused from <commit>: only the commit id changed (1.1 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
-remote: effect-ci: ✓ main → <commit> (0.8 s)
-remote: effect-ci: ✓ <commit> on main: reused from <commit>: only the commit id changed (0.5 s)
+remote: effect-ci: checking 8431eb0 on main (1de112c)
+remote: effect-ci: ✓ 8431eb0: reused from 1de112c: only the commit id changed (0.2 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1de112c…
+remote: effect-ci: ✓ main → 8431eb0 (0.2 s)
+remote: effect-ci: ✓ 8431eb0 on main: checks passed, nothing they read changed (0.1 s)
+remote: effect-ci: CI 0.8 s · ci profile artifacts-queue-walkthrough-1de112c…
+   1de112c..8431eb0  main -> main
 $ echo "Deployed with Effect CI." >> README.md
 $ git commit -am "docs: Say how it deploys"
 $ git push
 …
-remote: effect-ci: ✓ <commit>: checks passed, nothing they read changed (1.0 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-<commit>
+remote: effect-ci: ✓ 95e9bf7: checks passed, nothing they read changed (0.3 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-1de112c…
+remote: effect-ci: ✓ main → 95e9bf7 (0.2 s)
+remote: effect-ci: ✓ 95e9bf7 on main: checks passed, nothing they read changed (0.1 s)
+remote: effect-ci: CI 0.8 s · ci profile artifacts-queue-walkthrough-1de112c…
+   8431eb0..95e9bf7  main -> main
 ```
 
 No check ran and no machine started. The host knows which files lint and build
 read, and neither commit changed one.
-
-Where did a push's time go? `ci profile` shows every call of your last one:
-
-```console frame="terminal"
-$ ci profile
-▒▒▒
-```
 
 ## 8. Protect main on push
 
@@ -362,38 +361,59 @@ until main moves.
 
 ```sh tab="By hand"
 echo 'export const port: number = "8787";' > src/port.ts &&
-  git add . && git commit -m "feat: Add a port" && git push
+  git add . && git commit -m "feat: Add port" && git push
 
 echo 'export const port: number = 8787;' > src/port.ts &&
-  git commit -a --amend --no-edit && git push
+  git commit -am "fix: Make port a number" && git push
 ```
 
 Main refuses the first push, with file and line. That is all the agent needs.
-Recorded with Claude Code, trimmed; any agent that can run Git will do:
+Recorded with Claude Code and effect-ci 0.1.303, trimmed; any agent that can run Git will do:
 
 ```console frame="terminal"
-$ git commit -qm "feat: add port module" && git push
+$ git commit -qm "feat: Add port" && git push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking b7aa7bc on main (12bd18b)
-remote: effect-ci: × build: failed (exit 2)
+remote: effect-ci: checking ec82506 on main (95e9bf7)
+remote: effect-ci: × build: failed (exit 2), src/ changed
 …
 remote: effect-ci:   src/port.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
+remote: effect-ci:   Everything it prints: ci run build
 …
-remote: effect-ci: ✗ main was not updated: b7aa7bc did not pass
- ! [remote rejected] main -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-b7aa7bc…))
+remote: effect-ci: ✗ main was not updated: ec82506 did not pass
+ ! [remote rejected] main -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-ec82506…))
 
-Rejected as expected: TS2322, string assigned to number. Fixing and amending.
+Refused as expected: build and lint both fail with TS2322 because the string "8787" doesn't fit the number annotation. Fixing it to a number.
 
-$ printf 'export const port: number = 8787;\n' > src/port.ts && git add src/port.ts && git commit -q --amend --no-edit && git push
+$ git commit -qam "fix: Make port a number" && git push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking 7ffcb8d on main (12bd18b)
-remote: effect-ci: ✓ lint: passed
-remote: effect-ci: ✓ build: passed
-remote: effect-ci: ✓ main → 7ffcb8d
-…
-   12bd18b..7ffcb8d  main -> main
+remote: effect-ci: checking eb2fc4c on main (95e9bf7)
+remote: effect-ci: ✓ lint: ran, src/ changed, dependencies ready
+remote: effect-ci: ✓ build: ran, src/ changed, dependencies ready
+remote: effect-ci: ✓ main → eb2fc4c (0.3 s)
+remote: effect-ci: ✓ eb2fc4c on main: already passed in the queue (0.1 s)
+remote: effect-ci: CI 9.0 s · ci profile artifacts-queue-walkthrough-eb2fc4c…
+   95e9bf7..eb2fc4c  main -> main
 
-Main refused the first push and accepted the second. It now points at `7ffcb8d`.
+Main has moved to eb2fc4c. It took two pushes.
+```
+
+Where did that push's time go? `ci profile` shows every call of your last one (trimmed):
+
+```console frame="terminal"
+$ ci profile
+commit eb2fc4c
+lint ran: src/ changed
+build ran: src/ changed
+  start    time
+   0.00    1.61  run    workflow  workflow.create → started      ████████
+   0.22    0.83  lint   worker    checkout, begun by the push     ████
+   0.39    0.75  build  worker    checkout, begun by the push      ████
+   2.63    2.17  lint   exec      ci run lint                                 ░░░░░░░░░░░
+   2.64    4.95  build  exec      ci run build                                ░░░░░░░░░░░░░░░░░░░░░░░░░
+   3.32    0.92  lint   exec        $ pnpm lint                                  █████
+   3.44    3.54  build  exec        $ pnpm build                                  ██████████████████
+…
+CI total: 8.07 s, not covered: 0.93 s
 ```
 
 ## 9. Ship with a human in the loop
@@ -448,18 +468,21 @@ $ git add .
 $ git commit -m "ci: Ship with approval"
 $ ci push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking 543ab1d on main (d6e673d)
-remote: effect-ci: main 543ab1d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-543ab1d…
-remote: effect-ci: ✓ main 543ab1d: checks passed
-remote: effect-ci: ✓ main → 543ab1d
-remote: effect-ci: 543ab1d on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-543ab1d…
+remote: effect-ci: checking 54d58de on main (920fa84)
+remote: effect-ci: main 54d58de: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-54d58de…
+remote: effect-ci: ✓ lint: ran, .agents/ci.ts changed, dependencies ready
+remote: effect-ci: ✓ build: ran, .agents/ci.ts changed, dependencies ready
+remote: effect-ci: ✓ main 54d58de: checks passed
+remote: effect-ci: ✓ main → 54d58de (0.3 s)
+remote: effect-ci: 54d58de on main: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-landed-walkthrough-54d58de…
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/effect-ci-walkthrough/instance/artifacts-landed-walkthrough-543ab1d…
+remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/effect-ci-walkthrough/instance/artifacts-landed-walkthrough-54d58de…
 Approve? [y/n, Enter to answer later] y
   Approved.
-remote: effect-ci: ✓ 543ab1d on main: checks passed
-   d6e673d..543ab1d  HEAD -> main
+remote: effect-ci: ✓ deploy: ran, it asks for approval each time, dependencies ready
+remote: effect-ci: ✓ 54d58de on main: checks passed
+   920fa84..54d58de  HEAD -> main
 ```
 
 Your app is live, about half a minute after your answer. Its **Name from API** button calls the Worker under `/api/`,
@@ -507,31 +530,30 @@ git switch -c retitle
 ```console frame="terminal"
 $ git commit -am "feat: Retitle the page"
 $ git push cloudflare retitle
-remote: effect-ci: retitle 275f16d: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-275f16d…
+remote: effect-ci: retitle 07ef611: run https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-07ef611…
+remote: effect-ci: ✓ lint: reused from 54d58de: inputs unchanged
 …
-remote: effect-ci: ✓ lint: ran, index.html changed
-remote: effect-ci: ✓ build: ran, index.html changed
-remote: effect-ci: ✓ retitle 275f16d: checks passed
+remote: effect-ci: ✓ retitle 07ef611: checks passed
 ```
 
-Then land that same commit on main. Its checks already passed, so they don't run
-again. Only main's run asks to ship:
+Lint doesn't read `index.html`, so only build ran. Then land that same commit on main.
+Its checks already passed, so they don't run again. Only main's run asks to ship:
 
 ```console frame="terminal"
 $ git switch main
 $ git merge --ff-only retitle
 $ ci push
 remote: effect-ci: queued for main: first in line
-remote: effect-ci: checking 275f16d on main (543ab1d)
-remote: effect-ci: ✓ lint: reused from <commit>: same commit
-remote: effect-ci: ✓ build: reused from <commit>: same commit
-remote: effect-ci: ✓ main → 275f16d
+remote: effect-ci: checking 07ef611 on main (54d58de)
+remote: effect-ci: ✓ 07ef611: already passed on retitle (0.3 s): https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-walkthrough-07ef611…
+remote: effect-ci: ✓ main → 07ef611 (0.2 s)
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 …
 Approve? [y/n, Enter to answer later] y
   Approved.
-remote: effect-ci: ✓ 275f16d on main: checks passed
+remote: effect-ci: ✓ deploy: ran, it asks for approval each time, dependencies ready
+remote: effect-ci: ✓ 07ef611 on main: checks passed
 ```
 
 When others push to main too, commits wait in line, and the host rebases one that
