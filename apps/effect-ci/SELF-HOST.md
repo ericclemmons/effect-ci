@@ -537,7 +537,7 @@ reused on a commit with the same files.
 ### Variables
 
 A command, an install and `ci.ts` itself get the image's `PATH`, `HOME` and the same constants on every host:
-`CI=true`, `LANG=C.UTF-8`, `TZ=UTC`, `TERM=dumb`, and `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, which turn tools' telemetry
+`CI=true`, `USER=node`, `LOGNAME=node`, `SHELL=/bin/bash`, `LANG=C.UTF-8`, `TZ=UTC`, `TERM=dumb`, and `DO_NOT_TRACK=1` and `ALCHEMY_TELEMETRY_DISABLED=1`, which turn tools' telemetry
 off. Everything else a step declares, and a changed value runs only that step again:
 
 ```ts
