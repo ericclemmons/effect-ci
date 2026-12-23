@@ -309,6 +309,19 @@ const pushThroughHost = async (options: {
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 2, ok: true, ...facts, ...approvals, ...(overBudget?.length ? { overBudget } : {}), ...more }))
 }
 
+/** A GitHub Actions run for a pull request checks out GitHub's merge commit, detached. It is pushed as
+ * gh/pr-<number>, a branch GitHub owns: each update makes a new merge commit, so it replaces the host's copy.
+ * Only the number is read. The pull request's branch name is its author's choice and never reaches Git.
+ * Any other event (a push to main included) pushes the checked-out branch, never replaced. */
+export const actionsPullRequest = (env: NodeJS.ProcessEnv, read = (path: string) => readFileSync(path, "utf8")): { readonly branch: string } | undefined => {
+  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_EVENT_NAME !== "pull_request") return undefined
+  let number: unknown
+  try { number = (JSON.parse(read(env.GITHUB_EVENT_PATH ?? "")) as { pull_request?: { number?: unknown } }).pull_request?.number } catch {}
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "GitHub Actions said pull_request, but its event file has no pull request number")
+  return { branch: `gh/pr-${number}` }
+}
+
 /** `ci push [--to <git remote>]`: `git push` to the host, which runs the commit's CI and streams it back. */
 const runPush = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
@@ -324,17 +337,21 @@ container with the same commands as ci run. On the default branch, the
 branch moves only once the commit passed. --to names the Git remote (default:
 origin when it points at the host, else cloudflare, added on first use). --force
 replaces the host's branch even when it isn't an ancestor of HEAD (a rebased or
-amended branch, or a mirror of one). --env-file loads host settings from a file.`)
+amended branch, or a mirror of one). --env-file loads host settings from a file.
+
+In GitHub Actions, a pull_request run pushes as gh/pr-<number> and replaces it;
+other events push the checked-out branch.`)
   const to = args[0] === "--to" ? args[1] : undefined
   if (args.length > (to ? 2 : 0)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci push [--to <git remote>] [--force]")
   const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
   if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci push runs inside a Git repository")
-  const branch = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  const pullRequest = actionsPullRequest(process.env)
+  const branch = pullRequest?.branch ?? gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!branch) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out a branch before pushing")
   const connection = hostConnection(cwd)
   const target = pushTarget(root, to ?? hostRemoteName(root, connection), connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`${force ? "+" : ""}HEAD:refs/heads/${branch}`],
+  await pushThroughHost({ root, target, env, format, connection, command: "push", refspecs: [`${force || pullRequest ? "+" : ""}HEAD:refs/heads/${branch}`],
     revision: git(root, "rev-parse", "HEAD"), branch })
 }
 
