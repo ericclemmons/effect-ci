@@ -9,6 +9,9 @@ on:
       - packages/trace/**
       - packages/effect-ci/trace/**
       - packages/cloudflare/src/image-install*.ts
+      - packages/cloudflare/src/trace-links.ts
+      - packages/cloudflare/src/docker-ran.ts
+      - packages/cloudflare/src/git-answers.test.ts
       - apps/effect-ci/src/dependency-image.ts
       - apps/effect-ci/scripts/project-image.mjs
   workflow_dispatch:

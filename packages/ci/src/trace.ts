@@ -45,6 +45,8 @@ export interface RawTrace {
   readonly git?: ReadonlyArray<{ readonly asked: ReadonlyArray<string>; readonly variables: ReadonlyArray<string>; readonly path: string; readonly listed: boolean }>
   /** What it asked Git that names no commit by itself, and Git's answers. */
   readonly answers?: GitAnswers
+  /** Docker ran a container meanwhile, or may have: no tracer sees what its daemon and containers read. Only a host asks (docker-ran.ts). */
+  readonly docker?: true
   /** Its paths are the real ones, and each link on the way is a read (`linkFollower`). A tracer writes them as the program named them. */
   readonly followed?: boolean
 }

@@ -13,9 +13,9 @@
  */
 import { execFileSync } from "node:child_process"
 import { dirname } from "node:path"
-import { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessVariables, nothingMore, namesCommit, type GitAnswers } from "./git-inputs.ts"
+import { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessSettings, harmlessVariables, nothingMore, namesCommit, type GitAnswers } from "./git-inputs.ts"
 
-export { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessVariables, nothingMore, namesCommit, type GitAnswers }
+export { answeredByHost, commitVariables, gitPhrases, gitQuestions, harmlessSettings, harmlessVariables, nothingMore, namesCommit, type GitAnswers }
 
 const git = (root: string, ...args: ReadonlyArray<string>): string | undefined => {
   try {
@@ -103,6 +103,9 @@ export interface TracedPaths {
  */
 export const wholeCheckout = "the checkout"
 
+/** In `files`: Docker ran a container meanwhile, which may have read any file of the checkout. Not the commit's own name. */
+export const dockerFiles = "any file, by Docker"
+
 /**
  * The first input of `record` that `changes` touched, or undefined when every one is unchanged.
  * No record (no trace yet, or an untraced check) could have read anything, the commit's message too:
@@ -138,6 +141,7 @@ export const changedInput = (record: TracedPaths | undefined, changes: CommitCha
     } else if (changes.dirs.has(path) || changed(`${path}/`)) return `${path}/`
     else if (namesCommit(path) && changes.from !== changes.to) git ??= `${path}/`
   }
+  if (dockerFiles in record.files && tree) return `${[...changes.files].sort()[0]} (Docker may have read it)`
   return git
 }
 

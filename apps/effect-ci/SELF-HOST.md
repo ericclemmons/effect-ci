@@ -529,6 +529,11 @@ commit the branch ran since then. A check that asks Git only for its commit's na
 reused too, and its output keeps the earlier name. It runs on every commit if it reads the
 commit's message or history, is granted a secret, asks for an approval or waits for one.
 
+A check that ran a Docker container runs again when any file of the commit changed: the host can't see what the
+container read (`docker run -v`, a Compose mount). With a secret or an approval it runs on every commit. One that only builds an image counts what the build was sent.
+Known limit: a container that has the whole checkout and reads the commit's message or author from `.git` is still
+reused on a commit with the same files.
+
 ### Variables
 
 A command, an install and `ci.ts` itself get the image's `PATH`, `HOME` and the same constants on every host:
