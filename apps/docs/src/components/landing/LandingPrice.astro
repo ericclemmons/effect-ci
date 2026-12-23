@@ -7,15 +7,13 @@ import { effectCi, github } from "../../data/one-push.json"
 import { pushes, whole } from "./examples-table"
 import { perThousand } from "./price"
 const billed = github.billedMinutes * 60, pct = (n: number) => `${n / billed * 100}%`
-const checks = github.jobs.map(({ seconds }) => seconds)
-const list = `${checks.slice(0, -1).join(", ")} and ${checks.at(-1)}`
 // Calculated from the unrounded cents, so the file has the two shares themselves.
 const [least, most] = price.github.oneJob.cheaperPercent
 const cents = (n: number) => `${(n * 100).toFixed(1).replace(/\.0$/, "")}¢`
 ---
 <section class="price" id="price" aria-labelledby="price-title">
   <h2 id="price-title">Pay for seconds, not minutes.</h2>
-  <p class="lead">One push, {checks.length} checks: {list} seconds of work.</p>
+  <p class="lead">One push, {github.jobs.length} checks.</p>
   <div class="bills">
     <div class="bill">
       <h3>GitHub Actions <b>billed {github.billedMinutes} minutes</b></h3>
@@ -28,8 +26,8 @@ const cents = (n: number) => `${(n * 100).toFixed(1).replace(/\.0$/, "")}¢`
       <div class="scale" role="img" aria-label={`${effectCi.containerSeconds} Container seconds billed`}><div class="used" style={`width:${pct(effectCi.containerSeconds)}`}></div></div>
     </div>
   </div>
-  <p class="claim"><b>{perThousand.low} to {perThousand.high} per 1,000 pushes</b> on your own Cloudflare account, {perThousand.github} on GitHub Actions. A whole pull request is typically <b>{whole.cheaper}% cheaper</b>.</p>
-  <p class="fine">The {pushes.length} pushes of the {whole.apps} <a href="#projects">apps in the table</a>: open, one more change, README, merge. Private repositories, past the included usage; public ones are free on GitHub. GitHub <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">rounds every job up to a whole minute</a>; here each check is a job. With all checks in one job, two of the apps are {least}–{most}% cheaper with Effect CI. Ours is the lowest and the highest Cloudflare can bill: a Container costs <a href="https://developers.cloudflare.com/containers/pricing/">what it runs</a>, Git storage and Workers are included, its $5 plan isn't. A dependency change builds an image once, for {cents(price.effectCi.newImage.dollarsLow)} to {cents(price.effectCi.newImage.dollarsHigh)}.</p>
+  <p class="claim"><b>About {perThousand.low.about} to {perThousand.high.about} per 1,000 pushes</b> on your own Cloudflare account, about {perThousand.github.about} on GitHub Actions. A whole pull request is typically <b>{whole.cheaper}% cheaper</b>.</p>
+  <p class="fine">Exactly {perThousand.low.exact} to {perThousand.high.exact}, against {perThousand.github.exact}: the {pushes.length} pushes of the {whole.apps} <a href="#projects">apps in the table</a>: open, one more change, README, merge. Private repositories, past the included usage; public ones are free on GitHub. GitHub <a href="https://docs.github.com/en/billing/reference/actions-runner-pricing">rounds every job up to a whole minute</a>; here each check is a job. With all checks in one job, two of the apps are {least}–{most}% cheaper with Effect CI. Ours is the lowest and the highest Cloudflare can bill: a Container costs <a href="https://developers.cloudflare.com/containers/pricing/">what it runs</a>, Git storage and Workers are included, its $5 plan isn't. A dependency change builds an image once, for {cents(price.effectCi.newImage.dollarsLow)} to {cents(price.effectCi.newImage.dollarsHigh)}.</p>
 </section>
 
 <style>

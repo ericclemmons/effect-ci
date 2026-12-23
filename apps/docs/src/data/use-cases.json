@@ -195,7 +195,7 @@
     {
      "id": "fix",
      "title": "Push a fix",
-     "why": "Checks start right away: no install, no setup.",
+     "why": "No install, no setup.",
      "docs": "packages",
      "change": "One more line in `src/main.tsx`",
      "status": "measured",

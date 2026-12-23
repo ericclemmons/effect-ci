@@ -297,6 +297,7 @@ const eventLights = [
       { name: "Four machines", total: `${minutes(split.fourMachines.seconds)} · ${split.timesFaster}× faster`, code: splitCode("1, 2, 3, 4"), lanes: splitLanes(split.fourMachines) },
     ]} />
   <p class="under">{split.sameTests.files} test files of effect-ci's own, the same on both sides. <code>scripts/test.ts</code> makes the parts, Effect CI starts the machines: {split.timesFaster}× faster, for {split.moreMachineTimePercent}% more machine time. Dependencies unchanged.</p>
+  <p class="under">One run each. Two of four runs on four machines failed on a flaky test of ours; this is one that passed.</p>
 </Section>
 
 <h2 class="chapter" id="zero-config">Zero config <em>Your <code>package.json</code> is the CI config.</em></h2>

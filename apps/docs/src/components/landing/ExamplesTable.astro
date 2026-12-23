@@ -9,7 +9,7 @@ const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", 
 ---
 <section class="projects" id="projects" aria-labelledby="projects-title">
   <h2 id="projects-title">Real projects, real runs</h2>
-  <p class="sum">A whole pull request is typically <b>{whole.ratio}× faster</b> and <b>{whole.cheaper}% cheaper</b>. Over {whole.apps} apps it goes from {whole.worst}× to {whole.best}× faster.</p>
+  <p class="sum">A whole pull request is typically <b>{whole.ratio}× faster</b> and <b>{whole.cheaper}% cheaper</b>. Over {whole.apps} apps it goes from {whole.worst}× to {whole.best}× faster. The right defaults make CI faster, and that makes it cheaper.</p>
 
   {useCases.map(({ title, line, rows }) => <div class="group">
     <h3 class="group-title">{title}</h3><p class="rule">{line}</p>
