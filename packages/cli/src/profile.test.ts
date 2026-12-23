@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { RunSteps } from "@effect-ci/app/run-steps"
+import { otlpOf, stillGoing } from "./otlp.ts"
 import { localTimeline } from "./run-record.ts"
-import { parseEvents, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } from "./profile.ts"
+import { parseEvents, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf, type RunEvent } from "./profile.ts"
 
 // A host run's shape: checkout, the plan's two commands, then a check whose first
 // command prepares its Container and whose last is its own.
@@ -132,4 +133,15 @@ test("a command shows the script it runs, where that is, and the time of each co
   assert.match(text, /\$ pnpm build +█+\n +app\/package\.json: rm -rf dist && tsc -b && vp build\n +rm -rf dist\n +1\.50 +1\.00 +tsc -b +█+\n +2\.50 +1\.50 +vp build +█+\n/)
   // A part covers nothing of its own: the command's time counts once.
   assert.equal(localTimeline({ id: "r", totalMs: 100, calls: [{ step: "build", name: "$ pnpm build", startMs: 0, endMs: 60, script: { text: "a && b", parts: [{ name: "a", startMs: 0, endMs: 60 }] } }] }).uncoveredMs, 40)
+})
+
+test("a host's run that isn't over has no result in its trace, also between two checks", () => {
+  const events = [{ type: "workflow_started", timestamp: 1000 }, { type: "step_started", stepName: "plan-1", timestamp: 1100 }, { type: "step_completed", stepName: "plan-1", timestamp: 1500 }]
+  const root = (...more: ReadonlyArray<RunEvent>) => {
+    const found = [{ id: "run-1", events: [...events, ...more] }], timeline = timelineOf(found)
+    const span = otlpOf({ id: "run-1", ok: true, totalMs: timeline.totalMs, steps: [], calls: [], host: {} }, timeline, { began: 1000, name: "CI", going: stillGoing(found) }).resourceSpans[0]!.scopeSpans[0]!.spans[0]!
+    return JSON.stringify(span)
+  }
+  assert.doesNotMatch(root(), /cicd\.pipeline\.result|"status"/)
+  assert.match(root({ type: "workflow_completed", timestamp: 1600 }), /"cicd\.pipeline\.result","value":\{"stringValue":"success"\}.*"status":\{"code":1\}/)
 })

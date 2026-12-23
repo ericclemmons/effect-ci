@@ -769,7 +769,7 @@ export interface SecretResolver {
   /** Names this host also permits commands to receive. Default: none. */
   readonly allowEnv?: readonly string[]
   /** Why a name has no value: nobody set it, or this run may not have it. Undefined when it has one, or nothing is known. */
-  readonly absent?: (name: string) => "unset" | "withheld" | undefined
+  readonly absent?: (name: string) => "unset" | "withheld" | "unreadable hosts" | undefined
   readonly resolve: (
     name: string,
   ) => Effect.Effect<Redacted.Redacted<string>, SecretError>
@@ -934,6 +934,9 @@ const bindInput = (scope: { readonly stepId: string; readonly declared: Map<stri
 
 const notPlanned = "A host gives a step the secrets its plan asks for. A plan makes no network call: ask for this one before the step's own call, or outside what its answer decides."
 
+const unreadableHosts = (name: string) => `${name} goes to no step: this host can't use the list of hosts it is for. ` +
+  `Set the list again, with only host names: EFFECT_CI_SECRET_HOSTS_${name}="api.example.com" ci setup`
+
 /** What `CI.env` made, by name: `CI.optional` asks for it again. */
 const envNames = new WeakMap<object, string>()
 
@@ -960,6 +963,7 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
     const store = yield* SecretStore, absent = store.absent?.(name)
     // The host's own, beside its deploy token: no secret, so compared like the host's other names.
     if (name === "CLOUDFLARE_ACCOUNT_ID" && ownAccount(store)) return yield* bindInput(scope, name)
+    if (absent === "unreadable hosts") return yield* Effect.fail(new SecretError(name, unreadableHosts(name)))
     if (absent === "withheld") return yield* Effect.fail(new SecretError(name, `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
     if (mayBeUnset) runtime.readEvent(scope.stepId, `${EventInputs.whetherSet}${name}`)
     if (absent === "unset") return mayBeUnset ? undefined
@@ -2855,14 +2859,14 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
       if (bindings && stdoutText) onOutput("stdout", stdoutText)
       if (bindings && stderrText) onOutput("stderr", stderrText)
       if (code !== 0) {
-        // It may have failed for want of one. The ones it names, or else all.
-        const missing = (names: ReadonlyArray<string>) => names.filter(name => !(name in (declared ?? {})) && !bindings?.has(name))
-        const named = missing(EventInputs.hiddenNamed(`${command}\n${stdoutText}\n${stderrText}`))
-        const names = named.length ? named : missing(EventInputs.hiddenNames())
+        // It may have failed for want of one: only when the command or its output names it.
+        // A failure that names none (a syntax error, a failed test) has another cause.
+        const names = EventInputs.hiddenNamed(`${command}\n${stdoutText}\n${stderrText}`)
+          .filter(name => !(name in (declared ?? {})) && !bindings?.has(name))
         if (names.length) {
           const note = `effect-ci: ${names.join(", ")} ${names.length > 1 ? "are" : "is"} hidden from this step. Add yield* CI.env("${names.includes("GITHUB_REF") ? "GITHUB_REF" : names[0]}") if it needs ${names.length > 1 ? "one" : "it"}.\n`
           onOutput("stderr", note)
-          if (named.length) stderrText += note
+          stderrText += note
         }
       }
       // Agent failures need diagnostics from this attempt, not a second execution.
@@ -4165,6 +4169,7 @@ const interpret = <A>(
     // A host says it for the names the plan showed it. For any other it is unknown, so the step fails.
     const absent: SecretResolver["absent"] = (name) => options.executor || typeof process === "undefined" ? undefined
       : !onHost() ? givenVariable(name) === undefined ? "unset" : undefined
+      : givenVariable("EFFECT_CI_ENV_UNREADABLE_HOSTS")?.split(",").includes(name) ? "unreadable hosts"
       : givenVariable("EFFECT_CI_ENV_WITHHELD")?.split(",").includes(name) ? "withheld"
       : givenVariable("EFFECT_CI_ENV_UNSET")?.split(",").includes(name) ? "unset" : undefined
     const secrets: SecretResolver = options.secrets ?? {
@@ -4174,7 +4179,8 @@ const interpret = <A>(
       resolve: (name) => {
         const value = typeof process === "undefined" ? undefined : givenVariable(name)
         return value === undefined
-          ? Effect.fail(onHost() && !absent(name) ? new SecretError(name, `${name} isn't given to this step. ${notPlanned}`) : new SecretError(name))
+          ? Effect.fail(onHost() && !absent(name) ? new SecretError(name, `${name} isn't given to this step. ${notPlanned}`)
+            : new SecretError(name, absent(name) === "unreadable hosts" ? unreadableHosts(name) : undefined))
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }

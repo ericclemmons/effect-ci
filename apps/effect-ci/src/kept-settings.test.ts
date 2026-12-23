@@ -49,6 +49,13 @@ test("setup with only a secret changes no setting: size, limits, people, image a
   assert.deepEqual((await setup(weak)).settings.tokens, [], "a new host does without");
 });
 
+test("setup refuses a list of hosts that isn't host names, before it changes anything", async () => {
+  const refused = await setup({ EFFECT_CI_SECRET_API_TOKEN: "canary", EFFECT_CI_SECRET_HOSTS_API_TOKEN: "https://me:canary@api.example.com" });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /EFFECT_CI_SECRET_HOSTS_API_TOKEN can't be used, so nothing was changed: it holds something that isn't a plain host name/);
+  assert.doesNotMatch(refused.stderr, /canary/);
+});
+
 test("a host that deploys itself keeps its settings, from its own deploy and from a setup on any computer", async () => {
   const first = await setup({ ...chosen, EFFECT_CI_SELF_DEPLOY: "1", EFFECT_CI_STATE_STORE: "cloudflare" });
   assert.equal(first.status, 0, first.stderr);

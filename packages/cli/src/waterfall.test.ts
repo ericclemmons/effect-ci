@@ -44,6 +44,21 @@ export default CI.on(["Push"], ship)\n`)
   // What is in a command, each with its own time.
   assert.match(profile, /^ +\d+\.\d\d +(0\.[89]\d|1\.[0-2]\d) +sleep 1 +█+$/m)
 
+  // The same run as an OpenTelemetry trace: every span in one tree, a reused step with why, a script's commands below their command.
+  const otlp = (...args: ReadonlyArray<string>) => spawnSync(process.execPath, [fileURLToPath(new URL("effect-ci.ts", import.meta.url)), "profile", ...args, "--format=otlp"], { cwd: root, encoding: "utf8", env })
+  type Span = { spanId: string; parentSpanId?: string; name: string; startTimeUnixNano: string; endTimeUnixNano: string; status?: { code: number }; links?: ReadonlyArray<{ spanId: string }>; attributes: ReadonlyArray<{ key: string; value: Record<string, unknown> }> }
+  const trace = otlp().stdout, spans: ReadonlyArray<Span> = JSON.parse(trace).resourceSpans[0].scopeSpans[0].spans, span = (name: string) => spans.find(each => each.name === name)!
+  const said = (name: string, key: string) => Object.values(span(name).attributes.find(each => each.key === key)?.value ?? {})[0]
+  const above = (each: Span): ReadonlyArray<string> => { const parent = spans.find(({ spanId }) => spanId === each.parentSpanId); return parent ? [parent.name, ...above(parent)] : [] }
+  assert.deepEqual(spans.filter(each => !each.parentSpanId).map(each => each.name), ["ci run"]); assert.ok(spans.every(each => each === span("ci run") || above(each).at(-1) === "ci run"))
+  assert.deepEqual([said("lint", "effect_ci.reused"), said("lint", "effect_ci.why"), said("test", "effect_ci.reused"), said("test", "effect_ci.why")], [false, "src/a.txt changed", true, "nothing it reads changed"])
+  assert.deepEqual(above(span("sleep 1")).slice(1), ["build", "ci run"])
+  const slept = Number(BigInt(span("sleep 1").endTimeUnixNano) - BigInt(span("sleep 1").startTimeUnixNano)) / 1e6; assert.ok(slept > 500 && Math.abs(Number(BigInt(span("ci run").startTimeUnixNano) / 1_000_000n) - Date.now()) < 120_000)
+  assert.ok(span("build").links!.some(({ spanId }) => spanId === span("lint").spanId)); assert.equal(span("build").status!.code, 1)
+  assert.equal(otlp().stdout, trace, "the same run, the same ids")
+  assert.ok(!otlp("build").stdout.includes('"name":"ship"') && otlp("build").stdout.includes('"name":"sleep 1"'))
+  assert.equal(otlp("tell").status, 2)
+
   // One step: its calls and those of the steps it needed. Reused, it is the run that did the work. It has a commit's name too.
   git("branch", "test")
   const build = ci("profile", "build").stdout
@@ -59,6 +74,7 @@ export default CI.on(["Push"], ship)\n`)
   assert.match(ending(ci("run").stdout), /^ {2}build .*× failed/m)
 
   assert.match(ending(ci("run", "tell").stdout), /^✓ passed/)
+  const told = otlp("tell").stdout; assert.ok(told.includes('"name":"$ echo $API_KEY"') && !told.includes("hunter2") && !told.includes(root), told)
   // The same for a program, small, and the whole of it on request.
   rmSync(join(root, "src/bad")); write("src/a.txt", "a3\n"); write("src/b.txt", "b3\n")
   const json = (...args: ReadonlyArray<string>) => JSON.parse(spawnSync(process.execPath, [fileURLToPath(new URL("effect-ci.ts", import.meta.url)), ...args, "--format=json"], { cwd: root, encoding: "utf8", env }).stdout)

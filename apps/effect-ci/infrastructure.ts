@@ -33,6 +33,7 @@ import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, me
 import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
+import { refuseUnreadableHosts } from "./src/secret-proxy.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder, runsInProgress } from "./live-settings.ts"
 import { confirmOperators, keepOperators, prepareLogins, wantedPeople, type Ask, type SignIn } from "./sign-in.ts"
@@ -86,6 +87,7 @@ const hostVersion = (source: HostSource): string => {
  * host's names that its state doesn't show to be its own, the state is of a host in another account, or the host
  * isn't `project`'s to set up. */
 export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly project?: HostProject | undefined; readonly budget?: number | "off" | undefined } = {}) => {
+  if (options.host) refuseUnreadableHosts(process.env)
   const login = await cloudflareLogin(), givenToken = !!process.env.CLOUDFLARE_API_TOKEN
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
