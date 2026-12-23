@@ -709,7 +709,7 @@ const checkoutState = (root: string, before?: Before): { readonly digest: string
   if (before && index !== before.index) return { changed: ".git/index" }
   add(index, release(), programIdentity("node", root, process.env), programIdentity("npm", root, process.env))
   // The programs, not their times: rbenv writes its own anew for every shell.
-  for (const folder of new Set((process.env.PATH ?? "").split(":").map(folder => resolve(root, folder)))) try {
+  for (const folder of new Set((process.env.PATH ?? "").split(":").map((folder: string) => resolve(root, folder)))) try {
     add(realpathSync(folder))
     for (const name of readdirSync(folder).sort()) {
       const at = join(folder, name), stat = lstatSync(at, { throwIfNoEntry: false })
