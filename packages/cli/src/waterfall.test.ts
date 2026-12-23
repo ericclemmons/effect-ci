@@ -31,7 +31,7 @@ export default CI.on(["Push"], ship)\n`)
   assert.match(first, /^✓ passed in \d+\.\d s +ran \d$/m); assert.match(first, /^ {2}build +\d+\.\d s +█+ {2}← longest$/m)
   assert.ok(!first.includes("CI execution summary"))
   ci("run") // Its install is another command than the first one's.
-  assert.match(ci("run").stdout, /\n\n✓ nothing they read changed · \d+\.\d s\n$/)
+  assert.match(ci("run").stdout, /\n\n✓ nothing they read changed · \d+\.\d s\n(\nLooks stale\? --force runs everything again\n)?$/)
 
   write("src/a.txt", "a2\n")
   const changed = ending(ci("run").stdout)
