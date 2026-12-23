@@ -131,7 +131,7 @@ export interface Timeline {
 /** The call a Workflow step is, and whose. An unknown step keeps its own name. */
 const stepOf = (stepName: string, lines: ReadonlyMap<string, string>): Pick<TimelineRow, "lane" | "where" | "name"> => {
   // In a project's own image its label comes first.
-  const plain = stepName.replace(/-\d+$/, "").replace(/^[^:["]+:(?=(?:command|file):\[|(?:slot|start|check|pause):")/, "")
+  const plain = stepName.replace(/-\d+$/, "").replace(/^[^:["]+:(?=(?:command|file):\[|(?:slot|start|check|pause|waits):")/, "")
   const laneOf = (job: string) => { const lane = JSON.parse(`"${job}"`) as string; return lane === "project workflow" ? "plan" : lane }
   const command = /^(command:\["((?:[^"\\]|\\.)*)",(\d+)\](?:#\d+)?):(.+)$/.exec(plain)
   if (command) {
@@ -142,6 +142,8 @@ const stepOf = (stepName: string, lines: ReadonlyMap<string, string>): Pick<Time
   if (file) return { lane: laneOf(file[1]!), where: "step.do", name: `${file[3]} file ${file[2]}` }
   const own = /^(slot|start|check|pause):"((?:[^"\\]|\\.)*)"(?:#\d+)?(:granted)?$/.exec(plain)
   if (own) return { lane: laneOf(own[2]!), where: own[3] ? "workflow" : "step.do", name: own[3] ? "waitForEvent: slot" : own[1]! }
+  const waits = /^waits:"((?:[^"\\]|\\.)*)":/.exec(plain)
+  if (waits) return { lane: laneOf(waits[1]!), where: "workflow", name: "waitForEvent: the same check in another run" }
   const machine = /^(.+):(checkpoint-.+|restore)$/.exec(plain)
   if (machine) return { lane: laneOf(machine[1]!), where: "step.do", name: machine[2]! }
   const approval = /^approval:(request:|held:|unclear:)?([^:]+):.+$/.exec(plain)

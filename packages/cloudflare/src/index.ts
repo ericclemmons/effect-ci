@@ -44,7 +44,7 @@ export { GitPackStore } from "./git-pack-store.ts"
 import type { GitPackStore } from "./git-pack-store.ts"
 export { StepGroup, stepCoordinator } from "./step-group.ts"
 export {
-  BranchState, approvedResult, artifactsChanges, artifactsTree, branchCoordinator, branchSupersede, queueCoordinator, checkReadsOf, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
+  BranchState, approvedResult, artifactsChanges, artifactsTree, branchCoordinator, branchSupersede, queueCoordinator, checkReadsOf, attemptEnds, reusedResult, runSuperseded, supersededExitCode, alwaysCheckMarker, untracedCheckMarker, sealedVariables, variableSeal,
   type Because, type ReusedCheck, type BranchCoordinatorApi, type BranchEvent as BranchCoordinatorEvent, type CheckAttempt, type CheckReads, type CheckResult, type SupersedeOptions, type SupersededCommand,
 } from "./branch-supersede.ts"
 

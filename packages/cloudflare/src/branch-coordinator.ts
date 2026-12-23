@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAttempt, type VariableSeal } from "./branch-supersede.ts"
+import { BranchState, type BranchCoordinatorApi, type BranchEvent, type CheckAttempt, type VariableSeal, type Waiter } from "./branch-supersede.ts"
 
 /** A watcher answers whether it still listens. */
 interface Watcher { branchEvent(event: BranchEvent): Promise<boolean> }
@@ -41,11 +41,12 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
   async update(id: string, patch: Parameters<BranchCoordinatorApi["update"]>[1]) {
     await this.#state.update(id, patch)
     const attempt = patch.state && patch.state !== "running" ? await this.#state.attempt(id) : undefined
-    if (attempt) this.#notify({ attempt })
+    if (attempt) this.#over(attempt)
   }
+  tell(id: string, waiter: Waiter) { return this.#state.tell(id, waiter) }
   async ended(run: string) {
     const ended = await this.#state.ended(run)
-    for (const attempt of ended) this.#notify({ attempt })
+    for (const attempt of ended) this.#over(attempt)
     return ended
   }
   log(line: string) { return this.#state.log(line) }
@@ -62,6 +63,25 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
     if (!(watcher in watchers) || (generation !== undefined && watchers[watcher] !== generation)) return
     delete watchers[watcher]
     await this.ctx.storage.put("watchers", watchers)
+  }
+
+  /** Sends a run that waits with no Container its event. A host binds its Workflow here. */
+  protected async notifyRun(_run: string, _type: string): Promise<void> { throw new Error("This host has no Workflow to tell") }
+
+  #over(attempt: CheckAttempt) {
+    this.#notify({ attempt })
+    this.ctx.waitUntil((async () => {
+      const waiters = await this.#state.waiters(attempt.id)
+      if (!waiters.length) return
+      await Promise.all(waiters.map(async ({ run, event }) => {
+        for (let again = 0; again < 5; again++) try { return await this.notifyRun(run, event) } catch (error) {
+          // It ended, or it asks again by itself when its wait does.
+          if (again === 4) console.warn("[branch-coordinator] a waiting run was not told", { run, error: String(error) })
+          else await sleep(500 * 2 ** again)
+        }
+      }))
+      await this.#state.told(attempt.id)
+    })())
   }
 
   #notify(event: BranchEvent) {
