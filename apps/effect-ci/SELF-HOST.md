@@ -690,7 +690,7 @@ EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN="api.github.com github.com" \
 | Worker secret | What a run gets |
 | --- | --- |
 | `EFFECT_CI_SECRET_<NAME>` | `<NAME>` in the project workflow command's environment and in `EFFECT_CI_ENV`, so `CI.env("<NAME>")` passes it to a step's commands and `CI.secret("<NAME>")` resolves it. Checkout and install never see it. |
-| `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. |
+| `EFFECT_CI_SECRET_HOSTS_<NAME>` | The hosts `<NAME>` is for. The secret then never enters the container: every process sees `effect-ci-secret-<NAME>`, and the host puts the real value in its place (in headers, Basic credentials and the URL) on HTTPS requests to those hosts only. Sent anywhere else, the placeholder is useless. Write only host names (`api.example.com`): setup refuses `https://…` and paths, and a host that can't read the list gives the secret to no step. |
 | `EFFECT_CI_EVENTS_SECRET` | Not given to runs. Signs `POST /events/<repo>`, and is the Cloudflare Notifications webhook secret for `POST /events/<repo>/cloudflare` (Workers alerts). Each runs the landed head's `CI.on` handler for a flag, an alert, a Slack reaction or a webhook ([events](../../examples/event-routing)). Unset: the host takes no events. |
 | `EFFECT_CI_OUTBOUND_CREDENTIAL` | Never enters the workspace. The host substitutes it on requests to `http://credential.ci/verify` ([outbound authentication](../../examples/secret-outbound)). |
 

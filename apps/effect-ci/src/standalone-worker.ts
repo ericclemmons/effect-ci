@@ -25,6 +25,7 @@ import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { hostSecrets } from "./host-secrets.ts";
+import { unreadableHosts } from "./secret-proxy.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
@@ -396,7 +397,8 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   const landed = needsLanded(secrets) && await (remote?.event ? landedEventRun : hostLandedRun)(environment, exports, parameters);
   const held = runSecrets(hostSecrets(environment), landed);
   const deploys = deployTokenFor(environment, { landed, ...(parameters.ref ? { ref: parameters.ref } : {}), event: remote?.event, queue: remote?.queue });
-  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
+  const unreadable = unreadableHosts(environment);
+  return Object.fromEntries(secrets.map(name => [name, unreadable.includes(name) ? "\0unreadable hosts" : name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
     : held[name] ?? (isWithheld(environment)(name) ? "\0withheld" : null)]));
 };
 /** Whether this host has `name`: a run that doesn't get it then isn't allowed to, which is not the same as nobody having set it. */
@@ -892,7 +894,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed }, minting(run.exports));
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
-              isWithheld(environment as unknown as Environment)) };
+              isWithheld(environment as unknown as Environment), unreadableHosts(environment)) };
         })(),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},
