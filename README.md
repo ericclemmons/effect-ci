@@ -47,6 +47,7 @@ In any project:
 ```sh
 ci list           # package.json scripts and Vite+ tasks become actions
 ci run build
+ci plan deploy    # "npm run build && cf deploy" is two steps: build, then deploy
 ```
 
 To write a workflow, add the SDK (`npm i -D effect-ci`) and default-export a

@@ -48,7 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
-import { scriptOf } from "./script-parts.ts"
+import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
@@ -152,6 +152,8 @@ interface StepAttemptReplay {
   readonly split: () => void
   /** Steps yielded after the gate: a replay doesn't run them, so what they read counts as this step's. */
   readonly later: Set<string>
+  /** Its commands and those of the later steps are one script. */
+  whole?: true
 }
 
 let commandsRun = 0
@@ -1157,9 +1159,9 @@ export class Workspace {
         yield* Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`)
       } else if (cacheable && !bindings && !declared && (yield* VitePlusAvailable)(workspace)) {
         // A Vite+ project caches its package.json scripts with Vite+; every other command is traced.
-        return yield* vitePlusExec(workspace, command, tracer)
+        return yield* vitePlusExec(workspace, command, tracer, options?.[displayedCommand])
       } else if (tracer) {
-        return yield* traceExec(workspace, command, tracer, bindings, declared)
+        return yield* traceExec(workspace, command, tracer, bindings, declared, options?.[displayedCommand])
       }
       // A command the tracer doesn't see: its step can't be replayed.
       if (own?.replay) own.replay.uncached = true
@@ -1402,14 +1404,17 @@ const vitePlusRun = (
   // For a `workspace.exec` command: what the plan shows. `alias`: one task of a script that only
   // starts Vite+ tasks, which runs that task directly (no nested-task check).
   adHoc?: { readonly command: string; readonly alias?: boolean; readonly tracer?: string | undefined },
+  /** The tasks it depends on ran as steps of their own. */
+  dependenciesRan = false,
 ): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   let noCache = (yield* forced) ? " --no-cache" : cache ? " --cache" : ""
   let traced = !(yield* forced)
+  const only = dependenciesRan ? " --ignore-depends-on" : ""
   const executing = (yield* currentMode) === "execute"
   const root = Trace.cacheRoot(workspace.cwd)
   // The run plan, as Vite+ sees it now: before the run, what it read last time; after, what it read.
   const readPlan = Effect.tryPromise(async () => (await promisify(execFile)("sh",
-    ["-c", `${vp} run --dry-run --json --cache -vv ${shellQuote(name)}`],
+    ["-c", `${vp} run --dry-run --json --cache -vv${only} ${shellQuote(name)}`],
     { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, env: inheritedEnvironment() })).stdout)
   let prediction: Supersede.TracedPaths | undefined
   let tasks = 0
@@ -1418,7 +1423,7 @@ const vitePlusRun = (
     // In node_modules, so the plan is never an input of the task it describes.
     // One file per task, so parallel steps never read each other's plan.
     const file = `node_modules/.effect-ci-vite-plus-run-plan-${name.replaceAll(/[^\w-]/g, "_")}.json`
-    const dryRun = `${vp} run --dry-run --json${noCache} -vv ${shellQuote(name)}`
+    const dryRun = `${vp} run --dry-run --json${noCache} -vv${only} ${shellQuote(name)}`
     // A workspace.exec command is local, and its plan shows only the command itself.
     const asked = Date.now()
     const body = adHoc ? yield* Effect.tryPromise(async () => (await promisify(execFile)("sh", ["-c", dryRun], {
@@ -1456,7 +1461,7 @@ const vitePlusRun = (
   const shown = adHoc?.command ?? `vp run ${name}`
   const node = (yield* Runtime).nodes.get(yield* CurrentStep)
   let printed = { stdout: "", stderr: "" }
-  const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags} ${shellQuote(name)}`, {
+  const once = (flags: string, trace: boolean) => workspace.exec(`${vp} run${flags}${only} ${shellQuote(name)}`, {
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     [displayedCommand]: shown,
     [vitePlusTasks]: true,
@@ -1520,9 +1525,9 @@ const vitePlusRun = (
  * Runs a command under fspy and records the files it touched (see trace.ts), for its step to
  * replay as a whole (see step-replay.ts).
  */
-const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const traceExec = (workspace: Workspace, command: string, tracer: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>, label = command): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
-    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
+    const shown = { [uncached]: true, [displayedCommand]: label, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
     if ((yield* currentMode) !== "execute") return yield* workspace.exec(command, shown)
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
@@ -1534,11 +1539,11 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     // Known before it runs: from the command itself, or because an earlier run found it untraceable
     // with this program and tracer. A forced run honors both: untraceability is not a cached result.
     const untraceable = Trace.untraceableKey(root, cwd, command, env, tracer)
-    const known = knownUntraceable(cwd, command)
+    const known = knownUntraceable(cwd, label)
     if (known || Trace.foundUntraceable(root, untraceable)) {
       if (bindings) Trace.unseenWrites(yield* SecretWrites, root)
       recordNotKept(stepId, known ?? "a command it runs can't be traced")
-      yield* Effect.logInfo(`${command}: not cached (untraceable)${known ? `: ${known}` : ""}`)
+      yield* Effect.logInfo(`${label}: not cached (untraceable)${known ? `: ${known}` : ""}`)
       if (replay) replay.uncached = true
       return yield* runtime.execute(stepId, workspace, command, shown)
     }
@@ -1547,9 +1552,9 @@ const traceExec = (workspace: Workspace, command: string, tracer: string, bindin
     // Everything this command adds to the step's replay record: a rerun replaces it.
     const mark = replay?.commands.length ?? 0
     return yield* supersedeByInputs({
-      root, label: command,
+      root, label,
       prediction: record ?? Trace.readRecord(root, key),
-      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings, declared)
+      attempt: traceRun(workspace, command, tracer, root, cwd, key, untraceable, bindings, declared, label)
         .pipe(Effect.map(({ result, record }) => ({ result, reads: Effect.succeed(record) }))),
       // Its record would describe files it never read.
       stale: (rerun) => Effect.sync(() => {
@@ -1649,14 +1654,14 @@ let saidCannotStart = false
 const supersedePoll = Duration.millis(500)
 
 /** One traced run of a command: its result and the record it stored, if any. */
-const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>) =>
+const traceRun = (workspace: Workspace, command: string, tracer: string, root: string, cwd: string, key: string, untraceable: string, bindings?: CommandBindings, declared?: Readonly<Record<string, string>>, label = command) =>
   Effect.gen(function* () {
     const runtime = yield* Runtime
     const stepId = yield* CurrentStep
     const replay = yield* ownReplay
     const secretWrites = yield* SecretWrites
     const base = join(Trace.cacheDirectory(root), key)
-    const shown = { [uncached]: true, [displayedCommand]: command, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
+    const shown = { [uncached]: true, [displayedCommand]: label, ...(bindings ? { [boundEnv]: bindings } : {}), ...(declared ? { [declaredEnv]: declared } : {}) } as const
     const run = `${base}.run.json`
     const traced = runtime.execute(stepId, workspace,
       `EFFECT_CI_TRACED=1 ${shellQuote(tracer)} ${shellQuote(run)} sh -c ${shellQuote(command)}`, shown)
@@ -1672,7 +1677,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     const broke = (error: CommandFailure, reason: string) => Effect.sync(() => {
       Trace.rememberUntraceable(root, untraceable)
       if (replay) replay.uncached = true
-    }).pipe(Effect.andThen(Effect.logWarning(`${command}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
+    }).pipe(Effect.andThen(Effect.logWarning(`${label}: not cached (untraceable): ${reason}`)), Effect.andThen(Effect.fail(error)))
     const outcome = yield* traced.pipe(
       Effect.map(result => ({ result, retried: false })),
       Effect.catch(error => {
@@ -1680,7 +1685,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
         const output = error instanceof CommandError ? `${error.output?.stdout}${error.output?.stderr}` : ""
         // The trace started inside another one, and the environment didn't say so: nothing ran yet.
         if (error instanceof CommandError && error.exitCode === 127 && Trace.alreadyTraced.test(output))
-          return untraced(Effect.logInfo(`${command}: ${Trace.nestedTraceNote}`))
+          return untraced(Effect.logInfo(`${label}: ${Trace.nestedTraceNote}`))
         // The command started a cached `vp` task, which Vite+ 1.9 and earlier can't run inside a trace.
         if (Trace.vitePlusNestedSpawn.test(output))
           return broke(error, "Vite+ 1.9 and earlier can't run a cached task inside a traced command; the next run runs it untraced")
@@ -1695,7 +1700,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     }
     const result = outcome.result, ended = Date.now()
     const trace = Trace.rawTrace(readFileSync(run, "utf8"))
-    const reads = Trace.recordRun(root, cwd, command, trace, before, secretWrites, !!bindings, held)
+    const reads = Trace.recordRun(root, cwd, label, trace, before, secretWrites, !!bindings, held)
     const changed = reads && Trace.changedWhileRunning(root, reads, before)
     const secret = reads && Trace.holdsSecret(secretWrites, root, reads)
     const next = changed === undefined && secret === undefined ? reads : undefined
@@ -1711,7 +1716,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
       const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before, bindings ? undefined : command) ?? Trace.incompleteText(trace) ?? "it read nothing in the checkout"
       recordNotKept(stepId, reason)
       // It runs again every time: said without --verbose.
-      yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${command}: not cached: ${reason}`)
+      yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${label}: not cached: ${reason}`)
     }
     return { result, record: reads }
   })
@@ -1721,7 +1726,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
  * `vp run` or `vpr` inside it. Any other command, such as `cf deploy`, is traced like it is
  * without Vite+: it replays while the files it read, such as the build output, are unchanged.
  */
-const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
+const vitePlusExec = (workspace: Workspace, command: string, tracer: string | undefined, display?: string): Effect.Effect<Workspace, CommandFailure, Runtime | CurrentStep> =>
   Effect.gen(function* () {
     const script = (yield* currentMode) === "execute" ? packageScript(workspace.cwd, command) : undefined
     // A script that only starts Vite+ tasks runs those tasks, each cached and traced.
@@ -1732,8 +1737,8 @@ const vitePlusExec = (workspace: Workspace, command: string, tracer: string | un
       return workspace
     }
     if (script) return yield* vitePlusRun(workspace, script, true, { command, tracer })
-    if (tracer) return yield* traceExec(workspace, command, tracer)
-    return yield* workspace.exec(command, { [uncached]: true })
+    if (tracer) return yield* traceExec(workspace, command, tracer, undefined, undefined, display)
+    return yield* workspace.exec(command, { [uncached]: true, ...(display === undefined ? {} : { [displayedCommand]: display }) })
   }).pipe(Effect.catchIf(
     (error): error is CommandFailure => error instanceof CommandError || error instanceof CommandCheckpointError || error instanceof CommandExecutionError,
     error => Effect.fail(error),
@@ -3287,7 +3292,7 @@ const makeRuntime = (
             recordNotKept(id, "")
             return
           }
-          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at))
+          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at), replay.whole)
           if (typeof combined === "string") return `'${combined}' changed while it ran`
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) {
@@ -4564,8 +4569,12 @@ type ScriptSteps<Name extends string> = { readonly [Key in Name]: Effect.Effect<
 /** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
 export const fromPackageJson = <M extends PackageManifest, Task extends string = never>(manifest: M, options: {
   readonly tasks?: ReadonlyArray<Task>
-  /** Local Vite+ prerequisites, used only to describe the plan. Vite+ executes them. */
+  /** Local Vite+ prerequisites. Vite+ executes them, except those of `dependencySteps`: a plan only describes them. */
   readonly taskDependencies?: Readonly<Record<string, ReadonlyArray<string>>>
+  /** The Vite+ tasks whose prerequisites are all in `taskDependencies`: each runs as a step of its own first. */
+  readonly dependencySteps?: ReadonlyArray<string>
+  /** The scripts that start with other steps, which run as those (see `scriptChains`). */
+  readonly chains?: Readonly<Record<string, ScriptChain>>
 } = {}) => {
   const tasks = new Set<string>(options.tasks)
   const scripts = Object.keys(manifest.scripts ?? {})
@@ -4609,13 +4618,31 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
   // from the Vite+ cache when it wrote files.
   const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
     step(name, function* () {
-      if ((yield* currentMode) === "plan") {
-        yield* Effect.forEach(options.taskDependencies?.[name] ?? [], (dependency) => steps[dependency]!,
+      const dependencies = options.taskDependencies?.[name] ?? [], dependenciesRun = dependencies.length > 0 && !!options.dependencySteps?.includes(name)
+      if (dependenciesRun || (yield* currentMode) === "plan") {
+        yield* Effect.forEach(dependencies, (dependency) => steps[dependency]!,
           { concurrency: "unbounded", discard: true })
       }
-      const workspace = yield* install
+      const workspace = yield* install, chain = options.chains?.[name]
+      if (chain && workspace.kind === "local" && chain.manager === (yield* managerOf(workspace))) {
+        // Reused only when the whole script would do the same, so before any of it starts: what the first ones read and
+        // made is this step's too.
+        const replay = yield* ownReplay
+        if (replay) replay.whole = true
+        yield* gateReplay
+        for (const first of chain.first) yield* steps[first]!
+        if (!chain.rest) return workspace
+        if ((yield* currentMode) === "plan") return yield* workspace.exec(chain.rest)
+        const root = Trace.cacheRoot(workspace.cwd), { command, file, text } = restCommand(Trace.recordsDirectory(root), name, chain)
+        if (!existsSync(file)) {
+          Trace.ensureStateDirectory(root)
+          writeFileSync(`${file}.${process.pid}`, text, { mode: 0o755 })
+          renameSync(`${file}.${process.pid}`, file)
+        }
+        return yield* workspace.exec(command, { [displayedCommand]: chain.rest })
+      }
       // Only Vite+ runs tasks; workspace.exec caches scripts on its own, through Vite+ where it can.
-      return yield* tasks.has(name) ? vitePlusRun(workspace, name, true)
+      return yield* tasks.has(name) ? vitePlusRun(workspace, name, true, undefined, dependenciesRun)
         : workspace.exec(`${yield* managerOf(workspace)} run ${name}`)
     }),
   ]))

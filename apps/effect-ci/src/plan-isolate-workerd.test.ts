@@ -177,6 +177,37 @@ export default ({ mode }: { mode: string }) => ({ plugins: [{ name: "adds", conf
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a script that starts with others is the same graph in the sandbox and in the CLI", async () => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-script-graph-")));
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "graph", scripts: { clean: "rm -rf out", lint: "true", build: "true",
+      test: "npm run build && node --test", deploy: "npm run clean && npm run build && cf deploy" } }));
+    const both = async (goals: ReadonlyArray<string>) => {
+      const sandboxed = await plan(root, { event: push, cwd: root, goals });
+      assert.equal(sandboxed.refused, undefined);
+      const { stdout, stderr } = cliPlan(root, sandboxed.goals);
+      assert.ok(stdout.startsWith("{"), stderr);
+      assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(stdout).plan);
+      const nodes = (sandboxed.planned!.plan.plan as unknown as { nodes: ReadonlyArray<{ id: string; dependencies: ReadonlyArray<string>; commands: ReadonlyArray<{ command: string }> }> }).nodes;
+      return { sandboxed, checks: plannedChecks(sandboxed.planned, event)!.map(({ stepId }) => stepId),
+        of: (id: string) => { const node = nodes.find(node => node.id === id)!; return [...node.dependencies.filter(id => id !== "install"), ...node.commands.map(({ command }) => `$ ${command}`)]; } };
+    };
+    const deploy = await both(["deploy"]);
+    assert.deepEqual(deploy.of("deploy"), ["build", "clean", "$ cf deploy"]);
+    assert.deepEqual(deploy.checks, ["deploy"]);
+    // `build` is asked for too, and may be over before `clean` starts.
+    assert.deepEqual((await both(["build", "deploy"])).of("deploy"), ["clean", "$ npm run build && cf deploy"]);
+    // What a push asks for: `test` builds on its way.
+    const usual = await both([]);
+    assert.deepEqual(usual.of("test"), ["build", "$ node --test"]);
+    assert.deepEqual(usual.checks, ["lint", "test"]);
+    writeFileSync(join(root, ".npmrc"), "script-shell=/bin/bash\n");
+    const whole = await both(["deploy"]);
+    assert.deepEqual(whole.of("deploy"), ["$ npm run deploy"]);
+    assert.ok(whole.sandboxed.reads.includes(".npmrc"), "a changed .npmrc plans again");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a workflow in ci.mts, ci.js or ci.mjs is never taken for a project without one", async () => {
   for (const extension of ["mts", "js", "mjs"]) {
     const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-other-workflow-")));
