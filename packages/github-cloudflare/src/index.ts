@@ -223,7 +223,6 @@ const approvalHandler = (
   instanceId: string,
   step: WorkflowStep,
   notify: (requestId: string, url: string) => Promise<void>,
-  workflowName: string,
   details?: string,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
@@ -247,7 +246,6 @@ const approvalHandler = (
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
           path: `runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(request.requestId)}`,
           ...(details ? { detailsUrl: details } : {}),
-          event: { type, workflow: workflowName, instance: instanceId },
         },
       }))
 
@@ -607,7 +605,7 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), event.workflowName, workflowDetailsUrl),
+          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,

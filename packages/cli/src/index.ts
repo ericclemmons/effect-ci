@@ -26,7 +26,7 @@ import { CurrentLogAnnotations, CurrentLoggers, MinimumLogLevel } from "effect/R
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
-import { answerPushApproval, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
+import { answerPushApproval, sendDecision, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
 import { keepPassedSteps, passedSteps, rollbacksOf } from "./passed-steps.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { runLogin } from "./login.ts"
@@ -280,7 +280,7 @@ const pushThroughHost = async (options: {
   /** A branch pushed alongside: its own run streams too, but never decides this command's result. */
   readonly alongside?: string
 }) => {
-  const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
+  const { root, target, env, format, connection, refspecs } = options
   const began = Date.now()
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
   // The run's approvals: asked here while Git keeps following the run.
@@ -289,15 +289,23 @@ const pushThroughHost = async (options: {
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
     // The result of a job in GitHub Actions is the run's, so that push follows it to the end.
   }), interactive || process.env.GITHUB_ACTIONS === "true"))
+  await reportPush(options, result, began)
+}
+
+/** What a push says once its runs ended, or wait for a person: its result, for a reader and as JSON. */
+const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "root" | "format" | "connection" | "revision" | "branch" | "alongside"> & { readonly command: "push" | "merge" | "approve" | "reject" },
+  result: PushResult, began: number, answer?: object) => {
+  const { root, format, connection, command, revision, branch, alongside } = options
   // Also of a push that failed.
   await rememberPush(root, revision, result)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
   const superseded = failed ? undefined : result.lines.find(line => /^↷ \S+ [0-9a-f]{7}: superseded by [0-9a-f]+$/.test(line) && !(alongside && line.startsWith(`↷ ${alongside} `)))
   const ok = result.status === 0 && !failed && !superseded, run = await pushedRun(result, ok, Date.now() - began, superseded !== undefined)
   // One that never reached a run is only Git's answer.
-  if (format === "text" && run.id) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+  // An answer's push only follows a run that others started: their waterfall isn't its own.
+  if (format === "text" && run.id && !answer) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
   const last = result.checks?.last
-  const facts = { command, branch, revision, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
+  const facts = { command, branch, revision, ...answer, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   // This commit has no verdict of its own: not a pass, though nothing failed.
   if (superseded && result.status === 0)
@@ -632,6 +640,83 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
     ...(unpushed ? { alongside: current } : {}) })
 }
 
+/** `ci approve [commit] [question]`, `ci reject …`: pass on a person's answer to the question a commit's run waits on,
+ * then follow the run to its end. The same route and sign-in as the question `ci push` asks in a terminal. */
+const runAnswer = async (command: "approve" | "reject", input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
+  const usage = `Use ci ${command} [<commit>] [<question>] [--branch <branch>] [--to <git remote>]`
+  const { values, positionals } = (() => {
+    try { return parseArgs({ args: [...input], options: { format: { type: "string" }, branch: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }) }
+    catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`) }
+  })()
+  if (values.help) return console.log(`Usage: ci ${command} [<commit>] [<question>] [--branch <branch>] [--to <git remote>] [--format=text|json]
+
+Pass on a person's ${command === "approve" ? "yes" : "no"} to the question a commit's run waits on, then follow the run
+to its end: exit 1 when it fails. The commit is HEAD unless named. Its run on the
+protected branch comes first, then the checked-out branch's; --branch names another.
+A run that asked more than one question needs the question's name.`)
+  if (positionals.length > 2 || values.format !== undefined && values.format !== "text" && values.format !== "json") throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, usage)
+  const format: OutputFormat = (values.format as OutputFormat | undefined) ?? detected
+  const [asked = "HEAD", question] = positionals, began = Date.now()
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `ci ${command} runs inside a Git repository`)
+  const connection = hostConnection(cwd), origin = new URL(connection.remoteUrl).origin
+  const name = values.to ?? hostRemoteName(root, connection)
+  const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
+  const env = hostGitEnvironment(origin)
+  const main = remoteHead(root, target, env)?.defaultBranch
+  if (!main) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch`)
+  const find = () => gitOptional(root, "rev-parse", "--verify", "--quiet", "--end-of-options", `${asked}^{commit}`)
+  // The host may have landed it as another commit than the one pushed, which this clone doesn't have yet.
+  const revision = find() ?? (gitFetch(root, target, `refs/heads/${values.branch ?? main}`, env), find())
+  if (!revision) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `There is no one commit ${asked} here or on ${values.branch ?? main}. ${usage}`)
+  const short = revision.slice(0, 7), current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  const branches = values.branch ? [values.branch] : [...new Set([main, ...(current ? [current] : [])])]
+  for (const branch of branches) {
+    const stop = new AbortController()
+    // The run's lines wait until its first one has said what was answered.
+    let show = (line: string) => { held.push(line) }
+    const held: string[] = []
+    let answering: Promise<object> | undefined
+    const answer = async (id: string) => {
+      const { waiting, questions } = await (await import("./answer.ts")).questionsOf(`${origin}/runs/${id}/events`, connection.requestHeaders)
+      const on = { commit: revision, ...(branch === main ? {} : { branch }) }, names = new Set(questions.map(({ stepId, title }) => `${stepId}\n${title}`))
+      const chosen = question === undefined ? waiting : waiting.filter(({ title, stepId }) => title === question || stepId === question)
+      const said = question === undefined ? questions : questions.filter(({ title, stepId }) => title === question || stepId === question)
+      if (!waiting.length || !chosen.length && said.length)
+        return { answered: null, note: said.length ? `${said.map(({ title }) => title).join(", ")} for ${short} on ${branch} was answered before: nothing sent` : `Nothing waits for an answer for ${short} on ${branch}: nothing sent` }
+      if (chosen.length !== 1 || question === undefined && names.size > 1) {
+        const same = new Set(waiting.map(({ title }) => title)).size < waiting.length
+        const commands = waiting.map(({ title, stepId }) => ({ stepId, title, command: CIInternal.answerCommand(command, { ...on, question: same ? stepId : title }) }))
+        throw new CliFailure("CI_APPROVAL_AMBIGUOUS", ExitCode.workflowFailure,
+          `Nothing was answered: name the question ${short} on ${branch} waits on.\n${commands.map(({ title, command }) => `  ${title}  ${command}`).join("\n")}`, { waiting: commands })
+      }
+      const [{ path, title, stepId }] = chosen as [CIInternal.RunQuestion], decision = command === "approve" ? "approved" : "rejected"
+      const { ok, late, status } = await sendDecision(new URL(`/${path}`, origin), decision, { headers: connection.requestHeaders })
+      if (!ok && !late) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Could not record the answer (${status}): ${title} still waits`)
+      return ok ? { answered: { decision, title, stepId }, note: `${decision === "approved" ? "Approved" : "Rejected"}: ${title} for ${short} on ${branch}` } : { answered: null, note: `${title} for ${short} on ${branch}: ${late}` }
+    }
+    const result = await gitPush(root, target, [`HEAD:refs/effect-ci/follow/${branch}/${revision}`], env, false, undefined, true, { signal: stop.signal, line: line => {
+      const id = line.match(/: run https?:\/\/\S+\/runs\/([A-Za-z0-9_-]+)$/)?.[1]
+      if (id && !answering) {
+        answering = answer(id)
+        answering.then(({ note }: { note?: string }) => {
+          if (format !== "text") return
+          console.log(note)
+          show = line => process.stderr.write(`${line}\n`)
+          held.splice(0).forEach(show)
+        }, () => stop.abort())
+      }
+      show(line)
+    } })
+    if (!answering) {
+      if (result.lines.length || result.notFound) return reportPush({ root, format, connection, command, revision, branch }, result, began, {})
+      continue
+    }
+    return reportPush({ root, format, connection, command, revision, branch }, result, began, await answering)
+  }
+  throw new CliFailure("CI_RUN_NOT_FOUND", ExitCode.workflowFailure, `${short} has no run on ${branches.join(" or ")}. Name the branch it was pushed to: ci ${command} ${short} --branch <branch>`)
+}
+
 interface ParsedInvocation {
   readonly command: "list" | "plan" | "run" | "doctor"
   readonly format: OutputFormat
@@ -789,6 +874,8 @@ Usage:
                                 (on the default branch: it moves only once the commit passed)
   ci merge [-m <message>] [--into <branch>] [--to <git remote>]
                                 Squash this branch onto the default branch (pushing it first), only once it passed
+  ci approve [<commit>]         Pass on a person's yes to the question its run waits on, and follow the run
+  ci reject [<commit>]          The same with their no
   ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
   ci oidc [--service https://your-ci-host]
   ci oidc -- <deploy command>
@@ -802,7 +889,7 @@ Usage:
   ci run path/to/workflow.ts [target]
   ci --workflow path/to/workflow.ts [run|plan|list] [target]
   ci --workflow path/to/package [run|plan|list] [target]
-  ci --env-file path/to/.env push  Load host settings (push, merge, profile, doctor, oidc)
+  ci --env-file path/to/.env push  Load host settings (push, merge, approve, profile, doctor, oidc)
 
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
@@ -1491,7 +1578,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
+    if (!["push", "merge", "approve", "reject", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1541,6 +1628,12 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await runMerge(args.slice(1), cwd, format === "json" ? "json" : "text")
+      return
+    }
+    if (args[0] === "approve" || args[0] === "reject") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await runAnswer(args[0], args.slice(1), cwd, format === "json" ? "json" : "text")
       return
     }
     if (args[0] === "login") {

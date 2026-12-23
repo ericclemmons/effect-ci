@@ -575,11 +575,11 @@ While it waits, the host snapshots the workspace and frees the container.
 
 - **`y`** deploys.
 - **`n`** deploys nothing. Main keeps the commit, and `ci push` exits 1.
-- **Enter** leaves it waiting. The **Answer** link opens the run in Cloudflare's
+- **Enter** leaves it waiting. Answer it later with `ci approve`, or in Cloudflare's
   dashboard, on a phone too ([what to send](../../packages/cli/README.md#approvals)).
   The push keeps following; Ctrl-C is safe, since main already moved.
 
-Only `ci push` and `ci merge` in a terminal ask. A plain `git push` prints the link.
+Only `ci push` and `ci merge` in a terminal ask. A plain `git push` prints the question, the link and the `ci approve` command.
 
 `ci run` on your machine asks the same question. A coding agent has no terminal,
 so its run stops and names the command that approves:

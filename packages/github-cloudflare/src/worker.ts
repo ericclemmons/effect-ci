@@ -1,3 +1,4 @@
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as GitHub from "@effect-ci/github"
 import * as Schema from "effect/Schema"
 import { slackInteraction, type SlackApprovalEnvironment } from "./slack-interactions.ts"
@@ -426,6 +427,24 @@ const streamEvents = async (
   })
 }
 
+/** Whether an answer sent at `sentAt` came after another: Workflows takes both, and only the first counts. The run's events
+ * say when its question was answered; one that says nothing in time took nothing yet, and will take this one. */
+const answeredBefore = async (instance: WorkflowInstance, requestId: string, sentAt: number): Promise<boolean> => {
+  using subscription = await instance.subscribe()
+  const events: Array<WorkflowInstanceEvent> = []
+  const question = () => CIInternal.runQuestions(events).find(question => question.requestId === requestId)
+  for (const until = Date.now() + 5000; Date.now() < until;) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const next = await Promise.race([subscription.next(), new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 1000) })])
+    clearTimeout(timer)
+    if (!next || next.done) break
+    events.push(next.value)
+    // This answer's own end, give or take the difference between two clocks.
+    if ((question()?.answeredAt ?? 0) >= sentAt - 1000) return false
+  }
+  return question()?.answeredAt !== undefined
+}
+
 const resolveApproval = async (
   request: Request,
   environment: WorkerEnvironment,
@@ -457,6 +476,7 @@ const resolveApproval = async (
   }
   // Always named: an answer with no name is one sent from the dashboard or with `cf` (approvalAnswer).
   const actor = request.headers.get("cf-access-authenticated-user-email") ?? "the host's API"
+  const sentAt = Date.now()
   const sent = await instance.sendEvent({
     type: await approvalEventType(requestId),
     payload: {
@@ -465,6 +485,9 @@ const resolveApproval = async (
     },
   }).then(() => undefined, (error: unknown) => String(error))
   if (sent !== undefined) return new Response(`Could not record the decision: ${sent}\n`, { status: 503 })
+
+  if (await answeredBefore(instance, requestId, sentAt).catch(() => false))
+    return new Response("Somebody answered this question before; this answer changed nothing.\n", { status: 409 })
 
   return new Response(`Release ${decision}. You can close this tab.`, {
     headers: { "content-type": "text/plain; charset=utf-8" },

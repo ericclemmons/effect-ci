@@ -588,9 +588,10 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
 export const setupRefs = "refs/effect-ci/setup/";
 /** A push to `refs/effect-ci/follow/<branch>/<commit>` follows the run of a commit on that branch, and stores nothing. */
 export const followRefs = "refs/effect-ci/follow/";
-/** That run, always one of this repository's own. */
+/** That run, always one of this repository's own. On the default branch: the branch's own, and before the commit landed the merge queue's. */
 export const followedRun = async (workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined, repo: string, defaultBranch: string, branch: string, commit: string) =>
-  branch === defaultBranch ? landedRunId(repo, branch, commit) : (await existingRun(workflow, repo, commit, index)).current;
+  branch !== defaultBranch ? (await existingRun(workflow, repo, commit, index)).current
+    : await runState(workflow, landedRunId(repo, branch, commit)) ? landedRunId(repo, branch, commit) : (await existingRun(workflow, repo, commit, index, "queue")).current;
 
 /** A queue ref has done its job, landed or not. */
 export const dropCandidate = (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) =>

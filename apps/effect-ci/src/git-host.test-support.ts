@@ -63,6 +63,8 @@ export interface StorageOptions {
   readonly calls?: boolean;
   /** What a run's Workflow says it did, before how it ended. */
   readonly told?: (id: string) => ReadonlyArray<object>;
+  /** The steps of a "ship" run that ask, all at once, with their questions. */
+  readonly questions?: Readonly<Record<string, string>>;
   /** How long a run's event stream takes to say its first event, in ms. */
   readonly eventsAfter?: number;
   /** Whether an earlier run answers a commit, so that it needs none. */
@@ -201,24 +203,33 @@ export const setup = async (options: StorageOptions = {}) => {
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
+  const questions = Object.entries(options.questions ?? { deploy: "Ship it?" }), asking = new Set<string>(), answers = new Map<string, number>();
+  const asked = (id: string): object[] => {
+    if (states.get(id) === "waiting") asking.add(id);
+    return !asking.has(id) ? [] : questions.flatMap(([step, title], n) => [
+      { eventId: 2 * n + 1, type: "step_completed", timestamp: Date.now(), stepName: `approval:request:${step}-1`, output: { approval: { requestId: `${step}-request`, stepId: step, title, summary: "Lint and build passed.", path: `runs/${id}/approvals/${step}-request` } } },
+      { eventId: 2 * n + 2, type: "wait_started", timestamp: Date.now(), stepName: `approval:${step}-1` },
+      ...(answers.has(`${id} ${step}`) ? [{ type: "wait_completed", timestamp: answers.get(`${id} ${step}`), stepName: `approval:${step}-1` }] : []),
+    ]);
+  };
   const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
     if (options.eventsAfter) await new Promise(resolve => setTimeout(resolve, options.eventsAfter));
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
-    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: Date.now(),
-      stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
-        path: `runs/${id}/approvals/deploy-request`, event: { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: id } } } })}\n`));
+    if (states.get(id) === "waiting" && cursor === undefined) for (const event of asked(id)) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
   } }));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
     const run = request.url!.match(/^\/runs\/([^/]+)\/events$/)?.[1];
-    if (run) return void response.writeHead(states.has(run) ? 200 : 404).end((options.told?.(run) ?? []).map(event => JSON.stringify(event)).join("\n"));
-    const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/deploy-request$/);
+    if (run) return void response.writeHead(states.has(run) ? 200 : 404).end([...options.told?.(run) ?? [], ...asked(run)].map(event => JSON.stringify(event)).join("\n"));
+    const approval = request.url!.match(/^\/runs\/([^/]+)\/approvals\/(\w+)-request$/);
     if (approval && request.method === "POST") {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const decision = JSON.parse(Buffer.concat(chunks).toString()) as { decision: string };
       decisions.push({ path: request.url!, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}), body: decision });
-      states.set(approval[1]!, decision.decision === "approved" ? "complete" : "errored");
+      const [, id, step] = approval as unknown as [string, string, string];
+      answers.set(`${id} ${step}`, Date.now());
+      if (decision.decision === "rejected" || questions.every(([step]) => answers.has(`${id} ${step}`))) states.set(id, decision.decision === "approved" ? "complete" : "errored");
       return void response.writeHead(200).end("{}");
     }
     const body = request.method === "POST" ? new ReadableStream<Uint8Array>({

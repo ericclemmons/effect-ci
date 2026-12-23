@@ -188,8 +188,6 @@ export interface GitHost {
   readonly ran?: RunSteps;
   /** The pusher is a `ci push` that wants to know what this push did here. */
   readonly tellCalls?: boolean;
-  /** The repository as its pusher knows it. */
-  readonly url?: string;
   /** Nobody watches this push in a terminal, as when an agent pushes: Git asks for `quiet` then. Its reader may see
    * nothing before it ends (`git push | tail`), so it ends once the run only waits for a person. */
   readonly unwatched?: boolean;
@@ -338,7 +336,7 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
     }
     if (upload) {
       const { bytes, budget } = await upload;
-      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, authorization, url: `${url.origin}/git/${repo}.git`, tellCalls: request.headers.has(callsHeader), ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
+      return await forwardPush(bytes, { ...host, repo, remote, defaultBranch, authorization, tellCalls: request.headers.has(callsHeader), ...(budget ? { budget } : {}), ...(made ? { made } : project ? { project } : {}) });
     }
     const encoding = request.headers.get("content-encoding");
     const body = new Uint8Array(await request.arrayBuffer());
@@ -453,6 +451,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     let checked = gated.some(update => !results.get(update.ref));
     /** What a stored branch's failed checks come to: the push's last lines, where `tail` finds them. */
     const failed: string[] = [];
+    const of = (branch: string, commit: string) => ({ branch, commit, protected: branch === defaultBranch });
     // Pushed branches: start each commit's run and stream it; the branch already moved.
     const runBranch = (update: RefUpdate) => {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
@@ -468,8 +467,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         const signal = gated.length ? decided.signal : undefined;
         const verdict = `✗ ${label}: checks failed`;
         if (await follow(context, run.instanceId, line => line.startsWith(verdict)
-          ? void failed.push(line, `${update.ref.slice(11)} is stored all the same: failed checks only stop ${defaultBranch}`) : progress(line), label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? [],
-          context.unwatched ? { branch: update.ref.slice(11), commit: update.after } : undefined) === "running" && signal?.aborted)
+          ? void failed.push(line, `${update.ref.slice(11)} is stored all the same: failed checks only stop ${defaultBranch}`) : progress(line), label, of(update.ref.slice(11), update.after), context.unwatched ? {} : undefined, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? []) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
     };
@@ -496,7 +494,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       const run = branch && commit && await followedRun(context.workflow, context.index, repo, defaultBranch, branch, commit);
       if (!run || !await runState(context.workflow, run)) return void results.set(ref, "no run of that commit on that branch");
       // An answer sent just before this takes a moment to reach the run.
-      const outcome = await follow(context, run, progress, `${commit.slice(0, 7)} on ${branch}`, undefined, undefined, { branch, commit, ms: 5 * (context.pollMs ?? 2000) });
+      const outcome = await follow(context, run, progress, `${commit.slice(0, 7)} on ${branch}`, of(branch, commit), { ms: 5 * (context.pollMs ?? 2000) });
       results.set(ref, outcome === "failed" ? "checks failed" : undefined);
     })().catch(error => { results.set(ref, `could not follow it: ${String(error).slice(0, 120)}`); }));
     // The default branch: check first, then move it.
@@ -623,7 +621,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
     seen = status.seen;
     if (other && status.runId && !status.done) {
       const stop = new AbortController();
-      following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, stop.signal).catch(() => undefined) };
+      following = { runId: status.runId, stop, done: follow(context, status.runId, progress, `${branch} ${short(update.after)}`, { branch, commit: update.after, protected: true }, undefined, stop.signal).catch(() => undefined) };
     }
     if (status.done) {
       if ("landed" in status.done) {
@@ -635,8 +633,7 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
         const main = landedRunId(repo, branch, landed);
         if (status.done.by) answered(status.done.by);
         if (!status.done.answered && await runState(context.workflow, main).catch(() => undefined))
-          await follow(context, main, progress, `${short(landed)} on ${branch}`, undefined, async () => await context.waiting?.(repo, branch, main) ?? [],
-            context.unwatched ? { branch, commit: landed } : undefined).catch(() => undefined);
+          await follow(context, main, progress, `${short(landed)} on ${branch}`, { branch, commit: landed, protected: true }, context.unwatched ? {} : undefined, undefined, async () => await context.waiting?.(repo, branch, main) ?? []).catch(() => undefined);
         return undefined;
       }
       return status.done.runId ? `${status.done.error} (${context.runUrl(status.done.runId)})` : status.done.error;
@@ -645,14 +642,18 @@ async function gate(context: GitHost & { readonly repo: string; readonly default
 }
 
 /** Stream a run's output on Git's progress channel until it ends, or with `leave` until it only waits for a person. */
-async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, signal?: AbortSignal, waiting?: () => Promise<ReadonlyArray<string>>,
-  leave?: { readonly branch: string; readonly commit: string; readonly ms?: number }) {
+async function follow(context: GitHost, instanceId: string, progress: (line: string) => void, label: string, of: { readonly branch: string; readonly commit: string; readonly protected: boolean },
+  leave?: { readonly ms?: number }, signal?: AbortSignal, waiting?: () => Promise<ReadonlyArray<string>>) {
   progress(`${label}: run ${context.runUrl(instanceId)}`);
   context.ran?.follow(instanceId);
   let cursor: number | undefined;
   const asked = new Set<string>();
   /** With `leave`: each step's last request, shown at the end if nobody answered it. */
   const open = new Map<string, PushApproval>();
+  /** The names of all it asked. */
+  const questions = new Set<string>();
+  /** A second question makes the short command ambiguous: a yes to the first could then answer it. */
+  const askedOf = (approval: PushApproval): CIInternal.Asked => ({ commit: of.commit, ...(of.protected ? {} : { branch: of.branch }), ...(questions.size > 1 ? { question: approval.title } : {}) });
   let heard = Date.now();
   const left = () => leave && Date.now() - heard >= (leave.ms ?? quietMs) ? (context.ran?.waiting(instanceId) ?? []).flatMap(step => open.get(step) ?? []) : [];
   // An error's lines already shown: a check's error comes again in the run's (#839).
@@ -722,8 +723,9 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         const approval = pushApprovalOf(event, context.runUrl(instanceId));
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
+          questions.add(`${approval.stepId}\n${approval.title}`);
           if (leave) open.set(approval.stepId, approval);
-          else for (const text of approvalLines(approval, context.tellCalls)) progress(text);
+          else for (const text of approvalLines(approval, askedOf(approval), context.tellCalls)) progress(text);
         }
       }
       if (ended) cancel();
@@ -760,8 +762,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
       // Whatever the answer, that run fails.
       if (failures.size) progress(`✗ ${label}: checks failed: ${[...failures].join(", ")}`);
       // `ci push` lists what its runs asked.
-      if (context.tellCalls) for (const approval of asks) progress(`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, left: true })}`);
-      context.last?.push(...leavingLines(asks, leave, context.url));
+      if (context.tellCalls) for (const approval of asks) progress(`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, asked: askedOf(approval), left: true })}`);
+      context.last?.push(...leavingLines(asks.map(approval => ({ approval, asked: askedOf(approval) })), of));
       return "waiting" as const;
     }
     const count = await read(async () => await runOutcome(context.workflow, instanceId).catch(() => "running") !== "running");
@@ -849,8 +851,6 @@ export interface PushApproval {
   readonly runUrl: string;
   /** The run's page in Cloudflare's dashboard, where a person can answer too. */
   readonly detailsUrl?: string;
-  /** What answers it with the person's own `cf`. */
-  readonly event?: CIInternal.ApprovalEvent;
 }
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
@@ -867,30 +867,25 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   const [approveLabel, rejectLabel, detailsUrl] = [approval.approveLabel, approval.rejectLabel, approval.detailsUrl].map(text);
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
     ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl,
-    ...(detailsUrl ? { detailsUrl } : {}), ...(approval.event ? { event: approval.event as CIInternal.ApprovalEvent } : {}) };
+    ...(detailsUrl ? { detailsUrl } : {}) };
 };
 
 /** What the pusher reads: the request and where to see and answer it, then the line `effect-ci push` answers it from.
  * `effect-ci push` asks in a terminal and says itself how else to answer (`asks`); a plain `git push` can't ask. */
-export const approvalLines = (approval: PushApproval, asks = false): string[] => [
+export const approvalLines = (approval: PushApproval, asked?: CIInternal.Asked, asks = false): string[] => [
   `⏸ Approval requested: ${approval.title}`,
   ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
   approval.detailsUrl ? `  View on Cloudflare: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
-  ...(asks ? [`${CIInternal.pushApprovalMarker}${JSON.stringify(approval)}`] : CIInternal.approvalEventLines(approval.event).map(line => `  ${line}`)),
+  ...(asks ? [`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, ...(asked ? { asked } : {}) })}`] : asked ? CIInternal.answerLines(asked).map(line => `  ${line}`) : []),
 ];
 
 /** The last lines of a push that leaves its run to a person. The very last ones say all it takes to go on: their
  * reader, mostly an agent, may see no others (`git push | tail -5`). */
-export const leavingLines = (approvals: ReadonlyArray<PushApproval>, { branch, commit }: { readonly branch: string; readonly commit: string }, url = ""): string[] => {
-  const follow = `git push ${url} HEAD:${followRefs}${branch}/${commit}`;
-  return [
-    ...approvals.flatMap(({ event: _, ...approval }) => approvalLines(approval)),
-    `🤖 ${commit.slice(0, 7)} is on ${branch}. Its run waits up to 7 days for a person: ask them ${approvals.map(({ title }) => JSON.stringify(title)).join(" and ")}, and don't answer for them.`,
-    ...approvals.flatMap(({ event }) => CIInternal.approvalYes(event) ?? []).map(yes => `   Only after their yes (for their no, write "no"): ${yes}`),
-    // Copied into a shell, and a branch's name may hold anything.
-    ...(url && /^[\w./: -]+$/.test(follow) ? [`   Then see how it ends: ${follow}`] : []),
-  ];
-};
+export const leavingLines = (approvals: ReadonlyArray<{ readonly approval: PushApproval; readonly asked: CIInternal.Asked }>, { branch, commit }: { readonly branch: string; readonly commit: string }): string[] => [
+  ...approvals.flatMap(({ approval }) => approvalLines(approval)),
+  `🤖 ${commit.slice(0, 7)} is on ${branch}. Its run waits up to 7 days for a person: ask them ${approvals.map(({ approval }) => JSON.stringify(approval.title)).join(" and ")}, and don't answer for them.`,
+  ...approvals.map(({ approval, asked }) => `   Only after their yes${approvals.length > 1 ? ` to ${JSON.stringify(approval.title)}` : ""}: ${CIInternal.answerCommand("approve", asked)}   (their no: ${CIInternal.answerCommand("reject", asked)})`),
+];
 
 /** What `effect-ci push` prints for a step: its command output. */
 export const eventLines = (event: RunEvent): string[] => {

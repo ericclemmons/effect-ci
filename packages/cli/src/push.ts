@@ -154,27 +154,31 @@ export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
   /** Other output came after the lines that introduced it: another request's prompt, or another run's lines. */
   waited: boolean) => Promise<unknown>
 
+/** Reads the host's lines as they come, in place of the terminal. Its signal stops the push. */
+export interface PushReader { readonly line: (line: string) => void; readonly signal: AbortSignal }
+
 /** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
  * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking.
  * One that isn't `watched` ends once its run only waits for a person, as a plain `git push` without a terminal does. */
 export const gitPush = async (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval?: OnPushApproval, watched = true): Promise<PushResult> => {
+  show: boolean, onApproval?: OnPushApproval, watched = true, reader?: PushReader): Promise<PushResult> => {
   // `?`: a host without this repository says so instead of creating it. Only then is origin asked for the project's default branch.
   // One that has it says when the branch this clone calls the default isn't the protected one.
   const attempt = async (branchOf: () => string | undefined, before?: PushClock) => {
     const clock = new PushClock()
     // Beside the question for the branch, so the push hardly waits for it.
     const tracing = traceGit(root, env, line => clock.line(line)), branch = branchOf()
-    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, watched, branch, clock, await tracing, before) }
+    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, watched, branch, clock, await tracing, before, reader) }
   }
   const { clock, result } = await attempt(() => `? ${clonedDefaultBranch(root) ?? ""}`.trim())
   return result.notFound && !result.lines.length ? (await attempt(() => projectDefaultBranch(root, refspecs, new URL(target.remote).origin), clock)).result : result
 }
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval: OnPushApproval | undefined, watched: boolean, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock): Promise<PushResult> => new Promise((resolve, reject) => {
+  show: boolean, onApproval: OnPushApproval | undefined, watched: boolean, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock, reader?: PushReader): Promise<PushResult> => new Promise((resolve, reject) => {
   const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []),
     "-c", `http.${target.remote}.extraHeader=${callsHeader}: 1`, "push", watched ? "--progress" : "--no-progress", target.remote, ...refspecs], { cwd: root, env: trace?.environment ?? env, stdio: ["ignore", "pipe", "pipe"] })
+  reader?.signal.addEventListener("abort", () => child.kill())
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()
@@ -196,7 +200,7 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
       // The waterfall says it (index.ts).
       if (show && !(line?.startsWith("CI ") && clock.checks())) process.stderr.write(segment)
       shown++
-      if (line !== undefined) lines.push(line)
+      if (line !== undefined) { lines.push(line); reader?.line(line) }
       return
     }
     // By its route, which names the run: a request id names only the workflow and step, so a branch's

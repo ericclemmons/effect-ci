@@ -492,15 +492,34 @@ Push: function* () {
 },
 ```
 
-Enter leaves the run waiting. The link opens the run in Cloudflare's dashboard, on
+Enter leaves the run waiting, and the push keeps following it; main already moved, so
+Ctrl-C undoes nothing. Answer it later with `ci approve`, or `ci reject`:
+
+```console
+$ ci approve 99e6ae4
+Approved: Ship it? for 99e6ae4 on main
+99e6ae4 on main: run https://<host>/runs/<run>
+…
+✓ 99e6ae4 on main: checks passed
+```
+
+It uses your sign-in to the host, follows the run to its end, and exits 1 when that fails.
+Without a commit it takes `HEAD`. A run on another branch than the protected one needs
+`--branch <name>`, unless you have it checked out. When a run asked more than one question it answers
+nothing and prints the command for each, such as `ci approve 99e6ae4 'Ship it?'`.
+
+Without the CLI, the link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
-No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
-keeps following it; main already moved, so Ctrl-C undoes nothing.
+No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting.
+`cf` sends the same event, with a sign-in to the Cloudflare account:
+
+```sh
+cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
+```
 
 Without a terminal, as when an agent pushes, the push ends once the run only waits for a person,
 also with `ci push` (in GitHub Actions that one follows the run, as the job's result).
-Its last lines say how to pass on their answer (`cf` needs their Cloudflare sign-in), and
-the one command that follows the run to its end. It fails if the run does:
+Its last lines say what to ask, and the one command that passes on their answer and follows the run:
 
 ```console
 $ git push
@@ -509,8 +528,7 @@ remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   View on Cloudflare: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
 remote: effect-ci: 🤖 99e6ae4 is on main. Its run waits up to 7 days for a person: ask them "Ship it?", and don't answer for them.
-remote: effect-ci:    Only after their yes (for their no, write "no"): cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
-remote: effect-ci:    Then see how it ends: git push https://<host>/git/app.git HEAD:refs/effect-ci/follow/main/<commit>
+remote: effect-ci:    Only after their yes: ci approve 99e6ae4   (their no: ci reject 99e6ae4)
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,
@@ -632,6 +650,7 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
+| `ci approve [<commit>] [<question>] [--branch <branch>] [--to <remote>]` | Pass on a person's yes to the question the commit's run waits on, and follow the run to its end ([approvals](#approvals)). `ci reject` passes on a no. |
 | `ci profile [<run or commit>]` | Show where CI's time went: every call, the commands inside a script with their times, and the time no call covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
 | `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |
 | `ci profile [<run or commit>] [<step>] --format=otlp` | The same run as an OpenTelemetry trace (OTLP JSON), for any viewer that opens one, such as Jaeger: `ci profile --format=otlp > trace.json`. The run, its steps, their calls and the commands inside a script, with OpenTelemetry's own names for CI (`cicd.pipeline.*`), and `effect_ci.reused` and `effect_ci.why`. It is only printed, never sent anywhere. A reused step has only the time it took to find out. |
@@ -646,7 +665,7 @@ the account and the most a project can get.
 | `ci secrets set <NAME> --host <host>` | Set or replace a secret. It asks for the value without showing it, or reads it from stdin: `< token.txt`. `--host` is where it may go, such as `api.example.com`; repeat it for more. |
 | `ci secrets remove <NAME>` | Delete a secret. |
 | `ci teardown [--name <host>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. A host with other projects on it needs `--name`. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
-| `ci --env-file <path> push\|merge\|profile\|doctor\|oidc` | Load host settings from a file. |
+| `ci --env-file <path> push\|merge\|approve\|reject\|profile\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
 | `ci --no-local …` | Keep the global `ci` instead of the project's installed one. |
 
