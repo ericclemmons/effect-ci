@@ -10,7 +10,7 @@ import { answeredLines, artifactsRunId, landPendingMerge, queueRef, startArtifac
 import { commitsChecks } from "./commit-checks.ts";
 import { imageFoundation } from "./dependency-image.ts";
 import { plannedSteps } from "./plan.test-support.ts";
-import { answer, run, WorkspaceContainer, type Platform } from "./standalone-run.test-support.ts";
+import { answer, answering, run, WorkspaceContainer, type Platform } from "./standalone-run.test-support.ts";
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
   ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}};export const waitUntil=()=>{}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as any;
@@ -46,8 +46,8 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   const eventOf = (type: string) => events.get(type) ?? events.set(type, (() => { let send = () => {}; const sent = new Promise<void>(resolve => { send = resolve; }); return { sent, send: () => send() }; })()).get(type)!;
   const branches = new Map<string, object>(), asked: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, (() => {
-    const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state);
-    return Object.assign(state, { latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
+    const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state), push = state.push.bind(state);
+    return Object.assign(state, { push: async (commit: string) => { const before = await push(commit); if (before !== commit && await state.head() === commit) for (const tell of listeners) tell({ head: commit }); return before; }, latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
   })()).get(id)!;
   const status = new Map<string, string>(), created: Started[] = [], plans: string[] = [], keys: string[] = [];
   const workflow = {
@@ -89,7 +89,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
         },
         readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(stepId === "test" ? names : []) : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads, readDirs: [], writes: [] }) });
     } });
-  const answered: Answered = pushed => answer(pushed, platform());
+  const answered: Answered = Object.assign((pushed: Parameters<Answered>[0]) => answer(pushed, platform()), { started: answering(platform()).started! });
   /** The checks of a run the host started. */
   const execute = async ({ id, params }: Started) => {
     const ran: string[] = [];
@@ -107,7 +107,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   return { commit, platform, queue, /** Main's coordinator fails its next call of `method`. */ branchFails: (method: "push") => {
       const [state] = [...branches].filter(([id]) => /branch/.test(id) && /main/.test(id)).map(([, each]) => each as BranchState), works = state!.push.bind(state!);
       state![method] = async () => { state![method] = works; throw Error("the object restarted"); };
-    }, land, execute, live, asked, plans, keys, answered, index, workflow, created, environment,
+    }, land, execute, live, asked, plans, keys, answered, index, workflow, created, environment, status,
     /** Queued, landed, and main's run done. */
     push: async (revision: string) => { const checked = await queue(revision), made = await land(revision); return [checked, made ? await execute(made) : "answered"]; },
     branch: async (revision: string, name = "feature") => { const made = await started(startArtifactsBranchRun(environment, workflow, index, "app", `refs/heads/${name}`, revision, answered)); return made ? execute(made) : "answered"; },
@@ -401,6 +401,42 @@ test("a run asks no check again that its push just asked, and runs what the push
   const again = await asks("2", () => undefined);
   assert.equal(await asks("3", at => at), again - 1);
   assert.equal(await asks("4", at => at - 60_000), again, "a check that waited a minute asks again");
+});
+
+// `test` reads app.txt. The newer push's own run hasn't started yet: a Workflow may wait seconds for that.
+for (const [name, earlier] of [["it never ran", "none"], ["it passed on main", "main"], ["it passed on the branch", "branch"]] as const)
+  test(`a newer push stops a check at work whose file it changed, before its own run starts: ${name}`, async () => {
+    const { commit, push, branch, hold, environment, workflow, index, answered, created, status } = host({ shared: true });
+    if (earlier === "main") await push(commit());
+    if (earlier === "branch") assert.deepEqual(await branch(commit()), ["test"]);
+    const first = commit({ "app.txt": "v2" }), held = hold(first, "test"), older = branch(first);
+    await held.reached;
+    const at = artifactsRunId("app", first);
+    if (earlier !== "none") {
+      await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", commit({ "app.txt": "v2", "README.md": "2" }), answered);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.equal(status.get(at), "running", "it read nothing of what that push changed");
+    }
+    const runs = created.length;
+    await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", commit({ "app.txt": "v3" }), answered);
+    assert.equal(created.length, runs + 1);
+    // Never released: it ends only because it is stopped.
+    await older;
+    assert.equal(status.get(at), "errored");
+  });
+
+test("a commit that lands on main stops no check of main", async () => {
+  const { commit, queue, land, hold, execute, status } = host(), first = commit(), second = commit({ "app.txt": "v2" });
+  await queue(first);
+  const made = await land(first), held = hold(first), older = execute(made!);
+  await held.reached;
+  await queue(second);
+  await land(second);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(status.get(made!.id), "running");
+  held.release();
+  await older;
+  assert.equal(status.get(made!.id), "complete");
 });
 
 /** Pushes a commit to `feature`: its run, and what the push called before that run started. */

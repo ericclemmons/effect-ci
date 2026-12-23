@@ -61,10 +61,12 @@ export const nothingChanged = "checks passed, nothing they read changed", passed
 /** `⚡ lint: reused from 7ffcb8d: inputs unchanged`. */
 export const reusedLine = ({ check, commit, why }: { readonly check: string; readonly commit?: string | undefined; readonly why?: string | undefined }) =>
   `⚡ ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`.replace(/[\r\n]+/g, " ");
+/** Below a check's own line. */
+export const noteLines = (notes: ReadonlyArray<string> = []): ReadonlyArray<string> => notes.map(note => `  ⚠ ${note}`.replace(/[\r\n]+/g, " "));
 /** What a push hears about a commit an earlier run answered: a line for each check, then the commit's own. `said`: lines it heard already. */
 export const answeredLines = (label: string, { reused = [], skipped = [], why }: Pick<AnsweredBy, "reused" | "skipped" | "why">, after = "", said: ReadonlyArray<string> = []): ReadonlyArray<string> => {
   const passed = !reused.length ? why ?? nothingChanged : why?.startsWith("already passed") ? why : ["checks passed", ...skipped].join("; ");
-  return [...reused.map(reusedLine).filter(line => !said.includes(line)), `✓ ${label}: ${passed}${after}`];
+  return [...reused.flatMap(check => said.includes(reusedLine(check)) ? [] : [reusedLine(check), ...noteLines(check.notes)]), `✓ ${label}: ${passed}${after}`];
 };
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
@@ -386,7 +388,8 @@ export async function dispatchArtifactsPush(
   if (refused) return { skipped: refused };
   const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, earlier);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
-  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, treeOf(environment, event.source.repoName, event.payload.after));
+  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await Promise.all([branchStarted(answered, repository, event.payload.ref, event.payload.after),
+    pushedTree(index, event.source.repoName, event.payload.after, treeOf(environment, event.source.repoName, event.payload.after))]);
   return { instanceId: result.instanceId, started: result.started };
 }
 
@@ -488,7 +491,13 @@ export type Asked = MustRun & { readonly startAhead?: (id: string, run: AheadOf)
 export type AheadOf = { readonly comes: Promise<boolean>; readonly based?: Promise<unknown> | undefined };
 const mustRun = (earlier: Asked | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
-export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | Asked | undefined>;
+export type Answered = ((parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | Asked | undefined>) & {
+  /** A branch's run of this commit was made: its older checks that read something it changed stop now, not once that run starts. */
+  readonly started?: (pushed: { readonly repository: string; readonly ref: string; readonly revision: string }) => Promise<unknown> };
+
+/** Best effort: the run tells its branch itself once it starts. */
+const branchStarted = async (answered: Answered | undefined, repository: string, ref: string, revision: string) =>
+  answered?.started?.({ repository, ref, revision }).catch(error => console.warn("[artifacts-run] its branch wasn't told", { revision, error: String(error) }));
 
 /** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
@@ -501,7 +510,7 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, earlier);
-  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, treeOf(environment, repo, revision));
+  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await Promise.all([branchStarted(answered, at.remote, ref, revision), pushedTree(index, repo, revision, treeOf(environment, repo, revision))]);
   return "retry" in result ? undefined : result;
 };
 
@@ -545,10 +554,12 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
 };
 
 /** Whether a run passed, failed, or is still going. */
-export const runOutcome = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
-  const state = await runState(workflow, instanceId);
-  return state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
-};
+export const outcomeOf = (state: string | undefined) =>
+  state === "complete" ? "passed" : state === "errored" || state === "terminated" ? "failed" : "running";
+
+/** Whether there may be such a run: false only when the platform says there is none. */
+export const mayExist = async (workflow: Workflow<WorkflowParameters>, instanceId: string) =>
+  workflow.get(instanceId).then(() => true, error => !/not.found/i.test(String(error)));
 
 /** Whether a run is over, however it ended, or is gone. Throws when it can't tell: a run that may still
  * deploy never counts as over. */
@@ -564,7 +575,7 @@ export const runEnded = async (workflow: Workflow<WorkflowParameters>, instanceI
   return ["complete", "errored", "terminated"].includes(status);
 };
 
-/** runOutcome, telling a run paused on `waitForEvent` (an approval) from one still working. */
+/** `outcomeOf`, telling a run paused on `waitForEvent` (an approval) from one still working. */
 export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceId: string) => {
   const state = await runState(workflow, instanceId);
   // No such run (retention, a deleted instance) never finishes: it failed.

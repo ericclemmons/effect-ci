@@ -1,7 +1,7 @@
 // The Slack run card both Slack integrations draw: the run's progress and where
-// it came from, the step list and any approval buttons. `effect-ci/slack` puts them in
-// one message; the hosted GitHub app (packages/github-cloudflare/src/run-card.ts) puts
-// the list and the buttons in a thread reply.
+// it came from, and any approval buttons. Both keep one message in the channel and the steps
+// in its thread. `effect-ci/slack` has the buttons in the channel message; the hosted GitHub
+// app (packages/github-cloudflare/src/run-card.ts) has them in the thread.
 
 export type SlackBlock = Readonly<Record<string, unknown>>
 export type CardPhase = "running" | "waiting" | "success" | "failure"
@@ -95,13 +95,6 @@ export const checklistBlocks = (lines: ReadonlyArray<string>, empty = "Preparing
   blocks.push({ type: "section", text: { type: "mrkdwn", text: section || empty, verbatim: true } })
   return blocks
 }
-
-/** A step-list line: `2. ✅ build`, `3. ⏳ *Ship it?* — waiting` (the current one is bold), `4. ○ deploy` (still to come). */
-export const checklistLine = (index: number, status: CardStatus, label: string, current = false): string =>
-  `${index + 1}. ${stepLine(status, label, current)}`
-/** The same without its number, for a list that leaves steps out. */
-export const stepLine = (status: CardStatus, label: string, current = false): string =>
-  `${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
 
 /** The question a run waits on, and its buttons. */
 export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>): Array<SlackBlock> => [
