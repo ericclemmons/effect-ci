@@ -101,7 +101,7 @@ failed one `× <step>  <time>  failed`.
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
 - `timeMs` is where a step's time went: its commands (`exec`), effect-ci's own work for it (`effectCi`: comparing and recording what it read), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
-  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`, or `only the commit id changed` since `run.commit`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push.
+  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`, or `only the commit id changed` since `run.commit`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push. `last`: its run waits for a person, and how to go on.
 - A failed run has `error`, with the command, its exit code and the end of its output.
 - `more` prints the same with every call and its time. A command has its `script`: the `text` and `file` of the `package.json` script it runs, and `parts`,
   the commands in it joined by `&&`, `||` or `;`, as they are written there. A part has `startMs` and `endMs` when its process was seen: not one the shell runs itself (`cd`),
@@ -487,7 +487,8 @@ a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
-Without a terminal, as when an agent pushes, the push ends once the run only waits for a person.
+Without a terminal, as when an agent pushes, the push ends once the run only waits for a person,
+also with `ci push` (in GitHub Actions that one follows the run, as the job's result).
 Its last lines say how to pass on their answer (`cf` needs their Cloudflare sign-in), and
 the one command that follows the run to its end. It fails if the run does:
 

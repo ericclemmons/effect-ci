@@ -157,7 +157,7 @@ const runtime = async () => {
 const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => Promise<Response> }, ref: string, after: string,
   onLine?: (text: string) => void, headers: Record<string, string> = {}, leaveAt?: RegExp) => {
   const zero = "0".repeat(40);
-  const command = pkt(`${zero} ${after} ${ref}\0 report-status side-band-64k quiet object-format=sha1 agent=git/2.50\n`);
+  const command = pkt(`${zero} ${after} ${ref}\0 report-status side-band-64k${headers["effect-ci-calls"] ? "" : " quiet"} object-format=sha1 agent=git/2.50\n`);
   const body = new Uint8Array([...command, ...new TextEncoder().encode("0000PACK")]);
   const started = Date.now();
   const response = await host.dispatchFetch("https://host.invalid/git/app.git/git-receive-pack", { method: "POST", body, headers });
@@ -231,7 +231,7 @@ test("in workerd, a run that waits for approval streams the request; its answer 
   const { lines, report } = await push(host, "refs/heads/release", "d".repeat(40), text => {
     const marker = text.match(/^effect-ci: ::effect-ci-push-approval::(\{.*\})$/)?.[1];
     if (marker) answered.push(host.dispatchFetch(JSON.parse(marker).url, { method: "POST", body: JSON.stringify({ decision: "approved" }) }));
-  }, { "effect-ci-calls": "1" }); // As `ci push`: only it gets the line for machines.
+  }, { "effect-ci-calls": "1" }); // As `ci push` in a terminal: only it gets the line for machines.
   const shown = lines.map(line => line.text).join("\n");
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/release"], shown);
   assert.equal(answered.length, 1, shown);

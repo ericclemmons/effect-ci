@@ -377,7 +377,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
 }): Promise<Response> {
   const received = Date.now();
   const { updates, capabilities, shallow, pack } = parseReceivePack(body);
-  const ran = new RunSteps(), context = { ...given, ran, unwatched: capabilities.includes("quiet") && !given.tellCalls, last: [] as string[] };
+  const ran = new RunSteps(), context = { ...given, ran, unwatched: capabilities.includes("quiet"), last: [] as string[] };
   const { repo, defaultBranch } = context;
   if (!updates.length) return receivedNothing();
   const protectedRef = `refs/heads/${defaultBranch}`;
@@ -509,9 +509,10 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     const made = context.calls?.log("POST git-receive-pack", { stored: stored - received });
     // First: a `ci push` that has it shows its own end.
     if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200), ended,
-      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
+      ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(context.last.length ? { last: context.last } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
     if (checked && !context.last.length) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
-    [...failed, ...context.last].forEach(progress);
+    // How to go on: a `ci push` prints it after its own end.
+    [...failed, ...(made && context.tellCalls ? [] : context.last)].forEach(progress);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 
@@ -739,6 +740,10 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
     const asks = left();
     if (leave && asks.length) {
       waits.stop();
+      // Whatever the answer, that run fails.
+      if (failures.size) progress(`✗ ${label}: checks failed: ${[...failures].join(", ")}`);
+      // `ci push` lists what its runs asked.
+      if (context.tellCalls) for (const approval of asks) progress(`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, left: true })}`);
       context.last?.push(...leavingLines(asks, leave, context.url));
       return "waiting" as const;
     }

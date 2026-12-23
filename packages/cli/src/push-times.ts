@@ -12,7 +12,7 @@ export interface PushTimes {
 }
 
 interface HostCalls { readonly received: number; readonly answered: number; readonly calls: ReadonlyArray<{ readonly where: Where; readonly name: string; readonly start: number; readonly end: number }>
-  readonly ended?: number; readonly ran?: PushedChecks["ran"]; readonly notes?: ReadonlyArray<string>; readonly earlier?: string; readonly commit?: string }
+  readonly ended?: number; readonly ran?: PushedChecks["ran"]; readonly notes?: ReadonlyArray<string>; readonly last?: ReadonlyArray<string>; readonly earlier?: string; readonly commit?: string }
 
 /** What the host's runs of a push did (apps/effect-ci/src/run-steps.ts), on its clock. */
 export interface PushedChecks {
@@ -21,6 +21,8 @@ export interface PushedChecks {
   readonly ran: { readonly runs: ReadonlyArray<string>; readonly containers: number; readonly steps: ReadonlyArray<HostStep> }
   /** What it said about the push itself. */
   readonly notes?: ReadonlyArray<string>
+  /** Its run waits for a person: how to go on. */
+  readonly last?: ReadonlyArray<string>
   /** The earlier run that answered the push: nothing ran. */
   readonly earlier?: string
   /** Its commit, when only the commit id changed since. */
@@ -98,8 +100,8 @@ export class PushClock {
 
   /** Undefined from a host that is older than this. */
   checks(): PushedChecks | undefined {
-    const { answered, ended, ran, notes, earlier, commit } = this.#host ?? {}
-    return answered !== undefined && ended !== undefined && Array.isArray(ran?.steps) ? { stored: answered, ended, ran, ...(notes ? { notes } : {}), ...(earlier ? { earlier } : {}), ...(commit ? { commit } : {}) } : undefined
+    const { answered, ended, ran, notes, last, earlier, commit } = this.#host ?? {}
+    return answered !== undefined && ended !== undefined && Array.isArray(ran?.steps) ? { stored: answered, ended, ran, ...(notes ? { notes } : {}), ...(last ? { last } : {}), ...(earlier ? { earlier } : {}), ...(commit ? { commit } : {}) } : undefined
   }
 
   /** Undefined when the host never said it has the code. `before`: an earlier try of the same push. */
