@@ -1089,8 +1089,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     const hostEnvironment = await this.processEnvironment(command, cwd)
     const environment = bindings || (processVisible && Object.keys(processVisible).length)
       ? { ...hostEnvironment, ...processVisible, ...bindings } : hostEnvironment
+    // A placeholder in the output says what went wrong, and gives nothing away.
     const secrets = [...this.secretValues(), ...Object.entries(providedEnvironment ?? {})
-      .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value ? [value] : [])]
+      .flatMap(([name, value]) => /TOKEN|SECRET|PASSWORD/.test(name) && value && value !== `effect-ci-secret-${name}-end` ? [value] : [])]
       .filter(value => value.length >= 4).concat(Object.values(bindings ?? {}).filter(Boolean)).sort((a, b) => b.length - a.length)
     const redact = (text: string) => secrets.reduce((result, value) => result.replaceAll(value, "[REDACTED]"), text)
     /** Its stderr, then what the host has to say. */

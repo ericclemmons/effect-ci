@@ -25,7 +25,7 @@ import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
 import { handedSecrets, hostSecrets } from "./host-secrets.ts";
-import { unreadableHosts } from "./secret-proxy.ts";
+import { storedSecrets } from "./secret-proxy.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
 import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
@@ -314,6 +314,9 @@ async function route(request: Request, environment: Environment, context: Execut
     if (path === "/images" && access && request.method === "GET") return Response.json(await imageStore(context.exports).builtImages());
     // What this month's Containers cost, and the budget (spend.ts).
     if (path === "/budget" && access && request.method === "GET") return Response.json(await containerBudget(context.exports).budget());
+    // The names of its secrets and the hosts each may go to (ci secrets), never a value.
+    if (path === "/secrets" && access && request.method === "GET")
+      return Response.json(Object.entries(storedSecrets(environment)).map(([name, { hosts }]) => ({ name, hosts })));
     // What a branch's coordinator decided, in order: which checks a new commit cancelled, kept or reused.
     if (path === "/timeline" && access && request.method === "GET") {
       const url = new URL(request.url);
@@ -397,8 +400,7 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   const landed = needsLanded(secrets) && await (remote?.event ? landedEventRun : hostLandedRun)(environment, exports, parameters);
   const held = runSecrets(hostSecrets(environment), landed);
   const deploys = deployTokenFor(environment, { landed, ...(parameters.ref ? { ref: parameters.ref } : {}), event: remote?.event, queue: remote?.queue });
-  const unreadable = unreadableHosts(environment);
-  return Object.fromEntries(secrets.map(name => [name, unreadable.includes(name) ? "\0unreadable hosts" : name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
+  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
     : held[name] ?? (isWithheld(environment)(name) ? "\0withheld" : null)]));
 };
 /** Whether this host has `name`: a run that doesn't get it then isn't allowed to, which is not the same as nobody having set it. */
@@ -873,7 +875,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // build runs in the default image plus Docker Engine.
     container: (environment, parameters) => hostContainer(environment, parameters),
     // Only the project's commands (its plan and checks) see the push event, the operator's
-    // `EFFECT_CI_SECRET_*` secrets (host-secrets.ts) and, on a deploy ref with an
+    // secrets (host-secrets.ts) and, on a deploy ref with an
     // issuer configured, a short-lived Cloudflare deploy token.
     // Each secret is listed in EFFECT_CI_ENV, so `CI.env(NAME)` passes it to the commands after
     // it in one step and the CLI withholds it from every other command.
@@ -894,7 +896,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
             { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed }, minting(run.exports));
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
             ...grantedSecrets({ ...runSecrets(handedSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
-              isWithheld(environment as unknown as Environment), unreadableHosts(environment)) };
+              isWithheld(environment as unknown as Environment)) };
         })(),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},

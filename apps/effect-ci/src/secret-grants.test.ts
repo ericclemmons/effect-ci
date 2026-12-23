@@ -17,11 +17,6 @@ test("a command gets only the secrets it is granted, each one allowed for CI.env
     { CLOUDFLARE_API_TOKEN: "cf-canary", NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "CLOUDFLARE_API_TOKEN,NPM_TOKEN", EFFECT_CI_ENV_UNSET: "OTHER" });
 });
 
-test("a secret whose list of hosts can't be read goes to no command: never raw, and never as one nobody set", () => {
-  const given = grantedSecrets(secrets, ["NPM_TOKEN", "SLACK_TOKEN"], name => name in secrets, ["SLACK_TOKEN"]);
-  assert.deepEqual(given, { NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "NPM_TOKEN", EFFECT_CI_ENV_UNREADABLE_HOSTS: "SLACK_TOKEN" });
-});
-
 test("the host mints a deploy token only for a command granted it", () => {
   assert.equal(grantsDeployToken([]), false);
   assert.equal(grantsDeployToken(["NPM_TOKEN"]), false);
@@ -39,21 +34,22 @@ test("the host's own deploy credentials (HOST_*) reach only a run of a commit th
   assert.equal(needsLanded(["CLOUDFLARE_API_TOKEN"]), true);
 });
 
-test("a whole run: no Container is handed a secret whose list of hosts can't be read", async () => {
+test("a whole run: the Container is handed a placeholder, never the value, and nothing for a secret `ci secrets` didn't store", async () => {
   const plan = () => JSON.stringify({ plan: { plan: { nodes: [{ id: "notify", target: "notify", dependencies: [], after: [], secrets: ["API_TOKEN"] }],
     next: { asked: ["notify"], passes: true, checks: [{ id: "notify", after: [], runs: ["notify"] }] } } } });
-  const handed = async (hosts?: string) => {
+  const handed = async (stored?: string) => {
     const calls: string[] = [];
-    await run({ ref: "refs/heads/main" }, { plan, environment: { EFFECT_CI_SECRET_API_TOKEN: "api-canary", ...(hosts === undefined ? {} : { EFFECT_CI_SECRET_HOSTS_API_TOKEN: hosts }) },
+    await run({ ref: "refs/heads/main" }, { plan, environment: stored === undefined ? {} : { EFFECT_CI_SECRET_API_TOKEN: stored },
       onContainer: (_name, method, args) => { calls.push(`${method} ${JSON.stringify(args)}`); } });
-    return calls.filter(call => call.startsWith("launchCheck")).join("\n");
+    return calls.join("\n");
   };
-  assert.match(await handed(), /"API_TOKEN":"api-canary"/, "no list: raw, as its owner chose");
   // The Container's Object fills it in. The Workflow never sends the value: just after a change, the two may have different ones.
-  const listed = await handed("api.example.com");
+  const listed = await handed(JSON.stringify({ value: "api-canary", hosts: ["api.example.com"] }));
   assert.match(listed, /"API_TOKEN":"effect-ci-secret-API_TOKEN-end"/);
   assert.doesNotMatch(listed, /api-canary/);
-  const refused = await handed("https://api.example.com");
-  assert.match(refused, /"EFFECT_CI_ENV_UNREADABLE_HOSTS":"API_TOKEN"/);
-  assert.doesNotMatch(refused, /api-canary/);
+  for (const stored of [undefined, "api-canary"]) {
+    const none = await handed(stored);
+    assert.match(none, /"EFFECT_CI_ENV_UNSET":"API_TOKEN"/, "its step fails and names it");
+    assert.doesNotMatch(none, /api-canary/);
+  }
 });

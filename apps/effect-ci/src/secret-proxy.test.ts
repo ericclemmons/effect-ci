@@ -1,35 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { refuseUnreadableHosts, SecretProxy, secretHosts, secretPlaceholder, unreadableHosts } from "./secret-proxy.ts";
+import { SecretProxy, secretPlaceholder, storedSecret, storedSecrets } from "./secret-proxy.ts";
 
 const placeholder = secretPlaceholder("GITHUB_TOKEN");
 const proxy = (calls: Request[]) => new SecretProxy([{ name: "GITHUB_TOKEN", value: "ghp_private", hosts: ["api.github.com", "github.com"] }],
   async request => { calls.push(request); return new Response("ok"); });
 
-test("the operator lists each secret's hosts; the host's own deploy hosts and malformed names never count", () => {
-  assert.deepEqual(secretHosts({
-    EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN: "api.github.com, GitHub.com github.com",
-    EFFECT_CI_SECRET_HOSTS_CF: "api.cloudflare.com",
-    EFFECT_CI_SECRET_HOSTS_BAD: "https://evil.example/ localhost",
-    EFFECT_CI_SECRET_GITHUB_TOKEN: "ghp_private",
-  }), { GITHUB_TOKEN: ["api.github.com", "github.com"] });
-});
-
-test("a list of hosts nobody can read is known as one, and setup refuses it", () => {
-  const unreadable = ["https://api.example.com", "api.example.com/v1", "localhost", "*.example.com", "api.cloudflare.com", "", " "];
-  for (const value of unreadable) {
-    assert.deepEqual(unreadableHosts({ EFFECT_CI_SECRET_HOSTS_API_TOKEN: value }), ["API_TOKEN"], value);
-    assert.throws(() => refuseUnreadableHosts({ EFFECT_CI_SECRET_HOSTS_API_TOKEN: value }), /^Error: EFFECT_CI_SECRET_HOSTS_API_TOKEN can't be used, so nothing was changed: .*\n  EFFECT_CI_SECRET_HOSTS_API_TOKEN="api\.example\.com"$/s);
-  }
-  // One that can be read still counts on the host; setup wants all of them right.
-  const both = { EFFECT_CI_SECRET_HOSTS_API_TOKEN: "api.example.com https://other.example.com" };
-  assert.deepEqual(unreadableHosts(both), []);
-  assert.throws(() => refuseUnreadableHosts(both), /it holds something that isn't a plain host name/);
-  const fine = { EFFECT_CI_SECRET_HOSTS_API_TOKEN: "API.example.com, other.example.com\n", EFFECT_CI_SECRET_RAW: "https://a-value.example/", EFFECT_CI_SECRET_HOST_NAME: "" };
-  assert.deepEqual(unreadableHosts(fine), []);
-  refuseUnreadableHosts(fine);
-  // The deploy proxy keeps the Cloudflare token out of the container, whatever its list says.
-  assert.deepEqual(unreadableHosts({ EFFECT_CI_SECRET_HOSTS_CLOUDFLARE_API_TOKEN: "api.cloudflare.com" }), []);
+test("a secret is only what `ci secrets` stored: a value and the hosts it may go to", () => {
+  const stored = { value: "ghp_private", hosts: ["api.github.com", "github.com"] };
+  assert.deepEqual(storedSecrets({ EFFECT_CI_SECRET_GITHUB_TOKEN: JSON.stringify(stored), EFFECT_CI_SECRET_RAW: "a raw value", EFFECT_CI_BUDGET: JSON.stringify(stored) }), { GITHUB_TOKEN: stored });
+  for (const text of [undefined, "", "null", "[]", '{"value":"x"}', '{"value":"","hosts":["api.github.com"]}', '{"value":"x","hosts":[]}', '{"value":"x","hosts":["https://api.github.com"]}',
+    '{"value":"x","hosts":["api.github.com","localhost"]}', '{"value":"x","hosts":["api.cloudflare.com"]}']) assert.equal(storedSecret(text), undefined, String(text));
 });
 
 test("the placeholder becomes the secret only on HTTPS to the secret's own hosts", async () => {
@@ -93,7 +74,7 @@ test("the output names a secret that went to a host it isn't for, and one that a
   await proxy.fetch(new Request("https://other.example.com/", { headers: { authorization: `Bearer ${secretPlaceholder("API_TOKEN")}` } }));
   assert.equal(calls[0]!.headers.get("authorization"), `Bearer ${secretPlaceholder("API_TOKEN")}`);
   const [wrongHost, unused, ...more] = proxy.notes(true);
-  assert.match(wrongHost!, /^API_TOKEN went to other\.example\.com as a placeholder: it may only go to api\.example\.com\. To let it go to another host too: /);
+  assert.match(wrongHost!, /^API_TOKEN went to other\.example\.com as a placeholder: it may only go to api\.example\.com\. To let it go to another host too, set it again: ci secrets set API_TOKEN --host api\.example\.com --host <other host>$/);
   assert.match(unused!, /^OTHER is a placeholder in this step, and no request took it to other\.example\.com over HTTPS\. /);
   assert.deepEqual(more, []);
   assert.doesNotMatch(proxy.notes(true).join(), /the-value|other-value/);

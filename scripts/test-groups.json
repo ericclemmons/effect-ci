@@ -42,6 +42,7 @@
     "apps/effect-ci/src/runner-webhook.test.ts",
     "apps/effect-ci/src/secret-grants.test.ts",
     "apps/effect-ci/src/secret-proxy.test.ts",
+    "apps/effect-ci/src/secrets-command.test.ts",
     "apps/effect-ci/src/secrets-end-to-end.test.ts",
     "apps/effect-ci/src/showcase-check-policy.test.ts",
     "apps/effect-ci/src/showcase-modeled-repair.test.ts",

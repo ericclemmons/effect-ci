@@ -51,7 +51,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   } as never;
   const index = Object.fromEntries(["runFor", "setRunFor", "landed", "setLanded", "landings", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing", "answeredBy", "setAnswered", "setPendingMerge", "takePendingMerge"]
     .map(name => [name, store[name].bind(store)])) as unknown as Required<RunIndex> & { endPlan(repo: string, ref: string, run: string): Promise<void>; keptPlan(repo: string, ref: string): Promise<{ readonly commit: string } | undefined>; keepPlan(repo: string, ref: string, plan: object): Promise<void> };
-  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one" };
+  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: JSON.stringify({ value: "one", hosts: ["api.example.com"] }) };
   const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}), ...first }, ...(two ? [{ id: "lint", target: "lint", dependencies: [], after: [] }] : []), ...(shared ? [] : [
     { id: "ship", target: "ship", dependencies: [], after: ["test"], secrets: ["TOKEN"], ...skipped }, { id: "smoke", target: "smoke", dependencies: [], after: ["ship"], ...skipped }])]) });
   const onlyOnMain = { condition: { _tag: "ref", oneOf: [main] } };

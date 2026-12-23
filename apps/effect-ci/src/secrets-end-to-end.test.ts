@@ -1,4 +1,4 @@
-// A secret with hosts, from the host's Worker to a real process and back out: the real WorkspaceContainer in workerd.
+// A secret, from the host's Worker to a real process and back out: the real WorkspaceContainer in workerd.
 // Only the Container is this computer: its processes are real, and their HTTPS goes where the Container's would.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -120,7 +120,7 @@ test("a real process never holds the secret; only its own host gets it, a redire
   const directory = await realpath(await mkdtemp(join(tmpdir(), "effect-ci-secrets-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, "network.mjs"), network);
-  const listed = (value: string) => ({ EFFECT_CI_SECRET_API_TOKEN: value, EFFECT_CI_SECRET_HOSTS_API_TOKEN: "api.example.com" });
+  const listed = (value: string) => ({ EFFECT_CI_SECRET_API_TOKEN: JSON.stringify({ value, hosts: ["api.example.com"] }) });
   const seen: Seen[] = [], first = await host(directory, seen, listed("first-canary"));
   t.after(first.close);
   const step = `import { execSync } from "node:child_process"; import { writeFileSync } from "node:fs";
@@ -143,7 +143,7 @@ test("a real process never holds the secret; only its own host gets it, a redire
   assert.ok(files.some(text => text.includes("effect-ci-secret-API_TOKEN-end")), "the step's environment is in a file");
   assert.doesNotMatch([...files, ran.stdout, ran.stderr].join("\n"), /first-canary/);
 
-  // Changed. The run's Workflow may still have the old value, or none with hosts yet: the process gets neither.
+  // Changed. The run's Workflow may still have the old value, or hand over the value itself: the process gets neither.
   const second = await host(directory, seen, listed("second-canary"));
   t.after(second.close);
   for (const handed of [{ API_TOKEN: "first-canary" }, { API_TOKEN: "second-canary" }, { API_TOKEN: "effect-ci-secret-API_TOKEN-end" }]) {
@@ -157,6 +157,14 @@ test("a real process never holds the secret; only its own host gets it, a redire
   assert.equal(seen[0]!.authorization, "Bearer second-canary", "also when the host restarts while the step runs");
   // Nothing took it to its host: a failed step says so, a passing one doesn't.
   const lost = await second.run(`await fetch("https://unlisted.example.com/", { headers: { authorization: process.env.API_TOKEN } }); process.exit(1)`);
-  assert.match(lost.stderr, /effect-ci: API_TOKEN is a placeholder in this step, and no request took it to api\.example\.com over HTTPS\. To let it go to another host too: /);
+  assert.match(lost.stderr, /effect-ci: API_TOKEN is a placeholder in this step, and no request took it to api\.example\.com over HTTPS\. To let it go to another host too, set it again: ci secrets set API_TOKEN --host api\.example\.com --host <other host>\n/);
   assert.equal((await second.run("console.log(1)")).stderr, "");
+
+  // Removed: the step has nothing, and an old placeholder is worth nothing. That it fails by name: secret-grants.test.ts, project-env.test.ts.
+  const third = await host(directory, seen, {});
+  t.after(third.close);
+  assert.match((await third.run("console.log(process.env.API_TOKEN)")).stdout, /^undefined/);
+  seen.length = 0;
+  await third.run(step, { API_TOKEN: "effect-ci-secret-API_TOKEN-end" });
+  assert.equal(at("https://api.example.com/user")[0]!.authorization, "Bearer effect-ci-secret-API_TOKEN-end");
 });

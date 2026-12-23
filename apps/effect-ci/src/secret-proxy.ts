@@ -1,55 +1,45 @@
-// Workflow secrets that never enter the container. The operator lists the hosts a secret is
-// for (`EFFECT_CI_SECRET_HOSTS_GITHUB_TOKEN=api.github.com github.com`); every process then
-// sees only `effect-ci-secret-GITHUB_TOKEN-end`, and the host's outbound HTTPS proxy puts the real
-// value in place of that placeholder on requests to those hosts, and no others: in every header
-// and in the address, never in the body. Sent anywhere else, the placeholder is useless. A secret with no hosts listed stays a raw environment
-// variable, as on a GitHub runner: the operator's explicit opt-in. One whose list can't be
-// read goes to no step (`unreadableHosts`), and `ci setup` refuses such a list.
+// Secrets that never enter the container. `ci secrets set GITHUB_TOKEN --host api.github.com` stores one Worker secret,
+// `EFFECT_CI_SECRET_<NAME>`: the value and the hosts it may go to. Every process sees only the placeholder
+// `effect-ci-secret-GITHUB_TOKEN-end`, and the host's outbound HTTPS proxy puts the real value in its place on requests to
+// those hosts, and no others: in every header and in the address, never in the body. Sent anywhere else, the placeholder
+// is useless.
 
-const hostsPrefix = "EFFECT_CI_SECRET_HOSTS_";
+export const secretPrefix = "EFFECT_CI_SECRET_";
+/** What says that a host reads secrets in this form: an older one would hand its steps the whole text (secrets.ts). */
+export const secretForm = "hosts";
 const hostname = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-/** The host's own deploy proxy answers these (deployment-proxy.ts): no workflow secret can claim them. */
-const reservedHosts = new Set(["api.cloudflare.com", "registry.cloudflare.com"]);
+/** The host's own deploy proxy answers these (deployment-proxy.ts): no secret can claim them. */
+export const reservedHosts: ReadonlySet<string> = new Set(["api.cloudflare.com", "registry.cloudflare.com"]);
+export const isHostName = (host: string): boolean => hostname.test(host);
+
+/** One secret, as `ci secrets` stores it. */
+export interface StoredSecret { readonly value: string; readonly hosts: ReadonlyArray<string> }
+
+/** Undefined for anything `ci secrets` didn't write: no step gets that, not even its placeholder. */
+export const storedSecret = (text: unknown): StoredSecret | undefined => {
+  let read: Partial<StoredSecret> | null;
+  try { read = typeof text === "string" ? JSON.parse(text) as Partial<StoredSecret> | null : null; } catch { return undefined; }
+  if (typeof read?.value !== "string" || !read.value || !Array.isArray(read.hosts)) return undefined;
+  const hosts = read.hosts.filter(host => typeof host === "string" && isHostName(host) && !reservedHosts.has(host));
+  return hosts.length && hosts.length === read.hosts.length ? { value: read.value, hosts } : undefined;
+};
+
+/** Every secret `ci secrets` stored on this host, by name. */
+export const storedSecrets = (environment: object): Record<string, StoredSecret> =>
+  Object.fromEntries(Object.entries(environment).flatMap(([key, text]) => {
+    const name = key.slice(secretPrefix.length), secret = key.startsWith(secretPrefix) && /^[A-Z_][A-Z0-9_]*$/.test(name) ? storedSecret(text) : undefined;
+    return secret ? [[name, secret]] : [];
+  }));
 
 /** A name holds no `-`, so one placeholder is never part of another (API and API_KEY). */
 export const secretPlaceholder = (name: string) => `effect-ci-secret-${name}-end`;
 
-const listed = (value: string) => [...new Set(value.toLowerCase().split(/[\s,]+/).filter(Boolean))];
-const usable = (host: string) => hostname.test(host) && !reservedHosts.has(host);
-/** Every `EFFECT_CI_SECRET_HOSTS_NAME` the operator set, with the hosts in it that can be read. */
-const hostLists = (environment: object): ReadonlyArray<readonly [name: string, hosts: ReadonlyArray<string>]> =>
-  Object.entries(environment).flatMap(([key, value]) => key.startsWith(hostsPrefix) && typeof value === "string"
-    ? [[key.slice(hostsPrefix.length), listed(value).filter(usable)] as const] : []);
-
-/** `{ NAME: [host, …] }` for every `EFFECT_CI_SECRET_HOSTS_NAME` with a host that can be read. */
-export const secretHosts = (environment: object): Record<string, ReadonlyArray<string>> =>
-  Object.fromEntries(hostLists(environment).filter(([, hosts]) => hosts.length));
-
-/** The secrets whose list of hosts names none that can be read (`https://api.example.com`). No step gets one: raw is only
- * for a secret nobody listed hosts for. Not the Cloudflare token: the deploy proxy keeps that one out whatever its list says. */
-export const unreadableHosts = (environment: object): ReadonlyArray<string> =>
-  hostLists(environment).filter(([name, hosts]) => !hosts.length && name !== "CLOUDFLARE_API_TOKEN").map(([name]) => name);
-
-/** `ci setup` stops here, before it changes anything, when a list of hosts holds anything but host names. It never prints
- * what it found: that may hold a password, or be the secret itself. */
-export const refuseUnreadableHosts = (environment: object): void => {
-  for (const [key, value] of Object.entries(environment)) {
-    if (!key.startsWith(hostsPrefix) || typeof value !== "string") continue;
-    const hosts = listed(value), wrong = hosts.find(host => !usable(host));
-    if (hosts.length && wrong === undefined) continue;
-    const why = wrong === undefined ? "it is empty" : reservedHosts.has(wrong) ? `${wrong} is only for the host's own deploys, whose token a step gets with CI.env("CLOUDFLARE_API_TOKEN")` : "it holds something that isn't a plain host name";
-    throw Error(`${key} can't be used, so nothing was changed: ${why}. Write only host names, with a space between two:\n  ${key}="api.example.com"`);
-  }
-};
-
-export interface WithheldSecret {
+export interface WithheldSecret extends StoredSecret {
   readonly name: string;
-  readonly value: string;
-  readonly hosts: ReadonlyArray<string>;
 }
 
 /** How the operator lets a secret go to one more host. */
-const allow = ({ name, hosts }: WithheldSecret) => `To let it go to another host too: EFFECT_CI_SECRET_HOSTS_${name}="${hosts.join(" ")} other.example.com" ci setup`;
+const allow = ({ name, hosts }: WithheldSecret) => `To let it go to another host too, set it again: ci secrets set ${name} ${[...hosts, "<other host>"].map(host => `--host ${host}`).join(" ")}`;
 
 /** `value` as it can stand in an address. One copied from an address (`abc%3D`) stays as it is. */
 const inPath = (value: string) => /^(?:[\w.~!$'()*,;:@&=+/-]|%[0-9A-Fa-f]{2})*$/.test(value) ? value : encodeURI(value).replace(/[?#]/g, encodeURIComponent);

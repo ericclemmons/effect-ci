@@ -42,16 +42,16 @@ export interface HostBudget extends Partial<BudgetStatus> {
   readonly change: string
 }
 
-/** What the host itself says (`GET /budget`), with the agent token setup wrote. */
-const ask = async (host: string): Promise<BudgetStatus | "older" | undefined> => {
+/** What the host itself says to a GET, with the agent token setup wrote. Undefined: this computer has none, or it didn't answer. */
+export const askHost = async <T>(host: string, path: string): Promise<T | "older" | undefined> => {
   const file = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "effect-ci", `${host}.env`)
   if (!existsSync(file)) return undefined
   const { EFFECT_CI_REMOTE_URL: url, CF_ACCESS_CLIENT_ID: id, CF_ACCESS_CLIENT_SECRET: secret } = parseEnv(readFileSync(file, "utf8"))
   if (!url || !id || !secret) return undefined
-  const response = await fetch(new URL("/budget", url), { redirect: "manual", signal: AbortSignal.timeout(10_000),
+  const response = await fetch(new URL(path, url), { redirect: "manual", signal: AbortSignal.timeout(10_000),
     headers: { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } }).catch(() => undefined)
   if (response?.status === 404) return "older"
-  return response?.ok ? await response.json() as BudgetStatus : undefined
+  return response?.ok ? await response.json() as T : undefined
 }
 
 /** The day the account's billing month starts, by its Workers plan. The `cf` login can read it; an API token may not. */
@@ -74,7 +74,7 @@ export const hostBudget = async (host: string, budget?: number | "off", options:
     const login = await cloudflareLogin()
     refuseElsewhere(login, options.project, await hostOrigin(login, host), "setup")
   }
-  const now = await ask(host)
+  const now = await askHost<BudgetStatus>(host, "/budget")
   if (now === "older") {
     if (budget === undefined) return { host, changed: false, change: budgetCommand(host, undefined) }
     throw Error(`Host ${host} is older than budgets. Nothing was changed. Update it, then set the budget:\n  ci setup --name ${host}`)

@@ -33,7 +33,7 @@ import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, me
 import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
-import { refuseUnreadableHosts } from "./src/secret-proxy.ts"
+import { secretForm, secretPrefix } from "./src/secret-proxy.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
 import { keepSettings, liveHost, refuseOlder, runsInProgress } from "./live-settings.ts"
 import { confirmOperators, keepOperators, prepareLogins, wantedPeople, type Ask, type SignIn } from "./sign-in.ts"
@@ -87,7 +87,8 @@ const hostVersion = (source: HostSource): string => {
  * host's names that its state doesn't show to be its own, the state is of a host in another account, or the host
  * isn't `project`'s to set up. */
 export const prepareDeployment = async (options: { readonly host?: boolean; readonly source?: HostSource; readonly takeNothingOver?: boolean; readonly project?: HostProject | undefined; readonly budget?: number | "off" | undefined } = {}) => {
-  if (options.host) refuseUnreadableHosts(process.env)
+  const given = options.host ? Object.keys(process.env).find(name => name.startsWith(secretPrefix)) : undefined
+  if (given) throw Error(`Setup takes no secrets, so nothing was changed. Take ${given} out of the environment, and once the host is up:\n  ci secrets set <name> --host <where it may go>`)
   const login = await cloudflareLogin(), givenToken = !!process.env.CLOUDFLARE_API_TOKEN
   process.env.CLOUDFLARE_API_TOKEN = login.token
   process.env.CLOUDFLARE_ACCOUNT_ID = login.accountId
@@ -384,6 +385,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       }) } : {}),
       EFFECT_CI_PROJECT_ROOT: profile.root, ...(profile.instance ? { EFFECT_CI_INSTANCE_TYPE: profile.instance } : {}),
       EFFECT_CI_CLI_VERSION: cliVersion,
+      EFFECT_CI_SECRETS: secretForm,
       // What deployed this host, which a source deploy may be before npm has it: an older one is refused.
       EFFECT_CI_HOST_VERSION: hostVersion(source),
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
@@ -436,11 +438,10 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
   // Plans a project with no Container (plan-isolate.ts): a sandboxed Dynamic Worker per workflow.
   yield* worker.bind("LOADER", { bindings: [{ type: "worker_loader", name: "LOADER" }] })
   yield* worker.bind("ArtifactsPushWorkflow", { bindings: [{ type: "workflow", name: "ArtifactsPushWorkflow", workflowName: `${profile.name}-push`, className: "ArtifactsPushWorkflow" }] })
-  // The secrets runs get (host-secrets.ts), copied from the environment `ci setup` runs in,
-  // e.g. `EFFECT_CI_SECRET_GITHUB_TOKEN=… ci setup`. Runs pin the version that holds them.
+  // What only the host itself uses (host-secrets.ts). A project's secrets are `ci secrets`' to write (secrets.ts):
+  // Cloudflare keeps a secret a deploy leaves out.
   const secrets: Record<string, unknown> = {
-    ...Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) =>
-      value && (name.startsWith("EFFECT_CI_SECRET_") || name === "EFFECT_CI_OUTBOUND_CREDENTIAL") ? [[name, Redacted.make(value)]] : [])),
+    ...(process.env.EFFECT_CI_OUTBOUND_CREDENTIAL ? { EFFECT_CI_OUTBOUND_CREDENTIAL: Redacted.make(process.env.EFFECT_CI_OUTBOUND_CREDENTIAL) } : {}),
     ...(tokens ? selfDeploySecrets({ emails, deployToken: tokens.deployToken.value, issuer: tokens.issuer.value }) : {}),
   }
   const versionId = Object.keys(secrets).length

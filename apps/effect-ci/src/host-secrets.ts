@@ -1,29 +1,25 @@
-// Operator-configured secrets for the standalone host: the GitHub Actions
-// `secrets.*` story. The operator sets each one once on the host Worker
-// (`cf workers secrets bulk-edit`, see SELF-HOST.md), then redeploys:
+// The standalone host's secrets: the GitHub Actions `secrets.*` story.
 //
-//   EFFECT_CI_SECRET_GITHUB_TOKEN   → CI.secret("GITHUB_TOKEN")
-//   EFFECT_CI_OUTBOUND_CREDENTIAL   → injected for credential.ci
+//   ci secrets set GITHUB_TOKEN --host api.github.com   → CI.env("GITHUB_TOKEN"), CI.secret("GITHUB_TOKEN")
+//   EFFECT_CI_OUTBOUND_CREDENTIAL                       → injected for credential.ci
 //
-// `EFFECT_CI_SECRET_<NAME>` reaches only the project workflow's command as
-// `<NAME>` (as a GitHub step's `env:`), where `CI.secret("<NAME>")` resolves it.
-// Never argv, never a snapshot or Workflow checkpoint value; the host scrubs every
-// value from command output (secretValues), and CI.secret keeps the variable from
-// the commands the CLI runs. A secret the operator lists hosts for
-// (`EFFECT_CI_SECRET_HOSTS_<NAME>`, secret-proxy.ts) never enters the container at all: its
-// commands see a placeholder, which the host replaces on HTTPS to those hosts only.
+// `ci secrets` stores each one as a Worker secret (secret-proxy.ts). It never enters the container: a command that is
+// granted it sees a placeholder, which the host replaces on HTTPS to the secret's hosts only. The host also scrubs every
+// value from command output (secretValues), for a service that answers with it.
 // `EFFECT_CI_OUTBOUND_CREDENTIAL` never enters a container either: the host
 // substitutes it on outbound requests to the fixed `credential.ci` capability.
+//
+// One exception, for the host's own deploy step only: `HOST_*` (ownDeploySecrets).
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { WorkspaceContainer as Base } from "@effect-ci/github-cloudflare";
 import type { SpanLog, SupersedeOptions } from "@effect-ci/cloudflare";
 import { credentialRequest } from "@effect-ci/cloudflare/credential-proxy";
 import { namespacedStore, taskCacheRequest } from "./task-cache.ts";
 import { artifactsRepoName, firstParents, runEnded, type ArtifactsEnvironment } from "./artifacts-push.ts";
+import { landedOnly } from "./secret-grants.ts";
 import { DeploymentProxy, deploymentToken } from "./deployment-proxy.ts";
-import { SecretProxy, secretHosts, secretPlaceholder, writtenForms } from "./secret-proxy.ts";
+import { SecretProxy, secretPlaceholder, secretPrefix, storedSecrets, writtenForms } from "./secret-proxy.ts";
 
-const prefix = "EFFECT_CI_SECRET_";
 /** Which secrets the running command was granted: names, never a value. */
 const grantKey = "secret-grant";
 
@@ -31,21 +27,21 @@ export interface HostSecretsEnvironment {
   readonly EFFECT_CI_OUTBOUND_CREDENTIAL?: string; readonly TASK_CACHE?: R2Bucket; readonly EFFECT_CI_DEPLOY_ACCOUNT_ID?: string; readonly EFFECT_CI_HOST_NAME?: string;
 }
 
-/** `{ NAME: value }` for every `EFFECT_CI_SECRET_NAME` Worker secret. `EFFECT_CI_SECRET_HOSTS_NAME`
- * lists a secret's hosts (secret-proxy.ts); it is not a secret itself. */
-export const hostSecrets = (environment: object): Record<string, string> =>
-  Object.fromEntries(Object.entries(environment).flatMap(([key, value]) => {
-    const name = key.slice(prefix.length);
-    return key.startsWith(prefix) && !name.startsWith("HOSTS_") && /^[A-Z_][A-Z0-9_]*$/.test(name) && typeof value === "string" && value
-      ? [[name, value]] : [];
-  }));
+/** The credentials this host deploys itself with (infrastructure.ts selfDeploySecrets). They are the only real values a step
+ * gets: that deploy stores them again on the new host in a request's body, where a placeholder isn't replaced. Only a
+ * run of a commit the host landed gets them (secret-grants.ts), and `ci secrets` can't set one. */
+const ownDeploySecrets = (environment: object): Record<string, string> =>
+  Object.fromEntries(Object.entries(environment).flatMap(([key, value]) =>
+    key.startsWith(secretPrefix) && landedOnly(key.slice(secretPrefix.length)) && typeof value === "string" && value ? [[key.slice(secretPrefix.length), value]] : []));
 
-/** What the host's Workflow hands a command's Container: the placeholder of each secret with hosts, never its value.
- * The Container's own Object holds the value, and the two may not have the same one just after a change. */
-export const handedSecrets = (environment: object): Record<string, string> => {
-  const hosts = secretHosts(environment);
-  return Object.fromEntries(Object.entries(hostSecrets(environment)).map(([name, value]) => [name, hosts[name] ? secretPlaceholder(name) : value]));
-};
+/** `{ NAME: text }` for every secret on this host, to compare with an earlier run's: another value or other hosts run its steps again. */
+export const hostSecrets = (environment: object): Record<string, string> =>
+  ({ ...Object.fromEntries(Object.entries(storedSecrets(environment)).map(([name, secret]) => [name, JSON.stringify(secret)])), ...ownDeploySecrets(environment) });
+
+/** What the host's Workflow hands a command's Container: a placeholder, never the value. The Container's own Object
+ * holds the value, and the two may not have the same one just after a change. */
+export const handedSecrets = (environment: object): Record<string, string> =>
+  ({ ...Object.fromEntries(Object.keys(storedSecrets(environment)).map(name => [name, secretPlaceholder(name)])), ...ownDeploySecrets(environment) });
 
 /** The host's credential.ci capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */
@@ -149,11 +145,7 @@ export class WorkspaceContainer extends Base {
 
   protected override outboundNotes(exitCode: number): ReadonlyArray<string> { return this.secrets?.proxy.notes(exitCode !== 0) ?? []; }
 
-  /** The operator's secrets that go only to their hosts. */
-  private listedSecrets() {
-    const values = hostSecrets(this.env);
-    return Object.entries(secretHosts(this.env)).flatMap(([name, hosts]) => values[name] ? [{ name, value: values[name]!, hosts }] : []);
-  }
+  private listedSecrets() { return Object.entries(storedSecrets(this.env)).map(([name, secret]) => ({ name, ...secret })); }
 
   async deploymentFetch(request: Request, capability: string): Promise<Response> {
     const active = this.deployment;
@@ -173,7 +165,7 @@ export class WorkspaceContainer extends Base {
   protected override secretValues(): ReadonlyArray<string> {
     const environment = this.env as HostSecretsEnvironment;
     // Also as an address writes it.
-    return [...Object.values(hostSecrets(environment)).flatMap(writtenForms),
+    return [...[...Object.values(storedSecrets(environment)).map(({ value }) => value), ...Object.values(ownDeploySecrets(environment))].flatMap(writtenForms),
       ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
   }
   protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
@@ -196,7 +188,7 @@ export class WorkspaceContainer extends Base {
     if ((await trust.output()).exitCode !== 0) throw new Error("Could not trust the host's outbound HTTPS certificate");
   }
 
-  /** Workflow secrets the operator listed hosts for never enter the Container: every command
+  /** Secrets never enter the Container: every command
    * reaches those hosts through the host, and one given a secret runs with its placeholder,
    * which the host fills in on requests to that secret's hosts only. */
   private async withheldSecrets(environment: Record<string, string> | undefined,

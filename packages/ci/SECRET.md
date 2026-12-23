@@ -22,6 +22,9 @@ and other steps do not inherit the grant. Plans list the name, never the value.
 On a host, steps in one sequence share a machine: another step there could act with the deploy's access while
 the run lasts.
 
+On a host, set it with [`ci secrets set`](../../apps/effect-ci/SELF-HOST.md#secrets). The commands then get a placeholder,
+and the host puts the real value in requests to the hosts you named.
+
 Locally, supply the key to the CLI and list its name in `EFFECT_CI_ENV`.
 Listed names are withheld from child processes even before the first lookup.
 Custom resolvers must list permitted names in `allowEnv`; the executor must
