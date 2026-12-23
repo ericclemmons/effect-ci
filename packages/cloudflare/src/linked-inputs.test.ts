@@ -40,7 +40,7 @@ const second = async (t: test.TestContext, check: string, links: Links, change: 
   const namespace = { getByName: (name: string) => states.get(name) ?? states.set(name, Object.assign(new BranchState(storage()), { watch: async () => {}, unwatch: async () => {} })).get(name) } as any
   const queue = async (sha: string) => {
     const options = { ...branchSupersede({ namespace, repository: "r", ref: undefined, revision: sha, queue: { base: "main" }, landings: async () => landed,
-      defaultBranch: "main", environment: "image", tracer: traceBinary()!, changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
+      defaultBranch: "main", environment: "image", tracer: "the-tracer", changes: async (from, to) => Supersede.commitChanges(origin, from, to) })!, subscribe: async () => async () => {} }
     const root = "/workspace/repository", work = temp(), at = join(work, "repository")
     const asked = { stepId: "check", command: "node check.mjs", cwd: root, root, run: sha, commit: sha, interrupt: async () => {} }
     if (await reusedResult(options, asked)) return "reused"
@@ -50,7 +50,8 @@ const second = async (t: test.TestContext, check: string, links: Links, change: 
     return (await runSuperseded(options, { ...asked,
       readFile: async path => existsSync(join(at, path)) ? readFileSync(join(at, path), "utf8").replaceAll(work, "/workspace") : undefined,
       execute: async command => {
-        const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", work)], { cwd: at, encoding: "utf8", env })
+        // The tracer last: on a host this checkout is in /workspace itself.
+        const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", work).replaceAll("the-tracer", traceBinary()!)], { cwd: at, encoding: "utf8", env })
         return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
       } })).exitCode
   }

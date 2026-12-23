@@ -564,7 +564,7 @@ test("an image no check can run in fails its setup with one line that says what 
       const user = tools.includes("root") ? 0 : 1000;
       for (const tool of tools.filter(tool => tool !== "root" && tool !== "user")) writeFileSync(join(bin, tool), "#!/bin/sh\n", { mode: 0o755 });
       writeFileSync(join(bin, "id"), `#!/bin/sh\n[ "$1" = -u ] && { echo ${user}; exit; }\nexit ${tools.includes("user") ? 0 : 1}\n`, { mode: 0o755 });
-      const { status, stderr } = spawnSync("/bin/sh", ["-c", imageNeeds], { encoding: "utf8", env: { PATH: bin } });
+      const { status, stderr } = spawnSync("/bin/sh", ["-c", imageNeeds.replace("/workspace", join(bin, "none"))], { encoding: "utf8", env: { PATH: bin } });
       return status === 0 ? "" : stderr;
     } finally { rmSync(bin, { recursive: true, force: true }); }
   };

@@ -53,7 +53,7 @@ test("a process a check leaves behind, in a session of its own with an empty env
     git("add", "-A"); git("commit", "-qm", "change")
     const commit = git("rev-parse", "HEAD"), root = "/workspace/repository"
     const options = Object.assign(branchSupersede({ namespace, repository: "r", revision: commit, queue: { base: "main" }, landings: async () => landed, defaultBranch: "main",
-      environment: "image", tracer: tracer!, changes: async (from: string, to: string) => Supersede.commitChanges(origin, from, to) } as unknown as Parameters<typeof branchSupersede>[0])!,
+      environment: "image", tracer: "the-tracer", changes: async (from: string, to: string) => Supersede.commitChanges(origin, from, to) } as unknown as Parameters<typeof branchSupersede>[0])!,
     { subscribe: async () => async () => {} }) as unknown as Parameters<typeof runSuperseded>[0]
     const check = { stepId: "check", command: "node check.mjs", cwd: root, root, run: commit, commit, interrupt: async () => {} }
     if (await reusedResult(options, check)) return "reused"
@@ -63,7 +63,8 @@ test("a process a check leaves behind, in a session of its own with an empty env
       // The host reads the record a moment after the command ended.
       readFile: async path => { await new Promise(done => setTimeout(done, 50)); return existsSync(join(checkout, path)) ? readFileSync(join(checkout, path), "utf8").replaceAll(workspace, "/workspace") : undefined },
       execute: async command => {
-        const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace)], { cwd: checkout, encoding: "utf8", env })
+        // The tracer last: on a host this checkout is in /workspace itself.
+        const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("the-tracer", tracer!)], { cwd: checkout, encoding: "utf8", env })
         return { exitCode: status ?? 1, stdout, stderr }
       } })
     if (exitCode === 0) landed.unshift(commit)

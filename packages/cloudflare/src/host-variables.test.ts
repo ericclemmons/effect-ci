@@ -119,7 +119,7 @@ export default CI.workflow("w", function* () { yield* check })\n`)
 
 // The real CLI under the real tracer, as a host starts it: the step's commands lose every variable but the tracer's own, so
 // what a program two processes down reads must still count. One linked statically only the tracer's seccomp filter sees.
-test("a host's step gets no undeclared variable, and a file a grandchild reads still runs the check again", { timeout: 180_000, skip: !traceBinary() && "no tracer here" }, async t => {
+test("a host's step gets no undeclared variable, and a file a grandchild reads still runs the check again", { timeout: 180_000, skip: !traceBinary() ? "no tracer here" : process.platform === "linux" && spawnSync("cc", ["--version"]).error ? "no C compiler here" : false }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-step-environment-")))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const root = join(base, "project"), home = join(base, "home"), fixed = process.platform === "linux"
@@ -196,7 +196,8 @@ test("a check that read too many files to compare passes with its own exit code,
   }, { stepId: "check", command, root, cwd: root, run: name, commit: name,
     execute: async text => {
       ran++
-      const result = spawnSync("sh", ["-c", text.replaceAll(installTracePath, join(root, "no-install"))], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, SIZE: String(size) } as unknown as NodeJS.ProcessEnv })
+      // Without the CLI of the host these tests may run on: it would sum the record up.
+      const result = spawnSync("sh", ["-c", text.replaceAll(installTracePath, join(root, "no-install")).replaceAll("command -v effect-ci", "command -v no-cli")], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, SIZE: String(size) } as unknown as NodeJS.ProcessEnv })
       return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr }
     },
     readFile: async path => {

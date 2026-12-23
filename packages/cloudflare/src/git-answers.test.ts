@@ -67,9 +67,9 @@ const reuse = async (t: test.TestContext, check: string, host: Host = {}): Promi
   const project = "https://host.example/project"
   const queue = async (sha: string, origin: string): Promise<string | undefined> => {
     const made = branchSupersede({ namespace, repository: origin, ref: undefined, revision: sha, queue: { base: "main" }, landings: async () => landed,
-      defaultBranch: "main", environment: "image", tracer: traceBinary()!, changes: async (from, to) => Supersede.commitChanges(source, from, to) })!
+      defaultBranch: "main", environment: "image", tracer: "the-tracer", changes: async (from, to) => Supersede.commitChanges(source, from, to) })!
     const shared = branchSupersede({ namespace, repository: project, ref: undefined, revision: sha, queue: { base: "main" }, landings: async () => landed,
-      defaultBranch: "main", environment: "image", tracer: traceBinary()!, changes: made.changes })!
+      defaultBranch: "main", environment: "image", tracer: "the-tracer", changes: made.changes })!
     const options = { ...shared, changes: made.changes, subscribe: async () => async () => {} }
     const root = "/workspace/repository", work = temp(), at = join(work, "repository")
     const asked = { stepId: "check", command: `${host.ships === "approval" ? `${CIInternal.approvalCheckMarker} ` : ""}sh check.sh`, ...(host.ships === "secret" ? { variables: { TOKEN: { secret: true, seen: "sealed" } } } : {}), cwd: root, root, run: sha, commit: sha, interrupt: async () => {} }
@@ -90,7 +90,8 @@ const reuse = async (t: test.TestContext, check: string, host: Host = {}): Promi
     const { exitCode } = await runSuperseded(options, { ...asked,
       readFile: async path => existsSync(join(at, path)) ? readFileSync(join(at, path), "utf8").replaceAll(work, "/workspace") : undefined,
       execute: async command => {
-        const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", work)], { cwd: at, encoding: "utf8", env })
+        // The tracer last: on a host this checkout is in /workspace itself.
+        const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", work).replaceAll("the-tracer", traceBinary()!)], { cwd: at, encoding: "utf8", env })
         return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
       } })
     assert.equal(exitCode, 0, "the check passes")

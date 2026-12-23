@@ -75,7 +75,7 @@ process.exit(require("child_process").spawnSync(${JSON.stringify(real)}, process
   /** How it ended, and how often it started the package manager. */
   const push = async (revision: string, fits = true) => {
     const root = "/workspace/repository", check = { stepId: "test", root, cwd: root, commit: revision, run: `run ${revision}`,
-      command: `EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json '${process.execPath}' '${bin}' run test --format=text` }
+      command: `EFFECT_CI_HOST_WORKSPACE=1 EFFECT_CI_INSTALL_TRACE=/workspace/.effect-ci-install.json '${process.execPath}' the-cli run test --format=text` }
     const options: SupersedeRun = { ...branchSupersede({ namespace, repository: "repo", ref: "refs/heads/topic", revision, defaultBranch: "main", environment: "image",
       changes: async (from, to) => Supersede.commitChanges(origin, from, to), landed: async () => [] })!, subscribe: async () => async () => {} }
     if (await reusedResult(options, check)) return "reused"
@@ -83,7 +83,7 @@ process.exit(require("child_process").spawnSync(${JSON.stringify(real)}, process
     const at = mkdtempSync(join(base, "container-")), workspace = join(at, "workspace"), directory = join(workspace, "repository"), home = join(at, "home")
     mkdirSync(directory, { recursive: true }); mkdirSync(home)
     const shell = (command: string, env: Readonly<Record<string, string>> = {}) => {
-      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/home/node", home).replaceAll("/mnt/source", origin).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")],
+      const done = spawnSync("/bin/sh", ["-c", command.replaceAll("/workspace", workspace).replaceAll("/home/node", home).replaceAll("/mnt/source", origin).replaceAll("/usr/local/bin/effect-ci-trace", traceBinary()!).replaceAll("the-cli", `'${bin}'`).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum")],
       { cwd: directory, encoding: "utf8", env: { ...inherited, HOME: home, AI_AGENT: "", PATH: `${cli}:${process.env.PATH}`, ...env } })
       return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
     }
