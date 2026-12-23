@@ -699,6 +699,8 @@ A step that asks for it, with `CI.env("API_TOKEN")`, gets a placeholder. The val
 
 When it stays a placeholder, the output names the secret and says what to do.
 
+- A step that writes the placeholder to a file passes, and the push names the file and the secret. An `.npmrc` works like that. A value in a
+  browser bundle isn't a secret: put it in a file of the project, such as `.env.production`, or write it in the command.
 - For a webhook, only the secret part is the secret: write `https://discord.com/api/webhooks/123/$DISCORD_TOKEN` and set `DISCORD_TOKEN`.
 - It works over HTTPS only. For a database, use its HTTP API if it has one: a password in a direct connection isn't filled in.
 - A new value reaches runs that start a few seconds later. To run the steps that use it now: `git commit --allow-empty -m "Rotate API_TOKEN" && ci push`.

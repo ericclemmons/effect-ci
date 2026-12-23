@@ -2495,7 +2495,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               try {
                 const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
                   { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })
-                if ("exitCode" in payload && (payload.calls || payload.because || payload.before)) events.ran?.(stepId, payload.before ? { ...payload, calls: [payload.before.span, ...(payload.calls ?? [])] } : payload)
+                if ("exitCode" in payload) {
+                  const notes = CIInternal.placeholderNotes(`${payload.stdout}\n${payload.stderr}`)
+                  if (payload.calls || payload.because || payload.before || notes.length) events.ran?.(stepId, { ...payload, ...(payload.before ? { calls: [payload.before.span, ...(payload.calls ?? [])] } : {}), ...(notes.length ? { notes } : {}) })
+                }
                 return payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))

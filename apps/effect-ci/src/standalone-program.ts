@@ -717,6 +717,8 @@ export interface CheckEnd {
   readonly after?: ReadonlyArray<string>;
   /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
   readonly because?: HostStep["because"];
+  /** Files it wrote that hold a secret's placeholder (standalone-worker.ts adds it). */
+  readonly notes?: ReadonlyArray<string>;
   /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
   readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number; readonly task?: CIInternal.CallTask }> | undefined;
 }
@@ -748,7 +750,7 @@ export interface StandaloneOptions {
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none.
    * `waits`: it is about to run, so while another run still checks the same, that one's result comes first. */
-  readonly reuse?: (check: CheckCommand, waits?: true) => Promise<boolean | { readonly commit: string; readonly why: string }>;
+  readonly reuse?: (check: CheckCommand, waits?: true) => Promise<boolean | { readonly commit: string; readonly why: string; readonly notes?: ReadonlyArray<string> }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
    * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
