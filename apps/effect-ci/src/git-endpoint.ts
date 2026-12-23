@@ -435,6 +435,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     // pushed with it, which may wait days for an approval, is no longer followed then.
     const decided = new AbortController();
     let checked = gated.some(update => !results.get(update.ref));
+    /** What a stored branch's failed checks come to: the push's last lines, where `tail` finds them. */
+    const failed: string[] = [];
     // Pushed branches: start each commit's run and stream it; the branch already moved.
     const runBranch = (update: RefUpdate) => {
       if (update.ref === protectedRef || !update.ref.startsWith("refs/heads/") || update.after === zero || results.get(update.ref)) return;
@@ -448,7 +450,9 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
         if ("answered" in run) earlier = run.answered;
         if ("answered" in run) return progress(`✓ ${label}: ${run.answered.why ?? nothingChanged}: ${context.runUrl(run.instanceId)}`);
         const signal = gated.length ? decided.signal : undefined;
-        if (await follow(context, run.instanceId, progress, label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? [],
+        const verdict = `✗ ${label}: checks failed`;
+        if (await follow(context, run.instanceId, line => line.startsWith(verdict)
+          ? void failed.push(line, `${update.ref.slice(11)} is stored all the same: failed checks only stop ${defaultBranch}`) : progress(line), label, signal, async () => await context.waiting?.(repo, update.ref.slice(11), run.instanceId) ?? [],
           context.unwatched ? { branch: update.ref.slice(11), commit: update.after } : undefined) === "running" && signal?.aborted)
           progress(`${label}: still running; follow it at ${context.runUrl(run.instanceId)}`);
       })().catch(error => progress(`✗ could not start the run of ${update.after.slice(0, 7)}: ${String(error)}`)));
@@ -506,8 +510,8 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     // First: a `ci push` that has it shows its own end.
     if (made && context.tellCalls) progress(`${callsLine}${JSON.stringify({ ...made, answered: stored, calls: made.calls.slice(0, 200), ended,
       ran: { ...took, steps: took.steps.slice(0, 300) }, ...(notes.length ? { notes } : {}), ...(earlier && !took.runs.length ? { earlier: earlier.run, ...(earlier.sameFiles ? { commit: earlier.commit } : {}) } : {}) } satisfies RequestCalls)}`);
-    if (context.last.length) context.last.forEach(progress);
-    else if (checked) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
+    if (checked && !context.last.length) progress(`CI ${((ended - stored) / 1000).toFixed(1)} s · ci profile${run ? ` ${run}` : ""}`);
+    [...failed, ...context.last].forEach(progress);
   };
   const reportBody = () => report(unpack, updates.map(({ ref }) => ({ ref, ...(results.get(ref) ? { error: results.get(ref)! } : {}) })));
 

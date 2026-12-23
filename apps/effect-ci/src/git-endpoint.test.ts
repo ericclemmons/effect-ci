@@ -701,13 +701,13 @@ test("a push whose check a newer commit took over ends as superseded; with a fai
   const end = (check: string, output: object) => ({ type: "step_completed", stepName: `${checkEndStep(check)}-1`, output: { check, ...output } });
   const lines = async (branch: string, ...events: object[]) => {
     setEvents(async (_id, cursor) => new Response(cursor === undefined ? events.map((event, n) => `${JSON.stringify({ eventId: n + 1, ...event })}\n`).join("") : ""));
-    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).slice(1, -1);
+    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).slice(1, -1).filter(line => !/^CI /.test(line));
   };
   const a = end("check-a", { result: "cancelled", why: "superseded by afdd4f6: 'a/input.txt' changed" }), label = broken.slice(0, 7);
   assert.deepEqual(await lines("quick", a, end("check-b", { result: "passed" }), { type: "workflow_errored", error: error("check-a", 130, said) }),
     ["↷ check-a: cancelled, superseded by afdd4f6: 'a/input.txt' changed", "✓ check-b: ran", `↷ quick ${label}: superseded by afdd4f6`]);
   const both = await lines("other", a, end("check-b", { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkB" } }), { type: "workflow_errored", error: error("check-b", 1, "broken") });
-  assert.equal(both.at(-1), `✗ other ${label}: checks failed: check-b`);
+  assert.equal(both.at(-1), `✗ other ${label}: checks failed: check-b`, "then that it is stored");
 });
 
 test("a push straight to Artifacts' main is taken back, then lands when its run passes", async t => {
@@ -921,7 +921,9 @@ test("a push says how each check ended, once, and a failed run names every check
   const at = said.indexOf("× test 1 of 2: failed (exit 1)");
   assert.deepEqual(said.slice(at + 1, at + 5), ["   FAIL  src/a.test.ts > adds", "  ✗ 1 of 9 failed", "  Everything it prints: ci run testOne",
     "  dependencies installed: no image has these dependencies yet"]);
-  assert.equal(said.filter(line => line.startsWith("✗")).join(), `✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`);
+  assert.match(said.at(-3)!, /^CI [\d.]+ s · ci profile/);
+  assert.deepEqual(said.slice(-2), [`✗ feature ${broken.slice(0, 7)}: checks failed: test 1 of 2, test 2 of 2`, "feature is stored all the same: failed checks only stop main"]);
+  assert.equal(said.filter(line => line.startsWith("✗")).length, 1);
 });
 
 test("a push says once that its Containers are still starting, and nothing about quick starts", async t => {

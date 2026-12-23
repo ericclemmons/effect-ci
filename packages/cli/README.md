@@ -355,6 +355,24 @@ or the first push adds a `cloudflare` remote. After `ci login`, a plain `git pus
 runs the same checks, but only `ci push` and `ci merge` in a terminal ask for
 [approvals](#approvals).
 
+Where you push decides what a failed check does:
+
+| | When checks run | When one fails |
+|---|---|---|
+| `main`, the protected branch | before the push | Git rejects the push |
+| Any other branch | after the push: the commit is stored | `git push` still exits 0, `ci push` exits 1 |
+
+On such a branch you can press Ctrl-C once the output shows the run: it carries on. A failed one ends with both facts:
+
+```console
+$ git push cloudflare my-branch
+…
+remote: effect-ci: CI <seconds> · ci profile artifacts-my-app-5df4365…
+remote: effect-ci: ✗ my-branch 5df4365: checks failed: test
+remote: effect-ci: my-branch is stored all the same: failed checks only stop main
+   7ffcb8d..5df4365  my-branch -> my-branch
+```
+
 ### Land on main
 
 Pushes to the default branch wait in one queue per branch. The host rebases

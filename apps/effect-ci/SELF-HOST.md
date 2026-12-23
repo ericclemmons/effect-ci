@@ -388,8 +388,9 @@ status and these next steps; `Accept: application/json` gets the same as JSON.
 
 The host is the Git remote. The first push creates the repository `my-app` in
 the host's Artifacts namespace and adds `cloudflare` → `https://<host>/git/my-app.git`.
-Each push streams the commit's run back as `remote:` lines until it finishes, and
-the default branch moves only to a commit that passed (see
+Each push streams the commit's run back as `remote:` lines until it finishes.
+The default branch moves only to a commit that passed. Any other branch is stored first
+and may fail: only `ci push` exits 1 then, not `git push` (see
 [Push to your host](../../packages/cli/README.md#push-to-your-host)). A run that
 reaches `approval.request(…)` prints the request and a link to answer it in Cloudflare's dashboard;
 `effect-ci push` also asks in the terminal (see

@@ -38,11 +38,39 @@ test("real git: push to main through the host lands only green commits, with the
   assert.equal(storageHead("refs/heads/feature"), feature);
   assert.ok(started.includes(artifactsRunId("app", feature)));
 
+  // A red one moves it too, and the push says both last.
+  const redFeature = commit("broken feature");
+  result = await push("HEAD:refs/heads/feature");
+  assert.equal(result.status, 0, result.output);
+  assert.equal(storageHead("refs/heads/feature"), redFeature);
+  assert.match(result.output.trimEnd().split("\n").slice(-5).join("\n"),
+    /remote: effect-ci: ✗ feature \w{7}: checks failed *\nremote: effect-ci: feature is stored all the same: failed checks only stop main/, result.output);
+
   // Clone and fetch through the host too.
   const clone = join(work, "..", "clone");
   assert.equal((await run(work, ["clone", "--quiet", remote, clone])).status, 0);
   assert.equal(git(clone, "rev-parse", "HEAD"), first);
   void red;
+});
+
+test("real git: Ctrl-C while a branch's checks print: the commit is stored, and its checks run to their end", async t => {
+  const ended: string[] = [];
+  const { remote, work, commit, push, run, storageHead, close } = await setup({ told: () => [{ eventId: 1, type: "step_completed", stepName: "lint", output: { stdout: "lint is running" } }],
+    checks: async ({ params }) => { await new Promise(resolve => setTimeout(resolve, params.ref === "refs/heads/feature" ? 1500 : 0)); ended.push(params.revision); return true; } });
+  t.after(close);
+  commit("first");
+  assert.equal((await push("main")).status, 0);
+  const feature = commit("feature work");
+  let stopped = false;
+  const result = await run(work, ["push", remote, "HEAD:refs/heads/feature"], { onOutput: (output, child) => {
+    if (!stopped && output.includes("lint is running")) { stopped = true; child.kill("SIGINT"); }
+  } });
+  assert.ok(stopped, result.output);
+  assert.notEqual(result.status, 0);
+  assert.ok(!ended.includes(feature), "its checks still ran");
+  assert.equal(storageHead("refs/heads/feature"), feature);
+  for (let tries = 0; tries < 50 && !ended.includes(feature); tries++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(ended.includes(feature));
 });
 
 test("real git: storage stays until the queue has done what it left for after a push's answer", async () => {

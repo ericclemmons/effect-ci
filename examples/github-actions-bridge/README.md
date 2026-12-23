@@ -56,6 +56,7 @@ A failing one exits 1:
 ```console
 remote: effect-ci: status.txt says red, expected green
 remote: effect-ci: ✗ gh/pr-2 1e0b3d1: checks failed
+remote: effect-ci: gh/pr-2 is stored all the same: failed checks only stop main
  * [new branch]      HEAD -> gh/pr-2
 Error [CI_WORKFLOW_FAILED]: ✗ gh/pr-2 1e0b3d1: checks failed
 ```
