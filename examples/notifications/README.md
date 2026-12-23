@@ -42,24 +42,24 @@ notifications: ✓ passed
 ✓ deploy
 ```
 
-Slack gets one message as well: progress, repository@commit and Dashboard, then
-every step from the start, with the current one in bold. It updates in place
-(`chat.postMessage`, then `chat.update`):
+Slack gets one message as well: progress, repository@commit and Dashboard, then only
+what runs, failed or waits. It updates in place (`chat.postMessage`, then `chat.update`):
 
 ```text
 ∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
-1. ✅ lint
-2. ✅ build
-3. ⏳ *Ship it?* — waiting
-4. ○ deploy
 
 Ship it?
 Lint and build passed.
 [Approve] [Reject]
 ```
 
-The question and its buttons show while an approval waits.
+An update makes no sound, so each question also gets one short message, with a link to
+the run's. It says who answered once someone does:
+
+```text
+⏳ Ship it? waits for your answer: notifications
+```
 
 ## Write your own notifier
 

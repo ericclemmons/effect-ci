@@ -22,23 +22,27 @@ notifications: ✓ passed
 `ci run deploy` notifies wherever the default workflow does. `ci plan` never
 notifies.
 
-Slack gets one message too. It lists every step from the start,
-also those still to come, with the current one in bold. `ci run` reads them from the
-text of `ci.ts`, so a message never runs a step's code. A step the text doesn't settle,
-such as one in a loop, joins the list when it starts:
+Slack gets one message too: progress, where the run came from, and only the steps that
+run or failed, or the question it waits on. The dashboard link has every step:
 
 ```text
 ∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
-1. ✅ lint
-2. ✅ build
-3. ⏳ *Ship it?* — waiting
-4. ○ deploy
 
 Ship it?
 Lint and build passed.
 [Approve] [Reject]
 ```
+
+An update makes no sound, so each question also gets one short message, with a link to
+the run's. It says who answered once someone does:
+
+```text
+⏳ Ship it? waits for your answer: notifications
+```
+
+`ci run` reads the number of steps from the text of `ci.ts`, so a message never runs a
+step's code. A step the text doesn't settle, such as one in a loop, counts when it starts.
 
 ## provide
 
@@ -47,7 +51,7 @@ of the run.
 
 | Layer | Posts to | Secret |
 | --- | --- | --- |
-| `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place: progress, repository@commit and Dashboard, the steps, and a waiting question with its buttons. With more than 15 steps, those that are done share one line | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
+| `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place: progress, repository@commit and Dashboard, what runs or failed, and a waiting question with its buttons. Each question also gets a short message of its own | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer({ webhook })` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_TOKEN`, the last part of the channel's webhook; `webhook` is the address before it, `https://discord.com/api/webhooks/123` |
 | `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
 | `GoogleChat.layer({ webhook })` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_TOKEN`, the `token` in the space's incoming webhook; `webhook` is that address without `&token=…` |

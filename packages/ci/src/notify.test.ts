@@ -110,7 +110,7 @@ test("Discord and Google Chat take the address without its secret part, and say 
   }
 })
 
-test("Slack gets one message: progress, source, the step list and a waiting question with its buttons", async () => {
+test("Slack gets one message: progress, source, what runs and a waiting question with its buttons. The question also rings", async () => {
   // A URL, not a literal path: the SDK's declaration build must not compile the example.
   const { default: workflow } = await import(new URL("../../../examples/notifications/.agents/ci.ts", import.meta.url).href) as { readonly default: CI.Workflow<unknown> }
   // As the CLI reads them, from the file's text.
@@ -120,10 +120,12 @@ test("Slack gets one message: progress, source, the step list and a waiting ques
   const original = globalThis.fetch
   globalThis.fetch = async (input, init) => {
     const url = String(input)
-    const body = JSON.parse(String(init?.body))
     if (url.startsWith("https://slack.com/api/")) {
-      calls.push({ method: url.slice("https://slack.com/api/".length), body, auth: new Headers(init?.headers).get("authorization") })
-      return Response.json({ ok: true, channel: "C0DEPLOYS", ts: "1765900000.000100" })
+      const { pathname, searchParams } = new URL(url), method = pathname.slice("/api/".length)
+      const body = init?.body ? JSON.parse(String(init.body)) : Object.fromEntries(searchParams)
+      calls.push({ method, body, auth: new Headers(init?.headers).get("authorization") })
+      if (method === "chat.getPermalink") return Response.json({ ok: true, permalink: "https://acme.slack.com/archives/C0DEPLOYS/p1765900000000100" })
+      return Response.json({ ok: true, channel: "C0DEPLOYS", ts: body.ts ?? (body.blocks ? "1765900000.000100" : "1765900000.000200") })
     }
     return Response.json({ id: "1" })
   }
@@ -141,7 +143,7 @@ test("Slack gets one message: progress, source, the step list and a waiting ques
         links: () => Effect.succeed({ approve: "https://approve.example/approvals/yes", reject: "https://approve.example/approvals/no" }),
         // What the message shows while the question waits.
         request: () => Effect.sync(() => {
-          updates.push(text(calls.at(-1)!.body.blocks))
+          updates.push(text([...calls].reverse().find(({ body }) => body.blocks)!.body.blocks))
           return { decision: "approved" as const, actor: "eric" }
         }),
       },
@@ -157,50 +159,47 @@ test("Slack gets one message: progress, source, the step list and a waiting ques
 
   assert.ok(calls.every(({ auth }) => auth === "Bearer xoxb-test"))
   // One message, posted once and then updated. Nothing in a thread.
-  assert.deepEqual({ method: calls[0]?.method, channel: calls[0]?.body.channel, text: calls[0]?.body.text },
-    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing · ▱▱▱▱ 0/4" })
-  assert.ok(calls.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
+  const run = calls.filter(({ body }) => body.blocks)
+  const context = { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
+    `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] }
+  const title = (shown: string) => ({ type: "section", text: { type: "mrkdwn", text: `*${shown}*`, verbatim: true } })
+  assert.deepEqual(run[0], { method: "chat.postMessage", auth: "Bearer xoxb-test", body: { channel: "#deploys", text: "► ci · Preparing · ▱▱▱▱ 0/4",
+    blocks: [title("► ci · Preparing · ▱▱▱▱ 0/4"), context], unfurl_links: false, unfurl_media: false } })
+  assert.ok(run.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
   assert.ok(calls.every(({ body }) => !("thread_ts" in body)))
-  assert.ok(calls.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · ▰▰▱▱ 2/4"))
-  // While it waits: the step list, the question and its buttons.
-  assert.equal(updates.length, 1)
-  const shown = updates[0]!.split("\n")
-  for (const line of ["1. ✅ lint", "2. ✅ build", "3. ⏳ *Ship it?* — waiting", "4. ○ deploy", "Ship it?", "Lint and build passed.", "Approve Reject"])
-    assert.ok(shown.includes(line), `${line} in\n${updates[0]}`)
-  // It has every step from the start, in the workflow's order.
-  assert.deepEqual(calls[0]?.body.blocks[2].text.text.split("\n").filter(Boolean), ["1. ○ lint", "2. ○ build", "3. ○ Ship it?", "4. ○ deploy"])
+  // While a step runs, only that one shows.
+  assert.ok(run.some(({ body }) => body.blocks[2]?.text.text === "▶️ *deploy* — running\n"))
+  // While it waits: the question and its buttons.
+  assert.deepEqual(updates.map(shown => shown.split("\n").filter(Boolean).filter(line => !line.startsWith("<https"))),
+    [["*∗ ci · Ship it? · Awaiting review · ▰▰▱▱ 2/4*", "Ship it?", "Lint and build passed.", "Approve Reject"]])
   const waiting = calls.find(({ body }) => body.blocks?.some((block: any) => block.type === "actions"))!
   assert.deepEqual(waiting.body.blocks.find((block: any) => block.type === "actions"), {
     type: "actions", block_id: "approval:deploy", elements: [
       { type: "button", text: { type: "plain_text", text: "Approve" }, style: "primary", url: "https://approve.example/approvals/yes?via=slack" },
       { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: "https://approve.example/approvals/no?via=slack" },
     ] })
-  assert.deepEqual(calls.at(-1)!.body.blocks, [
-    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · ▰▰▰▰ 4/4*", verbatim: true } },
-    { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
-      `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] },
-    { type: "section", text: { type: "mrkdwn", text: "1. ✅ lint\n2. ✅ build\n3. ✅ Ship it? by eric — approved\n4. ✅ deploy\n", verbatim: true } },
+  assert.deepEqual(run.at(-1)!.body.blocks, [title("✓ ci · deploy · ▰▰▰▰ 4/4"), context])
+  // Its own message, once, with a link to the run's. Then it says who answered.
+  assert.deepEqual(calls.filter(({ body }) => !body.blocks).map(({ method, body }) => ({ method, ...body })), [
+    { method: "chat.getPermalink", channel: "C0DEPLOYS", message_ts: "1765900000.000100" },
+    { method: "chat.postMessage", channel: "C0DEPLOYS", unfurl_links: false, unfurl_media: false,
+      text: "⏳ *Ship it?* waits for your answer: <https://acme.slack.com/archives/C0DEPLOYS/p1765900000000100|ci>" },
+    { method: "chat.update", channel: "C0DEPLOYS", ts: "1765900000.000200", text: "✅ Ship it? — approved by eric" },
   ])
 })
 
-test("the Slack step list shows what is still to come, two questions of a run, what this event skips and what a failure left out", async () => {
+test("Slack counts two questions of a run, not what this event skips, and shows what failed", async () => {
   const work = (id: string, command = "true") => CI.step(id, function* () {
     const source = yield* CI.Source
     yield* (yield* source.checkout()).exec(command)
   })
   const all: ReadonlyArray<StepAhead> = [{ step: "test" }, { question: "Ship it?" }, { step: "deploy" }, { step: "smoke" }, { question: "Announce it?" }, { step: "announce" }, { step: "tag", skipped: true }]
-  const titles: Array<string> = []
   const lists = async (smoke: string, known?: ReadonlyArray<StepAhead>, twice = false) => {
-    const seen: Array<string> = [], sent = new Map<string, string>(), original = globalThis.fetch
-    titles.length = 0
+    const sent: Array<{ readonly title: string; readonly steps: string }> = [], original = globalThis.fetch
     globalThis.fetch = async (_, init) => {
-      const { blocks, ts, text } = JSON.parse(String(init?.body)), content = JSON.stringify([ts, text, blocks])
-      assert.notEqual(content, sent.get(ts), "the same message is not sent again")
-      sent.set(ts, content)
-      titles.push(text)
-      const list = (blocks as ReadonlyArray<{ readonly text?: { readonly text: string } }>).map(block => block.text?.text.trim() ?? "").find(shown => /^1\. /.test(shown))
-      if (list && list !== seen.at(-1)) seen.push(list)
-      return Response.json({ ok: true, channel: "C1", ts: ts ?? String(sent.size) })
+      const { blocks, ts, text } = JSON.parse(String(init?.body ?? "{}"))
+      if (blocks) sent.push({ title: text, steps: blocks[1]?.text.text.trim() ?? "" })
+      return Response.json({ ok: true, channel: "C1", ts: ts ?? "1" })
     }
     const deploy = CI.step("deploy", function* () {
       yield* CI.approval({ title: "Ship it?" })
@@ -221,38 +220,37 @@ test("the Slack step list shows what is still to come, two questions of a run, w
         secrets: { resolve: () => Effect.succeed(Redacted.make("xoxb-test")) },
       }).pipe(Effect.provideService(ReadStepsAhead, () => known))))
     } finally { globalThis.fetch = original }
-    return seen
+    return sent
   }
   const green = await lists("true", all)
-  assert.equal(green[0], "1. ○ test\n2. ○ Ship it?\n3. ○ deploy\n4. ○ smoke\n5. ○ Announce it?\n6. ○ announce\n7. ➖ tag — skipped")
-  assert.ok(green.includes("1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ▶️ *smoke* — running\n5. ○ Announce it?\n6. ○ announce\n7. ➖ tag — skipped"), green.join("\n\n"))
-  assert.equal(green.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ✅ smoke\n5. ✅ Announce it? — approved\n6. ✅ announce\n7. ➖ tag — skipped")
-  // What the event skips isn't counted. What a failure left out is, and stays open.
-  assert.ok(titles.includes("► ci · smoke · ▰▰▰▱▱▱ 3/6"), titles.join("\n"))
-  assert.equal(titles.at(-1), "✓ ci · announce · ▰▰▰▰▰▰ 6/6")
-  const red = await lists("false", all)
-  assert.equal(titles.at(-1), "✗ ci · smoke · ▰▰▰▰▱▱ 4/6")
-  assert.equal(red.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ❌ smoke — failed\n5. ➖ Announce it? — skipped\n6. ➖ announce — skipped\n7. ➖ tag — skipped")
-  // What isn't known shows when it comes, before what is still to come. Without a list, each line comes with its event.
+  assert.deepEqual(green[0], { title: "► ci · Preparing · ▱▱▱▱▱▱ 0/6", steps: "" })
+  assert.ok(green.some(({ title, steps }) => title === "► ci · smoke · ▰▰▰▱▱▱ 3/6" && steps === "▶️ *smoke* — running"), JSON.stringify(green, null, 1))
+  assert.deepEqual(green.at(-1), { title: "✓ ci · announce · ▰▰▰▰▰▰ 6/6", steps: "" })
+  // What a failure left out stays open in the bar.
+  assert.deepEqual((await lists("false", all)).at(-1), { title: "✗ ci · smoke · ▰▰▰▰▱▱ 4/6", steps: "❌ smoke — failed" })
+  // What isn't known counts when it comes.
   const part = await lists("true", [{ step: "test" }, { step: "deploy" }, { step: "announce" }], true)
-  assert.equal(part[0], "1. ○ test\n2. ○ deploy\n3. ○ announce")
-  assert.ok(part.includes("1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ Really? — approved\n4. ✅ deploy\n5. ▶️ *smoke* — running\n6. ○ announce"), part.join("\n\n"))
-  const none = await lists("true")
-  assert.equal(none[0], "1. ▶️ *test* — running")
+  assert.equal(part[0]!.title, "► ci · Preparing · ▱▱▱ 0/3")
+  assert.ok(part.some(({ title }) => title === "► ci · smoke · ▰▰▰▰▱▱ 4/6"), JSON.stringify(part, null, 1))
   // Without a list there is no total until the run ends.
-  assert.ok(titles.slice(0, -1).every(title => !/[▰▱]/.test(title)) && titles.includes("► ci · smoke · 3 steps done"), titles.join("\n"))
-  assert.match(titles.at(-1)!, / · ▰{6} 6\/6$/)
-  assert.equal(none.at(-1), green.at(-1))
+  const none = await lists("true")
+  assert.ok(none.slice(0, -1).every(({ title }) => !/[▰▱]/.test(title)) && none.some(({ title }) => title === "► ci · smoke · 3 steps done"), JSON.stringify(none, null, 1))
+  assert.equal(none.at(-1)!.title, green.at(-1)!.title)
 })
 
-test("one Slack message holds a run of any size", async () => {
+test("one Slack message holds a run of any size, and a question that can't ring changes nothing", async () => {
   const sent: Array<{ readonly text: string; readonly blocks: ReadonlyArray<any> }> = [], original = globalThis.fetch
-  globalThis.fetch = async (_, init) => { sent.push(JSON.parse(String(init?.body))); return Response.json({ ok: true, channel: "C1", ts: "1" }) }
+  let rings = 0
+  globalThis.fetch = async (_, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"))
+    if (body.blocks) sent.push(body)
+    else rings++
+    return Response.json(body.blocks ? { ok: true, channel: "C1", ts: "1" } : { ok: false, error: "ratelimited" })
+  }
   const steps = Array.from({ length: 100 }, (_, index) => `step ${index + 1} ${"&".repeat(200)}`), workflow = "ci", links = { approve: "https://a.example/yes", reject: "https://a.example/no" }
   const events = [
     RunEvent.Started({ workflow, steps: steps.map(step => ({ step })) }),
-    ...steps.slice(0, 40).map((step, index) => RunEvent.StepFinished({ workflow, step, status: index === 3 ? "failed" : "passed" })),
-    RunEvent.StepStarted({ workflow, step: steps[40]! }),
+    ...steps.slice(0, 40).map((step, index) => RunEvent.StepFinished({ workflow, step, status: index < 20 ? "failed" : "passed" })),
     ...steps.slice(41, 61).map(step => RunEvent.ApprovalRequested({ workflow, step, request: step, title: step, summary: "why ".repeat(2000), links })),
   ]
   try {
@@ -261,14 +259,13 @@ test("one Slack message holds a run of any size", async () => {
       for (const event of events) yield* notifier.notify(event)
     }).pipe(Effect.provide(Slack.layer({ channel: "#deploys" })), Effect.provideService(NotifierSecrets, { resolve: () => Effect.succeed(Redacted.make("xoxb-test")) })))
   } finally { globalThis.fetch = original }
-  const shown = (index: number) => sent.at(index)!.blocks.map(block => block.text?.text ?? "").join("\n").replaceAll("&amp;", "").split("\n").map(line => line.trim()).filter(Boolean)
   // Slack refuses more blocks, and longer texts in one.
   for (const { text, blocks } of sent) assert.ok(blocks.length <= 50 && text.length <= 3000 && blocks.every(block => (block.text?.text.length ?? 0) <= 3000))
-  assert.deepEqual(shown(0).slice(1), [...Array.from({ length: 15 }, (_, index) => `${index + 1}. ○ step ${index + 1}`), "○ 85 more"])
-  const running = shown(41)
-  assert.equal(running[0], "*► ci · step 4  · ▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱ 40/100*")
-  assert.deepEqual(running.slice(1, 6), ["✅ 39 done", "4. ❌ step 4  — failed", "41. ▶️ *step 41 * — running", "42. ○ step 42", "43. ○ step 43"])
-  assert.equal(running.at(-1), "○ 46 more")
+  const shown = sent[40]!.blocks.map(block => block.text?.text ?? "").join("\n").replaceAll("&amp;", "").split("\n").filter(Boolean)
+  assert.deepEqual(shown, ["*► ci · step 1  · ▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱ 40/100*", ...Array.from({ length: 15 }, (_, index) => `❌ step ${index + 1}  — failed`), "5 more"])
+  // Each asked for its link and tried its message once.
+  assert.equal(rings, 40)
+  assert.equal(sent.length, 61)
 })
 
 test("a failing notifier warns once, gets no more events, and never fails the run", async () => {

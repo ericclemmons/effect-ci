@@ -98,7 +98,10 @@ export const checklistBlocks = (lines: ReadonlyArray<string>, empty = "Preparing
 
 /** A step-list line: `2. ✅ build`, `3. ⏳ *Ship it?* — waiting` (the current one is bold), `4. ○ deploy` (still to come). */
 export const checklistLine = (index: number, status: CardStatus, label: string, current = false): string =>
-  `${index + 1}. ${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
+  `${index + 1}. ${stepLine(status, label, current)}`
+/** The same without its number, for a list that leaves steps out. */
+export const stepLine = (status: CardStatus, label: string, current = false): string =>
+  `${symbols[status]} ${current && !label.includes("*") ? `*${label}*` : label}${status === "complete" || status === "planned" ? "" : ` — ${status}`}`
 
 /** The question a run waits on, and its buttons. */
 export const approvalBlocks = (request: { readonly title: string; readonly summary?: string }, buttons: ReadonlyArray<SlackBlock>, blockId?: string): Array<SlackBlock> => [
