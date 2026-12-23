@@ -6,7 +6,7 @@ import { verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
+import { checkoutDirectory, defaultRunContainers, hostSteps, imageBuildProgram, type PlannedCheck, imageBuilderContainerOptions, isCheckRun, buildAndPush, managedImage, selfHostContainerOptions, answerableChecks, checkCommands, checksBeforeImage, imageAsked, standaloneProgram, type CheckEnd, type ImageAsk, replacedCommit, type AskedCommand, type Replaced, type FirstCheck, type RunPlan } from "./standalone-program.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import * as Cloudflare from "@effect-ci/cloudflare";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
@@ -27,7 +27,7 @@ import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts"
 import { hostSecrets } from "./host-secrets.ts";
 import { unreadableHosts } from "./secret-proxy.ts";
 import { deployTokenName, grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./secret-grants.ts";
-import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, registryCredential, staleImages, writtenBuildCommand,
+import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage, pushedImage, registry, requiredImage, registryCredential, staleImages, writtenBuildCommand,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { buildFailure } from "./check-failure.ts";
@@ -576,7 +576,7 @@ const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: 
 const keptBranch = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters) => {
   const repo = artifactsRepoName(environment, parameters.repository);
   if (!repo || parameters.trigger !== "remote" || !parameters.ref || parameters.schedule || parameters.event || parameters.targets || parameters.target
-    || projectSelection(parameters) || GitHubCloudflare.runImage(parameters)) return undefined;
+    || projectSelection(parameters)) return undefined;
   const { ref, revision, queue } = parameters;
   if (queue) return { repo, ref: queueRef(queue.base, "landed"), keep: queueRef(queue.base, revision), run: queueRunId(repo, revision) };
   if (!ref.startsWith("refs/heads/")) return undefined;
@@ -602,6 +602,11 @@ const nothingSince = async (exports: unknown, { repo, ref, main }: { readonly re
   return (await Promise.all(going.map(run => runEnded(workflow, run)))).every(Boolean);
 };
 const projectRoot = (environment: Environment) => environment.EFFECT_CI_PROJECT_ROOT ?? ".";
+/** The CI.image an attempt runs in (host-images.ts `inRequiredImage`). */
+const attemptImage = (parameters: GitHubCloudflare.WorkflowParameters): KeptPlan["image"] => {
+  const image = GitHubCloudflare.runImage(parameters), { imageName: name, imagePath: path } = parameters as { readonly imageName?: string; readonly imagePath?: string };
+  return image && name && path ? { image, name, path } : undefined;
+};
 /** The reuse questions of one commit, over one supersession. */
 const reuseQuestion = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, run: string, calls: Calls = new Cloudflare.SpanLog()) => {
   const plain = await calls.time("worker", "runSupersede", () => runSupersede(environment, { exports, parameters }));
@@ -611,9 +616,18 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
     ask: async (check: AskedCommand) => await Cloudflare.reusedResult(supersede, { stepId: check.stepId, command: check.command, cwd: check.cwd,
       variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision }, () => { already = true; }) };
 };
-/** The checks of a pushed commit, planned for its own event and with no Container, as its run would ask about them. Undefined: a run decides. */
-const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.WorkflowParameters) => {
-  const { event } = projectEvent(pushed), planned = projectRoot(environment) === "." ? await isolatePlanner(environment, pushed)?.([], ".agents/ci.ts") : undefined;
+/** The checks of a pushed commit, planned for its own event and with no Container, as its run would ask about them. Undefined: a run decides.
+ * `image`: the CI.image its run has to ask for, every check in it. */
+const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.WorkflowParameters, image?: KeptPlan["image"]) => {
+  const { event } = projectEvent(pushed), plan = projectRoot(environment) === "." ? isolatePlanner(environment, pushed) : undefined;
+  let planned = await plan?.([], ".agents/ci.ts");
+  if (image) {
+    if (!planned || "refused" in planned) return undefined;
+    const { imaged } = planned.planned as { readonly imaged?: ReadonlyArray<string> }, asked = requiredImage(imageAsked(planned.planned) ?? "", projectRoot(environment));
+    if (asked?.image !== image.image || asked.path !== image.path) return undefined;
+    planned = await plan!([], ".agents/ci.ts", image.image);
+    if ("refused" in planned || imaged && checksBeforeImage(planned.planned, imaged, event).length) return undefined;
+  }
   const own = planned && !("refused" in planned) ? answerableChecks(planned.planned, event) : undefined;
   return own && { checks: own.checks.map(checkCommands({ root: ".", reports: true, trusted: true, event }).askedCheck), skipped: own.skipped };
 };
@@ -654,7 +668,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // Lists written before this version have no `first`.
     const first = new Map((kept.plan.first ?? []).filter(check => own || !check.conditional).map(check => [check.stepId, check]));
     // What landed was checked in the queue: main's run rarely needs one of these.
-    if (!at.main && kept.commit !== revision) later?.(wakeChecks(exports, pushed, id, [...first.keys()]));
+    if (!at.main && kept.commit !== revision && !kept.image) later?.(wakeChecks(exports, pushed, id, [...first.keys()]));
     const timed = environment.ARTIFACTS ? { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) } : environment;
     // Every question below needs this, and the isolate remembers what it reads: beside the image's choice, not after it.
     // `later`: other requests may wait for the same read, so this push doesn't end before it does.
@@ -667,8 +681,11 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
       return known;
     };
     const asking = async () => {
-      const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
-      const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
+      // Its own image, by what this commit builds it from. Another one, or one the host can't read, is a run's to build.
+      const image = kept.image && { ...kept.image, ...await calls.time("worker", "image", () => imageHost(timed, exports, id, pushed, async () => {}).resolve(kept.image!)) };
+      if (image && image.name !== kept.image!.name || image?.name === await unreadImageName(id, image?.path ?? "")) return undefined;
+      const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root, image));
+      const parameters = { ...pushed, ...(image ? { image: image.image, imageName: image.name } : {}), ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
       const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
       const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
       asked = { parameters, question };
@@ -684,7 +701,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     let { mustRun } = told, by: AnsweredBy | undefined, asks = kept.checks;
     // Its own first push, which may need nothing: main's plan was made for another event, so this commit is planned for its own.
     if (!own && same && !mustRun.length && first.size) {
-      const planned = await calls.time("worker", "plan", () => plannedByPush(timed, pushed)).catch(error => { console.warn("[answer] not planned", String(error)); return undefined; });
+      const planned = await calls.time("worker", "plan", () => plannedByPush(timed, pushed, kept.image)).catch(error => { console.warn("[answer] not planned", String(error)); return undefined; });
       if (planned) {
         asks = planned.checks;
         const passed = await Promise.all(asks.map(async check => !!await ask(check)));
@@ -699,6 +716,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const answer = heard && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, heard) : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
+    // Its run starts in the host's image, which asks for the other one: nothing said here is about that.
+    if (kept.image) return undefined;
     const ahead = same && later ? mustRun.flatMap(check => first.get(check.stepId) ?? []) : [];
     const { imageRef, dependencies } = parameters as { readonly imageRef?: string; readonly dependencies?: DependencyChoice };
     return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
@@ -822,7 +841,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         planned: plan => { const run = plans.get(parameters); if (run) run.plan = plan; },
         keptPlan: async () => {
           const host = environment as unknown as Environment, at = await keptBranch(host, parameters), kept = at && await imageStore(exports).keptPlan(at.repo, at.ref);
-          const question = kept && "text" in kept.plan && kept.root === projectRoot(host) ? await reuseQuestion(host, exports, parameters, instanceId) : undefined;
+          const question = kept && "text" in kept.plan && kept.root === projectRoot(host) && kept.image?.name === attemptImage(parameters)?.name ? await reuseQuestion(host, exports, parameters, instanceId) : undefined;
           return question && await samePlan(kept!, question.ask, question.changes) ? kept!.plan : undefined;
         },
         // A scheduled run always asks: its step may do something else than on a push.
@@ -1114,8 +1133,8 @@ export class EffectCIWorkflow extends RunWorkflow {
       const { plan, asked } = planned, checks = plan?.checks.flatMap(id => asked.get(id) ?? []);
       // Green, and it asked about every check it planned: a forced run, or one that left a check to another commit, didn't.
       if (plan && checks?.length === plan.checks.length) keeping.push(step.do("keep the plan", async () => {
-        const environment = this.env as unknown as Environment, at = await keptBranch(environment, event.payload);
-        if (at) await imageStore(this.ctx.exports).keepPlan(at.repo, at.keep, { run: event.instanceId, commit: event.payload.revision, root: projectRoot(environment), plan, checks });
+        const environment = this.env as unknown as Environment, at = await keptBranch(environment, event.payload), image = attemptImage(event.payload);
+        if (at) await imageStore(this.ctx.exports).keepPlan(at.repo, at.keep, { run: event.instanceId, commit: event.payload.revision, root: projectRoot(environment), ...(image ? { image } : {}), plan, checks });
       }).catch(error => console.warn("[answer] plan not kept", String(error))));
       const repo = artifactsRepoName(this.env as unknown as Environment, event.payload.repository), branch = event.payload.ref?.replace(/^refs\/heads\//, "");
       return repo && branch ? markReplaced(result, replacedChecks.get(payload) ?? {}, commit => landedRunId(repo, branch, commit)) : result;
