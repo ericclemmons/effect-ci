@@ -52,6 +52,7 @@ export const agentTerminal: Line[] = now([
   says("⏸ Approval requested: Ship it?", 11000, { kind: "ask", soon: true }),
   says("  🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:", 11000, { kind: "", mark: true, soon: true }),
   says(`     ${passOn}`, 11000, { kind: "", soon: true }),
+  says('     After their no, the same with "no".', 11000, { kind: "", soon: true }),
   says("     Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.", 11000, { kind: "", soon: true }),
   says("✓ deploy: ran, it asks for approval each time, dependencies ready", 16600, { soon: true }),
   says("✓ 5d0c9e1 on main: checks passed", 17000, { soon: true }),

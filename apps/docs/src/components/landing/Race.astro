@@ -44,6 +44,11 @@ const machine = Number.isFinite(sum("github") + sum("effectCi")) ? { github: sum
 // What was left out of the runs is said once.
 const cold = /image wasn't ready yet/
 const left = results.flatMap(({ runs, step, sides }) => [...runs.skipped ?? [], ...runs.repeats ?? []].filter(({ reason }) => !cold.test(reason)).map(({ side, reason }) => `${names(step)}, ${sides[side].label}: ${reason.replace(/^effect-ci: /, "")}`))
+// How long our Containers took to be ready, the slowest per step.
+const ready = results.flatMap(({ step, sides }) => {
+  const took = sides.effectCi.rows.flatMap(({ detail }) => /: ([\d.]+) s for Container start/.exec(detail ?? "")?.[1] ?? []).map(Number)
+  return took.length ? [`${names(step)} ${Math.max(...took)} s`] : []
+})
 const setup = [...new Set(results.flatMap(({ sides }) => sides.github.setup ?? []))]
 function names(step: string) { return ({ "open": "open", "affects-something": "source commit", "affects-nothing": "README commit", "merge-squash": "merge" })[step] ?? step }
 ---
@@ -63,6 +68,7 @@ function names(step: string) { return ({ "open": "open", "affects-something": "s
         <li>{first.source}, {sample ? "" : `effect-ci ${first.versions.effectCi}, `}{first.date.slice(0, 10)}, {sample ? "" : "one real run each, "}dependencies unchanged. GitHub Actions reports whole seconds.</li>
         {results.some(({ runs }) => runs.skipped?.some(({ reason }) => cold.test(reason))) && <li>ci.ts: a new project's first runs, before its image was ready, aren't shown.</li>}
         {machine && <li>Machine time, how long the machines that ran the checks existed, idle time included: GitHub {machine.github} s, ours {machine.effectCi} s. Both have 4 vCPU; ours 4 GB of memory, GitHub's 16 GB. Our project image was already built.</li>}
+        {ready.length > 0 && <li>Our Containers, until the last one was ready to run: {ready.join(", ")}. Nothing was installed.</li>}
         {setup.map(text => <li>GitHub Actions: {text}.</li>)}
         {left.map(text => <li>{text}.</li>)}
         <li>GitHub's runs: {results.filter(({ sides }) => sides.github.link).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={sides.github.link}>{names(step)}</a></>)}. Every event of ours: {results.filter(({ sides, step }) => sides.effectCi.link?.includes(step)).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={`/${sides.effectCi.link}`}>{names(step)}</a></>)}.</li>
