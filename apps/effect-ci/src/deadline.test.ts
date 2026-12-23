@@ -28,14 +28,15 @@ test("a binary file that happens to say \"ship\" is not an approval: its push en
   const bytes = Buffer.concat([Buffer.from([0]), randomBytes(4096), Buffer.from("ship")]);
   writeFileSync(join(context.work, "large.bin"), bytes);
   context.commit("large");
-  const run = await context.run(context.work, ["push", context.remote, "HEAD:refs/heads/large"], { timeout: 10_000 });
+  const run = await context.run(context.work, ["push", "--progress", context.remote, "HEAD:refs/heads/large"], { timeout: 10_000 });
   assert.equal(run.status, 0, run.output);
 });
 
+// `--progress`, as in a terminal: without one, a push ends by itself once its run only waits for a person.
 test("a push nobody answers ends at its deadline, and closing the host lets the process exit", { timeout: 30_000 }, async t => {
   const context = await setup();
   context.commit("ship");
-  const run = await context.run(context.work, ["push", context.remote, "HEAD:refs/heads/waits"], { timeout: 3000 });
+  const run = await context.run(context.work, ["push", "--progress", context.remote, "HEAD:refs/heads/waits"], { timeout: 3000 });
   await context.close();
   assert.equal(run.status, null);
   assert.match(run.output, /Approval requested[^]*timed out after 3000 ms: git push/);
