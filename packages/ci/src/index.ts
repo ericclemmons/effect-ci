@@ -46,6 +46,7 @@ import { Event, type EventTag } from "./event.ts"
 import * as EventInputs from "./event-inputs.ts"
 import { pathPatterns } from "./paths.ts"
 import { projectNodeHome } from "./project-node.ts"
+import { stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, nestedTaskReason, packageScript, planInputs, planWhy, presentCacheHits, untracedHits } from "./vite-plus.ts"
@@ -2612,18 +2613,18 @@ const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_H
   "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
+  if (process.env.EFFECT_CI_HOST_WORKSPACE === "1") {
+    const given = stepEnvironment(process.env)
+    // The Node.js the project names is first (its install put it there). The CLI stays on the host's own.
+    const node = `${projectNodeHome}/current/bin`
+    return existsSync(node) ? { ...given, PATH: `${node}:${given.PATH ?? ""}` } : given
+  }
   const { EFFECT_CI_EVENT_FD: _eventPipe, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
   for (const name of markedSecrets.names) delete inherited[name]
   for (const name of hostControl) delete inherited[name]
   for (const name of EventInputs.eventVariables) delete inherited[name]
-  // On a host, tools send no telemetry unless the project, its image or its step says so: some ask Git for the commit
-  // to send it, and a check that reads the commit runs again on every one.
-  const telemetry = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? { DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1" } : {}
-  // On a host, the Node.js the project names is first (its install put it there). The CLI stays on the host's own.
-  const node = `${projectNodeHome}/current/bin`
-  const path = process.env.EFFECT_CI_HOST_WORKSPACE === "1" && existsSync(node) ? { PATH: `${node}:${inherited.PATH ?? ""}` } : {}
   // As on any CI, on a laptop too: test runners, package managers and projects' own configs ask for it.
-  return { ...telemetry, ...inherited, ...path, CI: "true" }
+  return { ...inherited, CI: "true" }
 }
 
 const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): CommandExecutor => ({

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -64,7 +64,7 @@ export default CI.workflow("own", function* () { yield* CI.step("own " + process
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-test("on a host, tools' telemetry is off in every command, unless the image or the step sets it", async () => {
+test("on a host, tools' telemetry is off in every command, unless the step sets it", async () => {
   const root = await mkdtemp(join(tmpdir(), "effect-ci-telemetry-"))
   try {
     await writeFile(join(root, "package.json"), '{"type":"module"}')
@@ -82,7 +82,32 @@ export default CI.workflow("x", function* () { const w = CI.Workspace.local(".")
       return ["command", "step"].map(who => new RegExp(`${who}: (\\d?,\\d?)`).exec(result.stdout + result.stderr)?.[1])
     }
     assert.deepEqual(run({ EFFECT_CI_HOST_WORKSPACE: "1" }), ["1,1", "0,1"])
-    assert.deepEqual(run({ EFFECT_CI_HOST_WORKSPACE: "1", DO_NOT_TRACK: "0" }), ["0,1", "0,1"], "the image's value")
+    assert.deepEqual(run({ EFFECT_CI_HOST_WORKSPACE: "1", DO_NOT_TRACK: "0" }), ["1,1", "0,1"], "not the image's: ci.ts says it")
     assert.deepEqual(run({}), [",", "0,"], "a laptop's commands get the laptop's own")
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test("on a host, a command gets the image's PATH, one constant list and nothing else", async () => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-step-environment-"))
+  try {
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, ".agents"), { recursive: true })
+    const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url))
+    await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
+export default CI.workflow("x", function* () { yield* CI.Workspace.local(".").exec("env | sort > env.txt") })`)
+    const bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
+    const run = async (env: Readonly<Record<string, string>>) => {
+      const result = spawnSync(process.execPath, [bin, "run", "--force", "--format=text"], { cwd: root, encoding: "utf8",
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, EFFECT_CI_HOST_WORKSPACE: "1", ...env } })
+      assert.equal(result.status, 0, result.stderr)
+      // Not the shell's own, nor what names one trace.
+      return (await readFile(join(root, "env.txt"), "utf8")).split("\n").filter(line => line && !/^(_|PWD|OLDPWD|SHLVL|__CF_USER_TEXT_ENCODING|FSPY_PAYLOAD)=/.test(line))
+    }
+    const plain = await run({})
+    assert.ok(plain.includes("CI=true") && plain.includes("TZ=UTC") && plain.includes(`PATH=${process.env.PATH}`), plain.join("\n"))
+    assert.deepEqual(await run({ API_URL: "https://image.example", NODE_ENV: "test", CLOUDFLARE_REGION: "x", GITHUB_REF: "refs/heads/x",
+      LANG: "de_DE.UTF-8", TZ: "Asia/Tokyo", EFFECT_CI_IMAGE: "default", EFFECT_CI_HOST_NAME: "host" }), plain)
+    // The task cache's address goes along: it belongs to this run alone.
+    assert.deepEqual(await run({ VP_REMOTE_CACHE_URL: "http://cache.ci" }), [...plain, "VP_REMOTE_CACHE_URL=http://cache.ci"].sort())
   } finally { await rm(root, { recursive: true, force: true }) }
 })
