@@ -564,7 +564,11 @@ const keptBranch = async (environment: Environment, parameters: GitHubCloudflare
 /** Main's list, for a branch that has none yet: it answers no push, but its checks are worth asking about. */
 const mainsPlan = async (environment: Environment, exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, { repo, main }: { readonly repo: string; readonly main?: string }) => {
   const ref = parameters.trigger === "remote" && !parameters.queue && !main ? await defaultRef(environment, parameters) : undefined;
-  return ref && (await imageStore(exports).keptPlan(repo, ref) ?? await imageStore(exports).keptPlan(repo, queueRef(ref.slice("refs/heads/".length), "landed")));
+  if (!ref) return undefined;
+  const [own, queued] = await Promise.all([ref, queueRef(ref.slice("refs/heads/".length), "landed")].map(async at => imageStore(exports).keptPlan(repo, at)));
+  // Every landing's checks ran in the queue, while main itself may not have run for months. One made in a Container is
+  // compared with what the last run printed, which may be main's own.
+  return queued && "reads" in queued.plan ? queued : own ?? queued;
 };
 /** Whether nothing else shipped, or still may, since the default branch's last green run: every other run there
  * ended, and the commit landed right after that run's, or after one that same run answered. */
