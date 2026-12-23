@@ -45,12 +45,14 @@ const upload = async (blob, body) => {
 /** One layer, packed into a file: its digest is known before the registry is asked for it, and an upload can be tried again. */
 let files = 0, unpacked = 0
 const uploads = []
-const pack = chunks => {
+const pack = (start, rest) => {
   const file = join(folder, String(files++)), hash = createHash("sha256")
+  // A Docker that keeps its images in containerd hands its layers over packed: they go as they are.
+  const packing = start.readUInt16BE(0) === 0x1f8b ? "gzip" : start.readUInt32LE(0) === 0xfd2fb528 ? "zstd" : undefined
   let size = 0
-  const packed = pipeline(chunks, createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 3 } }),
+  const packed = pipeline(async function* () { yield start; yield* rest }, ...(packing ? [] : [createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: 3 } })]),
     new Transform({ transform(chunk, _, done) { hash.update(chunk); size += chunk.length; done(null, chunk) } }), createWriteStream(file))
-    .then(() => ({ mediaType: "application/vnd.oci.image.layer.v1.tar+zstd", digest: "sha256:" + hash.digest("hex"), size }))
+    .then(() => ({ mediaType: "application/vnd.oci.image.layer.v1.tar+" + (packing ?? "zstd"), digest: "sha256:" + hash.digest("hex"), size }))
   const sent = packed.then(layer => upload(layer, () => Readable.toWeb(createReadStream(file))))
   // Thrown below, once the archive is read.
   sent.catch(() => {})
@@ -79,7 +81,7 @@ const read = async archive => {
     if (size <= 1_048_576 || (type !== "0" && type !== "")) { const bytes = await exactly(size); if (type === "0" || type === "") small.set(name, bytes) }
     else {
       unpacked += size
-      layers.set(name, await pack((async function* () { for (let left = size; left;) { const part = await some(left); left -= part.length; yield part } })()))
+      layers.set(name, await pack(await exactly(4), (async function* () { for (let left = size - 4; left;) { const part = await some(left); left -= part.length; yield part } })()))
     }
     await exactly((512 - size % 512) % 512)
   }
@@ -98,7 +100,7 @@ try {
   for (const name of described.Layers) if (!layers.has(name)) {
     if (!small.has(name)) throw Error("docker save left out a layer")
     unpacked += small.get(name).length
-    layers.set(name, await pack([small.get(name)]))
+    layers.set(name, await pack(small.get(name), []))
   }
   const config = small.get(described.Config), configured = { mediaType: "application/vnd.oci.image.config.v1+json", digest: digestOf(config), size: config.length }
   await upload(configured, () => config)

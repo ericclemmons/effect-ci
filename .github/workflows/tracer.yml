@@ -38,6 +38,11 @@ jobs:
       - name: Pack the CLI
         working-directory: packages/effect-ci
         run: pnpm pack --pack-destination "$RUNNER_TEMP" && mv "$RUNNER_TEMP"/effect-ci-*.tgz "$RUNNER_TEMP/cli.tgz"
+      # As in a host's Docker (Debian's): images kept as unpacked layers, not in containerd.
+      - run: |
+          echo '{"features":{"containerd-snapshotter":false}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker info --format '{{.ServerVersion}} {{.Driver}}' | tee /dev/stderr | grep -q ' overlay2$'
       # As a host does it: the install inside `docker build`, then a check that uses it.
       - run: node apps/effect-ci/scripts/project-image.mjs "$RUNNER_TEMP/cli.tgz"
       # Debian 11, 12 and 13, then Alpine.

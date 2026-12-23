@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { zstdDecompressSync } from "node:zlib";
+import { gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { pushCommand } from "./push-image.ts";
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -102,6 +102,14 @@ test("what the registry has isn't sent again", async t => {
   assert.equal(again.status, 0, again.output);
   assert.equal(again.stored.size, 0);
   assert.match(again.output, /, 1 already there/);
+});
+
+test("layers Docker hands over packed go as they are", async t => {
+  const packed = [gzipSync(big), zstdCompressSync(big), gzipSync(small)];
+  const { status, output, stored, manifest } = await push(t, { layers: packed });
+  assert.equal(status, 0, output);
+  assert.deepEqual(JSON.parse(manifest!.bytes.toString()).layers.map(({ mediaType, digest }: { mediaType: string; digest: string }) => [mediaType.split("+")[1], sha(stored.get(digest)!)]),
+    [["gzip", sha(packed[0]!)], ["zstd", sha(packed[1]!)], ["gzip", sha(packed[2]!)]]);
 });
 
 test("the checkout has no say in the push", () => {
