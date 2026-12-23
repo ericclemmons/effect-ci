@@ -87,6 +87,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /You approved|A person decides: ask them|instances events send/, "no approval by an agent until it is proven")
   // H1, then a heading per theme, then its features: nothing else is an h2 between the table and the end.
   assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.indexOf('id="more-races"')).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), ["agents", "speed", "zero-config-chapter", "events", "green-main", "approvals"], "one h2 per theme")
+  for (const id of ["github", "trusted-checks"]) assert.match(landing.slice(landing.indexOf(`id="${id}"`)), /^[^]{0,1500}?A check that passed on your branch counts on <code[^>]*>main<\/code>, as long as nothing it read has changed there\./, `${id}: a branch's pass counts on main`)
   assert.match(landing, /id="try-it"[^]*?no server[^]*?npm i -g cf effect-ci[^]*?ci list[^]*?ci run build/i, "try it locally")
   // The feature matrix lists what typical CI leaves to you; every row links to its proof.
   const matrix = landing.slice(landing.indexOf('id="feature-matrix"'), landing.indexOf('id="agents"'))
