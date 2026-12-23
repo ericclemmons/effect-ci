@@ -70,7 +70,7 @@ const project = (t: test.TestContext, key: string) => {
     const held = readdirSync(cache, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name))
       .filter(path => { const text = readFileSync(path, "utf8"); return forms.some(form => text.includes(form)) })
     assert.deepEqual(held, [], `${step} left the secret in the cache`)
-    return new RegExp(`↺ ${step}`).test(stdout + stderr)
+    return new RegExp(`⚡ ${step}`).test(stdout + stderr)
   }
   return Object.assign(run, { killed, log, root })
 }

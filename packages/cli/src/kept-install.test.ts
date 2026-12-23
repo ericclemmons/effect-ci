@@ -36,7 +36,7 @@ const project = (t: test.TestContext, install = 'const install = CI.workspace') 
   }
   const installs = (why: RegExp, extra?: Record<string, string>) => {
     const output = run(extra)
-    assert.match(output, why); assert.doesNotMatch(output, /↺ install/, output)
+    assert.match(output, why); assert.doesNotMatch(output, /⚡ install/, output)
     assert.equal(readFileSync(at("node_modules/one/index.js"), "utf8").trim(), `module.exports = "${readFileSync(at("package.json"), "utf8").match(/one-(\d)/)![1]}.0.0"`)
     assert.equal(readFileSync(at("packages/a/node_modules/one/index.js"), "utf8"), 'module.exports = "2.0.0"\n')
     assert.equal(readFileSync(at("gen.txt"), "utf8"), readFileSync(at("src.txt"), "utf8"))
@@ -44,7 +44,7 @@ const project = (t: test.TestContext, install = 'const install = CI.workspace') 
   }
   const skips = (extra?: Record<string, string>) => {
     const stamp = statSync(at("node_modules/one/index.js")).ctimeMs, output = run(extra)
-    assert.match(output, /npm ci ⚡ cached/); assert.match(output, /↺ install\s+reused/)
+    assert.match(output, /npm ci ⚡ cached/); assert.match(output, /⚡ install\s+reused/)
     assert.equal(statSync(at("node_modules/one/index.js")).ctimeMs, stamp, "npm ran")
   }
   return { base, at, write, lock, run, installs, skips }

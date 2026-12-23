@@ -618,16 +618,16 @@ const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.
   return own && { checks: own.checks.map(checkCommands({ root: ".", reports: true, trusted: true, event }).askedCheck), skipped: own.skipped };
 };
 /** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
-const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit }: AnsweredBy): Promise<AnsweredBy> => {
+const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit, reused = [] }: AnsweredBy): Promise<AnsweredBy> => {
   const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
-  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}` };
+  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}`, reused };
   // The branch's last push started no run: an earlier one of that branch answered it.
   for (const run of pushed?.runs ?? []) {
     const by = await runIndex(exports).answeredBy?.(run).catch(() => undefined);
-    if (by) return { run: by.run, commit: by.commit, why: `reused from ${by.commit.slice(0, 7)}: same code as on ${pushed!.branch}` };
+    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}`, reused };
   }
   // Its checks passed one by one, over more than one run.
-  return { run: first, commit, why: "checks passed" };
+  return { run: first, commit, reused };
 };
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
@@ -660,7 +660,7 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // `later`: other requests may wait for the same read, so this push doesn't end before it does.
     if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
-    const answers = new Map<string, Promise<{ readonly stderr: string } | undefined>>();
+    const answers = new Map<string, Promise<Cloudflare.ReusedCheck | undefined>>();
     const ask = async (check: AskedCommand) => {
       const key = await askedKey(check), known = answers.get(key) ?? calls.time("worker", "reuse question", () => asked!.question!.ask(check));
       answers.set(key, known);
@@ -681,19 +681,22 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     const told = await askKept(kept, asking(), landing, own ? kept.checks : kept.checks.filter(check => first.has(check.stepId)));
     if (!told || !asked) return undefined;
     const { same } = told, { parameters, question } = asked;
-    let { mustRun } = told, by: AnsweredBy | undefined;
+    let { mustRun } = told, by: AnsweredBy | undefined, asks = kept.checks;
     // Its own first push, which may need nothing: main's plan was made for another event, so this commit is planned for its own.
     if (!own && same && !mustRun.length && first.size) {
       const planned = await calls.time("worker", "plan", () => plannedByPush(timed, pushed)).catch(error => { console.warn("[answer] not planned", String(error)); return undefined; });
       if (planned) {
-        const passed = await Promise.all(planned.checks.map(async check => !!await ask(check)));
+        asks = planned.checks;
+        const passed = await Promise.all(asks.map(async check => !!await ask(check)));
         mustRun = planned.checks.filter((_, index) => !passed[index]);
-        if (!mustRun.length) by = { run: kept.run, commit: kept.commit, checks: planned.checks.map(check => check.stepId), why: ["checks passed on main, nothing they read changed", ...planned.skipped].join("; ") };
+        if (!mustRun.length) by = { run: kept.run, commit: kept.commit, checks: planned.checks.map(check => check.stepId), skipped: planned.skipped, why: ["checks passed on main, nothing they read changed", ...planned.skipped].join("; ") };
       }
     } else by = own && same && !mustRun.length ? { run: kept.run, commit: kept.commit, ...(kept.commit !== revision && onlyCommitId(await question!.changes(kept.commit)) ? { why: `reused from ${kept.commit.slice(0, 7)}: only the commit id changed`, sameFiles: true as const } : {}) } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
-    const answer = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { run: by.run, commit: by.commit, why: passedInQueue } : by;
+    // Each was asked above: its answer is there.
+    const heard: AnsweredBy | undefined = by && { ...by, reused: (await Promise.all(asks.map(async check => { const pass = await ask(check); return pass ? [{ check: check.stepId, ...pass.reused }] : []; }))).flat() };
+    const answer = heard && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, heard) : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
     const ahead = same && later ? mustRun.flatMap(check => first.get(check.stepId) ?? []) : [];
