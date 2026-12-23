@@ -79,6 +79,16 @@ test("a timeline shows the real calls of a push's runs, the Container's own in p
   assert.equal(renderTimeline(timeline, { colour: true }).replace(/\x1b\[[\d;]+m/g, ""), plain)
 })
 
+test("a check that ran Turborepo shows each of its tasks", () => {
+  const events = [
+    { type: "step_completed", timestamp: at(1), stepName: 'command:["turbo run build",1]:launch-1', output: { exec: "ci run build", spans: [] } },
+    { type: "wait_started", timestamp: at(1), stepName: 'command:["turbo run build",1]:result-1' }, { type: "wait_completed", timestamp: at(9), stepName: 'command:["turbo run build",1]:result-1' },
+    { type: "step_completed", timestamp: at(9), stepName: 'check:"turbo run build"-1', output: { check: "turbo run build", result: "failed",
+      spans: [{ name: "$ tsc", where: "exec", start: at(2), end: at(5), task: { id: "core#build", result: "passed", of: 2 } }, { name: "$ tsc -b", where: "exec", start: at(5), end: at(6), task: { id: "web#build", result: "failed", of: 2 } }] } },
+  ]
+  assert.deepEqual(timelineOf([{ id: "x", events }]).rows.filter(row => row.inside).map(row => row.name), ["core#build  $ tsc", "web#build failed  $ tsc -b"])
+})
+
 test("an install that wasn't started, as the image had everything, is no install", () => {
   const events = (dependencies: string) => [
     { type: "step_completed", timestamp: at(1), stepName: 'command:["test",1]:launch-1', output: { exec: "ci run test", spans: [] } },

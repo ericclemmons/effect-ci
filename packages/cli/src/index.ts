@@ -1069,14 +1069,10 @@ const customShell = (root: string): boolean =>
   [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
 
 /** The names Turborepo runs in this project: none unless it is Turborepo's root and names `turbo`. */
-const turboProject = (root: string, manifest: { readonly scripts?: Readonly<Record<string, string>>; readonly workspaces?: unknown; readonly dependencies?: object; readonly devDependencies?: object }): ReturnType<typeof CIInternal.turboGoals> => {
-  const config = ["turbo.json", "turbo.jsonc"].map(name => join(root, name)).find(existsSync), packages = join(root, "pnpm-workspace.yaml")
-  if (!config || !Object.hasOwn({ ...manifest.dependencies, ...manifest.devDependencies }, "turbo")) return {}
-  try {
-    return CIInternal.turboGoals(readFileSync(config, "utf8"), manifest.scripts ?? {}, !manifest.workspaces && !(existsSync(packages) && /^packages:/m.test(readFileSync(packages, "utf8"))))
-  } catch (error) {
-    throw new CliFailure("CI_TURBO_CONFIG_INVALID", ExitCode.usage, `Cannot read ${basename(config)}: ${error instanceof Error ? error.message : String(error)}`)
-  }
+const turboProject = (root: string, manifest: Parameters<typeof CIInternal.turboProject>[0]): CIInternal.TurboGoals => {
+  const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : undefined, jsonc = read("turbo.json") === undefined
+  try { return CIInternal.turboProject(manifest, read(jsonc ? "turbo.jsonc" : "turbo.json"), read("pnpm-workspace.yaml")) }
+  catch (error) { throw new CliFailure("CI_TURBO_CONFIG_INVALID", ExitCode.usage, `Cannot read turbo.json${jsonc ? "c" : ""}: ${error instanceof Error ? error.message : String(error)}`) }
 }
 
 /** `asked`: the names a run or a plan was asked for. */
@@ -1109,7 +1105,7 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [],
         `Cannot discover Vite+ tasks. Install project dependencies and check vite.config.ts. ${error instanceof Error ? error.message : String(error)}`)
     } finally { CIInternal.recordCall("load vite.config.ts", began) }
   }
-  const scripts = manifest.scripts ?? {}, goals = CIInternal.onHost() ? {} : turboProject(root, manifest)
+  const scripts = manifest.scripts ?? {}, goals = turboProject(root, manifest)
   // Vite+ and Turborepo may both know a name: then Vite+ runs it, as without Turborepo.
   const turbo = Object.fromEntries(Object.entries(goals).filter(([name]) => !tasks.names.includes(name)))
   const names = [...new Set([...Object.keys(scripts), ...tasks.names, ...Object.keys(turbo)])]
@@ -1129,7 +1125,7 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [],
     dependencySteps: tasks.known,
     // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
     ...(!customShell(root) ? { chains: CIInternal.scriptChains(Object.fromEntries(Object.entries(scripts).filter(([name]) => !Object.hasOwn(turbo, name))), tasks.dependencies, wanted) } : {}),
-    ...(Object.keys(turbo).length ? { turbo: { goals: turbo, asked: wanted } } : {}),
+    ...(Object.keys(turbo).length ? { turbo: { goals: turbo, asked: wanted, whole: CIInternal.onHost() && !runs } } : {}),
   })
 }
 

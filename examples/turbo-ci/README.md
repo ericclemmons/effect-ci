@@ -39,8 +39,14 @@ Add an `.agents/ci.ts` when you need more, such as an approval before a deploy.
 
 ## Run on your host
 
-`effect-ci push` runs the root scripts `lint`, `test` and `build` as three
-checks.
+`effect-ci push`, or a plain `git push`, runs `lint`, `test` and `build` as one
+check on one machine. When it ends, the push shows each task with its result
+and its time.
+
+- A push that changes nothing Turborepo's tasks read, such as an empty commit or
+  the README, reuses the whole check.
+- After any other change every task runs: Turborepo's cache isn't kept between
+  two pushes.
 
 To give each task a Container of its own, see
 [the distributed recipe](../turbo-distributed).

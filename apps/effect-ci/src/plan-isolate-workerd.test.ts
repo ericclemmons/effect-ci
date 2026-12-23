@@ -208,6 +208,21 @@ test("a script that starts with others is the same graph in the sandbox and in t
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("a Turborepo is one check, planned without its dependencies", async () => {
+  const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-turborepo-")));
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "shop", packageManager: "npm@11.19.0", workspaces: ["packages/*"], devDependencies: { turbo: "2.11.10" }, scripts: { check: "tsc", build: "turbo run build" } }));
+    writeFileSync(join(root, "turbo.json"), JSON.stringify({ tasks: { build: { dependsOn: ["^build"] }, lint: {}, test: {} } }));
+    const sandboxed = await plan(root, { event: push, cwd: root });
+    assert.equal(sandboxed.refused, undefined);
+    assert.deepEqual(sandboxed.goals, ["check", "lint", "test", "build"]);
+    assert.deepEqual(plannedChecks(sandboxed.planned, event)!.map(({ stepId, target, byId }) => [stepId, target, byId]),
+      [["check", "check", undefined], ["turbo run lint test build", "lint test build", undefined]]);
+    assert.ok(sandboxed.reads.includes("turbo.json"), "a changed turbo.json plans again");
+    assert.deepEqual(sandboxed.planned!.plan.plan, JSON.parse(cliPlan(root, sandboxed.goals).stdout).plan);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a workflow in ci.mts, ci.js or ci.mjs is never taken for a project without one", async () => {
   for (const extension of ["mts", "js", "mjs"]) {
     const root = await realpath(mkdtempSync(join(tmpdir(), "effect-ci-other-workflow-")));

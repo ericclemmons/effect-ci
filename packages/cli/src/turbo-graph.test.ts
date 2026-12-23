@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { turboGoals } from "@effect-ci/ci/internal"
 import { localRunEnv } from "../../ci/src/local-run-env.test-support.ts"
+import { insideSpans } from "../../cloudflare/src/setup-times.ts"
 import { readTurboPlan, turboLines } from "../../ci/src/turbo-graph.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url)), example = fileURLToPath(new URL("../../../examples/turbo-ci/", import.meta.url))
@@ -115,6 +116,22 @@ test("examples/turbo-ci: Turborepo's plan is the plan, and one run does it", () 
   const mixed = at.ci("run", "lint", "build")
   assert.match(mixed.output, /▸ lint +\$ npm run lint/)
   assert.deepEqual(mixed.reused, ["admin#build", "core#build", "web#build"], mixed.output)
+})
+
+test("on a host: Turborepo's tasks find Git, and the host hears how each one ended", () => {
+  using at = project()
+  execFileSync("npm", ["ci"], { cwd: at.root, stdio: "ignore" })
+  at.edit("packages/web/package.json", text => text.replace("oxlint src", "oxlint src && git rev-parse --show-toplevel"))
+  at.edit("packages/core/test/core.test.mjs", text => text.replace("$24.00", "$25.00"))
+  const calls = join(at.root, "node_modules/calls")
+  const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "lint", "test", "build", "--format=text"], { cwd: at.root, encoding: "utf8", timeout: 300_000,
+    env: { ...localRunEnv(), EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_CALLS: calls, TURBO_LOG_VERBOSITY: "debug" } })
+  const output = (stdout + stderr).replaceAll("@turbo-ci/", "")
+  assert.notEqual(status, 0, output)
+  assert.match(output, new RegExp(`web#lint +│ ${at.root}\\n`))
+  const spans = insideSpans(["", ...readFileSync(calls, "utf8").split("\n").filter(Boolean)], Date.now())
+  assert.deepEqual(spans.flatMap(({ task }) => task ? [`${task.id.replace("@turbo-ci/", "")} ${task.result} of ${task.of}`] : []).sort(),
+    all.map(id => `${id} ${id === "core#test" ? "failed" : "passed"} of 8`))
 })
 
 test("a project of one package runs its tasks by their own names", () => {

@@ -28,6 +28,11 @@ export const turboGoals = (config: string, scripts: Readonly<Record<string, stri
   }
   return goals
 }
+export interface TurboManifest { readonly scripts?: Readonly<Record<string, string>>; readonly workspaces?: unknown; readonly dependencies?: object; readonly devDependencies?: object }
+/** The names Turborepo runs in the project of `manifest`: none unless it names `turbo`. `config` is its turbo.json, `pnpm` its pnpm-workspace.yaml. */
+export const turboProject = (manifest: TurboManifest, config: string | undefined, pnpm: string | undefined): TurboGoals =>
+  config === undefined || !Object.hasOwn({ ...manifest.dependencies, ...manifest.devDependencies }, "turbo") ? {}
+    : turboGoals(config, manifest.scripts ?? {}, !manifest.workspaces && !/^packages:/m.test(pnpm ?? ""))
 
 export interface TurboTask {
   readonly id: string

@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, bodies, Routed, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, callsRead, type CallScript, recordCall, recordNotKept, recordWhy, type Why,
+  memoryMib, PrintsPlan, callsRead, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, type Why,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -4605,6 +4605,25 @@ interface PackageManifest {
 type ScriptName<M extends PackageManifest> = M extends { readonly scripts?: infer S } ? keyof NonNullable<S> & string : never
 type ScriptSteps<Name extends string> = { readonly [Key in Name]: Effect.Effect<Workspace, unknown, Runtime | CurrentStep> }
 
+/**
+ * Turborepo as a host starts it: without `git` in reach. With it, Turborepo compares every tracked file of the repository
+ * with Git's list, so any change would look like an input of it; without it, it looks into the packages only and hashes the same
+ * files to the same names. Its tasks have Git: each is started by the package manager, which gets the real PATH back.
+ */
+const turboWithoutGit = (cwd: string): string => {
+  const root = Trace.cacheRoot(cwd), folder = join(Trace.recordsDirectory(root), "turbo"), bin = join(cwd, "node_modules/turbo")
+  const { bin: named } = JSON.parse(readFileSync(join(bin, "package.json"), "utf8")) as { readonly bin: string | Readonly<Record<string, string>> }
+  const path = inheritedEnvironment().PATH ?? "", quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+  const find = (name: string) => path.split(":").map(at => join(at, name)).find(at => existsSync(at))
+  Trace.ensureStateDirectory(root)
+  mkdirSync(folder, { recursive: true })
+  for (const name of ["npm", "pnpm", "yarn", "bun"]) {
+    const program = find(name)
+    if (program) writeFileSync(join(folder, name), `#!/bin/sh\nPATH=${quote(path)}\nexport PATH\nexec ${quote(program)} "$@"\n`, { mode: 0o755 })
+  }
+  return `PATH=${quote(folder)} TURBO_TELEMETRY_DISABLED=1 ${quote(find("node") ?? process.execPath)} ${quote(join(bin, typeof named === "string" ? named : named.turbo!))}`
+}
+
 const turboRuns = new WeakMap<RuntimeShape, Deferred.Deferred<Workspace, unknown>>()
 /**
  * `names` as Turborepo runs them: a step for each task of its own plan, and one `turbo run` for all of them. Steps start,
@@ -4612,7 +4631,6 @@ const turboRuns = new WeakMap<RuntimeShape, Deferred.Deferred<Workspace, unknown
  */
 const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>, names: ReadonlyArray<string>): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
   const runtime = yield* Runtime, workspace = yield* prepared, plans = runtime.mode === "plan", shown = turboCommand(names)
-  const turbo = `PATH="$PWD/node_modules/.bin:$PATH" TURBO_TELEMETRY_DISABLED=1 ${shown}`
   if (!existsSync(join(workspace.cwd, "node_modules/.bin/turbo"))) {
     if (!plans) return yield* Effect.fail(new WorkflowOperationError(`The install made no node_modules/.bin/turbo, which \`${shown}\` needs`))
     // Only Turborepo knows its tasks: until then, the one command it is.
@@ -4620,6 +4638,7 @@ const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | Curren
     yield* runStep<void>({ id: shown, options: {}, body: Effect.asVoid(Effect.flatMap(prepared, ready => ready.exec(shown, { [uncached]: true }))) })
     return workspace
   }
+  const turbo = `${onHost() ? turboWithoutGit(workspace.cwd) : `PATH="$PWD/node_modules/.bin:$PATH" TURBO_TELEMETRY_DISABLED=1 turbo`}${shown.slice("turbo".length)}`
   const planned = async (flags: string) => (await promisify(execFile)("sh", ["-c", `${turbo} --dry=json${flags}`],
     { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: inheritedEnvironment() })).stdout
   const said = (error: unknown) => scrubSecrets(stripVTControlCharacters(String((error as { readonly stderr?: string }).stderr ?? error)).trim())
@@ -4649,11 +4668,15 @@ const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | Curren
     const { tasks, failure } = yield* Deferred.await(ended), ran = tasks.get(id)
     // They are over too: this only says what it needed.
     yield* Effect.forEach(needs, need => ran ? Effect.exit(need) : need, { concurrency: "unbounded", discard: true })
-    if (!ran) return yield* Effect.fail(failure ?? new TaskStopped(id))
+    const told = (result: CallTask["result"], from: number, to: number) => recordCall(`$ ${scrubSecrets(command)}`, from, to, id, undefined, { id, result, of: plan.length })
+    if (!ran) {
+      told("not run", began ?? Date.now(), Date.now())
+      return yield* Effect.fail(failure ?? new TaskStopped(id))
+    }
     if (began === undefined && !ran.reused) yield* runtime.shared.started(id, command, ran.start)
     const text = output.get(id) ?? ""
     yield* runtime.shared.ended(id, { at: ran.end, reused: ran.reused, output: text })
-    if (!ran.reused) recordCall(`$ ${scrubSecrets(command)}`, ran.start, ran.end, id)
+    told(ran.exitCode !== 0 ? "failed" : ran.reused ? "reused" : "passed", ran.start, ran.end)
     if (ran.exitCode !== 0) {
       const { stdout, stderr, truncated } = boundedCommandOutput(text, "")
       return yield* Effect.fail(new CommandError(id, command, cwd, ran.exitCode, undefined, { stdout, stderr, truncated }))
@@ -4697,8 +4720,9 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
   readonly dependencySteps?: ReadonlyArray<string>
   /** The scripts that start with other steps, which run as those (see `scriptChains`). */
   readonly chains?: Readonly<Record<string, ScriptChain>>
-  /** The names Turborepo runs, and those of them this run or plan was asked for: one `turbo run` does them all. */
-  readonly turbo?: { readonly goals: TurboGoals; readonly asked: ReadonlyArray<string> }
+  /** The names Turborepo runs, and those of them this run or plan was asked for: one `turbo run` does them all.
+   * `whole`: a host's plan. That run is one check there, on one machine, and its tasks are known once it is installed. */
+  readonly turbo?: { readonly goals: TurboGoals; readonly asked: ReadonlyArray<string>; readonly whole?: boolean }
 } = {}) => {
   const tasks = new Set<string>(options.tasks)
   const scripts = Object.keys(manifest.scripts ?? {})
@@ -4739,15 +4763,22 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const manager = yield* packageManagerOf(workspace)
     return installedByHost(workspace, manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
   })
-  const graph = turboGraph(install, [...new Set((options.turbo?.asked ?? []).flatMap(name => goals[name] ?? []))])
+  const wanted = (options.turbo?.asked ?? []).filter(name => Object.hasOwn(goals, name)), words = [...new Set(wanted.flatMap(name => goals[name]!))]
+  const graph = turboGraph(install, words)
   // Several of these names are one run: whoever comes first starts it.
-  const turbo = Effect.gen(function* () {
+  const together = Effect.gen(function* () {
     const runtime = yield* Runtime, running = turboRuns.get(runtime)
     if (running) return yield* Deferred.await(running)
     const done = yield* Deferred.make<Workspace, unknown>()
     turboRuns.set(runtime, done)
     return yield* graph.pipe(Effect.onExit(exit => Deferred.done(done, exit)))
   })
+  const whole = options.turbo?.whole && words.length ? step(turboCommand(words), function* () {
+    return yield* (yield* install).exec(turboCommand(words), { [uncached]: true })
+  }) : undefined
+  // What `ci run` is asked for to run it.
+  if (whole) exportNames.set(stepDefinitions.get(whole)!.definition, wanted.join(" "))
+  const turbo = whole ?? together
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.
   const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,

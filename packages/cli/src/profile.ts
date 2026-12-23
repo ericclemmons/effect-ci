@@ -203,8 +203,9 @@ export const timelineOf = (given: ReadonlyArray<{ readonly id: string; readonly 
         const step = stepOf(stepName, lines), spans = field(output, "spans")
         steps.push({ runId, ...step, startMs: (started.get(stepName) ?? timestamp) - t0, endMs: timestamp - t0 })
         for (const span of Array.isArray(spans) ? spans as ReadonlyArray<unknown> : []) {
-          const script = scriptFrom(field(span, "script"), t0)
-          const [name, where, start, end, machine] = ["name", "where", "start", "end", "machine"].map(name => field(span, name))
+          const script = scriptFrom(field(span, "script"), t0), task = field(span, "task"), [id, result] = [field(task, "id"), field(task, "result")]
+          const [called, where, start, end, machine] = ["name", "where", "start", "end", "machine"].map(name => field(span, name))
+          const name = typeof id === "string" && typeof called === "string" ? `${id}${result === "passed" ? "" : ` ${result}`}  ${called}` : called
           if (field(span, "install") === true && typeof name === "string" && typeof start === "number" && typeof end === "number")
             installs.push({ runId, lane: step.lane, where: "exec", name: ready.has(step.lane) ? "dependencies ready" : name, startMs: Math.max(from, start) - t0, endMs: Math.min(to, end) - t0 })
           else if (typeof name === "string" && wheres.has(where) && typeof start === "number" && typeof end === "number")
