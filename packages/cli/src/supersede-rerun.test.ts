@@ -65,7 +65,7 @@ export default CI.on({ Push: () => check })
     assert.match(output, new RegExp(`read 'y.txt', which ${second} changed: rerunning on ${second}`), output)
     assert.match(output, new RegExp(`read ${y}: y2`))
     const again = await run(root)
-    assert.match(again, /↺ check {2}reused/, again)
+    assert.match(again, /⚡ check {2}reused/, again)
     // Replayed, not run: no command header (a replay reprints what the rerun printed).
     assert.doesNotMatch(again, /▸ check/, again)
   } finally { rmSync(root, { recursive: true, force: true }) }

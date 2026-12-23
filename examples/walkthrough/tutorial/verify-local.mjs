@@ -77,7 +77,7 @@ const changed = run("run", "build", "--format=text");
 if (!/tsc -b ○ cache miss/.test(changed) || !/vp build ○ cache miss/.test(changed))
   throw new Error("Changed source did not report a cache miss");
 
-// Step 9: an authored workflow runs exactly its commands. Outside a package script, Vite+
+// Step 7: an authored workflow runs exactly its commands. Outside a package script, Vite+
 // doesn't cache them, so the build runs every time.
 delete manifest.scripts;
 saveManifest();

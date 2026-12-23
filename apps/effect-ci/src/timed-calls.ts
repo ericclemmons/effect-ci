@@ -26,6 +26,8 @@ export const timedCalls = <T extends object>(calls: Calls, name: string, target:
 export interface RequestCalls { readonly received: number; readonly answered: number; readonly calls: ReturnType<SpanLog["take"]>;
   /** With a push's last line: when its CI ended, the runs it followed with their checks, and what the host said about the push itself. */
   readonly ended?: number; readonly ran?: ReturnType<RunSteps["take"]>; readonly notes?: ReadonlyArray<string>;
+  /** Its run waits for a person: how to go on. */
+  readonly last?: ReadonlyArray<string>;
   /** An earlier run answered the push, so nothing ran. */
   readonly earlier?: string;
   /** Its commit, when only the commit id changed since. */

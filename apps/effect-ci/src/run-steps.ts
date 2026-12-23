@@ -13,7 +13,7 @@ export interface HostStep {
   readonly own?: number;
   /** How long it waited for a free Container. */
   readonly waitMs?: number;
-  /** Why it ran, where the host knows (packages/cloudflare/src/branch-supersede.ts `Because`). */
+  /** Why it ran, or was reused, where the host knows (packages/cloudflare/src/branch-supersede.ts `Because`). */
   readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly name?: string; readonly from?: string; readonly to?: string };
   /** Reused: the commit its pass ran on. */
   readonly commit?: string;
@@ -37,6 +37,12 @@ export const installEnd = (output: unknown): number | undefined => {
 /** The host's own steps: they run in the run's own Container, never a check's. */
 export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
 
+/** A check that an earlier pass answered, from the host's words for why (packages/cloudflare/src/branch-supersede.ts `ReusedFrom`). */
+export const reusedStep = (id: string, { commit, why = "" }: { readonly commit?: string | undefined; readonly why?: string | undefined }): HostStep => {
+  const reason = why === "only the commit id changed" ? "commit-id-only" : ["same commit", "inputs unchanged", "previously approved"].includes(why) ? why.replace(" ", "-") : undefined;
+  return { id, status: "reused", ...(commit ? { commit } : {}), ...(reason ? { because: { reason } } : {}) };
+};
+
 /** Why a check ran, in a few words. */
 export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
   switch (reason) {
@@ -51,6 +57,9 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
     case "no-earlier-pass": return "no earlier pass it may reuse";
   }
 };
+
+/** A check no run started for: the commit its pass ran on, and why it counts. */
+export interface AnsweredCheck { readonly check: string; readonly commit: string; readonly why: string }
 
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 
@@ -98,8 +107,7 @@ export class RunSteps {
       const [, needed] = result === "cancelled" && /^(.+) (?:failed|was cancelled)$/.exec(why ?? "") || [];
       step.status = result === "passed" ? "ran" : result === "reused" || result === "failed" ? result : needed ? "skipped" : "cancelled";
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
-      if (step.status === "reused" && commit) step.commit = commit;
-      if (step.status === "reused" && why === "only the commit id changed") step.because = { reason: "commit-id-only" };
+      if (step.status === "reused") Object.assign(step, reusedStep(id, { commit, why }));
       if (rejected) step.rejected = true;
       if (after?.length) step.needs = after;
       if (needed) step.waitsFor = needed; else if (result === "cancelled" && why) step.why = why.slice(0, 200);
@@ -108,7 +116,7 @@ export class RunSteps {
     step.start = Math.min(step.start ?? timestamp, timestamp);
     const name = stepName as string;
     // Answered: it goes on.
-    if (kind === "start" || kind === "command") step.approval = false;
+    if (kind === "slot" || kind === "start" || kind === "command") step.approval = false;
     if (kind === "start" && type === "step_started") this.#containers.add(`${run} ${name}`);
     // No slot was free: it starts once it has one, in a step of its own.
     if (kind === "start" && type === "step_completed" && outputOf(output) === false) this.#containers.delete(`${run} ${name}`);
@@ -119,6 +127,15 @@ export class RunSteps {
       else if (type === "wait_completed" && step.asked !== undefined) step.waitMs = (step.waitMs ?? 0) + timestamp - step.asked;
     }
   }
+
+  /** The checks of a run that wait for a person, once nothing else in it is going on. */
+  waiting(run: string): ReadonlyArray<string> {
+    const going = this.#ended.has(run) ? [] : [...this.#steps.values()].filter(step => step.run === run && !step.status && step.start !== undefined && !hostSteps.has(step.id!));
+    return going.every(({ approval }) => approval) ? going.map(({ id }) => id!) : [];
+  }
+
+  /** Checks that an earlier run answered, with no run of their own. */
+  reused(steps: ReadonlyArray<AnsweredCheck>): void { for (const { check, ...from } of steps) this.#steps.set(` ${check}`, reusedStep(check, from)); }
 
   /** In the order they started. A check that ran in one of the runs isn't one that another run reused. */
   take(): { readonly runs: ReadonlyArray<string>; readonly containers: number; readonly steps: ReadonlyArray<HostStep> } {

@@ -115,8 +115,8 @@ export default CI.on({ Push: () => CI.all([one, two]) })
         cwd: root, encoding: "utf8", env: { ...withoutRemoteCache, AI_AGENT: "" }, timeout: 120_000,
       })
       assert.equal(result.status, 0, result.stdout + result.stderr)
-      const [, reused] = /^ {2}⚡ \d+ reused {2}(.*)$/m.exec(result.stdout) ?? [], [, some] = /(\d of \d tasks reused)/.exec(result.stdout) ?? []
-      return reused ?? some ?? (/^✓ nothing they read changed/m.test(result.stdout) ? args.join(", ") : "none")
+      const reused = [...result.stdout.matchAll(/^ {2}⚡ (\w+) +reused\b/gm)].map(([, step]) => step).join(", "), [, some] = /(\d of \d tasks reused)/.exec(result.stdout) ?? []
+      return reused || (some ?? "none")
     }
     assert.deepEqual(run("one"), "none")
     assert.deepEqual(run("one"), "one")

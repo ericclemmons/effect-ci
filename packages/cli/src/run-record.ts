@@ -11,8 +11,8 @@ import type { Timeline, TimelineRow, TimelineScript, Where } from "./profile.ts"
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
   /** `no-earlier-pass`: a host knows of no pass it may reuse. */
   | { readonly reason: "first-run" | "failed-before" | "forced" | "no-earlier-pass" | "asks-approval" }
-  /** Reused: no file changed since `commit`. */
-  | { readonly reason: "commit-id-only" }
+  /** Reused: no file changed since `commit`; it ran on this very commit; nothing it read changed; a person approved the same before. */
+  | { readonly reason: "commit-id-only" | "same-commit" | "inputs-unchanged" | "previously-approved" }
   /** It didn't run: this step it needs failed. */
   | { readonly reason: "waits-for"; readonly step: string }
   /** The host's own version. */
@@ -170,7 +170,7 @@ export const followRun = (command: string, forced: boolean) => {
         if (reusedStatuses.has(now) && !node.codeRan || now === "complete" && node.tasks && node.tasks.reused === node.tasks.total && !node.tasks.otherCommands) {
           const last = earlier.flatMap(run => run.steps.filter(step => step.id === node.id).map(step => ({ run: run.id, step })))[0]
           const from = last?.step.status === "ran" ? { from: last.run, thenMs: last.step.durationMs } : last?.step.status === "reused" ? { from: last.step.from, thenMs: last.step.thenMs } : {}
-          return [{ id: node.id, ...asks(node), status: "reused", ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]
+          return [{ id: node.id, ...asks(node), status: "reused", why: { reason: node.kind === "approval" ? "previously-approved" : "inputs-unchanged" }, ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]
         }
         if (now === "failed" || now === "warning") return [{ id: node.id, ...asks(node), status: node.id === waiting ? "waiting" : "failed", ...time, ...needs, ...whyOf(node.id) }]
         if (now === "skipped" || now === "planned" || now === "queued" || now === "running") {
@@ -227,7 +227,7 @@ export const runJson = (run: EndedRun, detail = false) => {
   const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet && !open(step.status))
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
-  const steps = run.steps.filter(step => detail || step.status !== "reused" || step.why?.reason === "commit-id-only").map(({ id, title, status, rejected, startMs, durationMs, why, tasks, needs, from, commit, thenMs, waitMs, machineMs }) => ({
+  const steps = run.steps.map(({ id, title, status, rejected, startMs, durationMs, why, tasks, needs, from, commit, thenMs, waitMs, machineMs }) => ({
     id, ...(title === undefined ? {} : { title }), status, ...(rejected ? { rejected } : {}), ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
     ...(commit === undefined ? {} : { commit }), ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
     ...(startMs === undefined || durationMs === undefined || status === "running" || status === "waiting" && run.host ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),

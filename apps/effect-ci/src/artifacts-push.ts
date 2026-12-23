@@ -5,6 +5,7 @@ import { runEventName } from "./deploy-credentials.ts";
 import { answering } from "./answering.ts";
 import { MissingObject, readObject } from "./read-object.ts";
 import type { Calls } from "./timed-calls.ts";
+import type { AnsweredCheck } from "./run-steps.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsTree } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
@@ -53,8 +54,18 @@ export interface RunIndex {
 /** A green run, and its commit. */
 export interface AnsweredBy { readonly run: string; readonly commit: string; /** Why the push started no run, unless it is `nothingChanged`. */ readonly why?: string;
   /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true 
-  /** This commit's own checks, when `run` had others: main's, which may deploy too. */ readonly checks?: ReadonlyArray<string> }
+  /** This commit's own checks, when `run` had others: main's, which may deploy too. */ readonly checks?: ReadonlyArray<string>;
+  /** Each check of this commit, and the pass that answered it. Said to the pusher, not kept. */ readonly reused?: ReadonlyArray<AnsweredCheck>;
+  /** Those this event has nothing for: `ship: skipped, only on main`. */ readonly skipped?: ReadonlyArray<string> }
 export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
+/** `⚡ lint: reused from 7ffcb8d: inputs unchanged`. */
+export const reusedLine = ({ check, commit, why }: { readonly check: string; readonly commit?: string | undefined; readonly why?: string | undefined }) =>
+  `⚡ ${check}: reused${commit ? ` from ${commit.slice(0, 7)}` : ""}${why ? `: ${why}` : ""}`.replace(/[\r\n]+/g, " ");
+/** What a push hears about a commit an earlier run answered: a line for each check, then the commit's own. `said`: lines it heard already. */
+export const answeredLines = (label: string, { reused = [], skipped = [], why }: Pick<AnsweredBy, "reused" | "skipped" | "why">, after = "", said: ReadonlyArray<string> = []): ReadonlyArray<string> => {
+  const passed = !reused.length ? why ?? nothingChanged : why?.startsWith("already passed") ? why : ["checks passed", ...skipped].join("; ");
+  return [...reused.map(reusedLine).filter(line => !said.includes(line)), `✓ ${label}: ${passed}${after}`];
+};
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
 export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>
@@ -575,6 +586,11 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
 
 /** `ci setup` pushes an empty commit to a ref under this one: the host builds the project's image from the commit it landed. */
 export const setupRefs = "refs/effect-ci/setup/";
+/** A push to `refs/effect-ci/follow/<branch>/<commit>` follows the run of a commit on that branch, and stores nothing. */
+export const followRefs = "refs/effect-ci/follow/";
+/** That run, always one of this repository's own. */
+export const followedRun = async (workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined, repo: string, defaultBranch: string, branch: string, commit: string) =>
+  branch === defaultBranch ? landedRunId(repo, branch, commit) : (await existingRun(workflow, repo, commit, index)).current;
 
 /** A queue ref has done its job, landed or not. */
 export const dropCandidate = (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) =>
