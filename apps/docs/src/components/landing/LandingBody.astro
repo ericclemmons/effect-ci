@@ -23,7 +23,7 @@ import ExamplesTable from "./ExamplesTable.astro"
 import LandingPrice from "./LandingPrice.astro"
 import OnGitHub from "./OnGitHub.astro"
 import { whole } from "./examples-table"
-import { preview } from "./race"
+import { preview, unconfirmed } from "./race"
 import { green, red } from "./keep-github"
 import { agentChat, agentPassesOn, agentTerminal } from "./agent-demo"
 import * as queue from "./merge-queue"
@@ -32,9 +32,12 @@ import { ci, steps } from "./ship"
 import type { Lane } from "./Timeline.astro"
 import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
 
+// The host puts the real value in a real request: tried on a real host first (GATE-1).
+unconfirmed("the secrets section waits for a real request through a real host")
+
 const differences = [
   ["Made for agents", "agents"], ["Intelligent caching", "caching"], ["Zero config", "zero-config"], ["TypeScript, not YAML", "typescript"],
-  ["More than code changes", "events"], ["Built-in branch protection", "branch-protection"], ["Built-in merge queue", "merge-queue"], ["Human in the loop", "approvals"],
+  ["More than code changes", "events"], ["Built-in branch protection", "branch-protection"], ["Built-in merge queue", "merge-queue"], ["Human in the loop", "approvals"], ["Secrets stay secret", "secrets"],
 ]
 // Two pushes to main on a trial host (effect-ci 0.1.303, 2026-12-22): ec82506 failed, eb2fc4c fixed it.
 // The first side's messages are the push's, the second's are `ci profile`'s; the segments are the runs' events.

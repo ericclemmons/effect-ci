@@ -4,11 +4,10 @@
 import CloudflareHub from "./CloudflareHub.astro"
 import { cheaper } from "./price"
 import { whole } from "./examples-table"
-import { claim, preview } from "./race"
+import { claim, unconfirmed } from "./race"
 const { faster, compute } = claim()
-// "4×" is from two apps. Until every use case has its run, no build may go live with it; a check of the
-// published version (the tests, a pull request) says so with DOCS_UNCONFIRMED=1.
-if (!whole && !preview && process.env.DOCS_UNCONFIRMED !== "1") throw new Error("The homepage can't be published: its number waits for the final src/data/use-cases.json")
+// "4×" is from two apps, until every use case has its run.
+if (!whole) unconfirmed("its number waits for the final src/data/use-cases.json")
 ---
 <header class="hero">
   <div class="first">

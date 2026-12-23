@@ -12,6 +12,11 @@ export type Result = {
   sides: { github: Side; effectCi: Side }
 }
 export const preview = process.env.DOCS_PREVIEW === "1"
+/** A claim that still waits for its proof: no build may go live with it. A check of the published
+ * version (the tests, a pull request) says so with DOCS_UNCONFIRMED=1. */
+export const unconfirmed = (waits: string) => {
+  if (!preview && process.env.DOCS_UNCONFIRMED !== "1") throw new Error(`The homepage can't be published: ${waits}`)
+}
 
 // The tabs: one pull request, from open to merged.
 export const steps = [
