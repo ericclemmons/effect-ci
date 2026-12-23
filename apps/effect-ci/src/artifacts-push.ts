@@ -1,4 +1,4 @@
-import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
+import type { GitPackCache, MainBase } from "@effect-ci/cloudflare/git-checkout-proxy";
 import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
 export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
 import { runEventName } from "./deploy-credentials.ts";
@@ -213,7 +213,8 @@ interface PackStub {
   pin(): Promise<void>;
   unpin(after: number): Promise<void>;
   swapBase(commit: string): Promise<string | undefined>;
-  base(): Promise<string | undefined>;
+  base(): Promise<MainBase | undefined>;
+  after(kind: "landed" | "pushed", base: string, commit: string, distance: number): Promise<void>;
 }
 
 /** `cloudflare:workers`, as an untyped module: its full types make `.then` infinitely circular (TS5115). */
@@ -242,11 +243,16 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
 
 type ArtifactsRepo = Awaited<ReturnType<Artifacts["get"]>>;
 
+/** The Object that remembers which commit's pack is `repository`'s base, and what is known to come after it. */
+const mainBase = (packs: (name: string) => PackStub, repository: string) => packs(`${repository}:main-base`);
+
 const packCache = (packs: (name: string) => PackStub): GitPackCache => ({
   take: key => packs(key).take(),
   put: async (key, pack) => { await packs(key).put(pack); },
   release: async key => { await packs(key).release(); },
   has: key => packs(key).has(),
+  base: repository => mainBase(packs, repository).base(),
+  pushed: (repository, base, commit, distance) => mainBase(packs, repository).after("pushed", base, commit, distance),
 });
 
 /** Up to 20 first parents of `revision`, nearest first (a checkout's baseline), each read only when it is asked for. */
@@ -278,8 +284,9 @@ const pinBase = (repository: string, repo: string, revision: string) =>
     const outcome = await pinMainBase(repository, revision, token, packCache(packs), {
       pin: key => packs(key).pin(),
       unpin: key => packs(key).unpin(unpinnedBase),
-      swap: (base, commit) => packs(`${base}:main-base`).swapBase(commit),
-      current: base => packs(`${base}:main-base`).base(),
+      swap: (from, commit) => mainBase(packs, from).swapBase(commit),
+      current: from => mainBase(packs, from).base(),
+      landed: (from, base, commit, distance) => mainBase(packs, from).after("landed", base, commit, distance),
     }, fetch, firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
