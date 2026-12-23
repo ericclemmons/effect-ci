@@ -1,7 +1,7 @@
 // The page's lead: one change, from the agent's first check to the deploy its person allowed.
 // The local answer, the failing test and the shape of the host's lines are real output
 // (effect-ci 0.1.303, 2026-12-22), put together into one story until it is recorded in one go.
-// The approval's lines are packages/ci/src/internal.ts, approvalEventLines (#1245). No agent has
+// The approval's lines are packages/ci/src/internal.ts, approvalEventLines (#1245, #1252). No agent has
 // done that half on a host yet: it is `soon`, so only a preview shows it.
 import { preview } from "./race"
 import type { Line } from "./lines"
@@ -19,11 +19,11 @@ export const agentChat = now<Turn>([
   { at: 8300, who: "tool", text: "$ git push" },
   { at: 10500, who: "tool", tone: "ok", text: "✓ main → 5d0c9e1" },
   { at: 11400, who: "agent", text: "It's on main. The deploy needs your yes.", soon: true },
-  { at: 12100, who: "card", text: "Approve deploy?", pressed: 14300, soon: true },
+  { at: 12100, who: "card", text: "Ship it?", pressed: 14300, soon: true },
   { at: 15100, who: "tool", text: "$ cf workflows instances events send", soon: true },
   { at: 17200, who: "agent", text: "Deployed.", soon: true },
 ])
-const passOn = "cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-landed-my-app-5d0c9e1"
+const passOn = `cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id artifacts-landed-my-app-5d0c9e1 --body '{"decision":"yes"}'`
 /** Typed next to the push, which keeps running and shows the deploy. */
 export const agentPassesOn: Line[] = preview ? [{ text: `$ ${passOn}`, at: 15100 }] : []
 const says = (text: string, at: number, more = {}) => ({ text: text.startsWith("$") || text.startsWith(" !") ? text : `remote: effect-ci: ${text}`, at, ...more })

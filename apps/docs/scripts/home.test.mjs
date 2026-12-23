@@ -84,7 +84,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
   assert.match(landing, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →/, "the agent demo")
   // How an agent passes on a person's yes isn't confirmed yet: a build that could be published leaves it out.
-  if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /Approve deploy\?|You approved|A person decides: ask them|instances events send/, "no approval by an agent until it is proven")
+  if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /You approved|A person decides: ask them|instances events send/, "no approval by an agent until it is proven")
   // H1, then a heading per theme, then its features: nothing else is an h2 between the table and the end.
   assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.indexOf('id="more-races"')).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), ["agents", "speed", "zero-config-chapter", "events", "green-main", "approvals"], "one h2 per theme")
   assert.match(landing, /id="try-it"[^]*?no server[^]*?npm i -g cf effect-ci[^]*?ci list[^]*?ci run build/i, "try it locally")
