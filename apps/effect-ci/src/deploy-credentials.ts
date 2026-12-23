@@ -38,10 +38,14 @@ export const deployCredentialsEnabled = (environment: DeployCredentialsEnvironme
 export const containersApiEnabled = (environment: DeployCredentialsEnvironment): boolean =>
   accountKnown(environment) && (!!environment.CLOUDFLARE_CONTAINERS_TOKEN || !!environment.CLOUDFLARE_TOKEN_ISSUER);
 
+/** Writes down that a run is about to mint a token. A run with nothing written down has none to revoke, so
+ * nothing is minted unless this succeeds. */
+export type Minting = (instanceId: string) => Promise<unknown>;
+
 /** A Containers token: the account's, or one the issuer mints for this run (revoked when it ends). */
-export const containersToken = (environment: DeployCredentialsEnvironment, instanceId: string, fetcher: Fetch = fetch): Promise<string> =>
+export const containersToken = (environment: DeployCredentialsEnvironment, instanceId: string, minting: Minting, fetcher: Fetch = fetch): Promise<string> =>
   environment.CLOUDFLARE_CONTAINERS_TOKEN ? Promise.resolve(environment.CLOUDFLARE_CONTAINERS_TOKEN)
-    : mintRunToken(environment, instanceId, ["Workers Containers Write"], fetcher);
+    : mintRunToken(environment, instanceId, ["Workers Containers Write"], minting, fetcher);
 
 /** Whether a commit landed on `ref`, always a default branch, may deploy. */
 const deploysFrom = (environment: DeployCredentialsEnvironment, ref: string): boolean => {
@@ -104,6 +108,7 @@ export const runEnvironment = async (
     /** The host landed this commit on this ref, its default branch, after its MergeQueue run passed
      * (artifacts-push.ts landedRun). Nothing else deploys: not a raw push, not `POST /runs`. */
     readonly landed?: boolean },
+  minting: Minting,
   fetcher: Fetch = fetch,
 ): Promise<Record<string, string>> => {
   // A commit waiting in a merge queue has not landed: a MergeQueue event (GitHub's
@@ -113,7 +118,7 @@ export const runEnvironment = async (
   // (`landed` here means that head is still one the host landed); nothing else gets a token.
   if (run.event) {
     const event = { EFFECT_CI_EVENT: run.event.type, EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.event.payload ?? {}) };
-    return deployTokenFor(environment, { ...run, landed: run.landed === true }) ? { ...event, ...await deployToken(environment, run.instanceId, fetcher) } : event;
+    return deployTokenFor(environment, { ...run, landed: run.landed === true }) ? { ...event, ...await deployToken(environment, run.instanceId, minting, fetcher) } : event;
   }
   if (run.queue) return {
     EFFECT_CI_EVENT: "merge_group", ...(run.ref ? { GITHUB_REF: run.ref } : {}),
@@ -127,16 +132,16 @@ export const runEnvironment = async (
   const event: Record<string, string> = !named ? {}
     : { EFFECT_CI_EVENT: named.name, ...(named.ref ? { GITHUB_REF: named.ref } : {}), ...(run.schedule ? { EFFECT_CI_EVENT_PAYLOAD: JSON.stringify(run.schedule) } : {}) };
   if (!deployTokenFor(environment, { ...run, landed: run.landed === true })) return event;
-  return { ...event, ...await deployToken(environment, run.instanceId, fetcher) };
+  return { ...event, ...await deployToken(environment, run.instanceId, minting, fetcher) };
 };
 
 /** The run's deploy token and account: the operator's fixed token, or a fresh one from the issuer. */
-const deployToken = async (environment: DeployCredentialsEnvironment, instanceId: string, fetcher: Fetch): Promise<Record<string, string>> => {
+const deployToken = async (environment: DeployCredentialsEnvironment, instanceId: string, minting: Minting, fetcher: Fetch): Promise<Record<string, string>> => {
   const accountId = environment.EFFECT_CI_DEPLOY_ACCOUNT_ID!;
   if (!environment.CLOUDFLARE_TOKEN_ISSUER)
     return environment.CLOUDFLARE_DEPLOY_TOKEN ? { CLOUDFLARE_API_TOKEN: environment.CLOUDFLARE_DEPLOY_TOKEN, CLOUDFLARE_ACCOUNT_ID: accountId } : {};
   const token = await mintRunToken(environment, instanceId,
-    (environment.EFFECT_CI_DEPLOY_PERMISSIONS || "Workers Scripts Write").split(",").map(name => name.trim()).filter(Boolean), fetcher);
+    (environment.EFFECT_CI_DEPLOY_PERMISSIONS || "Workers Scripts Write").split(",").map(name => name.trim()).filter(Boolean), minting, fetcher);
   console.info("[deploy-credentials] issued", { run: instanceId, ttlMinutes });
   return { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId };
 };
@@ -145,9 +150,10 @@ const deployToken = async (environment: DeployCredentialsEnvironment, instanceId
  * `revoke deploy credentials` step deletes it with the rest. Host code only:
  * the value never belongs in a Workflow step result. */
 export const mintRunToken = async (
-  environment: DeployCredentialsEnvironment, instanceId: string, permissions: ReadonlyArray<string>, fetcher: Fetch = fetch,
+  environment: DeployCredentialsEnvironment, instanceId: string, permissions: ReadonlyArray<string>, minting: Minting, fetcher: Fetch = fetch,
 ): Promise<string> => {
   if (!deployCredentialsEnabled(environment)) throw Error("Deploy credentials are not configured on this host");
+  await minting(instanceId);
   const token = await request<{ id?: string; value?: string }>(fetcher, environment.CLOUDFLARE_TOKEN_ISSUER!, `/user/tokens`, {
     method: "POST",
     body: JSON.stringify({

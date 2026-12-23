@@ -74,6 +74,11 @@ export class Host extends DurableObject<HostEnvironment> {
   async answeredBy(run: string): Promise<AnsweredBy | undefined> { return this.ctx.storage.get<AnsweredBy>(`#answered/${run}`); }
   async setAnswered(run: string, by: AnsweredBy): Promise<void> { await this.ctx.storage.put(`#answered/${run}`, by); }
 
+  // The runs that minted a token (deploy-credentials.ts `Minting`), until it is revoked.
+  async minting(run: string): Promise<void> { await this.ctx.storage.put(`#minted/${run}`, Date.now()); }
+  async minted(run: string): Promise<boolean> { return await this.ctx.storage.get(`#minted/${run}`) !== undefined; }
+  async revoked(run: string): Promise<void> { await this.ctx.storage.delete(`#minted/${run}`); }
+
   // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.
   async recordHostMove(repo: string, branch: string, before: string, after: string): Promise<void> {
     await this.ctx.storage.put(`#host-move/${repo}/${branch}/${before}/${after}`, Date.now());

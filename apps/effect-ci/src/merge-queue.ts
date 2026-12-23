@@ -53,10 +53,13 @@ export interface QueueStatus {
   readonly done?: QueueOutcome;
 }
 
+export interface QueueWait { readonly following?: string | undefined; readonly ms: number }
+
 /** What the Git endpoint calls: a Durable Object stub, or a BranchQueue itself. */
 export interface MergeQueue {
   enqueue(push: { readonly before: string; readonly after: string }): Promise<{ readonly id: string }>;
-  poll(id: string, seen: number): Promise<QueueStatus>;
+  /** `wait`: with no news for a push that follows this run, answer only once there is, or after `ms`. */
+  poll(id: string, seen: number, wait?: QueueWait): Promise<QueueStatus>;
 }
 
 export interface QueueStore {
@@ -92,6 +95,11 @@ export class BranchQueue implements MergeQueue {
   #busy: Promise<unknown> = Promise.resolve();
   #ticked = 0;
   readonly #passed = new Set<string>();
+  /** Where the repository is: the same for as long as it exists. */
+  #remote: string | undefined;
+  /** Each time the state may have changed, and who waits for the next. */
+  #changes = 0;
+  readonly #waiting = new Set<() => void>();
 
   constructor(dependencies: QueueDependencies, store: QueueStore) {
     this.#dependencies = dependencies;
@@ -100,24 +108,36 @@ export class BranchQueue implements MergeQueue {
 
   /** One change at a time: a Durable Object's calls interleave at every await. */
   #exclusive<T>(work: (state: QueueState) => Promise<T>): Promise<T> {
-    const next = this.#busy.then(async () => {
-      const state = await this.#load();
+    return this.#read(async state => {
       const result = await work(state);
       await this.#store.save(state);
+      this.#changes++;
+      for (const wake of [...this.#waiting]) wake();
       return result;
     });
+  }
+
+  /** In turn, as everything else, but it changes and saves nothing. */
+  #read<T>(work: (state: QueueState) => T | Promise<T>): Promise<T> {
+    const next = this.#busy.then(async () => work(await this.#load()));
     this.#busy = next.catch(() => undefined);
     return next;
+  }
+
+  /** The state may have changed since `changes`, or `ms` went by. */
+  async #change(changes: number, ms: number) {
+    if (this.#changes !== changes) return;
+    await new Promise<void>(resolve => {
+      const wake = () => { clearTimeout(timer); this.#waiting.delete(wake); resolve(); };
+      const timer = setTimeout(wake, ms);
+      this.#waiting.add(wake);
+    });
   }
 
   async #load(): Promise<QueueState> { return this.#state ??= await this.#store.load() ?? { entries: [], done: [] }; }
 
-  /** Loads the queue for a push that is on its way. In turn, as everything else, but it changes and saves nothing. */
-  wake(): Promise<void> {
-    const next = this.#busy.then(async () => { await this.#load(); });
-    this.#busy = next.catch(() => undefined);
-    return next;
-  }
+  /** Loads the queue for a push that is on its way. */
+  wake(): Promise<void> { return this.#read(() => undefined); }
 
   /** A run's own word that it passed, before its instance reads complete. In memory: lost, the
    * queue asks for the instance's state as ever. */
@@ -125,7 +145,7 @@ export class BranchQueue implements MergeQueue {
 
   /** Whether anything still waits: the host keeps an alarm while it does. */
   async pending() {
-    return this.#exclusive(async state => state.entries.length > 0);
+    return this.#read(state => state.entries.length > 0);
   }
 
   async enqueue(push: { readonly before: string; readonly after: string }) {
@@ -144,14 +164,20 @@ export class BranchQueue implements MergeQueue {
     return { id: queued };
   }
 
-  async poll(id: string, seen: number): Promise<QueueStatus> {
+  async poll(id: string, seen: number, wait?: QueueWait): Promise<QueueStatus> {
+    const until = Date.now() + (wait?.ms ?? 0);
     await this.tick(false, this.#dependencies.pollTickMs);
-    return this.#exclusive(async state => {
-      const entry = state.entries.find(entry => entry.id === id) ?? state.done.find(entry => entry.id === id);
-      if (!entry) return { lines: [], seen, done: { error: "the merge queue lost this push; push again" } };
-      return { lines: entry.lines.slice(seen), seen: entry.lines.length, ...(entry.runId && !entry.answered ? { runId: entry.runId } : {}),
-        ...(entry.done ? { done: entry.done } : {}) };
-    });
+    for (;;) {
+      const [status, changes] = await this.#read((state): readonly [QueueStatus, number] => {
+        const entry = state.entries.find(entry => entry.id === id) ?? state.done.find(entry => entry.id === id);
+        if (!entry) return [{ lines: [], seen, done: { error: "the merge queue lost this push; push again" } }, this.#changes];
+        return [{ lines: entry.lines.slice(seen), seen: entry.lines.length, ...(entry.runId && !entry.answered ? { runId: entry.runId } : {}),
+          ...(entry.done ? { done: entry.done } : {}) }, this.#changes];
+      });
+      const left = until - Date.now();
+      if (left <= 0 || status.done || status.lines.length || status.runId && status.runId !== wait?.following) return status;
+      await this.#change(changes, left);
+    }
   }
 
   /** Land what passed at the front, in order; stack and start what is behind it. */
@@ -166,7 +192,11 @@ export class BranchQueue implements MergeQueue {
   async #advance(state: QueueState, at?: { readonly remote: string; readonly head: string }) {
     const { environment, workflow, index, repo, branch, answered, later } = this.#dependencies;
     if (!state.entries.length) return;
-    const known = at ?? await repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`);
+    const [front] = state.entries;
+    // One that passed lands on the commit it was checked on, or not at all: the move itself finds out whether the branch is still there.
+    const passed = this.#remote && front?.onto && front.runId && (front.answered || this.#passed.has(front.runId)) ? { remote: this.#remote, head: front.onto } : undefined;
+    const known = at ?? passed ?? await repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`);
+    this.#remote = known.remote;
     let head = known.head ?? zero;
     // Candidate refs that have done their job, dropped before anyone hears the outcome.
     const cleanup: Promise<unknown>[] = [];
