@@ -91,6 +91,52 @@ git push
 `build`, `deploy` and `smoke` then share one Container; `lint` and `test` each
 get their own.
 
+## Deploy two environments
+
+Give each environment a deploy of its own, with its own build:
+
+```ts
+const deploy = (mode: string) => {
+  const build = CI.step(`build-${mode}`, function* () {
+    const workspace = yield* CI.workspace
+    return yield* workspace.exec(`npx cf build --mode ${mode}`)
+  })
+
+  return CI.step(`deploy-${mode}`, function* () {
+    const workspace = yield* build
+    yield* CI.env("CLOUDFLARE_API_TOKEN")
+
+    yield* workspace.exec(`npx cf deploy --prebuilt --mode ${mode}`)
+  })
+}
+
+export const staging = deploy("staging")
+export const production = deploy("production")
+
+const release = CI.workflow("release", function* () {
+  yield* CI.all([staging, production])
+})
+```
+
+On your host each deploy gets its own Container. Keep both in the workflow, as
+above: two builds inside one step share a folder and can still mix. On your own
+machine they always share one, so deploy one at a time: `effect-ci run staging`.
+
+How the build picks the environment depends on `@cloudflare/vite-plugin`:
+
+| Version | Build command | Easy to miss |
+| --- | --- | --- |
+| 2, as here | `npx cf build --mode staging` | It ignores `CLOUDFLARE_ENV`, without a warning |
+| 1 | `CLOUDFLARE_ENV=staging npx vite build` | `--mode` alone gives production's bindings |
+
+With version 1 in a cached Vite+ task, list the variable, or the build never sees
+it:
+
+```ts
+// vite.config.ts
+run: { tasks: { build: { command: "vp build", cache: { env: ["CLOUDFLARE_ENV"] } } } }
+```
+
 ## Compare with GitHub Actions
 
 The same pipeline as one GitHub Actions job:
