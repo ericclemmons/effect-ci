@@ -175,6 +175,14 @@ const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string,
 };
 type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
 
+/** Creates a run, and starts the Containers its push knows it needs beside it, not after it. */
+const createRun = async (workflow: Workflow<WorkflowParameters>, run: { readonly id: string; readonly params: RemoteWorkflowParameters }, earlier: Asked | undefined, based?: Promise<unknown>) => {
+  const created = workflow.create(run);
+  // It may have failed because another start won: only a run that isn't there has no use for them.
+  earlier?.startAhead?.(run.id, { comes: created.then(() => true, () => runState(workflow, run.id).then(Boolean, () => true)), based });
+  await created;
+};
+
 /** The run for one pushed commit: the commit's run unless it failed, or a new run.
  * A failed or stopped run is never reused. */
 const startRun = async (
@@ -191,10 +199,8 @@ const startRun = async (
   // Best effort: without it, the merge queue runs the commit's checks again.
   if (!extra.queue && ref.startsWith("refs/heads/")) await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
   try {
-    await workflow.create({ id, params });
-    earlier?.startAhead?.(id);
+    await createRun(workflow, { id, params }, earlier, prefetchRunCheckout(repository, repo, revision));
     console.info("[artifacts-run]", { id, ref });
-    prefetchRunCheckout(repository, repo, revision);
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -224,7 +230,7 @@ const workersModule = (): Promise<unknown> => import("cloudflare:workers");
 const unpinnedBase = 10 * 60_000;
 
 /** With a read token on `repo` and the GitPackStore: `work`, best effort, past the response. */
-const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>) => {
+const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>): Promise<void> => {
   const started = Date.now();
   const running = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
@@ -239,6 +245,7 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
     console.info(label, { ms: Date.now() - started });
   })().catch(error => console.warn(label, "failed", String(error)));
   (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(running), () => undefined);
+  return running;
 };
 
 type ArtifactsRepo = Awaited<ReturnType<Artifacts["get"]>>;
@@ -267,15 +274,17 @@ export async function* firstParents(artifacts: Pick<ArtifactsRepo, "readCommit">
 /** A started run's commit, filled into the GitPackStore now, before its Workflow even starts its
  * plan's Container: the checks' checkouts read it (~0.5 s) instead of Artifacts (3.2-4.5 s cold).
  * From main's pinned base (or another stored ancestor): only the commits after it, so a push
- * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself. */
-const prefetchRunCheckout = (repository: string, repo: string, revision: string) =>
-  withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
+ * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself.
+ * Done once that ancestor is known, and remembered for the checks (GitPackStore): they needn't look for it too. */
+const prefetchRunCheckout = (repository: string, repo: string, revision: string): Promise<void> => new Promise(based =>
+  void withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
     const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
     const cache = packCache(packs);
     const baseline = await checkoutBaseline(repository, revision, firstParents(artifacts, revision), cache);
     console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
+    based();
     await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
-  });
+  }).then(based));
 
 /** Main moved to `revision`: its pack becomes the repository's pinned base, the old one goes. */
 const pinBase = (repository: string, repo: string, revision: string) =>
@@ -430,8 +439,10 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
 
 /** The checks a push already asked about, that no earlier pass answers: the run it starts asks about the others only. */
 export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
-/** What a push learned that no earlier run answers. `startAhead`: starts the Containers of `mustRun.ahead`, once the run `id` exists. */
-export type Asked = MustRun & { readonly startAhead?: (id: string) => void };
+/** What a push learned that no earlier run answers. `startAhead`: starts the Containers of `mustRun.ahead` for the run `id`
+ * that is being made. They stop if it never `comes`, and check nothing out before `based`. */
+export type Asked = MustRun & { readonly startAhead?: (id: string, run: AheadOf) => void };
+export type AheadOf = { readonly comes: Promise<boolean>; readonly based?: Promise<unknown> | undefined };
 const mustRun = (earlier: Asked | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
 export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | Asked | undefined>;
@@ -479,8 +490,7 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
   try {
     const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision, ...mustRun(earlier) };
     await index?.startPlan?.(repo, ref, id);
-    await workflow.create({ id, params });
-    earlier?.startAhead?.(id);
+    await createRun(workflow, { id, params }, earlier);
     console.info("[artifacts-run] landed", { id, branch, revision });
     pinBase(remote, repo, revision);
     retireInstalledSnapshots();
