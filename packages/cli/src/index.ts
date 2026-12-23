@@ -282,11 +282,13 @@ const pushThroughHost = async (options: {
 }) => {
   const { root, target, env, format, connection, command, refspecs, revision, branch, alongside } = options
   const began = Date.now()
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
   // The run's approvals: asked here while Git keeps following the run.
   const result = await pushUntilFound(() => gitPush(root, target, refspecs, env, format === "text", (approval, signal, waited) => answerPushApproval(approval, {
-    format: format === "json" ? "json" : "text", interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    format: format === "json" ? "json" : "text", interactive,
     origin: new URL(connection.remoteUrl).origin, headers: connection.requestHeaders, signal, waited,
-  })))
+    // The result of a job in GitHub Actions is the run's, so that push follows it to the end.
+  }), interactive || process.env.GITHUB_ACTIONS === "true"))
   // Also of a push that failed.
   await rememberPush(root, revision, result)
   const failed = result.lines.find(line => line.startsWith("✗") && !(alongside && line.startsWith(`✗ ${alongside} `)))
@@ -294,7 +296,8 @@ const pushThroughHost = async (options: {
   const ok = result.status === 0 && !failed && !superseded, run = await pushedRun(result, ok, Date.now() - began, superseded !== undefined)
   // One that never reached a run is only Git's answer.
   if (format === "text" && run.id) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
-  const facts = { command, branch, revision, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
+  const last = result.checks?.last
+  const facts = { command, branch, revision, ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   // This commit has no verdict of its own: not a pass, though nothing failed.
   if (superseded && result.status === 0)
@@ -307,6 +310,8 @@ const pushThroughHost = async (options: {
   const overBudget = await budgetsAfterPush(root, connection, result.lines)
   if (format === "text") for (const failure of overBudget ?? []) console.error(`effect-ci: ✗ budget: ${failure}`)
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 2, ok: true, ...facts, ...approvals, ...(overBudget?.length ? { overBudget } : {}), ...more }))
+  // Its reader may see no other lines than these (`ci push | tail`).
+  else if (last) console.log(last.join("\n"))
 }
 
 /** A GitHub Actions run for a pull request checks out GitHub's merge commit, detached. It is pushed as
@@ -775,6 +780,8 @@ const help = (workflowId: string): string => `Effect CI: ${workflowId}
 Usage:
   ci setup [--name <host>]      Deploy or update your Effect CI host on Cloudflare (after cf auth login)
   ci setup --plan               Preview infrastructure changes
+  ci secrets                    List the host's secrets and where each may go
+  ci secrets set <NAME> --host <host>  Set one, from stdin or a hidden prompt (ci secrets remove <NAME>)
   ci teardown [--name <host>]   List what setup created; --yes deletes it
   ci login [url]                Sign in to your Effect CI host (Cloudflare Access) and remember it
   ci git-credential get         Git's credential helper for the host (ci login installs it)
@@ -1477,7 +1484,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "teardown"].includes(command ?? "")) {
+    if (!["push", "merge", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1540,6 +1547,12 @@ export const runCli = async (
       await runInfrastructure(args.slice(1), { source: packagedSource(), format: format === "json" ? "json" : "text" })
       return
     }
+    if (args[0] === "secrets") {
+      const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
+      if (requested === "text" || requested === "json") format = requested
+      await (await import("./secrets.ts")).runSecrets(args.slice(1), format === "json" ? "json" : "text")
+      return
+    }
     if (args[0] === "teardown") {
       const { packagedSource, runTeardown } = await import("./infrastructure.ts")
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
@@ -1598,7 +1611,11 @@ export const runCli = async (
         code: failure.code, message: failure.message,
         ...(failure.details === undefined ? {} : { details: failure.details }),
       } })
-    } else console.error(`Error [${failure.code}]: ${failure.message}`)
+    } else {
+      console.error(`Error [${failure.code}]: ${failure.message}`)
+      // A push whose run also waits for a person: how to go on comes last.
+      if (Array.isArray(failure.result?.last)) console.error(failure.result.last.join("\n"))
+    }
     process.exitCode = failure.exitCode
   } finally {
     restoreEnvironment?.()

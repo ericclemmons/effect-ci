@@ -13,6 +13,8 @@ export interface KeptPlan {
   readonly commit: string;
   /** The project's folder: a host set to another one plans other checks. */
   readonly root: string;
+  /** The project's own image (`CI.image`) that run was in: what `ci.ts` calls it, its Dockerfile, and its content's name. */
+  readonly image?: { readonly image: string; readonly path: string; readonly name: string };
   readonly plan: RunPlan;
   readonly checks: ReadonlyArray<AskedCommand>;
 }

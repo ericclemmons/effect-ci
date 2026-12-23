@@ -408,21 +408,24 @@ const eventLights = [
   <Approvals />
 </Section>
 
-{preview && <>
 <h2 class="chapter" id="secrets">Secrets stay secret <em>The container sees a placeholder.</em></h2>
 
-<Section id="placeholders" wide label="Secrets stay secret">
-  <Draft waits="the release of ci secrets" />
+<Section id="placeholders" wide label="Secrets stay secret"
+  docs={{ label: "Set a secret on your host", href: "/apps/effect-ci/self-host/#secrets" }}>
   <Steps label="where a secret goes" end={6500} steps={[
     { at: 0, title: "A step sends a request", text: "with the placeholder, in a header or the address." },
     { at: 1700, title: "To the secret's own host", text: "your host puts the real value in its place." },
     { at: 3800, title: "To anywhere else", text: "the placeholder goes out as it is." },
   ]}>
     <SecretGraph />
-    <div slot="below"><Term lines={["$ ci secrets set API_TOKEN --host api.example.com"]} /></div>
+    <div slot="below"><Term lines={[
+      // effect-ci 0.1.319's own output (2026-12-23), with Cloudflare's API stood in for.
+      "$ ci secrets set API_TOKEN --host api.example.com",
+      "Set API_TOKEN on my-host. It goes only to api.example.com.",
+      "In a step: yield* CI.env(\"API_TOKEN\")",
+    ]} /></div>
   </Steps>
 </Section>
-</>}
 
 <h2 class="chapter" id="github">Keep GitHub <em>GitHub keeps the merge button. Effect CI decides whether the check passes.</em></h2>
 

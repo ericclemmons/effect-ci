@@ -66,7 +66,7 @@ export interface StepsEvent { readonly type?: string; readonly timestamp?: numbe
 type Seen = { -readonly [Key in keyof HostStep]?: HostStep[Key] } & { asked?: number; run?: string; approval?: boolean };
 
 /** A Workflow step's check: `start:"test"-1`, `command:["test",3]:result-1`, after `<image>:` in a project's own image. */
-const named = /^(?:[^:["]+:)?(check|slot|start|pause|command|file):\[?"((?:[^"\\]|\\.)*)"(?:,(\d+))?/;
+const named = /^(?:[^:["]+:)?(check|slot|start|pause|waits|command|file):\[?"((?:[^"\\]|\\.)*)"(?:,(\d+))?/;
 
 /** What a Workflow's step returned: an object, or its text. */
 const outputOf = (output: unknown): unknown => { if (typeof output !== "string") return output; try { return JSON.parse(output); } catch { return undefined; } };
@@ -116,16 +116,22 @@ export class RunSteps {
     step.start = Math.min(step.start ?? timestamp, timestamp);
     const name = stepName as string;
     // Answered: it goes on.
-    if (kind === "start" || kind === "command") step.approval = false;
+    if (kind === "slot" || kind === "start" || kind === "command") step.approval = false;
     if (kind === "start" && type === "step_started") this.#containers.add(`${run} ${name}`);
     // No slot was free: it starts once it has one, in a step of its own.
     if (kind === "start" && type === "step_completed" && outputOf(output) === false) this.#containers.delete(`${run} ${name}`);
     // The last command is the check's own (standalone-program.ts).
     if (kind === "command" && type === "wait_started") step.own = timestamp;
-    if (kind === "slot" && name.includes(":granted")) {
+    if (kind === "waits" || kind === "slot" && name.includes(":granted")) {
       if (type === "wait_started") step.asked = timestamp;
       else if (type === "wait_completed" && step.asked !== undefined) step.waitMs = (step.waitMs ?? 0) + timestamp - step.asked;
     }
+  }
+
+  /** The checks of a run that wait for a person, once nothing else in it is going on. */
+  waiting(run: string): ReadonlyArray<string> {
+    const going = this.#ended.has(run) ? [] : [...this.#steps.values()].filter(step => step.run === run && !step.status && step.start !== undefined && !hostSteps.has(step.id!));
+    return going.every(({ approval }) => approval) ? going.map(({ id }) => id!) : [];
   }
 
   /** Checks that an earlier run answered, with no run of their own. */

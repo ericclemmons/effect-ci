@@ -107,6 +107,7 @@ export default {
       return Response.json({ asked, info, token, commit });
     }
     if (new URL(request.url).pathname === "/calls") return Response.json([...named]);
+    if (new URL(request.url).pathname === "/refs") return Response.json(Object.fromEntries(refs));
     const run = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/status$/);
     if (run) return Response.json(await (await env.RUN.get(run[1])).status().catch(() => ({ status: "missing" })));
     const approval = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/approvals\\/deploy-request$/);
@@ -154,12 +155,12 @@ const runtime = async () => {
 
 /** `git push` of one ref, side-band on: each progress line with when it arrived, and the report. */
 const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => Promise<Response> }, ref: string, after: string,
-  onLine?: (text: string) => void) => {
+  onLine?: (text: string) => void, headers: Record<string, string> = {}, leaveAt?: RegExp) => {
   const zero = "0".repeat(40);
-  const command = pkt(`${zero} ${after} ${ref}\0 report-status side-band-64k quiet object-format=sha1 agent=git/2.50\n`);
+  const command = pkt(`${zero} ${after} ${ref}\0 report-status side-band-64k${headers["effect-ci-calls"] ? "" : " quiet"} object-format=sha1 agent=git/2.50\n`);
   const body = new Uint8Array([...command, ...new TextEncoder().encode("0000PACK")]);
   const started = Date.now();
-  const response = await host.dispatchFetch("https://host.invalid/git/app.git/git-receive-pack", { method: "POST", body });
+  const response = await host.dispatchFetch("https://host.invalid/git/app.git/git-receive-pack", { method: "POST", body, headers });
   const reader = response.body!.getReader();
   const lines: Array<{ at: number; text: string }> = [];
   let pending = new Uint8Array(), report = new Uint8Array();
@@ -171,6 +172,7 @@ const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => P
     pending = pending.slice(end);
     for (const packet of packets) {
       if (packet[0] === 2) for (const text of new TextDecoder().decode(packet.subarray(1)).trimEnd().split("\n")) { lines.push({ at: Date.now() - started, text }); onLine?.(text); }
+      if (leaveAt && lines.some(line => leaveAt.test(line.text))) { await reader.cancel(); return { lines, report: [], took: Date.now() - started }; }
       if (packet[0] === 1) report = new Uint8Array([...report, ...packet.subarray(1)]);
     }
   }
@@ -205,6 +207,23 @@ test("in workerd, a push to protected main streams each check as it ends, like a
     assert.ok(named.includes(name), `${name} has no time: ${named.join(", ")}`);
 });
 
+test("in workerd, a pusher who leaves while a branch's checks run: the commit is stored, and its run completes", { timeout: 60_000 }, async t => {
+  const host = await runtime();
+  t.after(() => host.dispose());
+  const after = "b".repeat(40);
+  const { lines } = await push(host, "refs/heads/feature", after, undefined, {}, /check 1 passed/);
+  const id = lines.map(line => line.text).join("\n").match(/runs\/([\w-]+)/)![1];
+  const read = async <A>(path: string) => await (await host.dispatchFetch(`https://host.invalid${path}`, {})).json() as A;
+  assert.equal((await read<{ status: string }>(`/runs/${id}/status`)).status, "running", "it left before the end");
+  assert.equal((await read<Record<string, string>>("/refs"))["refs/heads/feature"], after);
+  let status = "running";
+  for (let tries = 0; tries < 100 && status !== "complete"; tries++) {
+    status = (await read<{ status: string }>(`/runs/${id}/status`)).status;
+    if (status !== "complete") await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(status, "complete");
+});
+
 test("in workerd, a run that waits for approval streams the request; its answer resumes the run and the push sees it end", { timeout: 60_000 }, async t => {
   const host = await runtime();
   t.after(() => host.dispose());
@@ -212,7 +231,7 @@ test("in workerd, a run that waits for approval streams the request; its answer 
   const { lines, report } = await push(host, "refs/heads/release", "d".repeat(40), text => {
     const marker = text.match(/^effect-ci: ::effect-ci-push-approval::(\{.*\})$/)?.[1];
     if (marker) answered.push(host.dispatchFetch(JSON.parse(marker).url, { method: "POST", body: JSON.stringify({ decision: "approved" }) }));
-  });
+  }, { "effect-ci-calls": "1" }); // As `ci push` in a terminal: only it gets the line for machines.
   const shown = lines.map(line => line.text).join("\n");
   assert.deepEqual(report, ["unpack ok", "ok refs/heads/release"], shown);
   assert.equal(answered.length, 1, shown);

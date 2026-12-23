@@ -205,15 +205,21 @@ export const pushApprovalMarker = "::effect-ci-push-approval::"
 /** The Workflow event that answers a waiting run: what `cf`, with a person's own Cloudflare sign-in, sends for them.
  * It needs a `--body`: without one, Cloudflare answers 400. */
 export interface ApprovalEvent { readonly type: string; readonly workflow: string; readonly instance: string }
-/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their yes.
+/** What passes on a person's yes.
  * Nothing for a value that isn't a plain name: the command is there to be copied into a shell. */
-export const approvalEventLines = (event: ApprovalEvent | undefined): ReadonlyArray<string> =>
-  !event || ![event.type, event.workflow, event.instance].every(name => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) ? [] : [
+export const approvalYes = (event: ApprovalEvent | undefined): string | undefined =>
+  !event || ![event.type, event.workflow, event.instance].every(name => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) ? undefined
+    : `cf workflows instances events send ${event.type} --workflow-name ${event.workflow} --instance-id ${event.instance} --body '{"decision":"yes"}'`
+/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their yes. */
+export const approvalEventLines = (event: ApprovalEvent | undefined): ReadonlyArray<string> => {
+  const yes = approvalYes(event)
+  return yes === undefined ? [] : [
     "🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:",
-    `   cf workflows instances events send ${event.type} --workflow-name ${event.workflow} --instance-id ${event.instance} --body '{"decision":"yes"}'`,
+    `   ${yes}`,
     `   After their no, the same with "no".`,
     "   Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.",
   ]
+}
 
 /** The names of the host images a run builds, each cut from a SHA-256: a project's `CI.image`, and its
  * dependency image. Who makes a name and who recognizes one (`isHostImageName`) both read them here. */

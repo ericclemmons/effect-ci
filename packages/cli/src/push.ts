@@ -155,25 +155,26 @@ export type OnPushApproval = (approval: PushApproval, signal: AbortSignal,
   waited: boolean) => Promise<unknown>
 
 /** `git push <remote> <refspecs>`, showing Git's own output (text) and collecting the host's lines.
- * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking. */
+ * The host's approval lines go to `onApproval`, one at a time; Git's exit aborts the one asking.
+ * One that isn't `watched` ends once its run only waits for a person, as a plain `git push` without a terminal does. */
 export const gitPush = async (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval?: OnPushApproval): Promise<PushResult> => {
+  show: boolean, onApproval?: OnPushApproval, watched = true): Promise<PushResult> => {
   // `?`: a host without this repository says so instead of creating it. Only then is origin asked for the project's default branch.
   // One that has it says when the branch this clone calls the default isn't the protected one.
   const attempt = async (branchOf: () => string | undefined, before?: PushClock) => {
     const clock = new PushClock()
     // Beside the question for the branch, so the push hardly waits for it.
     const tracing = traceGit(root, env, line => clock.line(line)), branch = branchOf()
-    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, branch, clock, await tracing, before) }
+    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, watched, branch, clock, await tracing, before) }
   }
   const { clock, result } = await attempt(() => `? ${clonedDefaultBranch(root) ?? ""}`.trim())
   return result.notFound && !result.lines.length ? (await attempt(() => projectDefaultBranch(root, refspecs, new URL(target.remote).origin), clock)).result : result
 }
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval: OnPushApproval | undefined, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock): Promise<PushResult> => new Promise((resolve, reject) => {
+  show: boolean, onApproval: OnPushApproval | undefined, watched: boolean, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock): Promise<PushResult> => new Promise((resolve, reject) => {
   const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []),
-    "-c", `http.${target.remote}.extraHeader=${callsHeader}: 1`, "push", "--progress", target.remote, ...refspecs], { cwd: root, env: trace?.environment ?? env, stdio: ["ignore", "pipe", "pipe"] })
+    "-c", `http.${target.remote}.extraHeader=${callsHeader}: 1`, "push", watched ? "--progress" : "--no-progress", target.remote, ...refspecs], { cwd: root, env: trace?.environment ?? env, stdio: ["ignore", "pipe", "pipe"] })
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()
@@ -202,7 +203,7 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     // run and main's run of the same step share it.
     if (approvals.some(({ url }) => url === approval.url)) return
     approvals.push(approval)
-    if (!onApproval) return
+    if (!onApproval || approval.left) return
     const waited = unanswered++ > 0
     const introduced = shown
     answering = answering.then(() => stop.signal.aborted ? undefined : onApproval(approval, stop.signal, waited || shown > introduced))

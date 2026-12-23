@@ -51,7 +51,7 @@ export default CI.on(["Push"], ship)\n`)
   const said = (name: string, key: string) => Object.values(span(name).attributes.find(each => each.key === key)?.value ?? {})[0]
   const above = (each: Span): ReadonlyArray<string> => { const parent = spans.find(({ spanId }) => spanId === each.parentSpanId); return parent ? [parent.name, ...above(parent)] : [] }
   assert.deepEqual(spans.filter(each => !each.parentSpanId).map(each => each.name), ["ci run"]); assert.ok(spans.every(each => each === span("ci run") || above(each).at(-1) === "ci run"))
-  assert.deepEqual([said("lint", "effect_ci.reused"), said("lint", "effect_ci.why"), said("test", "effect_ci.reused"), said("test", "effect_ci.why")], [false, "src/a.txt changed", true, "nothing it reads changed"])
+  assert.deepEqual([said("lint", "effect_ci.reused"), said("lint", "effect_ci.why"), said("test", "effect_ci.reused"), said("test", "effect_ci.why")], [false, "src/a.txt changed", true, "inputs unchanged"])
   assert.deepEqual(above(span("sleep 1")).slice(1), ["build", "ci run"])
   const slept = Number(BigInt(span("sleep 1").endTimeUnixNano) - BigInt(span("sleep 1").startTimeUnixNano)) / 1e6; assert.ok(slept > 500 && Math.abs(Number(BigInt(span("ci run").startTimeUnixNano) / 1_000_000n) - Date.now()) < 120_000)
   assert.ok(span("build").links!.some(({ spanId }) => spanId === span("lint").spanId)); assert.equal(span("build").status!.code, 1)
@@ -198,4 +198,18 @@ test("a deploy that got a no is rejected, in the push's waterfall and its JSON, 
   const run = { ok: false, totalMs: 87_000, steps: hostSteps(seen.take().steps, 0), calls: [], host: {} }, shown = renderWaterfall(run)
   assert.match(shown, /^× deploy rejected · /); assert.match(shown, /× rejected {2}asks for approval$/m)
   assert.deepEqual(runJson(run).steps?.[1], { id: "deploy", status: "failed", rejected: true, durationMs: 52_700, why: { reason: "asks-approval" }, timeMs: { exec: 52_700 } })
+})
+
+test("a run only waits for a person while nothing else in it goes on, and no longer once the answer arrived", () => {
+  const steps = new RunSteps(), saw = (type: string, stepName: string, output?: unknown) => steps.saw("run", { type, timestamp: 1, stepName, output })
+  saw("step_completed", `slot:"ship"-1`); saw("step_started", `start:"lint"-1`)
+  saw("step_completed", "approval:request:ship:ship-1", { approval: { stepId: "ship", title: "Ship it?" } })
+  assert.deepEqual(steps.waiting("run"), [], "lint still runs")
+  saw("step_completed", `check:"lint"-1`, { result: "failed" })
+  assert.deepEqual(steps.waiting("run"), ["ship"])
+  // Its machine is let go while it waits; the answer asks for one again.
+  saw("step_completed", `pause:"ship"#1-1`)
+  assert.deepEqual(steps.waiting("run"), ["ship"]); assert.deepEqual(steps.waiting("other"), [])
+  saw("step_started", `slot:"ship"#2-1`)
+  assert.deepEqual(steps.waiting("run"), [])
 })

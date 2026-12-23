@@ -204,7 +204,8 @@ export const approvalAnswer = (payload: unknown): { readonly decision: "approved
   const decision = ["", "yes", "approved"].includes(word) ? "approved" : ["no", "rejected"].includes(word) ? "rejected" : undefined
   if (!decision) return undefined
   const actor = typeof record?.actor === "string" ? record.actor.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 100) : ""
-  return { decision, actor: actor || "Cloudflare dashboard" }
+  // The dashboard and `cf` send the same: who it was, neither says.
+  return { decision, actor: actor || "someone signed in to Cloudflare" }
 }
 
 export const approvalToken = async (
@@ -454,7 +455,7 @@ const resolveApproval = async (
   if (status === "complete" || status === "errored" || status === "terminated") {
     return new Response(`This run already ended (${status}); the approval was not recorded.\n`, { status: 409 })
   }
-  // Always named: an answer with no name is one sent from the dashboard (approvalAnswer).
+  // Always named: an answer with no name is one sent from the dashboard or with `cf` (approvalAnswer).
   const actor = request.headers.get("cf-access-authenticated-user-email") ?? "the host's API"
   const sent = await instance.sendEvent({
     type: await approvalEventType(requestId),

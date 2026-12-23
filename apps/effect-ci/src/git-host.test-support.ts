@@ -72,6 +72,21 @@ export interface StorageOptions {
 }
 export interface RunParameters { readonly repository: string; readonly ref?: string; readonly revision: string; readonly queue?: { readonly base: string } }
 
+/** Artifacts' answer to a push's first request, as recorded on 2026-12-23: it offers no `quiet`, and `HEAD` comes first. */
+const offeredByArtifacts = async (root: string, request: IncomingMessage, response: ServerResponse) => {
+  const chunks: Buffer[] = [];
+  let status = 200, headers = {};
+  await backend(root, request, { writeHead: (code: number, given: object) => { status = code; headers = given; }, write: (chunk: Buffer) => { chunks.push(chunk); }, end: () => {} } as unknown as Sink);
+  const answer = Buffer.concat(chunks).toString(), repo = join(root, new URL(request.url!, "http://storage").pathname.replace(/\/info\/refs$/, ""));
+  const refs = [...answer.matchAll(/([0-9a-f]{40}) (refs\/[^\0\n]+)/g)].map(([, sha, ref]) => ({ sha: sha!, ref: ref! }));
+  response.writeHead(status, headers);
+  if (status !== 200 || !refs.length) return void response.end(answer);
+  const branch = git(repo, "symbolic-ref", "HEAD"), head = refs.find(({ ref }) => ref === branch);
+  const [first, ...rest] = [...(head ? [{ sha: head.sha, ref: "HEAD" }] : []), ...refs];
+  const able = `agent=gitty/1.0 object-format=sha1 report-status report-status-v2 delete-refs atomic ofs-delta side-band side-band-64k${head ? ` symref=HEAD:${branch}` : ""}`;
+  response.end(`${pktLine("# service=git-receive-pack\n")}0000${pktLine(`${first!.sha} ${first!.ref}\0${able}\n`)}${rest.map(({ sha, ref }) => pktLine(`${sha} ${ref}\n`)).join("")}0000`);
+};
+
 /** Storage: bare repositories served by git http-backend. */
 export const storage = async (root: string, options: StorageOptions = {}) => {
   const receiving = new Set<string>();
@@ -88,6 +103,7 @@ export const storage = async (root: string, options: StorageOptions = {}) => {
       if (/deepen /.test(text) && !text.endsWith("0009done\n")) body = Buffer.concat([body, Buffer.from("0009done\n")]);
       return void backend(root, request, response, body);
     }
+    if (options.artifacts && request.method === "GET" && url.searchParams.get("service") === "git-receive-pack") return void offeredByArtifacts(root, request, response);
     if (!options.artifacts || request.method !== "POST" || !url.pathname.endsWith("/git-receive-pack"))
       return void backend(root, request, response);
     const chunks: Buffer[] = [];
@@ -185,7 +201,7 @@ export const setup = async (options: StorageOptions = {}) => {
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
   const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
-    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed",
+    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: Date.now(),
       stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
         path: `runs/${id}/approvals/deploy-request`, event: { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: id } } } })}\n`));
   } }));
@@ -214,7 +230,7 @@ export const setup = async (options: StorageOptions = {}) => {
       time: async <A>(where: string, name: string, work: () => Promise<A>) => { const start = Date.now(); try { return await work(); } finally { spans.push({ name, where: where as "worker", start, end: Date.now() }); } },
       log: () => ({ received, answered: Date.now(), calls: spans.splice(0) }),
     } } : {};
-    const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
+    const answer = await gitEndpoint(new Request(`http://${request.headers.host}${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
       ...calls, environment, workflow, queue, pollMs: 20, ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".

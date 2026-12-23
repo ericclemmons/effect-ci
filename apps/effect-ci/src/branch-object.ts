@@ -28,6 +28,10 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     return this.ctx.exports as unknown as { readonly EffectCIWorkflow: Workflow<WorkflowParameters>; readonly Host: DurableObjectNamespace<Host> };
   }
 
+  protected override async notifyRun(run: string, type: string): Promise<void> {
+    await (await this.#exports.EffectCIWorkflow.get(run.replace(/:.*$/, ""))).sendEvent({ type, payload: {} });
+  }
+
   // The one alarm: each user's due time, the alarm at the earliest.
   async #due(kind: Due): Promise<number | undefined> { return this.ctx.storage.get<number>(`alarm:${kind}`); }
   async #arm(kind: Due, at: number | undefined): Promise<void> {

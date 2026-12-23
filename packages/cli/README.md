@@ -103,7 +103,7 @@ failed one `× <step>  <time>  failed`.
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
 - `timeMs` is where a step's time went: its commands (`exec`), effect-ci's own work for it (`effectCi`: comparing and recording what it read), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
-  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`, or `only the commit id changed` since `run.commit`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push.
+  sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`, or `only the commit id changed` since `run.commit`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push. `last`: its run waits for a person, and how to go on.
 - A failed run has `error`, with the command, its exit code and the end of its output.
 - `more` prints the same with every call and its time. A command has its `script`: the `text` and `file` of the `package.json` script it runs, and `parts`,
   the commands in it joined by `&&`, `||` or `;`, as they are written there. A part has `startMs` and `endMs` when its process was seen: not one the shell runs itself (`cd`),
@@ -363,6 +363,24 @@ or the first push adds a `cloudflare` remote. After `ci login`, a plain `git pus
 runs the same checks, but only `ci push` and `ci merge` in a terminal ask for
 [approvals](#approvals).
 
+Where you push decides what a failed check does:
+
+| | When checks run | When one fails |
+|---|---|---|
+| `main`, the protected branch | before the push | Git rejects the push |
+| Any other branch | after the push: the commit is stored | `git push` still exits 0, `ci push` exits 1 |
+
+On such a branch you can press Ctrl-C once the output shows the run: it carries on. A failed one ends with both facts:
+
+```console
+$ git push cloudflare my-branch
+…
+remote: effect-ci: CI <seconds> · ci profile artifacts-my-app-5df4365…
+remote: effect-ci: ✗ my-branch 5df4365: checks failed: test
+remote: effect-ci: my-branch is stored all the same: failed checks only stop main
+   7ffcb8d..5df4365  my-branch -> my-branch
+```
+
 ### Land on main
 
 Pushes to the default branch wait in one queue per branch. The host rebases
@@ -479,8 +497,10 @@ a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
-Without a terminal, as when an agent pushes, the push says how to pass on a person's yes.
-`cf` needs their Cloudflare sign-in:
+Without a terminal, as when an agent pushes, the push ends once the run only waits for a person,
+also with `ci push` (in GitHub Actions that one follows the run, as the job's result).
+Its last lines say how to pass on their answer (`cf` needs their Cloudflare sign-in), and
+the one command that follows the run to its end. It fails if the run does:
 
 ```console
 $ git push
@@ -488,10 +508,9 @@ $ git push
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
-remote: effect-ci:   🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:
-remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
-remote: effect-ci:      After their no, the same with "no".
-remote: effect-ci:      Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.
+remote: effect-ci: 🤖 99e6ae4 is on main. Its run waits up to 7 days for a person: ask them "Ship it?", and don't answer for them.
+remote: effect-ci:    Only after their yes (for their no, write "no"): cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
+remote: effect-ci:    Then see how it ends: git push https://<host>/git/app.git HEAD:refs/effect-ci/follow/main/<commit>
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,
@@ -623,6 +642,9 @@ the account and the most a project can get.
 | `ci oidc [--scopes <list>] -- <command>` | Run a command with short-lived Cloudflare credentials. |
 | `ci setup [--name <host>] [--plan]` | Deploy or update your project's host on Cloudflare, `effect-ci-<project>` unless you name one, and the API tokens that give runs on main deploy credentials, after `cf auth login`. In a terminal it then runs `ci login` for the host unless its Access session is still valid, has the host build the image of the project you run it in, and prints where the GitHub Actions variable and secrets come from. `--plan` previews it. |
 | `ci setup --budget <dollars>` | Change what the host's Containers may cost a month, or `off`, and nothing else ([budget](../../apps/effect-ci/SELF-HOST.md#budget)). |
+| `ci secrets` | List the secrets on your host and where each may go, never a value ([secrets](../../apps/effect-ci/SELF-HOST.md#secrets)). |
+| `ci secrets set <NAME> --host <host>` | Set or replace a secret. It asks for the value without showing it, or reads it from stdin: `< token.txt`. `--host` is where it may go, such as `api.example.com`; repeat it for more. |
+| `ci secrets remove <NAME>` | Delete a secret. |
 | `ci teardown [--name <host>] [--yes]` | List what `ci setup` created on Cloudflare; `--yes` deletes it. A host with other projects on it needs `--name`. Artifacts repositories, which hold your pushed code, are kept and their delete commands printed ([teardown](../../apps/effect-ci/SELF-HOST.md)). |
 | `ci --env-file <path> push\|merge\|profile\|doctor\|oidc` | Load host settings from a file. |
 | `ci --version [-v]` | Print the version; `-v` shows which install runs. |
