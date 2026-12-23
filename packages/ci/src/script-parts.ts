@@ -152,13 +152,14 @@ const follower = (port: Port, { execFile }: Pick<typeof import("node:child_proce
 
 /** The thread, once for this process, and who waits for its answers. */
 const asked = new Map<number, (answer: Answer | undefined) => void>()
-let thread: import("node:worker_threads").Worker | undefined, asks = 0
+let thread: import("node:worker_threads").Worker | undefined, asks = 0, gone = false
 const startThread = () => {
   // Loaded only here: this module is also in Workers, which have no threads.
   const { Worker } = process.getBuiltinModule("node:worker_threads")
   // A bundler may name functions through `__name`.
   const started = new Worker(`const __name = value => value; (${String(follower)})(require("node:worker_threads").parentPort, require("node:child_process"), require("node:fs"))`, { eval: true, execArgv: [], env: {} })
-  const none = () => { for (const answer of asked.values()) answer(undefined); asked.clear() }
+  // It broke: from now on nobody waits for it.
+  const none = () => { gone = true; for (const answer of asked.values()) answer(undefined); asked.clear() }
   started.on("message", (answer: Answer) => asked.get(answer.id)?.(answer)).on("error", none).on("exit", none).unref()
   return started
 }
@@ -166,6 +167,7 @@ const follow = (pid: number, text: string, name: string | undefined) => {
   const id = asks++, worker = thread ??= startThread(), answer = new Promise<Answer | undefined>(resolve => { asked.set(id, resolve) })
   worker.postMessage({ id, pid, text, name } satisfies Asked)
   return async () => {
+    if (gone) return undefined
     worker.postMessage({ stop: id })
     // Never holds a run up: it answers in milliseconds, or not at all.
     const late = setTimeout(() => asked.get(id)?.(undefined), 500)

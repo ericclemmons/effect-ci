@@ -43,3 +43,14 @@ test("a script's commands are timed from outside, under the names the script giv
     assert.equal(scriptOf(root, root, "npm ci"), undefined)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test("where processes can't be seen, the script is shown without times, and nothing waits", { timeout: 20_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "script-parts-"))
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { check: "a && b" } }))
+    // No process has this number.
+    const inside = scriptOf(root, root, "npm run check")!.follow(2 ** 30), began = Date.now()
+    assert.deepEqual(await inside(true), { text: "a && b", file: "package.json", parts: [{ name: "a" }, { name: "b" }] })
+    assert.ok(Date.now() - began < 1000)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
