@@ -48,6 +48,7 @@ In any project:
 ci list           # package.json scripts and Vite+ tasks become actions
 ci run build
 ci plan deploy    # "npm run build && cf deploy" is two steps: build, then deploy
+ci plan build     # in a Turborepo, its own tasks: web#build waits for core#build
 ```
 
 To write a workflow, add the SDK (`npm i -D effect-ci`) and default-export a

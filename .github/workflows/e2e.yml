@@ -282,6 +282,8 @@ jobs:
           actions=()
           if [ "${{ matrix.example }}" = "zero-config" ]; then
             actions=(format lint test build)
+          elif [ "${{ matrix.example }}" = "turbo-ci" ]; then
+            actions=(lint test build)
           elif [ "${{ matrix.example }}" = "demo" ]; then
             workflow="test/fixtures/demo"
             actions=(lint check typecheck test build)
@@ -688,6 +690,7 @@ jobs:
             runs-on: '["ubuntu-latest"]'
           - example: turbo-ci
             workflow: examples/turbo-ci/.agents/ci.ts
+            actions: '["lint", "test", "build"]'
             runs-on: '["ubuntu-latest"]'
           - example: turbo-distributed
             workflow: examples/turbo-distributed/.agents/ci.ts

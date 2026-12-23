@@ -1,10 +1,10 @@
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { constants as fsConstants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isDeepStrictEqual, promisify } from "node:util"
+import { isDeepStrictEqual, promisify, stripVTControlCharacters } from "node:util"
 import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
@@ -48,6 +48,7 @@ import { pathPatterns } from "./paths.ts"
 import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
+import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
 import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
@@ -278,6 +279,8 @@ export interface PlanNode {
   readonly tasks?: { readonly reused: number; readonly total: number; readonly otherCommands: number }
   /** It has no command, so its code ran although it counts as `reused`: nothing it stands for changed. */
   readonly codeRan?: true
+  /** Another tool ran it, as one task of its own run. */
+  readonly tool?: "turborepo"
   /** An executed step's wall time, from its first command to its result. Absent when it ran nothing. */
   readonly durationMs?: number
 }
@@ -416,6 +419,8 @@ interface RuntimeNode {
   otherCommands: number
   tasks?: { readonly reused: number; readonly total: number }
   codeRan?: true
+  /** One command did the work of several steps, and says when this one ended and whether it was reused. */
+  shared?: { readonly endedAt?: number; readonly reused?: boolean }
   status: PlanNode["status"]
 }
 
@@ -483,6 +488,13 @@ export interface RuntimeShape {
     command: string,
     options?: ExecOptions,
   ) => Effect.Effect<Workspace, CommandFailure>
+  /** One command that does the work of several steps, which hear of it from who reads its output. */
+  readonly shared: {
+    readonly run: (workspace: Workspace, command: string, shown: string, onOutput: (text: string) => void) => Effect.Effect<CommandExecutionResult, CommandFailure>
+    readonly started: (stepId: string, command: string, at: number) => Effect.Effect<void>
+    readonly output: (stepId: string, text: string) => void
+    readonly ended: (stepId: string, how: { readonly at: number; readonly reused: boolean; readonly output: string }) => Effect.Effect<void>
+  }
   readonly readFile: (
     stepId: string,
     workspace: Workspace,
@@ -2634,6 +2646,12 @@ const failedTogether = <E>(errors: ReadonlyArray<E>): E | AggregateError => {
   ].join("\n")))
 }
 
+/** Turborepo ended before this task did. */
+class TaskStopped extends Error {
+  readonly _tag = "TaskStopped"
+  constructor(id: string) { super(`Turborepo stopped before ${id} was done`) }
+}
+
 /** A step in a concurrency group, from `CI.runs`. */
 export interface GroupRun {
   readonly id: string
@@ -3320,6 +3338,7 @@ const makeRuntime = (
           }
         }
 
+        const endedAt = () => new Date(node.shared?.endedAt ?? Date.now()).toISOString()
         // A step that ran no command still shows that it ran before it settles.
         const startedOnce = (stepId: string) => mode === "execute"
           ? emitEvent({ type: "step.status", workflowId, stepId, status: "running",
@@ -3473,7 +3492,7 @@ const makeRuntime = (
             const ran = node.status === "running"
             node.status = mode === "plan"
               ? "planned"
-              : resultReused || (replayed && node.executedCommands === 0)
+              : resultReused || node.shared?.reused || (replayed && node.executedCommands === 0)
               ? "reused"
               : node.verifiedCommands > 0 && node.executedCommands === 0
               ? "verified"
@@ -3485,7 +3504,7 @@ const makeRuntime = (
               stepId: id,
               status: node.status,
               optional: optionalSteps.has(id),
-              timestamp: new Date().toISOString(),
+              timestamp: endedAt(),
             })))
           }),
           Effect.onExit((exit) => {
@@ -3497,7 +3516,7 @@ const makeRuntime = (
             const ran = node.status === "running"
             // Something it needs failed: theirs, not its own, also when it comes wrapped or with others. A command of its own is its own.
             const theirs = origin ? origin !== id : unmet.has(id) && !(error instanceof CommandError && error.stepId === id)
-            node.status = interrupted || error instanceof StepCanceled || theirs ? "skipped" : "failed"
+            node.status = interrupted || error instanceof StepCanceled || error instanceof TaskStopped || theirs ? "skipped" : "failed"
             if (!interrupted && !origin) failureOrigins.set(error, id)
 
             const started = node.status === "failed" && !ran ? startedOnce(id) : Effect.void
@@ -3507,7 +3526,7 @@ const makeRuntime = (
               stepId: id,
               status: node.status,
               optional: optionalSteps.has(id),
-              timestamp: new Date().toISOString(),
+              timestamp: endedAt(),
             })
             // A native checkpoint can restore a CommandError without
             // rerunning its body. Emit only the failing command's typed data,
@@ -3889,6 +3908,25 @@ const makeRuntime = (
           }),
         )
       }),
+      shared: {
+        run: (workspace, command, shown, onOutput) => Effect.suspend(() => {
+          const began = Date.now()
+          return commandExecutor.execute({ command, shown, commandIndex: 1, options: {}, stepId: "$workflow", workflowId, workspace, onOutput: (_, text) => onOutput(text) }).pipe(
+            Effect.ensuring(Effect.sync(() => recordCall(`$ ${scrubSecrets(shown)}`, began))))
+        }),
+        started: (stepId, command, at) => Effect.suspend(() => {
+          nodes.get(stepId)!.status = "running"
+          render?.command(stepId, scrubSecrets(command), at)
+          return emitEvent({ type: "step.status", workflowId, stepId, status: "running", optional: optionalSteps.has(stepId), timestamp: new Date(at).toISOString() })
+        }),
+        output: (stepId, text) => render?.output(stepId, "stdout", `${text}\n`),
+        ended: (stepId, { at, reused, output }) => Effect.suspend(() => {
+          const node = nodes.get(stepId)!
+          node.shared = { endedAt: at, reused }
+          if (!reused) node.executedCommands++
+          return output ? emitEvent({ type: "step.output", workflowId, stepId, stream: "stdout", text: output, timestamp: new Date(at).toISOString() }) : Effect.void
+        }),
+      },
       changed: (stepId, workspace, input) => Effect.suspend(() => {
         const patterns = pathPatterns(input)
         if (mode === "plan" || !workspaceChanges) return Effect.succeed(true)
@@ -4174,6 +4212,7 @@ const toPlan = (
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),
       ...(node.codeRan ? { codeRan: true as const } : {}),
+      ...(node.shared ? { tool: "turborepo" as const } : {}),
       status: node.status,
     })),
   }
@@ -4566,6 +4605,89 @@ interface PackageManifest {
 type ScriptName<M extends PackageManifest> = M extends { readonly scripts?: infer S } ? keyof NonNullable<S> & string : never
 type ScriptSteps<Name extends string> = { readonly [Key in Name]: Effect.Effect<Workspace, unknown, Runtime | CurrentStep> }
 
+const turboRuns = new WeakMap<RuntimeShape, Deferred.Deferred<Workspace, unknown>>()
+/**
+ * `names` as Turborepo runs them: a step for each task of its own plan, and one `turbo run` for all of them. Steps start,
+ * print and end as it says; reused is what its own cache had.
+ */
+const turboGraph = (prepared: Effect.Effect<Workspace, unknown, Runtime | CurrentStep>, names: ReadonlyArray<string>): Effect.Effect<Workspace, unknown, Runtime | CurrentStep> => Effect.gen(function* () {
+  const runtime = yield* Runtime, workspace = yield* prepared, plans = runtime.mode === "plan", shown = turboCommand(names)
+  const turbo = `PATH="$PWD/node_modules/.bin:$PATH" TURBO_TELEMETRY_DISABLED=1 ${shown}`
+  if (!existsSync(join(workspace.cwd, "node_modules/.bin/turbo"))) {
+    if (!plans) return yield* Effect.fail(new WorkflowOperationError(`The install made no node_modules/.bin/turbo, which \`${shown}\` needs`))
+    // Only Turborepo knows its tasks: until then, the one command it is.
+    yield* Effect.logWarning("Turborepo isn't installed here, so its tasks aren't in this plan. Install the project's dependencies to see them")
+    yield* runStep<void>({ id: shown, options: {}, body: Effect.asVoid(Effect.flatMap(prepared, ready => ready.exec(shown, { [uncached]: true }))) })
+    return workspace
+  }
+  const planned = async (flags: string) => (await promisify(execFile)("sh", ["-c", `${turbo} --dry=json${flags}`],
+    { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: inheritedEnvironment() })).stdout
+  const said = (error: unknown) => scrubSecrets(stripVTControlCharacters(String((error as { readonly stderr?: string }).stderr ?? error)).trim())
+  const asked = Date.now()
+  const { plan, goesOn } = yield* Effect.tryPromise({
+    try: async () => {
+      let goesOn = turboGoesOn
+      const text = await planned(goesOn).catch((error: unknown) => { if (!said(error).includes("--continue")) throw error; return planned(goesOn = "") })
+      return { plan: readTurboPlan(text), goesOn }
+    },
+    catch: error => new WorkflowPlanError(`Turborepo can't plan \`${shown}\`:\n${said(error)}`),
+  })
+  recordCall("ask Turborepo for its plan", asked)
+  if (!plan.length) return yield* Effect.fail(new WorkflowPlanError(`No package has a script for \`${shown}\``))
+
+  const started = new Map(plan.map(({ id }) => [id, Deferred.makeUnsafe<number>()])), output = new Map<string, string>()
+  const ended = yield* Deferred.make<{ readonly tasks: ReadonlyMap<string, TurboRan>; readonly failure?: Error }>()
+  const steps: ReadonlyMap<string, Effect.Effect<void, unknown, Runtime | CurrentStep>> = new Map(plan.map(task => [task.id, runStep<void>({ id: task.id, options: {}, body: Effect.gen(function* () {
+    const { id, command, always } = task, needs = task.dependencies.length ? task.dependencies.map(other => steps.get(other)!) : [prepared]
+    const node = runtime.nodes.get(id)!, cwd = join(workspace.cwd, task.directory)
+    node.shared = {}
+    node.commands.push({ command, cwd })
+    if (plans) return void (yield* Effect.forEach(needs, need => need, { concurrency: "unbounded", discard: true }))
+    if (always) recordWhy(id, { reason: "always", name: "cache: false in turbo.json" })
+    const began = yield* Effect.raceFirst(Deferred.await(started.get(id)!), Effect.as(Deferred.await(ended), undefined))
+    if (began !== undefined) yield* runtime.shared.started(id, command, began)
+    const { tasks, failure } = yield* Deferred.await(ended), ran = tasks.get(id)
+    // They are over too: this only says what it needed.
+    yield* Effect.forEach(needs, need => ran ? Effect.exit(need) : need, { concurrency: "unbounded", discard: true })
+    if (!ran) return yield* Effect.fail(failure ?? new TaskStopped(id))
+    if (began === undefined && !ran.reused) yield* runtime.shared.started(id, command, ran.start)
+    const text = output.get(id) ?? ""
+    yield* runtime.shared.ended(id, { at: ran.end, reused: ran.reused, output: text })
+    if (!ran.reused) recordCall(`$ ${scrubSecrets(command)}`, ran.start, ran.end, id)
+    if (ran.exitCode !== 0) {
+      const { stdout, stderr, truncated } = boundedCommandOutput(text, "")
+      return yield* Effect.fail(new CommandError(id, command, cwd, ran.exitCode, undefined, { stdout, stderr, truncated }))
+    }
+  }) })] as const))
+  if (plans) {
+    yield* Effect.forEach(steps.values(), step => step, { concurrency: "unbounded", discard: true })
+    return workspace
+  }
+
+  const folder = join(workspace.cwd, ".turbo/runs"), summaries = () => existsSync(folder) ? readdirSync(folder).filter(name => name.endsWith(".json")) : []
+  const lines = turboLines(plan.map(({ id }) => id), {
+    started: id => Deferred.doneUnsafe(started.get(id)!, Effect.succeed(Date.now())),
+    line: (id, text) => { output.set(id, `${output.get(id) ?? ""}${text}\n`); runtime.shared.output(id, text) },
+  })
+  const run = Effect.gen(function* () {
+    const before = new Set(summaries())
+    const exit = yield* Effect.exit(runtime.shared.run(workspace, `${turbo}${turboRunFlags}${goesOn}${runtime.force ? " --force" : ""}`, `${shown}${runtime.force ? " --force" : ""}`, lines.text))
+    const rest = lines.rest(), made = summaries().filter(name => !before.has(name)), own = made.length > 1 ? made.filter(name => rest.includes(name)) : made
+    const tasks = own.length === 1 ? quietly(() => readTurboSummary(readFileSync(join(folder, own[0]!), "utf8"))) : undefined
+    // We asked for it, so it isn't left in the project.
+    if (own.length === 1) rmSync(join(folder, own[0]!), { force: true })
+    const failed = Exit.isFailure(exit), why = failed ? `\`${shown}\` failed` : "Turborepo wrote no summary of its run"
+    const known = tasks && (!failed || [...tasks.values()].some(({ exitCode }) => exitCode !== 0))
+    yield* Deferred.succeed(ended, { tasks: tasks ?? new Map<string, TurboRan>(), ...(known ? {} : { failure: new WorkflowOperationError(`${why}\n${scrubSecrets(stripVTControlCharacters(rest)).split("\n").slice(-20).join("\n")}`) }) })
+  })
+  const [, results] = yield* Effect.all([run, Effect.forEach(steps.values(), Effect.exit, { concurrency: "unbounded" })], { concurrency: "unbounded" })
+  // What failed itself says it. One that was stopped, or that waited for that one, has nothing to add.
+  const errors = [...steps.keys()].flatMap((id, at) => { const result = results[at]!; return Exit.isFailure(result) ? [{ error: Cause.squash(result.cause), own: runtime.nodes.get(id)?.status === "failed" }] : [] })
+  if (errors.length) return yield* Effect.fail(failedTogether((errors.some(({ own }) => own) ? errors.filter(({ own }) => own) : errors).map(({ error }) => error)))
+  const { failure } = yield* Deferred.await(ended)
+  return failure ? yield* Effect.fail(failure) : workspace
+})
+
 /** Expose package scripts and discovered Vite+ tasks as explicitly selectable actions. */
 export const fromPackageJson = <M extends PackageManifest, Task extends string = never>(manifest: M, options: {
   readonly tasks?: ReadonlyArray<Task>
@@ -4575,12 +4697,15 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
   readonly dependencySteps?: ReadonlyArray<string>
   /** The scripts that start with other steps, which run as those (see `scriptChains`). */
   readonly chains?: Readonly<Record<string, ScriptChain>>
+  /** The names Turborepo runs, and those of them this run or plan was asked for: one `turbo run` does them all. */
+  readonly turbo?: { readonly goals: TurboGoals; readonly asked: ReadonlyArray<string> }
 } = {}) => {
   const tasks = new Set<string>(options.tasks)
   const scripts = Object.keys(manifest.scripts ?? {})
   const duplicate = scripts.find(name => tasks.has(name))
   if (duplicate) throw new Error(`Task ${duplicate} is defined in both package.json and Vite+ run.tasks`)
-  const names = [...scripts, ...tasks]
+  const goals = options.turbo?.goals ?? {}
+  const names = [...new Set([...scripts, ...tasks, ...Object.keys(goals)])]
   if (names.length === 0) {
     throw new Error("Zero-config CI found no package.json scripts or Vite+ run.tasks")
   }
@@ -4614,10 +4739,19 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
     const manager = yield* packageManagerOf(workspace)
     return installedByHost(workspace, manager) ? workspace : yield* runInstall(workspace, lockedInstall[manager])
   })
+  const graph = turboGraph(install, [...new Set((options.turbo?.asked ?? []).flatMap(name => goals[name] ?? []))])
+  // Several of these names are one run: whoever comes first starts it.
+  const turbo = Effect.gen(function* () {
+    const runtime = yield* Runtime, running = turboRuns.get(runtime)
+    if (running) return yield* Deferred.await(running)
+    const done = yield* Deferred.make<Workspace, unknown>()
+    turboRuns.set(runtime, done)
+    return yield* graph.pipe(Effect.onExit(exit => Deferred.done(done, exit)))
+  })
   // Each script is reused like any step: skipped when it wrote nothing, its outputs restored
   // from the Vite+ cache when it wrote files.
   const steps: Record<string, Effect.Effect<Workspace, unknown, Runtime | CurrentStep>> = Object.fromEntries(names.map((name) => [name,
-    step(name, function* () {
+    Object.hasOwn(goals, name) ? turbo : step(name, function* () {
       const dependencies = options.taskDependencies?.[name] ?? [], dependenciesRun = dependencies.length > 0 && !!options.dependencySteps?.includes(name)
       if (dependenciesRun || (yield* currentMode) === "plan") {
         yield* Effect.forEach(dependencies, (dependency) => steps[dependency]!,
@@ -4650,7 +4784,9 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
   return {
     requiresTarget: true,
     /** One step for each name. Another name throws: `ci run` checks no types, and `undefined` says nothing. */
-    steps: new Proxy(steps, {
+    steps: new Proxy(Object.fromEntries(names.map(name => [name, Object.hasOwn(goals, name)
+      // No step of its own: its tasks are.
+      ? workflow(`${manifest.name ?? "ci"}/${name}`, () => steps[name]!) as never : steps[name]!])), {
       get: (known, name) => {
         // JavaScript itself looks for these two on any object.
         if (typeof name === "string" && !(name in known) && name !== "then" && name !== "toJSON")

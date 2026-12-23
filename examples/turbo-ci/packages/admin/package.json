@@ -1,0 +1,13 @@
+{
+  "name": "@turbo-ci/admin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@turbo-ci/core": "1.0.0"
+  },
+  "scripts": {
+    "lint": "oxlint src",
+    "build": "tsc -p tsconfig.json && esbuild src/main.ts --bundle --minify --format=esm --outfile=dist/app.js && cp index.html dist/index.html"
+  }
+}
