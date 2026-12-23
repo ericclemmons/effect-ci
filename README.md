@@ -24,7 +24,7 @@
 
 ## Install
 
-Node 24.11+ or 26+ and Git:
+Node 22.19+ and Git:
 
 ```sh tab="npm"
 npm i -g cf effect-ci

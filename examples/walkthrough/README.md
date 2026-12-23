@@ -4,7 +4,7 @@ Take a React app with a Worker API from zero to a deploy you approve from the
 terminal, on your own Cloudflare account, and clean it all up again. Steps 1–4
 run on your machine with no accounts. Output is trimmed; `<…>` values vary.
 
-Prerequisites: Git, Node 24.11+ or 26+, and pnpm.
+Prerequisites: Git, Node 22.19+, and pnpm.
 
 ## 1. Install Effect CI
 
