@@ -105,6 +105,10 @@ const reuse = async (t: test.TestContext, check: string, host: Host = {}): Promi
 const origin = "git config --get remote.origin.url", branch = "git rev-parse --abbrev-ref HEAD"
 // As `turbo run --summarize` asks: the commit and branch, then what is changed.
 const summary = "GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD --symbolic-full-name HEAD; GIT_OPTIONAL_LOCKS=0 git -c diff.autoRefreshIndex=false diff HEAD --no-ext-diff --no-color"
+// As `docker build` asks (buildx, build/git.go) to note the commit with the image: "older", then with what newer ones add.
+const image = (settings: string) => ["rev-parse --is-inside-work-tree", "rev-parse --show-toplevel", "show --format=%H HEAD --quiet --", "symbolic-ref -q HEAD || :", "remote get-url origin"]
+  .map(asks => `LC_ALL=C git ${settings} ${asks}`).join("; ")
+const older = image("-c log.showSignature=false"), newer = `export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=ssh; ${image("-c protocol.file.allow=user -c log.showSignature=false")}`
 const empty = (git: Git) => { git("commit", "-q", "--allow-empty", "-m", "empty") }
 const changedReadme = (git: Git, at: string) => { writeFileSync(join(at, "README.md"), "between"); git("commit", "-qam", "between") }
 const revert = (git: Git) => { git("revert", "--no-edit", "HEAD") }
@@ -130,6 +134,10 @@ const same: Record<string, readonly [string, Host?]> = {
   "its commit, on an empty commit in a whole checkout": ["git rev-parse HEAD", { next: empty, fetch: "whole" }],
   "all that Turborepo asks, which reads the index": ["cd folder; git rev-parse --show-cdup; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD; GIT_OPTIONAL_LOCKS=0 git rev-parse HEAD^{tree}; cat ../.git/index >/dev/null", { next: empty }],
   "what Turborepo's run summary shows": [`${summary}; cat .git/index >/dev/null`, { next: empty }],
+  "what docker build notes": [`cd folder; ${older}`],
+  "what docker build notes, on an empty commit": [older, { next: empty }],
+  "what a newer docker build notes": [`cd folder; ${newer}`],
+  "what docker build notes, with a HOME of its own": [`export HOME=$(mktemp -d); ${older}`],
   "both, in a whole checkout": [`${origin}; ${branch}`, { fetch: "whole" }],
 }
 for (const [name, [check, host]] of Object.entries(same))
@@ -152,6 +160,10 @@ const changed: Record<string, readonly [string, Host?]> = {
   "what is changed, when a tracked file was": [`echo x >> README.md; ${summary}`, { next: empty }],
   "what is changed, when a tracked file was, and was put back": [`cp README.md .effect-ci/kept; echo x >> README.md; ${summary}; cp .effect-ci/kept README.md`, { next: empty }],
   "what is changed, in another way": ["git diff HEAD~0 --no-ext-diff --no-color", { next: empty }],
+  "what docker build notes, and reads a file that changed": [`${older}; cat README.md`],
+  "what docker build notes, with a secret": [older, { next: empty, ships: "secret" }],
+  "what docker build notes, and the commit's message": [`${older}; git log -1 --format=%B`, { next: empty }],
+  "for its commit's message, as docker build asks for its name": ["git -c log.showSignature=false show --format=%B HEAD --quiet --", { next: empty }],
   "for its commit, with a secret": ["git rev-parse HEAD", { next: empty, ships: "secret" }],
   "for its commit, with an approval": ["git rev-parse HEAD", { next: empty, ships: "approval" }],
   "for its commit, and its message": ["id=$(git rev-parse HEAD); git log -1 --format=%B $id", { next: empty }],
@@ -205,3 +217,22 @@ for (const [name, [check, host]] of Object.entries(changed))
 
 test("a check that asks Git runs again when a file it read changed", { skip: linux }, async t =>
   assert.equal(await reuses(t, `${origin}; ${branch}; cat README.md`), false))
+
+// Real Docker, as GitHub's machines have it: its daemon was there before the check, so nothing traces it or its containers.
+// Only where nothing else is checked meanwhile (tracer.yml).
+const docker = linux || !process.env.EFFECT_CI_REAL_DOCKER && "needs Docker for itself"
+const mounted = 'docker run --rm -v "$PWD":/app busybox cat /app/README.md'
+const built = 'mkdir -p .effect-ci/app; printf "FROM scratch\\nCOPY Dockerfile /\\n" > .effect-ci/app/Dockerfile; docker build --tag effect-ci-answers .effect-ci/app'
+const withDocker: Record<string, readonly [string, Host, string | undefined]> = {
+  "runs a container on the checkout runs again when a file changed": [mounted, {}, undefined],
+  "builds an image and runs a container on the checkout runs again when a file changed": [`${built}; ${mounted}`, {}, undefined],
+  "runs a container on the checkout is reused on an empty commit": [mounted, { next: empty }, "first: only the commit id changed"],
+  "runs a container on the checkout is reused on another commit of the same files": [mounted, { next: newRoot }, "first: only the commit id changed"],
+  "runs a container on the checkout, with a secret, runs again on an empty commit": [mounted, { next: empty, ships: "secret" }, undefined],
+  "only builds an image is reused when a file it didn't read changed": [built, {}, "first: inputs unchanged"],
+}
+for (const [name, [check, host, why]] of Object.entries(withDocker))
+  test(`a check that ${name}`, { skip: docker }, async t => {
+    t.after(() => { spawnSync("docker", ["image", "rm", "effect-ci-answers"]) })
+    assert.equal(await reuse(t, `set -e\n${check}`, host), why)
+  })

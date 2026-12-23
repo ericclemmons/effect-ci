@@ -9,6 +9,9 @@ on:
       - packages/trace/**
       - packages/effect-ci/trace/**
       - packages/cloudflare/src/image-install*.ts
+      - packages/cloudflare/src/trace-links.ts
+      - packages/cloudflare/src/docker-ran.ts
+      - packages/cloudflare/src/git-answers.test.ts
       - apps/effect-ci/src/dependency-image.ts
       - apps/effect-ci/scripts/project-image.mjs
   workflow_dispatch:
@@ -33,7 +36,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Real x64, as on a host: the real file behind every link is a read, and what a check or an install leaves behind can't change the record.
-      - run: node --test packages/cloudflare/src/leftover-processes.test.ts packages/cloudflare/src/git-answers.test.ts apps/effect-ci/src/generated-inputs.test.ts apps/effect-ci/src/link-reads.test.ts
+      - run: node --test packages/cloudflare/src/leftover-processes.test.ts apps/effect-ci/src/generated-inputs.test.ts apps/effect-ci/src/link-reads.test.ts
+      # Alone: while its containers run, any other check on this machine may count as read by Docker.
+      - run: node --test packages/cloudflare/src/git-answers.test.ts
+        env:
+          EFFECT_CI_REAL_DOCKER: "1"
       - name: Pack the CLI
         working-directory: packages/effect-ci
         run: pnpm pack --pack-destination "$RUNNER_TEMP" && mv "$RUNNER_TEMP"/effect-ci-*.tgz "$RUNNER_TEMP/cli.tgz"

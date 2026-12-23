@@ -3,7 +3,7 @@
  * in the check's Container (check-reads-main.ts): the traces of a big project are many megabytes, and its Objects
  * share 128 MB. Only the compressed record leaves it.
  */
-import type { GitAnswers } from "@effect-ci/ci/supersede"
+import { dockerFiles, type GitAnswers } from "@effect-ci/ci/supersede"
 import { isInstalledDependency } from "@effect-ci/ci/input-evidence-match"
 import { packagesFolder, tracedInputs, type RawTrace } from "@effect-ci/ci/trace"
 import { packedLimit, packReads, type PackedReads } from "./packed-reads.ts"
@@ -107,6 +107,8 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
   if (![raw, ...before.earlier ?? []].every(trace => trace.followed)) return "where the links it read through lead isn't known"
   const unknown = install ? undefined : unexplained(root, trace, before.untracked.filter(path => path !== ".effect-ci/"))
   if (unknown !== undefined) return `it read '${unknown}', which no commit has and no traced install made`
+  const docker = [trace, ...before.earlier ?? []].some(trace => trace.docker), untracked = before.untracked.find(path => path !== ".effect-ci/")
+  if (docker && !install && untracked) return `Docker may have read '${untracked}', which no commit has and no traced install made`
   // An install script may write anything, anywhere: every check depends on all that the install read. So does
   // a check on what ran in its checkout before it.
   const all = [...[trace, ...before.earlier ?? []].map(trace => tracedInputs(root, cwd, trace)), ...(install?.scripts ?? []).map(script => {
@@ -130,9 +132,10 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
     // read it. A check's checkout is detached: its HEAD is the commit. Files outside the checkout are
     // the Container's, which the check's key covers (`SupersedeOptions.environment`).
     files: Object.fromEntries([...inputs.files, ...inputs.lockfiles, ...writes]
-      .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const)),
+      .map(path => [path === ".git/HEAD" ? ".git/commit" : path, true] as const).concat(docker ? [[dockerFiles, true]] : [])),
     dirs: Object.fromEntries([...inputs.dirs, ...[...packages, ...below].map(path => `${path}/**`)].map(path => [path, true] as const)),
-    ...(raw.answers ? { answers: raw.answers } : {}),
+    // A container may have read the commit's name too, which counts for a check that may ship under it (`changesFor`).
+    ...(raw.answers || docker ? { answers: { ...raw.answers, ...(docker ? { "its commit": "" } : {}) } } : {}),
   }
   return reads
 }
