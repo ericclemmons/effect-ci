@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } fr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { after } from "node:test";
+import { nameDownloadableRelease } from "./downloadable-release.ts";
 
 // Every temporary directory goes, even when a test fails.
 const temporaryDirectories: string[] = [];
@@ -18,10 +19,11 @@ after(() => {
 
 const template = resolve("examples/vite-react-cloudflare");
 
-test("the tiged starter installs, checks and builds outside the monorepo; lint keeps build output", { timeout: 300_000 }, () => {
+test("the tiged starter installs, checks and builds outside the monorepo; lint keeps build output", { timeout: 300_000 }, async () => {
   // Copy what tiged would copy: tracked files, no install or build state.
   const root = realpathSync(temporaryDirectory(join(tmpdir(), "effect-ci-starter-test-")));
   cpSync(template, root, { recursive: true, filter: path => !/(?:^|\/)(?:node_modules|dist|\.cloudflare)(?:\/|$)/.test(path) });
+  await nameDownloadableRelease(root);
   const environment = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !name.startsWith("GITHUB_") && !name.startsWith("EFFECT_CI_")));
   const run = (command: string, args: string[]) => {

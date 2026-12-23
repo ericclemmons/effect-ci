@@ -2,7 +2,7 @@
 // with the real tracer, changes one input, and expects the step to run again.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -48,7 +48,7 @@ export default CI.on({ Push: () => step })
       })
       const output = result.stdout + result.stderr
       assert.equal(result.status, 0, output)
-      return { reused: /step ⚡ reused/.test(output), output }
+      return { reused: /^↺ step {2}reused$/m.test(output), output }
     },
     [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
   }
@@ -210,6 +210,43 @@ test("Node's compile cache is no input; the source it holds is", { skip }, () =>
   } finally { rmSync(cache, { recursive: true, force: true }) }
 })
 
+test("Vite+'s node in another folder is no change; another version for this project is", { skip }, () => {
+  const home = mkdtempSync(join(tmpdir(), "effect-ci-vite-plus-")), cache = join(home, "cache/resolve_cache.json")
+  try {
+    mkdirSync(join(home, "cache"))
+    writeFileSync(join(home, "config.json"), "24")
+    writeFileSync(cache, JSON.stringify({ entries: { "/elsewhere": { version: "22.0.0" } } }))
+    const pick = (folder: string, version: string) => {
+      const kept = JSON.parse(readFileSync(cache, "utf8"))
+      kept.entries[folder] = { version, resolved_at: Date.now() }
+      writeFileSync(cache, JSON.stringify(kept))
+    }
+    // As Vite+'s `node` does: it reads its settings and what it picked before, and adds a folder it doesn't know.
+    using at = project([`${process.execPath} shim.mjs`], { "shim.mjs": `import { readFileSync, writeFileSync } from "node:fs"
+      const { VP_HOME } = process.env, cache = VP_HOME + "/cache/resolve_cache.json"
+      readFileSync(VP_HOME + "/config.json")
+      const kept = JSON.parse(readFileSync(cache, "utf8"))
+      if (!kept.entries[process.cwd()]) { kept.entries[process.cwd()] = { version: "24.1.0" }; writeFileSync(cache, JSON.stringify(kept)) }` })
+    const run = () => at.run({ VP_HOME: home })
+    assert.doesNotMatch(run().output, /not cached/)
+    const folder = Object.keys(JSON.parse(readFileSync(cache, "utf8")).entries).find(name => name !== "/elsewhere")!
+    assert.equal(run().reused, true)
+    pick("/another", "22.0.0")
+    pick(`${folder}/packages/a`, "24.1.0")
+    assert.equal(run().reused, true)
+    // `.node-version` says 24, and 24 is a newer one now.
+    pick(folder, "24.2.0")
+    pick(`${folder}/packages/a`, "24.2.0")
+    const newer = run()
+    assert.equal(newer.reused, false)
+    assert.match(newer.output, /resolve_cache\.json' changed/)
+    assert.equal(run().reused, true)
+    // The default for every project that names no version.
+    writeFileSync(join(home, "config.json"), "26")
+    assert.equal(run().reused, false)
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
 test("npm's own logs are no input; another file beside its cache is", { skip }, () => {
   const cache = mkdtempSync(join(tmpdir(), "effect-ci-npm-cache-"))
   const other = mkdtempSync(join(tmpdir(), "effect-ci-outside-"))
@@ -294,13 +331,135 @@ test("making a folder that is already there doesn't hide the files read in it", 
   assert.match(second.output, /two/)
 })
 
-test("a program macOS hides from the tracer is never reused, and says why", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
-  using at = project(["cat in.txt && /usr/bin/grep x other.txt"], { "in.txt": "in\n", "other.txt": "x1\n" })
-  assert.match(at.run().output, /not cached: it ran \/usr\/bin\/grep, whose reads macOS hides/)
+test("a step that ran a program macOS hides is reused while nothing at all changed, and by nothing less", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
+  using at = project(["/usr/bin/grep -r x . --exclude-dir=.git --exclude-dir=.effect-ci --exclude-dir=node_modules"], { "in.txt": "x1\n", "docs/readme.md": "x\n" })
+  mkdirSync(join(at.root, "dist"))
+  mkdirSync(join(at.root, "node_modules/lib"), { recursive: true })
+  at.write("node_modules/lib/index.js", "1")
+  at.write(".gitignore", "dist/\nnode_modules/\n.env\n.effect-ci/\n")
+  const reruns = (what: string, change: () => void) => {
+    change()
+    const next = at.run()
+    assert.equal(next.reused, false, `${what}\n${next.output}`)
+    const again = at.run()
+    assert.equal(again.reused, true, `${what}, then nothing\n${again.output}`)
+    return next.output
+  }
+  assert.match(reruns("its first run", () => {}), /x1/)
+  const edited = reruns("a file", () => at.write("in.txt", "x2\n"))
+  assert.match(edited, /cache miss, 'the checkout' changed/)
+  assert.match(edited, /x2/)
+  reruns("an untracked file", () => at.write("new.txt", "x\n"))
+  reruns("a file Git ignores", () => at.write(".env", "A=1\n"))
+  reruns("a file Git ignores, edited", () => at.write(".env", "A=2\n"))
+  reruns("an ignored folder", () => at.write("dist/out.js", "1"))
+  reruns("an empty folder", () => mkdirSync(join(at.root, "empty")))
+  reruns("a removed file", () => at.remove("new.txt"))
+  reruns("an installed package", () => at.write("node_modules/lib/index.js", "2"))
+  reruns("the index", () => at.git("add", "-A"))
+  reruns("a commit", () => at.git("commit", "-qm", "two"))
+  reruns("an empty commit", () => at.git("commit", "-qm", "three", "--allow-empty"))
+  reruns("a tag", () => at.git("tag", "v1"))
+  // A program on PATH: another one, not the same one written anew.
+  mkdirSync(join(at.root, "node_modules/.cache"), { recursive: true })
+  const bin = join(at.root, "node_modules/.cache"), PATH = `${bin}:${process.env.PATH}`
+  at.write("node_modules/.cache/tool", "1")
+  at.run({ PATH })
+  assert.equal(at.run({ PATH }).reused, true)
+  at.write("node_modules/.cache/tool", "1")
+  assert.equal(at.run({ PATH }).reused, true)
+  at.write("node_modules/.cache/tool", "2.0")
+  assert.equal(at.run({ PATH }).reused, false)
+})
+
+test("a step that ran a program macOS hides isn't reused after a run that changed the checkout, and says why", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
+  // Nothing tells that `awk` wrote it, so it may as well be someone's edit.
+  using at = project(["/usr/bin/awk '{ print > \"out.txt\" }' in.txt"], { "in.txt": "one\n" })
+  assert.match(at.run().output, /not cached: it ran awk, whose reads macOS hides, and 'out\.txt' changed while it ran/)
+  // The next run leaves it as it is.
+  assert.equal(at.run().reused, false)
+  const third = at.run()
+  assert.equal(third.reused, true, third.output)
+  at.write("out.txt", "mine\n")
+  assert.equal(at.run().reused, false)
+  assert.equal(at.read("out.txt"), "one\n")
+  // Two of them, with a change in between: no one checkout stands for the step.
+  using two = project(["/usr/bin/grep x in.txt", { js: "writeFileSync('in.txt', 'x2')" }, "/usr/bin/grep x in.txt"], { "in.txt": "x1" })
+  two.run()
+  two.write("in.txt", "x1")
+  assert.equal(two.run().reused, false)
+  // Changed by the step's code after its last command.
+  using last = project(["/usr/bin/grep x in.txt", { js: "process.getBuiltinModule('node:fs').writeFileSync('in.txt', 'x2')" }], { "in.txt": "x1" })
+  assert.match(last.run().output, /step: not cached: 'the checkout' changed while it ran/)
+})
+
+test("a start of a hidden program that fails doesn't vouch for the next one", { skip: skip || (process.platform !== "darwin" && "macOS only") }, () => {
+  const grep = `const s=require('child_process').spawnSync,run=cwd=>s('/usr/bin/grep',['x','other.txt'],{cwd,stdio:'inherit'})`
+  // Its folder isn't there.
+  using at = project([`node -e "${grep};run('/nope');run('.')"`], { "other.txt": "x1\n" })
+  at.run()
   at.write("other.txt", "x2\n")
+  assert.match(at.run().output, /x2/)
+  // One that never starts reads nothing.
+  using never = project([`cat other.txt && node -e "${grep};run('/nope')"`], { "other.txt": "x1\n" })
+  never.run()
+  const again = never.run()
+  assert.equal(again.reused, true, again.output)
+})
+
+/** A small program of someone else's, to sign: pnpm keeps it for the workspace. */
+const esbuild = fileURLToPath(new URL(`../../../node_modules/.pnpm/node_modules/@esbuild/${process.platform}-${process.arch}/bin/esbuild`, import.meta.url))
+
+test("a program macOS keeps the tracer out of is reused only for the same checkout: it is known from the run, not from its name", { skip: skip || (process.platform !== "darwin" && "macOS only") || (!existsSync(esbuild) && "no esbuild here") }, () => {
+  const signed = (...options: string[]) => {
+    const at = project(["./tool in.js"], { "in.js": "one()\n", "other.js": "one()\n" })
+    copyFileSync(esbuild, join(at.root, "tool"))
+    execFileSync("codesign", ["--force", "--sign", "-", ...options, join(at.root, "tool")], { stdio: "ignore" })
+    return at
+  }
+  {
+    using at = signed()
+    at.run()
+    // Not whether it is reused: esbuild lists every folder above the project, where other tests make theirs.
+    const steps = join(at.root, ".effect-ci/cache/node_modules/steps")
+    const read = readdirSync(steps).flatMap(name => { const text = readFileSync(join(steps, name), "utf8"); return text ? Object.keys(JSON.parse(text).files) : [] })
+    assert.ok(read.includes("in.js") && !read.includes("the checkout") && !read.includes("other.js"), read.join())
+  }
+  // As Turborepo's is.
+  using at = signed("--options", "runtime")
+  at.run()
+  assert.equal(at.run().reused, true)
+  at.write("other.js", "two()\n")
+  assert.equal(at.run().reused, false, "it may have read other.js")
+  at.write("in.js", "two()\n")
   const second = at.run()
   assert.equal(second.reused, false)
-  assert.match(second.output, /x2/)
+  assert.match(second.output, /two\(\)/)
+})
+
+test("a command that makes a folder that was there owns only what it changed in it", { skip }, () => {
+  using at = project(["mkdir -p app/out && cat app/in.txt > app/out/a.txt && cp app/in.txt app/out/b.txt"], { "app/in.txt": "in\n", "app/other.txt": "1\n", "app/out/b.txt": "in\n" })
+  at.run()
+  at.write("app/other.txt", "2\n")
+  const edited = at.run()
+  assert.equal(edited.reused, true, edited.output)
+  assert.equal(at.read("app/other.txt"), "2\n")
+  // What it wrote again, with the same text as before, is still its output.
+  at.remove("app/out")
+  at.run()
+  assert.equal(at.read("app/out/a.txt") + at.read("app/out/b.txt"), "in\nin\n")
+})
+
+test("what a command moves into a folder it makes again is its output, whatever its time", { skip }, () => {
+  using at = project(["mkdir -p build/assets && cat in.txt > build/assets/a.txt", "rm -rf dist && mkdir dist && mv build/assets dist/assets"], { "in.txt": "in\n" })
+  at.run()
+  at.run()
+  at.remove("dist")
+  at.run()
+  assert.equal(at.read("dist/assets/a.txt"), "in\n")
+  at.write("dist/assets/a.txt", "mine\n")
+  at.run()
+  assert.equal(at.read("dist/assets/a.txt"), "in\n")
 })
 
 test("a file someone changes between a step's commands ends its reuse, and says why", { skip }, () => {

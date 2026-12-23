@@ -260,7 +260,7 @@ const approvalHandler = (
         const answer = approvalAnswer(event.payload)
         if (answer) return answer
         await step.do(`approval:unclear:${name}${again}`, async () => ({
-          stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with "no" to reject.`,
+          stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with {"decision": "no"} to reject.`,
         }))
         timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event.timestamp).getTime()))
       }
@@ -309,7 +309,7 @@ export const workflowEntrypoint = <A>(
     const slots = options.containerSlots?.(this.env, { exports: this.ctx.exports, instanceId: event.instanceId, parameters: event.payload })
     const runner = Cloudflare.makeRunner({
       ...(options.durableCommands ? { durableCommands: true } : {}),
-      ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload } } : {}),
+      ...(options.checkEvents ? { checkEvents: { instanceId: event.instanceId, context: event.payload, ran: (stepId, what) => options.commandRan?.(event.payload, stepId, what) } } : {}),
       ...(slots ? { containerSlots: slots } : {}),
       binding,
       ...(options.commandEnvironment ? { commandEnvironment: (stepId: string, secrets: ReadonlyArray<string>) => options.commandEnvironment!(this.env, event.payload, { instanceId: event.instanceId, stepId, exports: this.ctx.exports, secrets }) } : {}),

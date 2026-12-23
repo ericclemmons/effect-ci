@@ -2,7 +2,8 @@
  * A host's Container budget (COST-GUARD). Containers bill by the second whatever runs them, so a host
  * runs at most `EFFECT_CI_MAX_CONTAINERS` check Containers at once across all its runs: GitHub Free's
  * 20 concurrent jobs by default. A check past the cap waits on its run's event (`containerSlotEventType`)
- * until one frees; it never polls and never fails for it. A check frees its slot when it ends
+ * until one frees; it never polls and never fails for it. The checks of main's runs get the next free slot,
+ * the others follow in the order they asked. A check frees its slot when it ends
  * (`releaseCheck`), or while it waits for an approval, after which it queues again; a slot its run never freed (the run died) is reclaimed after `slotLease`.
  */
 
@@ -12,10 +13,13 @@ export interface SlotWaiter {
   readonly instance: string;
   /** Which of the check's requests this is, when not its first (`containerSlotEventType`). */
   readonly turn?: number;
+  /** A check of main's merge queue, or of main's run of what landed: it goes before the others. */
+  readonly main?: true;
 }
 
 export interface BudgetState {
-  readonly leases: Record<string, { readonly instance: string; readonly at: number }>;
+  /** `until`: taken before its run asked (`slotAhead`), and free again then unless the run asks. */
+  readonly leases: Record<string, { readonly instance: string; readonly at: number; readonly until?: number }>;
   readonly waiting: Array<SlotWaiter>;
 }
 
@@ -28,18 +32,32 @@ export const defaultMaxContainers = 20;
 export const slotLease = 3 * 60 * 60_000;
 
 /** A slot for `key` now (true), or a place in the queue (false). Asking again changes nothing. */
-export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number, turn = 1): boolean => {
-  if (state.leases[key]) return true;
+export const acquireSlot = (state: BudgetState, cap: number, key: string, instance: string, now: number, turn = 1, main = false): boolean => {
+  if (state.leases[key]) {
+    if (state.leases[key].until) state.leases[key] = { instance, at: now };
+    return true;
+  }
   if (state.waiting.some(waiter => waiter.key === key)) return false;
   if (Object.keys(state.leases).length < cap && !state.waiting.length) {
     state.leases[key] = { instance, at: now };
     return true;
   }
-  state.waiting.push({ key, instance, ...(turn > 1 ? { turn } : {}) });
+  const place = main ? state.waiting.findIndex(waiter => !waiter.main) : -1;
+  state.waiting.splice(place < 0 ? state.waiting.length : place, 0, { key, instance, ...(turn > 1 ? { turn } : {}), ...(main ? { main } : {}) });
   return false;
 };
 
-/** Grants freed slots to waiters, in order: the runs to tell. */
+/** A slot for a check whose run will ask for it soon: only one that is free with nobody waiting. */
+export const slotAhead = (state: BudgetState, cap: number, key: string, instance: string, now: number, keepMs: number): boolean => {
+  if (state.leases[key] || state.waiting.length || Object.keys(state.leases).length >= cap) return false;
+  state.leases[key] = { instance, at: now, until: now + keepMs };
+  return true;
+};
+
+/** When a slot nobody freed is reclaimed. */
+export const slotEnds = ({ at, until }: BudgetState["leases"][string], lease = slotLease) => until ?? at + lease;
+
+/** Grants freed slots to waiters, in their order: the runs to tell. */
 const grant = (state: BudgetState, cap: number, now: number): Array<SlotWaiter> => {
   const granted: Array<SlotWaiter> = [];
   while (state.waiting.length && Object.keys(state.leases).length < cap) {
@@ -60,7 +78,7 @@ export const releaseSlot = (state: BudgetState, cap: number, key: string, now: n
 
 /** Slots held longer than `lease` (their run died without freeing them) are reclaimed. */
 export const expireSlots = (state: BudgetState, cap: number, lease: number, now: number): Array<SlotWaiter> => {
-  for (const [key, { at }] of Object.entries(state.leases)) if (now - at > lease) delete state.leases[key];
+  for (const [key, held] of Object.entries(state.leases)) if (now > slotEnds(held, lease)) delete state.leases[key];
   return grant(state, cap, now);
 };
 

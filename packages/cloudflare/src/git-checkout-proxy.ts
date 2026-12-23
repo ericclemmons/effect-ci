@@ -83,7 +83,21 @@ export interface GitPackCache {
   readonly release: (key: string) => Promise<void>
   /** Whether the pack is stored now, without claiming its fill. */
   readonly has?: (key: string) => Promise<boolean>
+  /** The repository's pinned base with the commits known to come after it, from one read. */
+  readonly base?: (repository: string) => Promise<MainBase | undefined>
+  /** A pushed commit found to be `distance` first parents after `base`: its next push needn't go back past it. */
+  readonly pushed?: (repository: string, base: string, commit: string, distance: number) => Promise<void>
 }
+
+/** Main's pinned base commit, and how many first parents after it each known commit is. A commit's hash covers its
+ * parents, so that stays true whatever a branch points to later. Only says what to fetch from, never what a checkout is. */
+export interface MainBase {
+  readonly commit: string
+  readonly after: Readonly<Record<string, number>>
+}
+
+const afterBase = (base: MainBase | undefined, commit: string): number | undefined =>
+  !base ? undefined : commit === base.commit ? 0 : Object.hasOwn(base.after, commit) ? base.after[commit] : undefined
 
 const pktLines = (bytes: Uint8Array): ReadonlyArray<string> | undefined => {
   const lines: string[] = []
@@ -252,14 +266,40 @@ const checkoutDelta = (revision: string, baseline: string, sidebandAll: boolean)
 /** The depth-1 pack key a checkout of `revision` reads (the form `prefetchCheckout` fills). */
 export const checkoutPackKey = (repository: string, revision: string) => gitPackKey(repository, checkoutFetch(revision))
 
-/** The nearest of `ancestors` (nearest first) whose depth-1 pack is stored, when `revision`'s own
- * isn't: a checkout fetches it from the store and only the commits after it (1.0-1.4 s for
- * 32-636 KiB from Artifacts, against 3.3-4.5 s for the 16 MB pack; a prefetched delta, the store). */
-export async function checkoutBaseline(repository: string, revision: string, ancestors: ReadonlyArray<string>, cache: GitPackCache): Promise<string | undefined> {
-  if (!cache.has || await cache.has(await checkoutPackKey(repository, revision))) return undefined
-  const stored = await Promise.all(ancestors.map(async ancestor => cache.has!(await checkoutPackKey(repository, ancestor))))
-  return ancestors[stored.indexOf(true)]
+/** The stored commit a checkout of `revision` starts from, when its own depth-1 pack isn't stored: main's base as soon as
+ * one of `ancestors` (nearest first) is known to come after it, or the nearest of them that is stored itself. A checkout
+ * fetches it from the store and only the commits after it (1.0-1.4 s for 32-636 KiB from Artifacts, against 3.3-4.5 s
+ * for the 16 MB pack; a prefetched delta, the store). */
+export async function checkoutBaseline(repository: string, revision: string, ancestors: Iterable<string> | AsyncIterable<string>, cache: GitPackCache): Promise<string | undefined> {
+  if (!cache.has) return undefined
+  const stored = async (commit: string) => await cache.has!(await checkoutPackKey(repository, commit))
+  // Without the list (none yet, or its read failed) every parent is asked for.
+  const [own, known] = await Promise.all([stored(revision), cache.base?.(repository).catch(() => undefined)])
+  if (own) return undefined
+  let base = known
+  /** Main's base when `commit`, `back` parents before `revision`, is known to come after it. */
+  const fromMain = async (commit: string, back: number): Promise<string | undefined> => {
+    const distance = afterBase(base, commit)
+    if (!base || distance === undefined || distance + back > baselineReach) return undefined
+    const found = base.commit
+    if (!await stored(found)) { base = undefined; return undefined }
+    if (back > 0) await cache.pushed?.(repository, found, revision, distance + back).catch(() => undefined)
+    return found
+  }
+  const remembered = await fromMain(revision, 0)
+  if (remembered) return remembered
+  // Asked as they are read: each one further back is another read (~86 ms), and the first one that leads to a stored commit is enough.
+  let back = 0
+  for await (const ancestor of ancestors) {
+    const found = await fromMain(ancestor, ++back)
+    if (found) return found
+    if (await stored(ancestor)) return ancestor
+  }
+  return undefined
 }
+
+/** A commit this many first parents after a stored one or fewer starts from it. */
+export const baselineReach = 20
 
 /** Keeping main's base pack (GitPackStore): pin a pack's key past the hour, unpin one, and swap a
  * repository's pinned commit. */
@@ -267,8 +307,10 @@ export interface BasePins {
   readonly pin: (key: string) => Promise<void>
   readonly unpin: (key: string) => Promise<void>
   readonly swap: (repository: string, commit: string) => Promise<string | undefined>
-  /** The repository's pinned base commit, if any. */
-  readonly current?: (repository: string) => Promise<string | undefined>
+  /** The repository's pinned base, if any. */
+  readonly current?: (repository: string) => Promise<MainBase | undefined>
+  /** Main's new commit, `distance` first parents after the `base` that stays. */
+  readonly landed?: (repository: string, base: string, commit: string, distance: number) => Promise<void>
 }
 
 /** Main moves fast: a pinned base this many first parents behind the new main or fewer stays. Its
@@ -280,12 +322,27 @@ export const baseRefreshAfter = 10
  * later push descends from it, so its checks fetch only a delta), and the base it replaces goes.
  * The base is keyed by its commit and read only as Git objects by Git: never a receipt input. */
 export async function pinMainBase(repository: string, revision: string, token: string, cache: GitPackCache, pins: BasePins,
-  upstream: (request: Request) => Promise<Response> = fetch, ancestors: ReadonlyArray<string> = []): Promise<"kept" | "pinned" | undefined> {
+  upstream: (request: Request) => Promise<Response> = fetch, ancestors: Iterable<string> | AsyncIterable<string> = []): Promise<"kept" | "pinned" | undefined> {
   if (!/^[0-9a-f]{40}$/.test(revision) || !cache.has) return
   // Debounced: a recent base keeps serving (no 16 MB read per landing); a stale one is replaced,
   // the new pack stored and pinned before the pointer moves, the old one kept a while after.
   const current = await pins.current?.(repository)
-  if (current && ancestors.slice(0, baseRefreshAfter).includes(current) && await cache.has(await checkoutPackKey(repository, current))) return "kept"
+  /** How many first parents after the base main is now, when that is `baseRefreshAfter` or fewer. */
+  const near = async () => {
+    let back = 0, distance = afterBase(current, revision)
+    if (distance === undefined) for await (const ancestor of ancestors) {
+      const known = afterBase(current, ancestor)
+      back++
+      if (known !== undefined) { distance = known + back; break }
+      if (back === baseRefreshAfter) break
+    }
+    return distance !== undefined && distance <= baseRefreshAfter ? distance : undefined
+  }
+  const distance = current && await near()
+  if (current && distance !== undefined && await cache.has(await checkoutPackKey(repository, current.commit))) {
+    if (distance > 0) await pins.landed?.(repository, current.commit, revision, distance).catch(() => undefined)
+    return "kept"
+  }
   const key = await checkoutPackKey(repository, revision)
   await prefetchCheckout(repository, revision, token, cache, upstream)
   if (!await cache.has(key)) return undefined

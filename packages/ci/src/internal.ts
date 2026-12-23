@@ -20,7 +20,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
+export { before, commandPrinted, grantedSecrets, uncached } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics, namesFailure, ownExitCode, plainText, unprefixed } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -36,7 +36,8 @@ import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
-export { hideEventVariables, startedWith } from "./event-inputs.ts"
+export { hideVariables, startedWith } from "./event-inputs.ts"
+export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
@@ -254,6 +255,14 @@ export const packageCacheEnvironment: Readonly<Record<string, string>> = {
   BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
 }
 
+/** The same for every step, install and plan on every host. A change here is a new image, and runs every check again. */
+export const constantEnvironment: Readonly<Record<string, string>> = {
+  CI: "true", LANG: "C.UTF-8", TZ: "UTC", TERM: "dumb",
+  // Some tools ask Git for the commit to send it: a check that reads the commit would run again on every one.
+  DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1",
+  ...packageCacheEnvironment,
+}
+
 /**
  * The `effect-ci-trace` binary that caches local commands by the files they touch (see trace.ts).
  * Undefined turns tracing off. The CLI provides it for local runs.
@@ -325,9 +334,42 @@ export const hostVariablesName = "EFFECT_CI_HOST_VARIABLES"
 /** The name of every plain variable this process's steps read. Shared by every loaded copy of the SDK. */
 export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/readVariables")] ??= new Set()) as Set<string>
 
+/** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
+export const callsName = "EFFECT_CI_CALLS"
+/** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */
+export type Why =
+  /** The first is the one that decided. `fileCount`: how many changed, once the step's own record says so. */
+  | { readonly reason: "inputs-changed"; readonly files: ReadonlyArray<string>; readonly fileCount?: number }
+  /** What `step` gave it is another value now. */
+  | { readonly reason: "dependency-ran"; readonly step: string }
+  /** A field of the event, by name. */
+  | { readonly reason: "setting-changed"; readonly name: string }
+  /** No pass of this step, with this code and these settings, is kept. */
+  | { readonly reason: "no-earlier-pass" }
+  | { readonly reason: "not-reusable"; readonly name: string }
+  /** `name`: what for, where effect-ci itself runs it every time. */
+  | { readonly reason: "always"; readonly name?: string }
+const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void; why?: (stepId: string, why: Why) => void; notKept?: (stepId: string, reason: string) => void }
+/** Beside a file the host already reads them from. */
+export const recordCalls = (write: (line: string) => void) => { const before = calls.write; calls.write = before ? line => { before(line); write(line) } : write }
+/** One call's name, time and step, never its output. `name` holds no secret: the caller has redacted it. */
+export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId])])}\n`) }
+export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.why = why }
+export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
+/** A step passed and its pass can't be reused: why, for the next run that asks. */
+export const recordNotKepts = (notKept: (stepId: string, reason: string) => void) => { calls.notKept = notKept }
+/** Why a step's pass isn't kept for the next run; "" when that isn't certain. */
+export const recordNotKept = (stepId: string, reason: string) => { calls.notKept?.(stepId, reason) }
+/** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
+export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
+
 /** In a Container that started from its host's fallback image, not the one the host chose: nothing it
  * runs may be reused as if it ran there. */
 export const otherImageFile = "/tmp/effect-ci-other-image"
+
+/** Beside the install's trace on a host (`EFFECT_CI_INSTALL_TRACE`): the install its Container has, and the folder it is
+ * for, while no command has run since. */
+export const hostInstallName = ".effect-ci-installed"
 
 /** What a run says, once, when the tracer can't start: on an older glibc than it was built for, or on
  * musl. Every command runs without it, and nothing that ran so is reused. */
@@ -405,15 +447,18 @@ export interface ApprovalReplayInput {
   /** Every node before the approval when it was asked: dependencies, the step's own work so far, earlier approvals. */
   readonly upstream: ReadonlyArray<{ readonly id: string; readonly status: PlanNode["status"] }>
   readonly force: boolean
+  readonly event: Event
 }
 
 /**
  * Decides whether an approval replays an earlier one. The default always asks.
- * `approved` is called only after an approval, never a refusal or an unavailable handler.
+ * `approved` is called only after an approval, never a refusal or an unavailable handler, and `did`
+ * once the run ended, with what it did after an approval that was given or replayed.
  */
 export const ApprovalReplay = Context.Reference<{
   readonly decide: (input: ApprovalReplayInput) => Effect.Effect<"replay" | "ask">
   readonly approved: (input: ApprovalReplayInput) => Effect.Effect<void>
+  readonly did?: (input: ApprovalReplayInput, work: StepReplay.ApprovedWork) => Effect.Effect<void>
 }>("@effect-ci/ApprovalReplay", {
   defaultValue: () => ({ decide: () => Effect.succeed("ask" as const), approved: () => Effect.void }),
 })
@@ -424,17 +469,18 @@ export const ensureStateDirectory = (root: string): void => Trace.ensureStateDir
 /**
  * A local run's approval replay (see step-replay.ts): an approval replays when the run isn't
  * forced, every node before it replayed (or was verified from cache) and the same approval, asked
- * by the same source in the same workflow and keyed variables, was approved before.
+ * by the same source in the same workflow and keyed variables, was approved before for what would ship now.
  */
 export const localApprovalReplay = (root: string, workflowFile: string): typeof ApprovalReplay.Service => {
   const store = StepReplay.approvalStore(Trace.cacheRoot(root), workflowFile)
   const identity = (input: ApprovalReplayInput) => ({ id: input.approval.id, key: input.approval.key, source: input.source })
   return {
     decide: input => Effect.sync(() =>
-      !input.force && input.upstream.every(({ status }) => status === "reused" || status === "verified") && store.approved(identity(input))
+      !input.force && input.upstream.every(({ status }) => status === "reused" || status === "verified") && store.approved(identity(input), input.event)
         ? "replay" as const
         : "ask" as const),
-    approved: input => Effect.sync(() => store.remember(identity(input))),
+    approved: input => Effect.sync(() => store.remember(identity(input), input.event)),
+    did: (input, work) => Effect.sync(() => store.did(identity(input), work)),
   }
 }
 
@@ -492,6 +538,10 @@ const statusSymbol = (status: PlanNode["status"]) => status === "complete" || st
 const reusedWork = ({ status, tasks }: PlanNode): string =>
   status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
+
+/** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */
+export const forceHint = (steps: ReadonlyArray<{ readonly status: string; readonly tasks?: { readonly reused: number } }>): string =>
+  Trace.bestEffort() && steps.some(({ status, tasks }) => status === "reused" || tasks?.reused) ? "\n\nLooks stale? --force runs everything again" : ""
 
 export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
@@ -568,6 +618,10 @@ export const memoryMib = (memory: `${number} GiB` | undefined): number | undefin
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))
 }
 
+/** How often a plan here gave the project's code an answer only a run knows: a question asked after one may not be what a run
+ * would ask. Only counts up, so plans at the same time can only make each other more careful. */
+export const planGuesses = { count: 0 }
+
 /** effect-ci's own lookup, as for a lockfile: what the project's code gets doesn't tell it. */
 export const OwnLookup = Context.Reference<boolean>("@effect-ci/OwnLookup", { defaultValue: () => false })
 
@@ -580,7 +634,7 @@ export const lockfileNames = {
 
 /** A package.json that names no dependency, workspace or install script, without a lockfile: there is nothing to install, so nothing
  * has to say which package manager would. */
-export const installsNothing = (workspace: Workspace): ReturnType<Workspace["exists"]> => Effect.gen(function* () {
+export const installsNothing = (workspace: Pick<Workspace, "readFile" | "exists">): ReturnType<Workspace["exists"]> => Effect.gen(function* () {
   const manifest = JSON.parse((yield* workspace.readFile("package.json")) ?? "{}") as Record<string, object | undefined>
   if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "workspaces"].some(field => Object.keys(manifest[field] ?? {}).length)) return false
   if (["preinstall", "install", "postinstall", "prepare"].some(name => Object.hasOwn(manifest.scripts ?? {}, name))) return false

@@ -115,7 +115,6 @@ a DO-backed source ingredient alone does not make the downstream pipeline contai
 | [Deploy with cf without storing a Cloudflare token](./oidc-cf) | Give cf a short-lived credential so GitHub Actions needs no saved Cloudflare token. | ✅ | — | — | — |
 | [Merge your own PR when it meets team rules](./small-change) | Let the GitHub App approve qualifying edits so authors can merge once required checks pass. | — | ✅ | 🔜 | 🔜 |
 | [Approve a deploy in GitHub before it ships](./hitl-deploy) | Pause after the build for a GitHub reviewer. The example simulates the deploy. | ✅ | ✅ | ✅ | 🔜 |
-| [Approve or reject a release in Slack](./cloudflare-hitl-release) | Decide in Slack whether to proceed. Only approval prints the release command. | — | — | — | ✅ |
 | [Release the exact code you checked locally](./release-flywheel) | Verify the local test result and approve the tested module before releasing it. | — | ✅ | — | ✅ |
 | [Undo a deploy if a later check fails](./rollback-compensation) | Restore the previous state if a deploy or a later check fails after retries. | ✅ | ✅ | ✅ | ✅ |
 | [Undo a D1 migration if deployment fails](./d1-migration#rollback-is-not-filesystem-rewind) | Reverse the database change explicitly because restoring files won’t undo a migration. | 🔜 | ✅ | 🔜 | 🔜 |

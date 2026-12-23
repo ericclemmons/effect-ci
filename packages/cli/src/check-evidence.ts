@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import type { CheckCache } from "@effect-ci/ci"
 import {
-  canonical, inputEvidenceCheckCache, inputEvidenceMismatchAt, receiptSubject, traceRun, writesNothing, type TrustedEvidence,
+  canonical, inputEvidenceCheckCache, inputEvidenceMismatchAt, receiptSubject, traceRun, watchUnlisted, writesNothing, type TrustedEvidence,
 } from "@effect-ci/ci/input-evidence"
 import * as Effect from "effect/Effect"
 
@@ -55,10 +55,13 @@ export const recordHostEvidence = (path: string | undefined): void => { hostEvid
  * and this checkout still has every input that evidence names. When the host asked
  * for it, a check that ran and passed reports what it read, for the host to sign.
  */
-export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence>, evidencePath?: string): CheckCache => ({
+export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence>, evidencePath?: string): CheckCache => {
+  const watched = new Map<string, () => string | undefined>()
+  return {
   lookup: request => Effect.gen(function* () {
     const subject = receiptSubject(request, "")
     if (!subject || request.workspace.kind !== "local") return false
+    if (evidencePath) watched.set(canonical(subject), watchUnlisted(request.workspace.cwd))
     const { repo: _, ...check } = subject
     for (const entry of entries) {
       if (canonical(entry.subject) !== canonical(check)) continue
@@ -84,12 +87,18 @@ export const trustedEvidenceCheckCache = (entries: ReadonlyArray<TrustedEvidence
       yield* Effect.logWarning(`${request.stepId}: Vite+ ${evidence ? "could not say what the run read" : "did not trace a cached run"}, so the host cannot vouch for it`)
       return
     }
+    const unlisted = writesNothing(evidence) ? watched.get(canonical(subject))?.() : undefined
+    if (unlisted !== undefined) {
+      yield* Effect.logInfo(`${request.stepId}: it deleted '${unlisted}', made it as an empty folder or changed its mode, so the host never skips it`)
+      return
+    }
     const { repo: _, ...check } = subject
     yield* Effect.try(() => appendFileSync(evidencePath, JSON.stringify({ subject: check, evidence }) + "\n")).pipe(
       Effect.catch(error => Effect.logWarning(`${request.stepId}: could not report evidence to the host: ${String(error)}`)),
     )
   }),
-})
+  }
+}
 
 /** The host's cache in its own container: reuse what it vouched for, and report new passes. */
 export const hostTrustedCheckCache = (): CheckCache | undefined =>

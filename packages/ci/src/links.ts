@@ -23,9 +23,14 @@ export function linkFollower(fs: { readonly lstatSync: typeof lstatSync; readonl
     return targets.get(path)
   }
   const above = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))), last = (path: string) => path.slice(path.lastIndexOf("/"))
-  const now = (path: string) => {
-    const through: Array<string> = [], rest = path.split("/").reverse()
-    let at = "", links = 0
+  /** Where each folder leads: many paths are in the same one. */
+  type Reached = { readonly at: string; readonly through: ReadonlyArray<string>; readonly links: number }
+  const reached = new Map<string, Reached>([["", { at: "", through: [], links: 0 }]])
+  const reach = (path: string): Reached => {
+    const known = reached.get(path)
+    if (known) return known
+    const folder = reach(above(path)), through = [...folder.through], rest = [path.slice(path.lastIndexOf("/") + 1)]
+    let { at, links } = folder
     while (rest.length > 0) {
       const name = rest.pop()!
       if (name === "" || name === ".") continue
@@ -44,8 +49,11 @@ export function linkFollower(fs: { readonly lstatSync: typeof lstatSync; readonl
       if (to.startsWith("/")) at = ""
       rest.push(...to.split("/").reverse())
     }
-    return { path: at || "/", through }
+    const led = { at, through, links }
+    reached.set(path, led)
+    return led
   }
+  const now = (path: string) => { const { at, through } = reach(path); return { path: at || "/", through } }
   // What the command's own links led to, by the link's real path.
   let own = new Map<string, Set<string>>(), folders = new Map<string, ReadonlySet<string>>()
   /** Everywhere `path` below the real folder `from` may have led. */

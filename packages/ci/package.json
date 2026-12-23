@@ -14,6 +14,7 @@
     "./command-diagnostics": "./src/command-diagnostics.ts",
     "./directory-deployment": "./src/directory-deployment.ts",
     "./source-changes": "./src/source-changes.ts",
+    "./source-schemas": "./src/source-schemas.ts",
     "./task-cache": "./src/task-cache.ts",
     "./trace": "./src/trace.ts",
     "./supersede": "./src/supersede.ts",

@@ -168,7 +168,7 @@ export default CI.workflow("pin", function* () { yield* lint; yield* inherited; 
   assert.deepEqual(await trusted(), before);
 });
 
-test("a check that passed with a variable unset runs again once it is set", { timeout: 300_000 }, async t => {
+test("a variable ci.ts does not declare never reaches a host's check, so setting it changes nothing", { timeout: 300_000 }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-unset-variable-")));
   const root = join(base, "project"), report = join(base, "report.jsonl"), trusted = join(base, "trusted.json");
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -206,8 +206,10 @@ export default CI.workflow("unset", function* () { yield* named; yield* pattern 
   const same = run(trust());
   assert.equal((same.stdout + same.stderr).match(/verified by the receipt/g)?.length, 2, same.stdout + same.stderr);
   for (const name of ["named", "pattern"]) {
-    const broken = run({ ...trust(), APP_MODE: "broken" }, [name]);
-    assert.notEqual(broken.status, 0, broken.stdout + broken.stderr);
-    assert.match(broken.stdout + broken.stderr, /env APP_MODE is set now/);
+    const set = run({ ...trust(), APP_MODE: "broken" }, [name]);
+    assert.equal(set.status, 0, set.stdout + set.stderr);
+    assert.match(set.stdout + set.stderr, /verified by the receipt/);
+    // Run for real, too: the check itself doesn't see it.
+    assert.equal(run({ APP_MODE: "broken" }, [name]).status, 0);
   }
 });

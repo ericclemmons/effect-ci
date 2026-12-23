@@ -5,7 +5,8 @@
  * multi-minute RPC or polls a result while the check runs.
  */
 
-import type { CheckVariables } from "./branch-supersede.ts"
+import type { Because, CheckVariables } from "./branch-supersede.ts"
+import type { TimedSpan } from "./setup-times.ts"
 
 /** What a Container's Durable Object needs to run one command and report it to its run. */
 export interface CheckLaunch {
@@ -17,14 +18,26 @@ export interface CheckLaunch {
   readonly cwd: string
   readonly stepId: string
   readonly root: string
+  /** Runs first, untraced and with an environment of its own: the check's install. The command starts only once it passed. */
+  readonly before?: { readonly command: string; readonly cwd: string; readonly environment?: Record<string, string> | undefined }
   /** Supersede this command by inputs on the run's branch (branch-supersede.ts). The Object builds
    * the branch's options from `context`, the host's own run description (`checkSupersede`). */
   readonly supersede?: { readonly run: string; readonly commit: string; readonly variables?: CheckVariables | undefined; readonly context: unknown }
 }
 
+/** What a command did inside and why it ran, for people only. */
+export interface CommandRan { readonly calls?: ReadonlyArray<TimedSpan>; readonly because?: Because }
+
+/** What a launch's `before` did. `failed`: the launch's result is its own, and the command never started. */
+export interface BeforeRan { readonly stdout: string; readonly stderr: string; readonly span: TimedSpan; readonly failed?: true }
+
 /** The completion event's payload: the command's result, or why there is none. */
 export type CheckOutcome =
-  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true }
+  | { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly truncated?: true; readonly outOfMemory?: true
+    /** What ran inside the command. For people only. */
+    readonly calls?: ReadonlyArray<TimedSpan>
+    readonly because?: Because
+    readonly before?: BeforeRan }
   /** `reason`: what is known of why, for the person who pushed. `neverStarted`: surely nothing of the command ran. */
   | { readonly error: string; readonly reason?: string; readonly outOfMemory?: true; readonly neverStarted?: true }
 
@@ -39,6 +52,10 @@ const outputLimit = 256 * 1024
 
 const tail = (text: string): [string, boolean] =>
   text.length <= outputLimit ? [text, false] : [`… (${text.length - outputLimit} characters cut)\n${text.slice(-outputLimit)}`, true]
+
+/** What `before` printed, next to the command's own output: how it began, and its end. */
+export const beforeOutput = (text: string): string =>
+  text.length <= 65_536 ? text : `${text.slice(0, 4096)}\n… (${text.length - 65_536} characters cut)\n${text.slice(-61_440)}`
 
 export const checkOutcome = (result: { readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly outOfMemory?: true }): CheckOutcome => {
   const [stdout, cutOut] = tail(result.stdout), [stderr, cutErr] = tail(result.stderr)

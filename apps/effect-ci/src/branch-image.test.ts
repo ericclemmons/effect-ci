@@ -10,11 +10,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildFailure } from "./check-failure.ts";
-import { dependencySlot, type Dependencies } from "./dependency-image.ts";
+import { dependencySlot, imageFoundation, type Dependencies } from "./dependency-image.ts";
 import { committedImage } from "./image-source.ts";
 import { run } from "./standalone-run.test-support.ts";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { commitChecks } from "./commit-checks.ts";
+import { setupDone, standaloneSetup } from "./standalone-program.ts";
 import { buildCommand } from "./host-images.ts";
 import { buildContext, deployedContent } from "../workflow-images.ts";
 
@@ -62,7 +63,6 @@ const host = (t: TestContext) => {
   const repositories = new Map<string, ReturnType<typeof repository>>();
   const repo = (name: string) => { let found = repositories.get(name); if (!found) repositories.set(name, found = repository(t)); return found; };
   const records = new Map<string, string>(), registry = new Map<string, string>(), builds: string[] = [];
-  let objects: string | undefined;
   const counted = new Map<string, unknown>(), hosted = new Host({ storage: { get: async (key: string) => counted.get(key), put: async (key: string, value: unknown) => { counted.set(key, value); } }, exports: {} }, {});
   /** Builds the host started, and those that still run (they never end here). */
   const started: string[] = [], running = new Set<string>(), created: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }[] = [];
@@ -76,16 +76,15 @@ const host = (t: TestContext) => {
     landed: async (_repo: string, branch: string) => branch === "main", landings: async () => landings,
     create: async ({ id, params }: { id: string; params: { build: { image: string }; dependencyBuild: Dependencies } }) => {
       started.push(id); created.push({ id, params });
-      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key });
+      baked.set(dependencySlot("app", params.dependencyBuild.base), { name: params.build.image, ref: params.dependencyBuild.base ? ownRef : bakedRef, key: params.dependencyBuild.key, foundation: imageFoundation(params.dependencyBuild.base) });
     },
-    setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
+    setDependencyImage: async (slot: string, image: { name: string; ref: string; key: string; foundation: string }) => { baked.set(slot, image); }, replacedDependencyImages: async () => [],
     dependencyImage: async (slot: string) => ({ ...await hosted.dependencyImage(slot), ...(baked.has(slot) ? { image: baked.get(slot) } : {}) }),
     buildsDependencyImage: (slot: string, name: string) => hosted.buildsDependencyImage(slot, name), usesDependencyImage: (slot: string) => hosted.usesDependencyImage(slot),
     failDependencyImage: (slot: string, failed: { name: string; run: string; why: string }) => hosted.failDependencyImage(slot, failed),
-    dependencyObjects: async () => objects, setDependencyObjects: async (_repo: string, kept: string) => { objects = kept; },
     get: async (id: string) => { if (id.startsWith("dependencies-") && !running.has(id)) throw Error("instance.not_found"); return { status: async () => ({ status: "running" }) }; },
   };
-  const baked = new Map<string, { name: string; ref: string; key: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
+  const baked = new Map<string, { name: string; ref: string; key: string; foundation: string }>(), signed = new Map<string, unknown>(), keys: string[] = [];
   const bakedRef = `registry.cloudflare.com/${account}/acme-ci-images@sha256:${"d".repeat(64)}`;
   /** The one built on the project's own CI.image. */
   const ownRef = bakedRef.replace(/d{64}$/, "e".repeat(64));
@@ -109,7 +108,7 @@ const host = (t: TestContext) => {
       list: async ({ prefix }: { prefix: string }) => new Map([...values].filter(([name]) => name.startsWith(prefix))) } as unknown as ConstructorParameters<typeof BranchState>[0];
   };
   const branch = (id: string) => branches.get(id) ?? branches.set(id, Object.assign(new BranchState(storage()), { nudge: async () => {} })).get(id)!;
-  const platform = (name: string) => ({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
+  const platform = (name: string) => ({ EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", EFFECT_CI_DEPLOY_ACCOUNT_ID: account, CLOUDFLARE_CONTAINERS_TOKEN: "containers", EFFECT_CI_RECEIPT_KEY: receiptKey,
     ARTIFACTS: { get: async () => ({ ...repo(name).source, info: async () => ({ defaultBranch: "main" }), log: async () => [], readBlob: async (hash: string) => new Response(repo(name).git("cat-file", "blob", hash)), createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } });
   /** A run the host created itself, with the parameters it created it with: every command, by its Container. */
   const runCreated = async ({ id, params }: { id: string; params: object }, fails = false) => {
@@ -298,8 +297,9 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
   assert.equal(first.steps["check-a"], "cloudflare/debian-trixie", "installs, as nothing is built yet");
   assert.ok(is(first.steps.ship as string, main[path] as string), String(first.steps.ship));
   // Each check's end is a step of the run: what a push and /runs/<id>/events show.
-  assert.deepEqual(first.ends, { 'check:"check-a"': { check: "check-a", result: "passed" },
-    [`${label}:check:"ship"`]: { check: "ship", result: "passed" } });
+  const because = { reason: "no-earlier-pass" };
+  assert.deepEqual(first.ends, { 'check:"check-a"': { check: "check-a", result: "passed", because },
+    [`${label}:check:"ship"`]: { check: "ship", result: "passed", because } });
   const next = await run(commit({ ...project, "app.txt": "2" }));
   assert.equal(next.steps["check-a"], bakedRef, "and then starts from the project's dependency image");
   assert.equal(next.steps.ship, ownRef, "and the deploy from its dependencies on its own image");
@@ -313,7 +313,7 @@ test("only the step that asks for a CI.image runs in it: the checks before it ru
     assert.match(String(lies.failure), /Command failed \(1\)/, name);
     assert.deepEqual(Object.keys(lies.steps), ["check-a"], name);
     assert.deepEqual(lies.ends, { 'check:"check-a"': { check: "check-a", result: "failed",
-      failure: { exitCode: 1, lines: `${output.stderr}${output.stdout}`.trimEnd().split("\n"), target: "checkA" } } }, name);
+      failure: { exitCode: 1, lines: `${output.stderr}${output.stdout}`.trimEnd().split("\n"), target: "checkA" }, because } }, name);
   }
   // Nothing waits for the check: both run at once, in the image, as before.
   const together = await run(commit({ ...project, "app.txt": "4" }), sandbox(nodes.map(node => ({ ...node, after: [] }))));
@@ -339,16 +339,29 @@ test("a landing's dependency image is built by the run the host creates for it, 
   }
 });
 
+// Just after a deploy, Cloudflare may run a new build with the previous version's code: 0.1.295's first image had the setup of 0.1.288.
+test("a dependency image gets the setup of the host's version that named it, also when another version's code builds it", async t => {
+  const { repo, push, created, runCreated } = host(t), { commit } = repo("app");
+  await push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) }), undefined);
+  const { id, params } = created[0]!, { dependencyBuild } = params, asked = "echo the setup of another version";
+  assert.equal(dependencyBuild.setup, standaloneSetup(dependencyBuild.cliVersion));
+  const { failure, commands } = await runCreated({ id, params: { ...params, dependencyBuild: { ...dependencyBuild, setup: asked } } });
+  assert.equal(failure, undefined, String(failure));
+  const build = commands.find(command => /^docker build /m.test(command))!;
+  assert.ok(build.includes(`\n${asked}\n`), "what it was asked for");
+  assert.ok(!build.includes(setupDone), "nothing of its own");
+});
+
 test("a host with dependency images off installs in every check, also when it has an image", async t => {
   const { repo, push, started, baked, bakedRef } = host(t), { commit } = repo("app");
   const project: Files = { "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {} } }) };
   const land = (n: number, environment = {}) => push("app", commit({ ...project, "app.txt": `${n}` }), undefined, path, "refs/heads/main", undefined, environment);
-  const none = (await land(1, { EFFECT_CI_DEPENDENCY_IMAGES: "" })).image;
+  const none = (await land(1, { EFFECT_CI_DEPENDENCY_IMAGES: "0" })).image;
   assert.deepEqual(started, [], "none is built");
   await land(2);
   assert.ok(baked.has("app"));
   assert.equal((await land(3)).image, bakedRef);
-  assert.equal((await land(4, { EFFECT_CI_DEPENDENCY_IMAGES: "" })).image, none);
+  assert.equal((await land(4, { EFFECT_CI_DEPENDENCY_IMAGES: "0" })).image, none);
 });
 
 test("a run that carries a build the host doesn't recognize fails, and starts nothing of the project's", async t => {
@@ -394,8 +407,8 @@ test("a build that failed isn't one nobody used: the next landing with other dep
   const land = (n: number) => push("app", commit({ "package.json": "{}", "package-lock.json": JSON.stringify({ packages: { "": {}, [`node_modules/a${n}`]: {} } }) }), undefined);
   for (let n = 1; n <= 4; n++) {
     await land(n);
-    if (n === 1) assert.equal(reason, "no image has these dependencies yet; this run started its build");
-    else assert.equal(reason, `no image has these dependencies yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
+    if (n === 1) assert.equal(reason, "the project has no image yet; this run started its build");
+    else assert.equal(reason, `the project has no image yet; this run started its build. The last build failed: ERR_PNPM_NO_MATCHING_VERSION  No matching version found for left@9.9.9 (run ${created[n - 2]!.id})`);
     assert.equal(created.length, n, `landing ${n} starts a build`);
     baked.clear();
     assert.ok((await runCreated(created[n - 1]!, true)).failure, "its run fails");
@@ -440,9 +453,9 @@ test("a run in a CI.image starts from its dependencies on that very image, and o
   assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label, path, "refs/heads/evil")).image, evil), "same label, path and lockfile, another Dockerfile");
   assert.equal(builds(), before);
   // A changed Dockerfile that landed: its own image first, then one with the dependencies on top of it.
-  const changed = baked.get(slot)!.key;
+  const changed = baked.get(slot)!.name;
   assert.ok(is((await push("app", commit({ ...project, [path]: evil }), label)).image, evil));
-  assert.notEqual(baked.get(slot)!.key, changed);
+  assert.notEqual(baked.get(slot)!.name, changed);
   assert.equal((await push("app", commit({ ...project, [path]: evil, "app.txt": "3" }), label)).image, ownRef);
   // A build that failed is no image: checks install in the project's own, as before.
   baked.delete(slot);

@@ -84,7 +84,7 @@ const trustOf = async (h: Host, id: string) => {
   const { params } = h.runs.get(id)!;
   const landed = await push.landedRun(h.index, "demo", "main", params);
   const environment = await runEnvironment(deployEnv, { instanceId: id, ref: params.ref, revision: params.revision, landed,
-    ...(params.queue ? { queue: params.queue } : {}) });
+    ...(params.queue ? { queue: params.queue } : {}) }, async () => {});
   return { token: environment.CLOUDFLARE_API_TOKEN, receipts: reuseNamespacesOf({ trigger: "remote", ...params }, main, landed).reads };
 };
 /** No run of an unchecked commit has the deploy token or trusts a receipt. */

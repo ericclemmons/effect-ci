@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotLease,
+import { acquireSlot, containerSlotEventType, defaultMaxContainers, emptyBudget, expireSlots, releaseSlot, slotAhead, slotEnds, slotLease,
   type BudgetState, type SlotWaiter } from "./container-budget.ts";
 import { addUsage, budgetNotice, budgetStatus, currentSpend, parseBudget, type Spend } from "./spend.ts";
 import type { BudgetStatus } from "../budget.ts";
@@ -74,6 +74,11 @@ export class Host extends DurableObject<HostEnvironment> {
   async answeredBy(run: string): Promise<AnsweredBy | undefined> { return this.ctx.storage.get<AnsweredBy>(`#answered/${run}`); }
   async setAnswered(run: string, by: AnsweredBy): Promise<void> { await this.ctx.storage.put(`#answered/${run}`, by); }
 
+  // The runs that minted a token (deploy-credentials.ts `Minting`), until it is revoked.
+  async minting(run: string): Promise<void> { await this.ctx.storage.put(`#minted/${run}`, Date.now()); }
+  async minted(run: string): Promise<boolean> { return await this.ctx.storage.get(`#minted/${run}`) !== undefined; }
+  async revoked(run: string): Promise<void> { await this.ctx.storage.delete(`#minted/${run}`); }
+
   // Gated branches (artifacts-push.ts). `#` keys never collide with receipts.
   async recordHostMove(repo: string, branch: string, before: string, after: string): Promise<void> {
     await this.ctx.storage.put(`#host-move/${repo}/${branch}/${before}/${after}`, Date.now());
@@ -111,6 +116,14 @@ export class Host extends DurableObject<HostEnvironment> {
   async landings(repo: string, branch: string): Promise<ReadonlyArray<string>> {
     return await this.ctx.storage.get<ReadonlyArray<string>>(`#landings/${repo}/${branch}`) ?? [];
   }
+  /** When each repository's `branch` last landed a commit, in ms; one that never did is left out. */
+  async lastLandings(repos: ReadonlyArray<{ readonly name: string; readonly branch: string }>): Promise<Readonly<Record<string, number>>> {
+    const entries = await Promise.all(repos.map(async ({ name, branch }) => {
+      const [last] = await this.landings(name, branch);
+      return [name, last && await this.ctx.storage.get<number>(`#landed/${name}/${branch}/${last}`)] as const;
+    }));
+    return Object.fromEntries(entries.filter((entry): entry is readonly [string, number] => typeof entry[1] === "number"));
+  }
 
   // Images runs built (CI.image, host-images.ts). `#image/` keys never collide either.
   /** Remember an image a run built and pushed: its digest-pinned reference. */
@@ -130,13 +143,6 @@ export class Host extends DurableObject<HostEnvironment> {
     return [...entries].map(([key, value]) => ({ name: key.slice("#image/".length), ...value }))
       .filter(image => typeof image.ref === "string").sort((a, b) => b.usedAt - a.usedAt);
   }
-  /** The Git objects a repository's last dependency key was made from (dependency-image.ts rememberedSource), as JSON. */
-  async dependencyObjects(repo: string): Promise<string | undefined> {
-    return this.ctx.storage.get<string>(`#dependencies-objects/${repo}`);
-  }
-  async setDependencyObjects(repo: string, objects: string): Promise<void> {
-    await this.ctx.storage.put(`#dependencies-objects/${repo}`, objects);
-  }
   // Each repository's dependency image (dependency-image.ts): the current one, and replaced ones to delete.
   async dependencyImage(repo: string): Promise<DependencyImage | undefined> {
     return this.ctx.storage.get<DependencyImage>(`#dependencies/${repo}`);
@@ -154,14 +160,6 @@ export class Host extends DurableObject<HostEnvironment> {
     await this.ctx.storage.put(`#dependencies/${repo}`, { ...await this.dependencyImage(repo), failed } satisfies DependencyImage);
     const builds = await this.ctx.storage.get<DependencyBuilds>(`#dependencies-attempts/${repo}`);
     if (builds) await this.ctx.storage.put(`#dependencies-attempts/${repo}`, { ...builds, unusedImages: builds.unusedImages.filter(name => name !== failed.name) });
-  }
-  /** What the merge queue's run of `revision` started from: the landed run starts from it too. */
-  async setQueuedDependencies(slot: string, revision: string, choice: DependencyChoice): Promise<void> {
-    const queued = await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`) ?? [];
-    await this.ctx.storage.put(`#dependencies-queued/${slot}`, [[revision, choice] as const, ...queued.filter(([other]) => other !== revision)].slice(0, 100));
-  }
-  async queuedDependencies(slot: string, revision: string): Promise<DependencyChoice | undefined> {
-    return (await this.ctx.storage.get<ReadonlyArray<readonly [string, DependencyChoice]>>(`#dependencies-queued/${slot}`))?.find(([queued]) => queued === revision)?.[1];
   }
   /** Whether a landing that wants the image `name` builds it. After two builds no run started from (each landing changes
    * its dependencies or its CI.image), only one that wants what the landing before it wanted. */
@@ -219,8 +217,8 @@ export class Host extends DurableObject<HostEnvironment> {
   /** Saves the budget, arms the reclaim alarm while any slot is held, and tells granted runs. */
   private async save(state: BudgetState, granted: ReadonlyArray<SlotWaiter>): Promise<void> {
     await this.ctx.storage.put("#budget", state);
-    const oldest = Math.min(...Object.values(state.leases).map(lease => lease.at));
-    if (Number.isFinite(oldest)) await this.ctx.storage.setAlarm(oldest + slotLease + 1000);
+    const next = Math.min(...Object.values(state.leases).map(lease => slotEnds(lease)));
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next + 1000);
     else await this.ctx.storage.deleteAlarm();
     for (const waiter of granted) await this.notify(waiter);
   }
@@ -239,12 +237,20 @@ export class Host extends DurableObject<HostEnvironment> {
   }
 
   /** A slot for this run's check now, or false: the run then waits for `containerSlotEventType(stepId, turn)`. */
-  async acquire(instance: string, stepId: string, turn = 1): Promise<boolean> {
+  async acquire(instance: string, stepId: string, turn = 1, main = false): Promise<boolean> {
     const state = await this.state();
-    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), turn);
+    const granted = acquireSlot(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), turn, main);
     await this.save(state, []);
-    if (!granted) console.info("[container-budget] waiting", { instance, stepId, held: Object.keys(state.leases).length, cap: this.cap() });
+    if (!granted) console.info("[container-budget] waiting", { instance, stepId, main, held: Object.keys(state.leases).length, cap: this.cap() });
     return granted;
+  }
+
+  /** A slot for a check the push starts before its run asks (container-budget.ts `slotAhead`). */
+  async acquireAhead(instance: string, stepId: string, keepMs: number): Promise<boolean> {
+    const state = await this.state();
+    const taken = slotAhead(state, this.cap(), `${instance}:${stepId}`, instance, Date.now(), keepMs);
+    if (taken) await this.save(state, []);
+    return taken;
   }
 
   /** The check ended or waits for an approval, or its run ended while it waited. */

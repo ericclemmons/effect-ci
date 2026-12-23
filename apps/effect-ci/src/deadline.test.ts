@@ -36,7 +36,7 @@ test("a push nobody answers ends at its deadline, and closing the host lets the 
   const context = await setup();
   context.commit("ship");
   const run = await context.run(context.work, ["push", context.remote, "HEAD:refs/heads/waits"], { timeout: 3000 });
-  context.close();
+  await context.close();
   assert.equal(run.status, null);
   assert.match(run.output, /Approval requested[^]*timed out after 3000 ms: git push/);
   // No request, stream or timer of the host's is left (the runner's own aside).

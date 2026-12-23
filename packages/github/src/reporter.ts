@@ -22,6 +22,10 @@ export interface ReporterOptions {
   readonly sha: string
   readonly summaryCheckId?: number
   readonly token: string
+  /** One of several jobs that each run some of the workflow's steps. Its own steps keep the names the whole
+   * workflow gives them; a step it only shares (a checkout, an install) carries the group, so another job's
+   * result never stands in for it. */
+  readonly group?: { readonly name: string; readonly workflowId: string; readonly plan: WorkflowPlan; readonly own: ReadonlySet<string> }
 }
 
 export interface ReporterClient {
@@ -409,7 +413,7 @@ export class Reporter {
     optional = false,
   ) {
     const existing = this.checks.get(stepId)
-    name ??= existing?.name ?? `${this.executionEnvironment} / ${this.workflowId} / ${stepId}`
+    name ??= existing?.name ?? this.sharedName(stepId) ?? `${this.executionEnvironment} / ${this.workflowId} / ${stepId}`
     const states = new Map(this.checks)
     states.set(stepId, {
       id: existing?.id ?? 0,
@@ -471,7 +475,19 @@ export class Reporter {
     existing.name = name
   }
 
+  /** A step one group's job only shares (a checkout, an install) carries the group's name. */
+  private sharedName(stepId: string): string | undefined {
+    const { group } = this.options
+    return group && !group.own.has(stepId) ? `${this.executionEnvironment} / ${this.workflowId} (${group.name}) / ${stepId}` : undefined
+  }
+
   private stepCheckNames(value: WorkflowPlan): ReadonlyMap<string, string> {
+    const { group } = this.options
+    // A group's own steps take the plain names a GitHub run shows (its step events come before the plan),
+    // so they never change when the plan arrives.
+    if (group) {
+      return new Map(value.nodes.map(({ id }) => [id, this.sharedName(id) ?? `${this.executionEnvironment} / ${this.workflowId} / ${id}`]))
+    }
     const groups = planStages(value)
     const width = String(Math.max(0, ...groups.keys())).length
     const names = new Map<string, string>()
@@ -526,7 +542,7 @@ export class Reporter {
       case "dependency.added":
         return
       case "workflow.started":
-        this.workflowId = event.workflowId
+        this.workflowId = this.options.group?.workflowId ?? event.workflowId
         this.executionEnvironment =
           this.options.executionEnvironment ??
           (event.environment === "cloudflare" ? "Cloudflare" : "Local")
@@ -553,7 +569,7 @@ export class Reporter {
         this.failures.set(event.stepId, `#### Failure details\n\nCommand result unavailable (${event.stage}). Process exit unknown. No stdout or stderr was captured. External effects may already exist. Do not rerun automatically; reconcile this run's action checkpoint.`)
         return
       case "workflow.plan": {
-        this.workflowId = event.workflowId
+        this.workflowId = this.options.group?.workflowId ?? event.workflowId
         this.plan = event.plan
         this.executionEnvironment =
           this.options.executionEnvironment ??

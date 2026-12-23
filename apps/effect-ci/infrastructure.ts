@@ -30,7 +30,7 @@ import { cloudflareLogin, LOGIN_HINT } from "./cloudflare-login.ts"
 import { containersTokenAllowed } from "./containers-token.ts"
 import { hostProfile } from "./host-profile.ts"
 import { applicationIds, bucketRule, hostRecord, keepStartedBy, keepTeardown, merged, refuseMissingStore, refuseNoAccount, refuseOtherAccount, type HostRecord } from "./host-record.ts"
-import { deleteContainers, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers } from "./host-ownership.ts"
+import { appChanged, deleteContainers, hostApps, hostThings, otherThings, refuseHalfGone, refuseTaken, workerContainers, type App } from "./host-ownership.ts"
 import { hostOrigin, hostProjects, refuseAnothers, refuseElsewhere, refuseShared, sharedNotice, type HostProject } from "./host-project.ts"
 import { firstBudget } from "./budget.ts"
 import { hostAccess, HostAccessProvider } from "./host-access.ts"
@@ -371,7 +371,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       // One per checkout pack: a run's checks fetch their commit from Artifacts once (GitPackStore).
       GitPackStore: Cloudflare.DurableObject("GitPackStore", { storage: "sqlite" }),
       ARTIFACTS: Cloudflare.Artifacts.Namespace("Artifacts", { namespace: profile.artifactsNamespace }),
-      // Vite+ task results, served to runs at cache.ci (task-cache.ts). Only the host
+      // Vite+ task results (task-cache.ts). No run is given it now (deleted-files.test.ts). Only the host
       // writes it, for default-branch runs; every object expires a day after upload.
       ...(r2 ? { TASK_CACHE: Cloudflare.R2.Bucket("TaskCache", {
         name: `${profile.name}-cache`,
@@ -387,7 +387,7 @@ export const hostStack = (source: HostSource) => Alchemy.Stack("EffectCI", {
       EFFECT_CI_RUN_CONTAINERS: String(profile.runContainers),
       EFFECT_CI_MAX_CONTAINERS: String(profile.maxContainers),
       EFFECT_CI_WORKSPACE_IMAGE: profile.image || profile.dockerfile ? "workspace" : "cloudflare/debian-trixie",
-      ...(process.env.EFFECT_CI_DEPENDENCY_IMAGES === "1" ? { EFFECT_CI_DEPENDENCY_IMAGES: "1" } : {}),
+      ...(process.env.EFFECT_CI_DEPENDENCY_IMAGES === "0" ? { EFFECT_CI_DEPENDENCY_IMAGES: "0" } : {}),
       // The next setup reads these two back (live-settings.ts).
       ...(profile.image ? { EFFECT_CI_CUSTOM_IMAGE: profile.image } : {}),
       ...(process.env.EFFECT_CI_STATE_STORE ? { EFFECT_CI_STATE_STORE: process.env.EFFECT_CI_STATE_STORE } : {}),
@@ -502,13 +502,21 @@ const runAlchemist = <A>(program: Effect.Effect<A, unknown, any>) =>
   Effect.runPromise(program.pipe(Effect.provide(Alchemist.layer()), Effect.provideService(Logger.LogToStderr, true),
     Effect.provideService(SuppressMissingProviderConfig, true), Effect.scoped) as Effect.Effect<A>)
 
+/** All that failed is the task cache's bucket, which an unfinished upload holds: only R2's rule for it (`TaskCache`) clears that. */
+const heldByUpload = (error: unknown) => {
+  const failed = String(error instanceof Error ? error.message : error).split("\n").filter(line => line.trimStart().startsWith("✗"))
+  return failed.length === 1 && /TaskCache .*multipart uploads/.test(failed[0]!)
+}
+
 /** A destroy plan reads the record alone, and asks Cloudflare nothing. */
 const readRecord = (login: { readonly token: string }, host: string): Promise<HostRecord> =>
   runAlchemist(Alchemist.plan({ stack: Alchemy.Stack("EffectCI", { providers: providers(login.token), state: hostState() }, Effect.void), stage: host, operation: "destroy" }).pipe(Effect.flatMap(hostRecord)))
 
 /** Delete everything setup recorded for the host (`--name`): lists it unless `confirm`.
  * Artifacts repositories and the GitHub environment are retained. One that stopped is gone on with by the next. */
-export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean }) => {
+export const destroyHost = async (source: HostSource, options: { project?: HostProject | undefined; confirm: boolean; apps?: "delete" | "keep" | undefined
+  /** The live sites the person was shown when they said delete: no other is deleted. */
+  shown?: ReadonlyArray<string> | undefined }) => {
   const login = await prepareDeployment({ host: true }), { project } = options
   const host = process.env.EFFECT_CI_WORKER_NAME || "effect-ci", origin = await hostOrigin(login, host)
   if (project) refuseElsewhere(login, project, origin, "teardown")
@@ -525,6 +533,10 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
     refuseAnothers(host, recorded, project, "teardown")
     refuseShared(host, recorded, project, projects)
   }
+  // The live sites the host's runs deployed: never deleted unless asked for, never forgotten without being told.
+  const apps = await hostApps(login, host), proven = apps.filter(app => app.proven)
+  if (options.confirm && proven.length && !options.apps) throw Error([`Nothing was deleted. Host ${host} deployed ${proven.length === 1 ? "this live site" : "these live sites"}:`,
+    ...appLines(proven), "Say what happens to them:", `  ci teardown${flagsFor(host)} --yes --apps         # delete them too`, `  ci teardown${flagsFor(host)} --yes --keep-apps    # keep them live`].join("\n"))
   if (options.confirm && projects?.some(name => name !== project?.repository)) console.error(`These projects lose host ${host}: ${projects.join(", ")}`)
   const record = { ...recorded, containers: merged([...recorded.containers, ...workerIsOurs ? await workerContainers(login, host) : []]) }
   const unrecorded = record.containers.filter(({ id }) => !recorded.containers.some(container => container.id === id) || recorded.tearingDown?.containers.some(container => container.id === id))
@@ -546,12 +558,24 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       ...repositories.map(repository => ({ action: "delete", resource: `image ${repository.slice(login.accountId.length + 1)}` })),
       ...snapshots.length ? [{ action: "delete", resource: `${snapshots.length} Container snapshots` }] : []]
     let left = others.filter(({ ours }) => !ours), stopped: string | undefined
+    const appsDeleted: string[] = [], appsLeft: Array<{ name: string; why: string }> = []
     if (options.confirm && (resources.length || record.tearingDown)) {
       const tearingDown = { ids: record.ids, audiences: record.audiences, containers: record.containers, bucket: record.tearingDown?.bucket ?? bucketMade }
+      // The sites first: once the host is gone, nothing could prove they are its.
+      // Each is read again right before its own delete, and one another Worker still uses is left: Cloudflare refuses it.
+      if (options.apps === "delete") for (const app of proven) {
+        if (options.shown && !options.shown.includes(app.name)) { appsLeft.push({ name: app.name, why: "not shown when you were asked" }); continue }
+        const changed = yield* Effect.promise(() => appChanged(login, host, app.name))
+        if (changed) { appsLeft.push({ name: app.name, why: changed }); continue }
+        const response = yield* Effect.promise(() => fetch(`https://api.cloudflare.com/client/v4/accounts/${login.accountId}/workers/scripts/${encodeURIComponent(app.name)}`, { method: "DELETE", headers: { authorization: `Bearer ${login.token}` } }))
+        if (response.ok || response.status === 404) { appsDeleted.push(app.name); continue }
+        const { errors } = yield* Effect.promise(() => response.json().catch(() => ({})) as Promise<{ errors?: ReadonlyArray<{ message?: string }> }>)
+        appsLeft.push({ name: app.name, why: `Cloudflare refused: ${errors?.[0]?.message ?? `HTTP ${response.status}`}` })
+      }
       yield* keepTeardown(plan, tearingDown)
       // Access can still see a just-deleted application's policy using the agents
       // service token (service_token_in_use): plan what is left and delete it again.
-      const destroyed = yield* Alchemist.apply(plan).pipe(Effect.catch(error => Effect.gen(function* () {
+      const destroyed = yield* Alchemist.apply(plan).pipe(Effect.catchIf(error => !heldByUpload(error), error => Effect.gen(function* () {
         for (let attempt = 1; ; attempt++) {
           yield* Effect.sleep(`${5 * attempt} seconds`)
           const rest = yield* destroyPlan
@@ -559,7 +583,8 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
             Effect.catch(next => attempt < 4 ? Effect.succeed(false) : Effect.fail(next ?? error)))
           if (done) return
         }
-      })), Effect.as(undefined), Effect.catch(error => Effect.succeed(error instanceof Error ? error.message : String(error))))
+      })), Effect.as(undefined), Effect.catch(error => Effect.succeed(heldByUpload(error)
+        ? `R2 didn't delete the bucket ${host}-cache: an upload that never finished holds it, and R2 drops that within two days. Run teardown again then, for the bucket and what is left with it.` : error instanceof Error ? error.message : String(error))))
       // Listed again: an image still building when teardown started was pushed after the first listing.
       const deleted = yield* Effect.result(Effect.tryPromise({ try: async () => {
         if (destroyed === undefined) await deleteContainers(login, applicationIds(unrecorded))
@@ -582,9 +607,15 @@ export const destroyHost = async (source: HostSource, options: { project?: HostP
       }
     }
     const done = options.confirm && (resources.length > 0 || record.tearingDown !== undefined)
-    return { host, ...(origin ? { url: origin } : {}), projects, deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
+    return { host, ...(origin ? { url: origin } : {}), projects, apps, appsDeleted, appsLeft, ...(options.apps ? { appsChoice: options.apps } : {}), deleted: done, removed: done && stopped === undefined && !left.length, plan: resources, left: left.map(({ what, still }) => ({ what, still })), ...(stopped === undefined ? {} : { stopped }),
       // What is left is the host's own, and the next teardown tries it again.
       again: options.confirm && (stopped !== undefined || left.some(({ ours }) => ours)), artifactsNamespace }
   })
   return runAlchemist(program)
 }
+
+const flagsFor = (host: string) => ` --name ${host}`
+/** Each live site, and what deleting its Worker takes with it. */
+export const appLines = (apps: ReadonlyArray<App>): ReadonlyArray<string> => [
+  ...apps.map(({ name, durableObjects }) => `  ${name}${durableObjects ? ` (its ${durableObjects} Durable Object ${durableObjects === 1 ? "class" : "classes"} and all their data go with it)` : ""}`),
+  "  Databases, KV namespaces and R2 buckets they use aren't touched."]

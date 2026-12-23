@@ -3,7 +3,8 @@
 // argv: the folder both live in, and what to run. Prints what it said, what it changed and what the account then has.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 const directory = process.argv[2]!, saved = join(directory, "account.json");
@@ -13,7 +14,11 @@ const input = JSON.parse(process.argv[3]!) as { op: "setup" | "plan" | "teardown
   /** The projects that have pushed to the host. */
   on?: string[];
   /** With `op: "ci"`: the command as a person types it, in the project's repository `in`, made with this `origin` the first time. */
-  args?: string[]; in?: string; origin?: string };
+  args?: string[]; in?: string; origin?: string;
+  /** Live sites in the account: `marked` by this host's runs (deployed-apps.ts), redeployed by hand after, with Durable Objects. */
+  sites?: ReadonlyArray<{ name: string; marked?: boolean; byHand?: boolean; durableObjects?: number }>;
+  /** Teardown's choice for them. */
+  apps?: "delete" | "keep"; shown?: string[] };
 const name = input.name ?? "shop", account = "0".repeat(32), A = `/client/v4/accounts/${account}`;
 for (const key of Object.keys(process.env)) if (/^(EFFECT_CI|CLOUDFLARE|ALCHEMY|CF_|CI$|GITHUB)/.test(key)) delete process.env[key];
 Object.assign(process.env, { HOME: directory, XDG_CONFIG_HOME: join(directory, `config${input.computer ?? ""}`), CLOUDFLARE_API_TOKEN: "fixture-only", CLOUDFLARE_ACCOUNT_ID: account, EFFECT_CI_WORKER_NAME: name, ...input.env });
@@ -50,7 +55,7 @@ const kept: Record<string, any> = existsSync(saved) ? JSON.parse(readFileSync(sa
     "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write", "Workers R2 Storage Write", "Account Settings Read"]
     .map((group, index) => ({ id: String(index).padStart(32, "0"), name: group, scopes: ["com.cloudflare.api.user", "com.cloudflare.api.account"] }))])),
   [`${A}/tokens`]: [], [`${A}/r2/buckets`]: { buckets: [] }, [`${A}/access/apps`]: [], [`${A}/access/service_tokens`]: [], [`${A}/access/organizations`]: { auth_domain: "t.cloudflareaccess.com", name: "t" },
-  [`${A}/workers/durable_objects/namespaces`]: [], [`${A}/containers/applications`]: [], [`${A}/containers/snapshots`]: [], [`${A}/workers/subdomain`]: { subdomain: "t" }, registry: {},
+  [`${A}/workers/durable_objects/namespaces`]: [], [`${A}/containers/applications`]: [], [`${A}/containers/snapshots`]: [], [`${A}/secrets_store/stores`]: [], [`${A}/workers/subdomain`]: { subdomain: "t" }, registry: {},
 };
 const listAt = (path: string): any[] | undefined => Array.isArray(kept[path]) ? kept[path] : path.endsWith("/r2/buckets") ? kept[path]?.buckets : undefined;
 const add = (list: string, item: any, id = item.id) => { listAt(list)!.push(item); kept[`${list}/${id}`] = item; };
@@ -77,6 +82,12 @@ const theirs = {
   other: () => { kept.registry[`${account}/effectci-workspace-${name}-abcdefgh2345`] = ["old"]; add(`${A}/containers/snapshots`, { id: newId(), application_id: "someone" }); add(`${A}/r2/buckets`, { name }, name); kept[`${A}/workers/scripts/${name}-front/settings`] = { bindings: [], tags: [] }; },
 };
 for (const thing of input.theirs ?? []) theirs[thing]();
+for (const { name: site, marked, byHand, durableObjects = 0 } of input.sites ?? []) {
+  const at = `${A}/workers/scripts/${site}`, made = newId(), last = byHand ? newId() : made, tags = marked ? [`effect-ci-host-${name}`, `effect-ci-deployment-${made}`] : [];
+  Object.assign(kept, { [`${at}/settings`]: { bindings: [], tags }, [`${at}/script-settings`]: { tags },
+    [`${at}/deployments`]: { deployments: [{ id: last, created_on: new Date().toISOString(), versions: [] }] } });
+  for (let index = 0; index < durableObjects; index++) listAt(`${A}/workers/durable_objects/namespaces`)!.push({ id: `ns${newId()}`, name: `${site}_Room${index}`, script: site, class: `Room${index}` });
+}
 if (input.on) kept[`${A}/artifacts/namespaces/${name}/repos`] = input.on.map(name => ({ name }));
 
 const changes: string[] = [];
@@ -124,15 +135,32 @@ const read = (path: string, status: string | null): Response => {
   const code = path.includes("/r2/") ? 10006 : path.includes("/workflows/") ? 10200 : path.includes("/tokens/") ? 1003 : path.includes("/access/apps") ? 11021 : path.includes("/service_tokens/") ? 12135 : path.includes("/containers/") ? 1609 : 10007;
   return Response.json({ success: false, errors: [{ code, message: path.includes("/access/apps") ? "access.api.error.unknown_application" : path.includes("/containers/") ? "Container application not found" : "not found" }] }, { status: 404 });
 };
+// Alchemy's State Store (`EFFECT_CI_STATE_STORE=cloudflare`): the Worker that setup uploads runs here, and keeps its state between commands.
+const stateStoreAt = join(directory, "state-store.json"), secretsAt = `${A}/secrets_store/stores`;
+let stateStore: Promise<any> | undefined;
+const startStateStore = async () => {
+  const { metadata, code } = JSON.parse(readFileSync(stateStoreAt, "utf8")), bindings: any[] = metadata.bindings, secrets = bindings.filter(each => each.type === "secrets_store_secret");
+  const require = createRequire(import.meta.url), { Miniflare } = require(require.resolve("miniflare", { paths: [realpathSync(new URL("../node_modules/@cloudflare/vite-plugin", import.meta.url))] })), worker = new Miniflare({ resourcePersistencePath: join(directory, "state-store"), workers: [{ config: {
+    name: "alchemy-state-store", compatibilityDate: metadata.compatibility_date, compatibilityFlags: metadata.compatibility_flags, manifest: { mainModule: metadata.main_module, modules: { [metadata.main_module]: { type: "esm", contents: code } } },
+    env: { ...Object.fromEntries(bindings.filter(each => each.type === "plain_text").map(each => [each.name, { type: "text", value: each.text }])), ...Object.fromEntries(secrets.map(each => [each.name, { type: "secrets-store-secret", storeId: each.store_id, secretName: each.secret_name }])),
+      Store: { type: "durable-object", worker: "alchemy-state-store", exportName: "Store" } },
+    exports: { Store: { type: "durable-object", storage: "sqlite" } },
+  } }] });
+  for (const each of secrets) await (await worker.getSecretsStoreSecretAPI(each.name))().create(listAt(`${secretsAt}/${each.store_id}/secrets`)!.find(secret => secret.name === each.secret_name).value);
+  return worker;
+};
 globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) => {
   const request = new Request(asked, init), url = new URL(request.url), path = url.pathname.replaceAll("%2F", "/"), { method } = request;
   if (url.hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: "99.0.0" });
   if (path.endsWith("/credentials")) return ok({ username: "u", password: "p" });
   if (url.pathname === "/capabilities" && request.headers.has("cf-access-client-id")) return Response.json({});
+  if (url.hostname.startsWith("alchemy-state-store.") && existsSync(stateStoreAt)) return (stateStore ??= startStateStore().catch(error => { writeFileSync(2, `the State Store does not start: ${error.stack}\n`); throw error; })).then(worker => worker.dispatchFetch(url, { method, headers: [...request.headers] as never, ...(request.body ? { body: request.body as never, duplex: "half" } : {}) })) as unknown as Response;
   if (url.hostname.endsWith(".workers.dev")) return new Response(null, { status: 302, headers: { location: "https://t.cloudflareaccess.com/cdn-cgi/access/login/x" } });
   if (url.hostname === "registry.cloudflare.com") {
-    for (const ref of readFileSync(pushed, "utf8").split("\n").filter(Boolean)) { const [at, to] = ref.replace("registry.cloudflare.com/", "").split(/:(?=[^:]*$)/) as [string, string]; kept.registry[at] = [...new Set([...kept.registry[at] ?? [], to])]; }
-    writeFileSync(pushed, "");
+    // Two images are pushed at once: the file is only read, or one that comes in between is lost.
+    const refs = readFileSync(pushed, "utf8").split("\n").slice(0, -1), known = kept.pushes ?? 0;
+    kept.pushes = refs.length;
+    for (const ref of refs.slice(known)) { const [at, to] = ref.replace("registry.cloudflare.com/", "").split(/:(?=[^:]*$)/) as [string, string]; kept.registry[at] = [...new Set([...kept.registry[at] ?? [], to])]; }
     const [, repository = "", tag = ""] = /^\/v2\/(.+)\/(?:manifests|tags)\/(.+)$/.exec(path) ?? [];
     if (path.endsWith("_catalog")) return Response.json({ repositories: Object.keys(kept.registry) });
     if (path.endsWith("/tags/list")) return Response.json({ tags: kept.registry[repository] ?? [] });
@@ -143,7 +171,8 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   if (url.hostname !== "api.cloudflare.com") throw new Error(`no network: ${url.hostname}`);
   if (path.endsWith("/containers/image-preparations")) return ok({ status: "ready" });
   if (method === "GET") return read(path, url.searchParams.get("status"));
-  if (input.fail && new RegExp(`^(?:${input.fail})$`).test(`${method} ${path.replace(A, "")}`)) return method === "DELETE"
+  if (input.fail && new RegExp(`^(?:${input.fail})$`).test(`${method} ${path.replace(A, "")}`)) return method === "DELETE" && path.includes("/workers/scripts/")
+    ? Response.json({ success: false, errors: [{ code: 10064, message: "another Worker still binds to it" }] }, { status: 400 }) : method === "DELETE"
     ? Response.json({ success: false, errors: [{ code: 10008, message: "The bucket you tried to delete is not empty" }] }, { status: 409 }) : Response.json({ success: false, errors: [{ code: 1000, message: "You need the Workers Paid plan" }] }, { status: 403 });
   const answer = await write(method, path, request);
   // Ctrl-C: Cloudflare did it, and the state never heard. What was made beside it is finished first.
@@ -151,6 +180,10 @@ globalThis.fetch = (async (asked: string | URL | Request, init?: RequestInit) =>
   return answer;
 }) as typeof fetch;
 const write = async (method: string, path: string, request: Request): Promise<Response> => {
+  if (path.endsWith("/scripts/alchemy-state-store") && method === "PUT") {
+    const form = await request.clone().formData(), metadata = form.get("metadata") as string | File, worker = [...form.values()].find((value): value is File => value instanceof File && value !== metadata)!;
+    writeFileSync(stateStoreAt, JSON.stringify({ metadata: JSON.parse(typeof metadata === "string" ? metadata : await metadata.text()), code: await worker.text() }));
+  }
   const list = path.slice(0, path.lastIndexOf("/")), last = path.slice(path.lastIndexOf("/") + 1), body = method === "DELETE" ? {} : await bodyOf(request);
   changes.push(`${method} ${path.replace(A, "").replace("/client/v4", "")}${body?.name ? ` (${body.name})` : ""}`);
   if (method === "DELETE") {
@@ -165,6 +198,12 @@ const write = async (method: string, path: string, request: Request): Promise<Re
   if (/service_tokens\/[^/]+\/rotate$/.test(path)) return ok({ ...kept[path.replace(/\/rotate$/, "")], client_secret: "rotated" });
   const uploaded = script(path, body);
   if (uploaded !== undefined) return ok(uploaded);
+  if (method === "POST" && /^.*secrets_store\/stores\/[^/]+\/secrets$/.test(path)) {
+    const made = body.map((secret: object) => ({ id: newId(), store_id: path.split("/").at(-2), status: "active", created: new Date().toISOString(), modified: new Date().toISOString(), ...secret }));
+    for (const secret of made) add(path, secret);
+    return ok(made);
+  }
+  if (method === "POST" && path === secretsAt) { const id = newId(); kept[`${secretsAt}/${id}/secrets`] = []; add(path, { id, name: body.name }); return ok({ id, name: body.name }); }
   if (method === "POST" && listAt(path)) {
     const made = { id: newId(), ...body, ...(path.endsWith("/service_tokens") ? { client_id: `${newId()}.access`, client_secret: "s3cret" } : path.endsWith("/tokens") ? { value: "tokenvalue", status: "active" } : path.endsWith("/apps") ? { aud: `aud-${newId()}` } : path.endsWith("/applications") ? { account_id: account } : path.endsWith("/buckets") ? { creation_date: new Date().toISOString() } : {}) };
     add(path, made, path.endsWith("/buckets") ? body.name : made.id);
@@ -176,7 +215,8 @@ const write = async (method: string, path: string, request: Request): Promise<Re
   return ok(now);
 };
 
-const { deployHost, destroyHost } = await import("../infrastructure.ts");
+/** `SETUP_CODE`: a release's bundle of it (packages/effect-ci `test:setup`). */
+const { deployHost, destroyHost } = await import(process.env.SETUP_CODE || "../infrastructure.ts") as typeof import("../infrastructure.ts");
 const source = { kind: "prebuilt", template, cliVersion: "99.0.0" } as const, said: string[] = [], log = console.error;
 console.error = (line: string) => { said.push(String(line)); };
 /** The CLI itself, with this host bundle: what it printed is `said`. */
@@ -192,7 +232,7 @@ const ci = async (args: string[]) => {
     return { code: process.exitCode ?? 0, remotes: execFileSync("git", ["remote", "-v"], { encoding: "utf8" }).split("\n").filter(line => line.endsWith("(push)")).map(line => line.replace(/ .*/, "").replace("\t", " ")) };
   } finally { console.log = print; }
 };
-const result = await (input.op === "ci" ? ci(input.args!) : input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", project: input.project }) : deployHost(source, { plan: input.op === "plan", project: input.project }))
+const result = await (input.op === "ci" ? ci(input.args!) : input.op === "teardown" || input.op === "list" ? destroyHost(source, { confirm: input.op === "teardown", project: input.project, apps: input.apps, shown: input.shown }) : deployHost(source, { plan: input.op === "plan", project: input.project }))
   .then(done => ({ done, error: undefined }), error => ({ done: undefined, error: String((error as Error).message ?? error) }));
 console.error = log;
 const has = [...listAt(`${A}/containers/applications`)!.map(each => `container app ${each.name}`), ...listAt(`${A}/access/apps`)!.map(each => `app ${each.name}`), ...listAt(`${A}/access/service_tokens`)!.map(each => `service token ${each.name}`), ...listAt(`${A}/tokens`)!.map(each => `account token ${each.name}`),

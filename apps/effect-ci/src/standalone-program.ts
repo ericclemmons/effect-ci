@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal"
 import type { TrustedEvidence } from "@effect-ci/ci/input-evidence-match";
@@ -9,8 +10,10 @@ import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { checkFailure, type CheckFailure } from "./check-failure.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
+import { hostSteps, type HostStep } from "./run-steps.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
+import { keptInstallName } from "../../../packages/cloudflare/src/source-checkout.ts";
 
 // Outside the checkout, so it never changes a traced directory listing.
 const trustedEvidencePath = "/tmp/effect-ci-trusted-evidence.json";
@@ -122,6 +125,7 @@ export const imageNeeds = [
   "[ -z \"$l\" ] || { echo \"this image can't run checks: it lacks $l. Start its Dockerfile FROM node:24-trixie-slim and end it as root, or add what it lacks.\" >&2; exit 1; }",
 ].join("\n");
 
+const cliItem = "npm install --global effect-ci@";
 /** Root provisioning on each fresh image start (snapshot restores already carry
  * it). Every step is skipped when the image already has it, so a BYO Dockerfile
  * can preinstall any of them to start faster. The Effect CI runtime is the
@@ -139,7 +143,7 @@ const setupItems = (cliVersion: string): ReadonlyArray<readonly [item: string, .
   // No sudo: Cloudflare runs containers with no_new_privs, so sudo can never become root there.
   // A baked image's CLI is used only when it is this host's version.
   // Most releases change only the CLI's own package: that is swapped, and its ~400 MB of dependencies stay.
-  [`npm install --global effect-ci@${cliVersion}`, `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`],
+  [`${cliItem}${cliVersion}`, `${cliVersion === "latest" ? "command -v effect-ci >/dev/null" : `[ "$(effect-ci --version 2>/dev/null)" = '${cliVersion}' ] || ${swapCli(cliVersion)}`} || ${installCli(cliVersion)}`],
   // The CLI's optional peers for local project checks (workerd via Miniflare). A
   // project-installed CLI gets them from the project; the host's global CLI resolves
   // them as global siblings. Pinned to packages/cloudflare-dynamic-worker's versions.
@@ -162,7 +166,19 @@ const setupItems = (cliVersion: string): ReadonlyArray<readonly [item: string, .
     "rm /tmp/install-vp.sh; fi",
   "ln -sf /home/node/.vite-plus/bin/vp /usr/local/bin/vp"],
 ];
-export const standaloneSetup = (cliVersion: string) => setupItems(cliVersion).flatMap(([, ...script]) => script).join("\n");
+/** In an image, as root: which setup ran to its end there, and its CLI's version. Asking each tool instead takes 0.8 s:
+ * npm and the CLI start Node.js. */
+export const setupDone = "/usr/local/share/effect-ci-setup";
+const setupTools = createHash("sha256").update(JSON.stringify(setupItems("any"))).digest("hex");
+/** For an image's build: what its base image says was set up is looked at again. */
+export const standaloneSetup = (cliVersion: string) => [...setupItems(cliVersion).flatMap(([, ...script]) => script),
+  `mkdir -p "$(dirname ${setupDone})" && echo '${setupTools} ${cliVersion}' > ${setupDone}`].join("\n");
+/** The same when a Container starts, saying when each item starts (`--profile`). A release needs no new image: only its CLI is set up. */
+const startSetup = (cliVersion: string) => {
+  const items = setupItems(cliVersion).map(([item, ...script]) => [item, script.join("\n")] as const);
+  return [`s="$(cat ${setupDone} 2>/dev/null || :)"`, `[ "$s" != '${setupTools} ${cliVersion}' ] || exit 0`,
+    `if [ "\${s%% *}" = ${setupTools} ]; then set -eu`, timedSetup(items.filter(([item]) => item.startsWith(cliItem))), "exit 0; fi", timedSetup(items)].join("\n");
+};
 
 export const standaloneContainerOptions = {
   image: "workspace",
@@ -191,8 +207,7 @@ export const selfHostContainerOptions = (image: string = managedImage, cliVersio
   ...standaloneContainerOptions,
   image,
   user: "node",
-  // The same, saying when each item starts (`--profile`). An image built with it needs no times.
-  setupCommand: timedSetup(setupItems(cliVersion).map(([item, ...script]) => [item, script.join("\n")])),
+  setupCommand: startSetup(cliVersion),
   startCommand: `${startOvercommit}\n${startDockerd}`,
   readyCommand: `${standaloneContainerOptions.readyCommand} && ` +
     // Without dockerd, ready. Grouped: a bare `a || for …; done; echo; exit 1` would
@@ -223,15 +238,16 @@ export const imageBuilderContainerOptions = (image: string = managedImage) => ({
  * push with the short-lived registry credential only that step receives. */
 export const imageBuildProgram = (required: IdentifiedImage) => buildAndPush(required.image, buildCommand(required), required.name);
 
-/** `command` builds `effect-ci/<image>` from the run's checkout; then the push, as `tag`. */
-export function buildAndPush(image: string, command: string, tag = image) {
+/** `command` builds `effect-ci/<image>` from the run's checkout, given what installs its project; then the push, as `tag`. */
+export function buildAndPush(image: string, command: string | ((install: string) => string), tag = image) {
   const checkout = CI.step("checkout", function* () {
     const source = yield* CI.Source;
     return yield* source.checkout();
   });
   const build = CI.step(`build ${image}`, function* () {
     const repository = yield* checkout;
-    return yield* repository.exec(command, { [CIInternal.uncached]: true });
+    const text = typeof command === "string" ? command : command(CI.lockedInstall[yield* CI.packageManagerOf(repository)]);
+    return yield* repository.exec(text, { [CIInternal.uncached]: true });
   });
   const push = CI.step(`push ${image}`, function* () {
     const repository = yield* build;
@@ -272,6 +288,10 @@ export interface PlannedCheck {
   readonly needs?: ReadonlyArray<string>;
   /** It asks for an approval, or waits for a check that does, maybe through others. */
   readonly approval?: true;
+  /** The one question it asks, prerequisites included, when a run surely asks this very one: the plan guessed nothing before it. */
+  readonly question?: Pick<WorkspaceApprovalRequest, "stepId" | "key">;
+  /** One of its steps runs only on some events (`CI.when`). */
+  readonly conditional?: true;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
   readonly untraced?: true;
   /** It runs a `CI.always` step, prerequisites included: no earlier pass stands in for it. */
@@ -287,6 +307,8 @@ export interface PlannedCheck {
 type CheckMarks = Partial<Pick<PlannedCheck, "stepId" | "untraced" | "always" | "byId" | "followed" | "needs" | "approval">> & {
   /** The run's checks that failed: the workflow may ask for a step without an export only then. */
   readonly failed?: ReadonlyArray<CIInternal.FailedCheck>;
+  /** The checks that wait for it, maybe through others; undefined when what comes next can change. */
+  readonly later?: ReadonlyArray<PlannedCheck> | undefined;
 };
 
 interface PlanNodeShape {
@@ -298,7 +320,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
-  readonly approvals?: ReadonlyArray<unknown>;
+  readonly approvals?: ReadonlyArray<Pick<CI.PlanApproval, "key" | "guessed">>;
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
@@ -333,13 +355,6 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
-/** In a project's dependency image (dependency-image.ts): the key it was installed for, and the
- * commands that run the project's own install scripts from its checkout. */
-export const dependencyMarker = "/workspace/.effect-ci-dependencies";
-/** The exit status of those commands when the check must install after all. */
-export const needsInstall = 75;
-export const dependencyScripts = "/workspace/.effect-ci-project-scripts";
-
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
  * manager reads: the trace does. */
@@ -361,8 +376,7 @@ const traceInstall = [
   // Whether it starts here is known first, so a tracer that is gone afterwards was ended by the install.
   "  if [ -x /usr/local/bin/effect-ci-trace ] && EFFECT_CI_TRACED=1 /usr/local/bin/effect-ci-trace $e $o/probe /bin/sh -c : >/dev/null 2>&1; then",
   "    EFFECT_CI_TRACED=1 EFFECT_CI_INSTALL=$o /usr/local/bin/effect-ci-trace $e $o/trace.json /bin/sh -c \"$1\"; c=$?",
-  // `dependencyScripts` ran to its end and asks for an install after it.
-  `    if [ $c -eq 0 ] || [ $c -eq ${needsInstall} ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
+  `    if [ $c -eq 0 ] || [ $c -eq ${nodeUnavailableExit} ]; then`,
   // On Linux the tracer ended everything it left. Elsewhere that may still write, and its trace is over.
   "      [ -d /proc/self ] || ! ps -Ewwax -o command= | grep -F \"EFFECT_CI_INSTALL=$o\" | grep -qv 'grep -F' || touch $o/running",
   "      return $c",
@@ -432,13 +446,10 @@ const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
 /** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
  * already here that another Node.js installed go: their native addons may not load in this one. */
 const chooseNode = (folder: string) => [
-  "own=$(command -v node)", findProjectNode, "r=; if [ -f \"$p\" ]; then",
+  "own=$(command -v node)", findProjectNode, "if [ -f \"$p\" ]; then",
   `  traced "node '$p' '$(git rev-parse --show-toplevel)' '$PWD/${folder}' ${projectNodeHome}" >&2 || exit $?`,
   `  v=$("$own" --version); ${useProjectNode}`,
-  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then`,
-  // Without its marker, node_modules isn't the image's: a committed file can keep the folder there.
-  `    ${dropInstalled}; rm -f ${dependencyMarker}; r="its image has another Node.js"`,
-  "  fi",
+  `  if [ "$(node --version)" != "$(cat ${installedNode} 2>/dev/null || echo $v)" ]; then ${dropInstalled}; fi`,
   `  node --version > ${installedNode}`,
   "else echo \"node: $(node --version), the host's: this effect-ci can't choose another\" >&2; fi",
 ].join("\n");
@@ -446,34 +457,52 @@ const chooseNode = (folder: string) => [
 /** For a project with nothing to install: `projectInstall` still gives it the Node.js it names. */
 const noInstall = ":";
 
-/** `install`, unless the check's Container is its project's dependency image (dependency-image.ts).
- * Nothing else stands in for an install: its scripts may read any file of the checkout, so only an
- * image whose build saw just what its key covers can be known to hold the same result. */
+/** The install of the check's image that its checkout kept, as nothing it read has changed (@effect-ci/cloudflare's image-install.ts). */
+const keptInstall = `/workspace/${keptInstallName}`;
+
+/** An install starts with the same variables in an image's build and in a check, so none has to be compared: PATH, HOME, the
+ * constant list, the certificate of the host's proxy and the build's one setting. It doesn't know which run it is for: a
+ * script that asks gets no answer (steps have `CI.env`). */
+const installVariables = [
+  "k=${EFFECT_CI_DEPENDENCY_KEY:-} d=${EFFECT_CI_DEPENDENCY_REASON:-}",
+  "for n in $(env | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\\1/p'); do case $n in",
+  "  k|d|n|_|PATH|HOME|PWD|OLDPWD|SHLVL|NODE_EXTRA_CA_CERTS|npm_config_side_effects_cache|pnpm_config_side_effects_cache) ;; *) unset \"$n\" ;; esac; done",
+  `export ${Object.entries(CIInternal.constantEnvironment).map(([name, value]) => `${name}=${value}`).join(" ")}`,
+  // The user's own, as for its steps: a host's commands may start with another.
+  "[ ! -w /home/node ] || export HOME=/home/node",
+].join("\n");
+
+/** The install that is done here, and its folder. The CLI skips the same one, and deletes this before any command it runs. */
+const installedMark = `/workspace/${CIInternal.hostInstallName}`;
+const markInstalled = (install: string) => `printf '%s\\n' ${shellQuote(install)} "$PWD" $(ls -d node_modules 2>/dev/null) > ${installedMark}`;
+
+/** `install`, unless the checkout kept the one its image holds: then that install's record is the check's. */
 export const projectInstall = (install: string, folder = ".") => ["# effect-ci install", "(",
   // Outside the host's Linux workspace (a local run) it is the install alone.
   `[ -d /workspace ] && command -v sha256sum >/dev/null || { ${install}; exit $?; }`,
-  "export CI=true",
+  installVariables,
+  `rm -f ${installedMark}`,
   traceInstall,
   // Bun's own reads escape the tracer.
   ...(install.startsWith("bun ") ? ["echo \"what the project's install reads isn't known: Bun's can't be traced\" > $t/untraced"] : []),
   "describe() {", describeInstall, "}",
-  chooseNode(folder),
-  // The host computed this commit's key and started its image: nothing to install. The project's own
-  // scripts read its source, so they run on this checkout, never from the image.
-  `if [ -n "\${EFFECT_CI_DEPENDENCY_KEY:-}" ]; then`,
-  `  if [ -d node_modules ] && [ "$(cat ${dependencyMarker} 2>/dev/null)" = "$EFFECT_CI_DEPENDENCY_KEY" ]; then`,
-  `    s=$(date +%s%3N); traced "sh ${dependencyScripts}" >&2; r=$?`,
-  "    [ $r -ne 0 ] || { echo \"dependencies: from the project's image, no install ($(( $(date +%s%3N) - s )) ms for its own scripts)\" >&2; describe; exit 0; }",
-  `    [ $r -eq ${needsInstall} ] || exit $r`,
-  "    EFFECT_CI_DEPENDENCY_REASON=\"an install script built a program that an install links\"",
-  // pnpm 11 links it only in an install that starts from nothing.
-  `    ${dropInstalled}`,
-  "  else EFFECT_CI_DEPENDENCY_REASON=\"${r:-the project's image didn't start}\"; fi",
+  "r=",
+  // The files that name the Node.js version are among those the image's install read, and none of them changed: it is the image's.
+  `if [ -f ${keptInstall} ]; then`,
+  `  [ "$(cat ${keptInstall})" = ${shellQuote(install)} ] || r="its image has another install"`,
+  "  if [ -z \"$r\" ]; then",
+  `    cp ${keptInstall}.json $t.json; ${markInstalled(install)}; echo "dependencies: from the project's image, no install" >&2; exit 0`,
+  "  fi",
+  `  git clean -ffdxq --exclude=/.effect-ci; xargs -0 rm -rf -- < ${keptInstall}.outside; rm -f ${keptInstall}`,
   "fi",
-  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${EFFECT_CI_DEPENDENCY_REASON:-this run has no project image}\" >&2"]),
+  chooseNode(folder),
+  `r="\${r:-$(cat ${keptInstall}.why 2>/dev/null || :)}"`,
+  "[ -z \"$k\" ] || d=\"${r:-the project's image didn't start}\"",
+  ...(install === noInstall ? [] : ["echo \"dependencies: installing here: \${d:-this run has no project image}\" >&2"]),
   "s=$(date +%s%3N)",
   `traced '${install.replaceAll("'", "'\\''")}' || exit $?`,
   "describe",
+  markInstalled(install),
   ...(install === noInstall ? [] : ["echo \"installed in $(( $(date +%s%3N) - s )) ms\" >&2"]),
   ")"].join("\n");
 
@@ -489,8 +518,7 @@ const found = { npm: () => { const [file] = ["npm-shrinkwrap.json", "package-loc
   bun: () => under("bun.lock", "  \\"workspaces\\":", /^ {0,2}\\S/, ["    \\"" + folder + "\\""]) }
 process.exit(found.${manager}() ? 0 : 1)`)}`;
 
-/** The host's own steps: they run in the run's own Container, never a check's. */
-export const hostSteps: ReadonlySet<string> = new Set(["checkout", "project workflow", "planned checks"]);
+export { hostSteps };
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 const targetName = /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/;
 
@@ -532,12 +560,17 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
   const sets = [...byId.values()].some(node => node.sets && !node.rollbackFor && !isSkipped(node, event));
   if (varies || made.length || unsure || sets || (!next.length && !asked.length)) return { made, varies };
+  const questionOf = (runs: ReadonlyArray<string>) => {
+    const [only, ...more] = runs.flatMap(node => (byId.get(node)?.approvals ?? []).map(({ key, guessed }) => ({ stepId: node, key, guessed })));
+    return only && !more.length && !only.guessed ? { question: { stepId: only.stepId, key: only.key } } : {};
+  };
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
+    ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.always === true) ? { always: true as const } : {}), secrets: declaredSecrets(byId, runs),
     ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}) }));
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
@@ -640,6 +673,8 @@ export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string
 
 /** Where the host checks a run's commit out (the runner's default target directory). */
 export const checkoutDirectory = "/workspace/repository";
+/** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
+const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
 
 /** A check's exact command, as the host runs it, and its folder: what `reuse` looks up. */
 export interface CheckCommand {
@@ -659,11 +694,26 @@ export interface CheckEnd {
   readonly optional?: true;
   /** Its Container had the project's dependencies, or installed them. */
   readonly dependencies?: "ready" | "installed";
-  /** Why it was cancelled, or why it installed. */
+  /** Why it was cancelled, reused, or why it installed. */
   readonly why?: string;
+  /** The commit whose run a reused check's pass is. */
+  readonly commit?: string;
+  /** Failed as the answer to its approval was no: `rejected by <who>`. */
+  readonly rejected?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
+  /** The checks it waited for. */
+  readonly after?: ReadonlyArray<string>;
+  /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
+  readonly because?: HostStep["because"];
+  /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
+  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
 }
+
+/** The project's folder, and the command that installs what it needs. */
+interface Installed { readonly workspace: CI.Workspace; readonly first?: CI.CommandBefore }
+/** Its exit code is the package manager's, not one of `effect-ci run`'s. */
+const ofInstall = (error: CI.CommandError) => error.command.startsWith("# effect-ci install\n");
 
 /** Whether a check installed, and why, from what `projectInstall` printed. */
 export const installedBy = (printed: string): Pick<CheckEnd, "dependencies" | "why"> => {
@@ -684,10 +734,12 @@ export interface StandaloneOptions {
   readonly releaseCheckpoint?: (handle: CI.WorkspaceCheckpointHandle) => Promise<void>;
   /** Whether an earlier run's pass of exactly this check command counts for this commit (its
    * reads unchanged), asked before the check's Container is prepared: a reused check starts none. */
-  readonly reuse?: (check: CheckCommand) => Promise<boolean>;
+  readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly commit: string; readonly why: string }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
-   * same request is approved, `asked` the one that just stopped to ask. `sameCommit`: only a pass of this very commit does. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameCommit: boolean }) => Promise<boolean>;
+   * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
+   * `ahead`: asked before the step starts, so its question isn't in this run yet. */
+  readonly approved?: (check: CheckCommand & { readonly ahead?: true; readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -726,10 +778,22 @@ export interface StandaloneOptions {
   readonly keptPlan?: () => Promise<RunPlan | undefined>;
 }
 
+/** The checks that wait for `check`, maybe through others. Undefined after a failure, or when one could change what comes next. */
+const checksAfter = (check: PlannedCheck & Pick<CheckMarks, "failed">, all: ReadonlyMap<string, PlannedCheck>): ReadonlyArray<PlannedCheck> | undefined => {
+  const checks = [...all.values()], later = new Set([check.stepId]);
+  if (check.failed?.length || checks.some(({ recovers }) => recovers)) return undefined;
+  for (let count = 0; count !== later.size;) { count = later.size; for (const other of checks) if (other.after.some(id => later.has(id))) later.add(other.stepId); }
+  return checks.filter(({ stepId }) => stepId !== check.stepId && later.has(stepId));
+};
+
 /** A command as the host's reuse question names it (`options.reuse`). */
 export interface AskedCommand { readonly stepId: string; readonly command: string; readonly cwd: string; readonly secrets: ReadonlyArray<string> }
+/** A check the run starts with: it waits for no other, and asks for no approval. */
+export type FirstCheck = Pick<PlannedCheck, "stepId" | "memory" | "conditional">;
+const planOf = (checks: ReadonlyArray<PlannedCheck>) => ({ checks: checks.map(check => check.stepId),
+  first: checks.filter(({ after, approval }) => !after.length && !approval).map(({ stepId, memory, conditional }): FirstCheck => ({ stepId, ...(memory ? { memory } : {}), ...(conditional ? { conditional } : {}) })) });
 /** A run's plan: its checks, and what it depends on: files the sandbox read, or the command a Container ran, traced as a check is. */
-export type RunPlan = { readonly checks: ReadonlyArray<string> } & (
+export type RunPlan = { readonly checks: ReadonlyArray<string>; readonly first: ReadonlyArray<FirstCheck> } & (
   | { readonly reads: ReadonlyArray<string>; readonly dirs: ReadonlyArray<string> }
   | { readonly asked: AskedCommand; readonly text: string });
 
@@ -771,30 +835,35 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return workspace;
       },
   );
-  /** The project's dependencies, installed from its lockfile, in this action's Container. */
-  const install = (repository: CI.Workspace, printed?: (output: { readonly stderr: string }) => void) => Effect.gen(function* () {
-    const shown = { [CIInternal.uncached]: true, ...(printed ? { [CIInternal.commandPrinted]: printed } : {}) } as const;
+  /** What installs the project's dependencies from its lockfile, and the project's folder. `then`: a command that runs with it. */
+  const installOf = (repository: CI.Workspace, printed?: CI.CommandBefore["printed"], then?: string) => Effect.gen(function* () {
     const workspace = root === "." ? repository : repository.directory(root);
     const packageJson = yield* workspace.readFile("package.json");
-    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(workspace));
-    if (nothing && root === ".") return yield* workspace.exec(projectInstall(noInstall), { [CIInternal.uncached]: true });
-    const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => undefined));
-    if (own) return yield* workspace.exec(projectInstall(CI.lockedInstall[own]), shown);
-    if (root === "." && packageJson !== undefined) return yield* workspace.exec(projectInstall(CI.lockedInstall[yield* CI.packageManagerOf(workspace)]), shown);
+    // Each read is a step of the run (~80 ms), and nothing has changed this file since.
+    const files = { readFile: (path: string) => path === "package.json" ? Effect.succeed(packageJson) : workspace.readFile(path), exists: (path: string) => workspace.exists(path) };
+    const by = (install: string, at = workspace, folder?: string): Installed =>
+      ({ workspace, first: { workspace: at, command: [projectInstall(install, folder), ...(then ? [then] : [])].join(" && "), ...(printed && install !== noInstall ? { printed } : {}) } });
+    const without: Installed = { workspace, ...(then ? { first: { workspace, command: then } } : {}) };
+    const nothing = packageJson !== undefined && (yield* CIInternal.installsNothing(files));
+    if (nothing && root === ".") return by(noInstall);
+    const own = packageJson === undefined || nothing ? undefined : yield* CI.packageManagerOf(files).pipe(Effect.orElseSucceed(() => undefined));
+    if (own) return by(CI.lockedInstall[own]);
+    if (root === "." && packageJson !== undefined) return by(CI.lockedInstall[yield* CI.packageManagerOf(files)]);
     // A subdirectory without its own lockfile installs from the repository root's
     // lockfile, as a root `pnpm install` on ubuntu-latest would give it. pnpm narrows
     // that to the project's workspace closure (`{dir}...`; a bare `./dir...` path
     // selector drops the dependencies) plus the root's own dependencies, which it
     // always links. A directory with no package.json resolves modules through the
     // root, so it gets the root's closure.
-    if (root === "." || (yield* repository.readFile("package.json")) === undefined) return workspace;
+    if (root === "." || (yield* repository.readFile("package.json")) === undefined) return without;
     const manager = yield* CI.packageManagerOf(repository).pipe(Effect.orElseSucceed(() => undefined));
-    if (!manager) return workspace;
+    if (!manager) return without;
     const shared = manager !== "pnpm" ? CI.lockedInstall[manager]
       : `pnpm install --frozen-lockfile --filter '{${packageJson === undefined ? "." : `./${root}`}}...'`;
-    yield* repository.exec(projectInstall(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, root), shown);
-    return workspace;
+    return by(packageJson === undefined ? shared : `${shared} && { ${listed(manager, root)} || (cd './${root}' && npm install --no-package-lock); }`, repository, root);
   });
+  const install = (repository: CI.Workspace) => installOf(repository).pipe(Effect.flatMap(({ workspace, first }) => first
+    ? first.workspace.exec(first.command, { [CIInternal.uncached]: true }).pipe(Effect.as(workspace)) : Effect.succeed(workspace)));
   // A push without an authored workflow runs the project's usual CI scripts.
   // An empty .agents/ci.ts authors nothing, so it means the usual scripts too.
   const goalsOf = (workspace: CI.Workspace) => Effect.gen(function* () {
@@ -847,33 +916,60 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
   const undoCommand = (id: string) => [...cli, `${CIInternal.undoVariable}=1 EFFECT_CI_HOSTED_APPROVALS=1 EFFECT_CI_HOST_WORKSPACE=1`,
     "$r run", ...targets, `--step=${shellQuote(id)}`, ...flags.filter(flag => flag !== "--force"), "--force --format=text"].join(" ");
 
+  /** A check as the host's reuse question names it. */
+  const askedCheck = (check: PlannedCheck): AskedCommand =>
+    ({ stepId: check.stepId, command: goalsCommand([check.target], true, trusted !== undefined, [], check), cwd: checkDirectory, secrets: check.secrets });
+  const allReused = async (checks: ReadonlyArray<PlannedCheck> | undefined) => {
+    if (!checks || !options.reuse) return false;
+    for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
+    return true;
+  };
+  /** The checks whose question this commit's own plan asks: never a kept plan's, whose text may hold an earlier day. */
+  const asksNow = new Set<string>();
+  /** Its question was answered before and nothing it read changed, so no Container has to ask it. Only when nothing after it
+   * runs either: each is reused, or its own question was answered the same way. With such a question after it, only the same files count,
+   * as when a run asks. */
+  const approvedBefore = async (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Promise<boolean> => {
+    const { question, stepId } = check, later = checksAfter(check, all), next = question && nextApproval([], question);
+    if (!next || !later || !options.approved || !options.reuse || force || check.always || !asksNow.has(stepId)) return false;
+    let sameFiles = false;
+    for (const each of later) if (!await options.reuse(askedCheck(each))) { sameFiles = true; if (!await approvedBefore(each, all)) return false; }
+    const { command: asked, ...rest } = askedCheck(check);
+    return options.approved({ ...rest, asked, command: goalsCommand([check.target], true, trusted !== undefined, next, check), ahead: true, sameFiles, later: later.map(askedCheck) });
+  };
+
+  /** Evidence from receipts this host signed and verified, as the command that writes it. The CLI reads it once at
+   * startup, before any project module, and reuses a check only when this checkout still has every input it names.
+   * A check's command is the same on every commit (its supersede key), so it always names the file. */
+  type Evidence = { readonly write: string };
+  /** What a check's first command starts with. */
+  type CheckStart = { readonly evidence: Evidence | undefined; readonly first: CI.CommandBefore | undefined };
+  const evidenceFor = (check: boolean): Effect.Effect<Evidence | undefined> => Effect.gen(function* () {
+    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted));
+    if (!evidence || (!check && !evidence.length)) return undefined;
+    const body = JSON.stringify(evidence);
+    if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
+    return { write: `cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF` };
+  });
+
   /** The folder a check's command runs in. */
   const checkDirectory = root === "." ? checkoutDirectory : `${checkoutDirectory}/${root}`;
   /** Run `goals` with the CLI in `workspace`, answering approvals, and report its passing checks.
    * Its one `effect-ci run` command is granted `secrets`: the host gives it those and no others. */
-  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}) => {
+  const runGoals = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean, secrets: ReadonlyArray<string>, marks: CheckMarks = {}, start?: CheckStart) => {
     // Approval checkpoints this call took: released when it ends, whether the step was
     // approved and ran, was rejected, or failed. The container may resume from one until then.
     const held: Array<CI.WorkspaceCheckpointHandle> = [];
     const release = Effect.promise(async () => {
       for (const handle of held.splice(0)) await options.releaseCheckpoint?.(handle).catch(() => undefined);
     });
-    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks), release);
+    return Effect.ensuring(runGoalsHolding(workspace, goals, check, held, secrets, marks, start), release);
   };
   const runGoalsHolding = (workspace: CI.Workspace, goals: ReadonlyArray<string>, check: boolean,
-    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks) => Effect.gen(function* () {
-    // Evidence from receipts this host signed and verified. The CLI reads it once at
-    // startup, before any project module, and reuses a check only when
-    // this checkout still has every input it names. A check's command is the same on
-    // every commit (its supersede key), so it always names the file.
-    const evidence = trusted && (force ? [] : yield* Effect.promise(trusted));
-    const body = JSON.stringify(evidence ?? []);
-    if (body.includes("EFFECT_CI_EOF")) throw new Error("Unexpected evidence");
-    const named = evidence !== undefined && (check || evidence.length > 0);
-    const writeEvidence = (target: CI.Workspace) => named
-      ? target.exec(`cat > ${trustedEvidencePath} <<'EFFECT_CI_EOF'\n${body}\nEFFECT_CI_EOF`, { diagnostic: true })
-      : Effect.succeed(target);
-    yield* writeEvidence(workspace);
+    held: Array<CI.WorkspaceCheckpointHandle>, secrets: ReadonlyArray<string>, marks: CheckMarks, start?: CheckStart) => Effect.gen(function* () {
+    const evidence = start ? start.evidence : yield* evidenceFor(check), named = evidence !== undefined;
+    const writeEvidence = (target: CI.Workspace) => evidence ? target.exec(evidence.write, { diagnostic: true }) : Effect.succeed(target);
+    if (!start) yield* writeEvidence(workspace);
     const command = (approved: ReadonlyArray<HostApproval>) => goalsCommand(goals, check, named, approved, marks);
     // The project's workflow asked CI.Approval, which the workspace CLI cannot
     // answer. The host asks its own approval (the run's event stream, so
@@ -881,17 +977,18 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     // environment gate. The workspace is checkpointed so no container is held
     // while it waits, and restored to run again with that one step approved.
     // Rejection fails the run.
-    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>): Effect.Effect<CI.Workspace, unknown, any> =>
-      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets }).pipe(Effect.catchIf(
-        (error): error is CI.CommandError => error instanceof CI.CommandError && error.exitCode === approvalExitCode &&
+    const attempt = (target: CI.Workspace, approved: ReadonlyArray<HostApproval>, first?: CI.CommandBefore): Effect.Effect<CI.Workspace, unknown, any> =>
+      target.exec(command(approved), { [CIInternal.grantedSecrets]: secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.catchIf(
+        (error): error is CI.CommandError => error instanceof CI.CommandError && !ofInstall(error) && error.exitCode === approvalExitCode &&
           approvalRequestOf(error) !== undefined,
         error => Effect.gen(function* () {
           const request = approvalRequestOf(error)!;
           const next = nextApproval(approved, request);
           if (!next) return yield* Effect.fail(error);
           // The step's last run asked the same and was approved, and nothing it read changed since.
-          if (check && marks.stepId && options.approved && !force &&
-            (yield* Effect.promise(() => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets, sameCommit: marks.followed === true }).catch(() => false)))) {
+          // What waits for it would be reused too: nothing new ships. Else only the same files count.
+          if (check && marks.stepId && options.approved && !force && (yield* Effect.promise(async () => options.approved!({ stepId: marks.stepId!, command: command(next), asked: command(approved), cwd: checkDirectory, secrets,
+            sameFiles: marks.followed === true && !await allReused(marks.later), later: marks.later?.map(askedCheck) }).catch(() => false)))) {
             yield* Effect.logInfo(`${request.stepId}: ⚡ previously approved: ${request.title}: same request, inputs unchanged, reused`);
             return target;
           }
@@ -913,15 +1010,18 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
             if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
             const restored = yield* saved.restore();
+            yield* restored.exec(clearTaskCache, { diagnostic: true });
             for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
               Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
           }))));
           const restored = yield* saved.restore();
+          // The steps before the question run again. Vite+ would replay them and bring back what they deleted.
+          yield* restored.exec(clearTaskCache, { diagnostic: true });
           yield* writeEvidence(restored);
           return yield* attempt(restored, next);
         }),
       ));
-    const passed = yield* attempt(workspace, []);
+    const passed = yield* attempt(workspace, [], start?.first);
     if (reporting) {
       // A workspace reads only below itself: read from the repository root.
       const base = root === "." ? passed.cwd : passed.cwd.slice(0, -(root.length + 1));
@@ -992,7 +1092,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${next.checks.length} checks with no Container`);
-      options.planned?.({ checks: next.checks.map(check => check.stepId), reads: isolated.reads, dirs: isolated.dirs });
+      for (const { stepId } of next.checks) asksNow.add(stepId);
+      options.planned?.({ ...planOf(next.checks), reads: isolated.reads, dirs: isolated.dirs });
       return { ...next, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
     // Never silent: planning here costs a checkout and a Container on every push (4-9 s).
@@ -1036,7 +1137,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       skipped = noticedWith([...notices, ...skippedSteps(plan, options.event)]);
       declared = planSecrets(plan, options.event);
       if (next && "checks" in next) {
-        options.planned?.({ checks: next.checks.map(check => check.stepId), asked: { stepId: "project workflow", command: asked, cwd: checkDirectory, secrets: [] }, text: text()! });
+        options.planned?.({ ...planOf(next.checks), asked: { stepId: "project workflow", command: asked, cwd: checkDirectory, secrets: [] }, text: text()! });
         return { ...next, checkedOut: true, ...skipped };
       }
       const unreadable = unreadablePlan(plan, options.event);
@@ -1071,9 +1172,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       if ((yield* CI.executionMode) !== "plan" && options.reuse && !force) {
         // Its last pass on this branch read nothing this commit changed: no Container, checkout or install.
-        const command = goalsCommand([check.target], true, trusted !== undefined, [], check);
-        if (yield* Effect.promise(() => options.reuse!({ stepId: check.stepId, command, cwd: checkDirectory, secrets: check.secrets }).catch(() => false))) {
-          yield* Effect.logInfo(`${check.stepId}: passed on an earlier commit, inputs unchanged, reused`);
+        const reused = yield* Effect.promise(() => options.reuse!(askedCheck(check)).catch(() => false as const));
+        if (reused) {
+          yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
+          saw(check, { result: "reused", ...(reused === true ? {} : reused) });
+          return { check: check.target };
+        }
+        if (check.question && (yield* Effect.promise(() => approvedBefore(check, all).catch(() => false)))) {
+          yield* Effect.logInfo(`${check.stepId}: ⚡ previously approved: same request, inputs unchanged, reused`);
           saw(check, { result: "reused" });
           return { check: check.target };
         }
@@ -1082,10 +1188,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const release = Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve());
       return yield* Effect.ensuring(Effect.gen(function* () {
         const repository = options.checkout ?? (yield* checkout);
-        const workspace = yield* install(repository, ({ stderr }) => saw(check, installedBy(stderr)));
-        return yield* runGoals(workspace, [check.target], true, check.secrets, check).pipe(
+        // Both go with the check's own command: one of their own takes 0.2 s each.
+        const evidence = yield* evidenceFor(true);
+        const { workspace, first } = yield* installOf(repository, ({ stderr }) => saw(check, installedBy(stderr)), evidence?.write);
+        return yield* runGoals(workspace, [check.target], true, check.secrets, { ...check, later: checksAfter(check, all) }, { evidence, first }).pipe(
           Effect.as({ check: check.target }),
           Effect.tapError(error => Effect.sync(() => {
+            if (error instanceof CI.CommandError && ofInstall(error)) return;
             if (error instanceof CI.CommandError && error.exitCode === ownFailureExitCode) ownFailures.add(check.stepId);
             if (error instanceof CI.CommandError && error.exitCode === prerequisiteFailureExitCode) prerequisiteFailures.add(check.stepId);
             // The host's own words for a check it cancelled (branch-supersede.ts).
@@ -1096,7 +1205,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             error => Effect.promise(() => options.replaced!(check.stepId).catch(() => undefined)).pipe(
               Effect.flatMap(by => by ? Effect.succeed({ check: check.target, replaced: by }) : Effect.fail(error)))));
       }).pipe(Effect.tapError(error => Effect.sync(() => {
-        if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
+        const no = error instanceof CI.ApprovalError && error.decision === "rejected" ? / was (rejected.*)$/s.exec(error.message)?.[1] ?? "rejected" : undefined;
+        if (no) saw(check, { rejected: no });
+        else if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
       }))), release);
     }, check.memory ? { memory: check.memory } : {});
     checks.set(check.stepId, action = step);
@@ -1136,7 +1247,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (!planned.checks) return;
       // Those that passed in the run's first image, before it started again in this one.
       const passed = new Set(options.checked), started = new Set<string>(), failed: Array<CIInternal.FailedCheck> = [];
-      const planning = (yield* CI.executionMode) === "plan", replaced: Record<string, string> = {}, errors: Array<Cause.Cause<unknown>> = [];
+      const planning = (yield* CI.executionMode) === "plan", replaced: Record<string, string> = {}, errors: Array<Cause.Cause<unknown>> = [], stopped: Array<Cause.Cause<unknown>> = [];
       const slots = yield* Semaphore.make(Math.max(1, options.containers ?? defaultRunContainers));
       let next = planned, lost = false;
       const runCheck = (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>) => Effect.gen(function* () {
@@ -1147,13 +1258,14 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         // Nothing ran in a plan; and one left to a later commit was said by the run's first try.
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
-          options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...what,
+          options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...(check.after.length ? { after: check.after } : {}), ...what,
             ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}) });
         }
         if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }
         // What comes first in this image runs again in the next one, where its failure counts.
         if (image && recovers) return;
-        errors.push((exit as Exit.Failure<unknown, unknown>).cause);
+        // One a newer commit cancelled is the run's error only when nothing failed (superseded.ts).
+        (seen.get(check.stepId)?.result === "cancelled" ? stopped : errors).push((exit as Exit.Failure<unknown, unknown>).cause);
         options.planned?.(undefined);
         failed.push({ id: check.id ?? check.stepId, own, ...(typed ? {} : { stuck: true as const }) });
         if (!recovers) {
@@ -1178,6 +1290,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return Effect.forEach(ready, check => runCheck(check, all).pipe(Effect.andThen(go)), { concurrency: "unbounded", discard: true });
       });
       yield* go;
+      errors.push(...stopped);
       if (!planning) for (const check of next.checks!) if (!started.has(check.stepId) && !passed.has(check.stepId)) {
         const before = check.after.find(id => !passed.has(id));
         options.ended?.({ check: check.stepId, result: "cancelled", why: before && failed.some(({ id }) => hostStep(id) === before) ? `${before} failed` : `${before} was cancelled` });

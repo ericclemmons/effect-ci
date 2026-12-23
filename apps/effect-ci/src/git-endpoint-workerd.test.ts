@@ -15,7 +15,7 @@ const { Miniflare } = require(require.resolve("miniflare", { paths: [pluginPath]
 const { build } = require(require.resolve("esbuild", { paths: [pluginPath] }));
 
 const worker = `
-import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
+import { DurableObject, RpcTarget, WorkerEntrypoint, WorkflowEntrypoint } from "cloudflare:workers";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { BranchQueue } from "./merge-queue.ts";
 import { timedCalls } from "./timed-calls.ts";
@@ -42,6 +42,13 @@ const ARTIFACTS = {
     [Symbol.dispose]() {},
   }),
 };
+// A real binding answers with a handle over RPC, which is not a plain object.
+class Handle extends RpcTarget {
+  async info() { return { remote, defaultBranch: "main" }; }
+  async createToken() { return { plaintext: "token" }; }
+  async readCommit(hash) { return { hash }; }
+}
+export class Binding extends WorkerEntrypoint { get() { return new Handle(); } }
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   if (!String(url).startsWith(remote)) return realFetch(url, init);
@@ -89,11 +96,17 @@ export class Queue extends DurableObject {
       { load: () => this.ctx.storage.get("state"), save: state => this.ctx.storage.put("state", state) });
   }
   enqueue(repo, branch, push) { return this.#open(repo, branch).enqueue(push); }
-  poll(repo, branch, id, seen) { return this.#open(repo, branch).poll(id, seen); }
+  poll(repo, branch, id, seen, wait) { return this.#open(repo, branch).poll(id, seen, wait); }
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, context) {
+    if (new URL(request.url).pathname === "/handle") {
+      const asked = [], binding = timedCalls({ time: (where, name, work) => { asked.push(name); return work(); } }, "artifacts", context.exports.Binding, { get: "artifacts" });
+      using artifacts = await binding.get("app");
+      const [info, token, commit] = await Promise.all([artifacts.info(), artifacts.createToken("write", 60), artifacts.readCommit("c")]);
+      return Response.json({ asked, info, token, commit });
+    }
     if (new URL(request.url).pathname === "/calls") return Response.json([...named]);
     const run = new URL(request.url).pathname.match(/^\\/runs\\/([^/]+)\\/status$/);
     if (run) return Response.json(await (await env.RUN.get(run[1])).status().catch(() => ({ status: "missing" })));
@@ -108,7 +121,7 @@ export default {
       runUrl: id => "https://host.invalid/runs/" + id,
       queue: (repo, branch) => {
         const stub = env.QUEUE.getByName(repo + "\\n" + branch);
-        return { enqueue: push => stub.enqueue(repo, branch, push), poll: (id, seen) => stub.poll(repo, branch, id, seen) };
+        return { enqueue: push => stub.enqueue(repo, branch, push), poll: (id, seen, wait) => stub.poll(repo, branch, id, seen, wait) };
       },
       // The host's /runs/<id>/events: the run's events, as they happen.
       events: async (id, cursor) => {
@@ -165,6 +178,16 @@ const push = async (host: { dispatchFetch: (url: string, init: RequestInit) => P
   return { lines, report: readPkts(report).lines.map(line => new TextDecoder().decode(line).trimEnd()), took: Date.now() - started };
 };
 
+test("in workerd, the calls on a repository's handle have names, its many object reads none", { timeout: 60_000 }, async t => {
+  const host = await runtime();
+  t.after(() => host.dispose());
+  assert.deepEqual(await (await host.dispatchFetch("https://host.invalid/handle", {})).json(), {
+    asked: ["artifacts.get", "artifacts.info", "artifacts.createToken"],
+    info: { remote: "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme-ci/app.git", defaultBranch: "main" },
+    token: { plaintext: "token" }, commit: { hash: "c" },
+  });
+});
+
 test("in workerd, a push to protected main streams each check as it ends, like a push to a branch", { timeout: 60_000 }, async t => {
   const host = await runtime();
   t.after(() => host.dispose());
@@ -202,7 +225,7 @@ test("in workerd, a run that waits for approval streams the request; its answer 
     `effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/${id}`,
     "effect-ci: ::effect-ci-push-approval::{",
   ].join("\n")), shown);
-  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed\neffect-ci: CI [\d.]+ s · ci profile$/, shown);
+  assert.match(shown, /effect-ci: deploy approved\neffect-ci: ✓ release d{7}: checks passed\neffect-ci: CI [\d.]+ s · ci profile \S+$/, shown);
 });
 
 test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, then starts main's own Push run", { timeout: 60_000 }, async t => {
@@ -217,7 +240,7 @@ test("in workerd, main's queue checks a commit as a MergeQueue event, lands it, 
   assert.ok(landing > 0, shown);
   assert.doesNotMatch(shown.slice(0, landing), /Push on refs\/heads\/main/, "nothing ran as main before it landed");
   // Then the push follows main's own run, so what only runs on main (a deploy, its approvals) shows here.
-  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed\neffect-ci: CI [\\d.]+ s · ci profile$`), shown);
+  assert.match(shown.slice(landing), new RegExp(`Push on refs/heads/main\neffect-ci: ✓ ${after.slice(0, 7)} on main: checks passed\neffect-ci: CI [\\d.]+ s · ci profile \\S+$`), shown);
   const landed = landedRunId("app", "main", after);
   let status: { status: string; output?: { seen?: string } } = { status: "missing" };
   for (let tries = 0; tries < 100 && status.status !== "complete"; tries++) {

@@ -86,12 +86,7 @@ Press ENTER to open in the browser...
 
 Staged package fead18df-2316-468e-a3fb-adc9ac6415fd approved and published successfully.
 
-✓ build
-✓ test depends on build
-✓ pack depends on test
-✓ stage depends on pack
-✓ Publish to npm? depends on stage
-✓ approve if approved
+✓ passed in <…> s                                                          ran 6
 ```
 
 `n` or Enter leaves the version staged and fails the run. The next run finds that
@@ -130,11 +125,9 @@ runs: what a command with a secret writes is never kept for reuse.
 
 ```console
 $ EFFECT_CI_ENV=NPM_TOKEN ci run
-✓ build ⚡ reused
-✓ test ⚡ reused depends on build
-✓ pack ⚡ reused depends on test
-✓ stage depends on pack
-✓ approve depends on stage
+✓ passed in <…> s                                               ran 2 · reused 3
+
+  ⚡ 3 reused  build, test, pack
 ```
 
 Change the code without a new version, and npm refuses it:

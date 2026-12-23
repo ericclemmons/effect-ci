@@ -5,6 +5,8 @@ import { basename, join } from "node:path"
 import { parseEnv } from "node:util"
 import { pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
+import { traceGit, type GitTrace } from "./git-trace.ts"
+import { callsHeader, callsLine, PushClock, type PushedChecks, type PushTimes } from "./push-times.ts"
 import { cloneHost, hostRepoName, projectHost } from "./project-host.ts"
 
 /** The host is the Git remote: https://<host>/git/<repo>.git. It keeps the
@@ -64,7 +66,7 @@ export const hostRepository = (cwd: string, host: string): string | undefined =>
 }
 
 /** `ci setup` in a project: the host builds its image (tools and dependencies) from the commit it landed
- * last, and this follows the build. The push that asks for it holds an empty commit: no source leaves
+ * last, in the background. The push that asks for it holds an empty commit: no source leaves
  * this machine. The image is a shortcut: without it each check installs, so nothing here fails setup. */
 export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (line: string) => void,
   push: typeof gitPush = gitPush): Promise<void> => {
@@ -74,7 +76,7 @@ export const buildProjectImage = async (cwd: string, hostOrigin: string, log: (l
   const empty = tree && git(root, "-c", "user.name=effect-ci", "-c", "user.email=effect-ci@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree, "-m", "ci setup")
   if (!empty) return log("Git couldn't ask the host for the project's image. The next commit that lands builds it.")
   const target = projectRemote(root, hostOrigin)
-  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies. Ctrl-C doesn't stop a build.`)
+  log(`Asking the host for ${target.repo}'s image, with its tools and dependencies.`)
   const result = await pushUntilFound(() => push(root, target, [`${empty}:refs/effect-ci/setup/${Date.now().toString(36)}`], hostGitEnvironment(hostOrigin), true), undefined, log)
   if (result.status !== 0) log("The host couldn't be asked for the image. The next commit that lands builds it; until then each check installs.")
 }
@@ -117,6 +119,10 @@ export interface PushResult {
   readonly notFound?: boolean
   /** The approvals the pushed run asked for. */
   readonly approvals: ReadonlyArray<PushApproval>
+  /** Where the push's own time went. A host that is older than this CLI doesn't say. */
+  readonly times?: PushTimes
+  /** What its checks did. An older host doesn't say. */
+  readonly checks?: PushedChecks
 }
 
 /** The project's default branch, which a host's new repository protects for good. Origin is asked: a clone keeps the
@@ -154,13 +160,20 @@ export const gitPush = async (root: string, target: HostRemote, refspecs: Readon
   show: boolean, onApproval?: OnPushApproval): Promise<PushResult> => {
   // `?`: a host without this repository says so instead of creating it. Only then is origin asked for the project's default branch.
   // One that has it says when the branch this clone calls the default isn't the protected one.
-  const result = await pushOnce(root, target, refspecs, env, show, onApproval, `? ${clonedDefaultBranch(root) ?? ""}`.trim())
-  return result.notFound && !result.lines.length ? pushOnce(root, target, refspecs, env, show, onApproval, projectDefaultBranch(root, refspecs, new URL(target.remote).origin)) : result
+  const attempt = async (branchOf: () => string | undefined, before?: PushClock) => {
+    const clock = new PushClock()
+    // Beside the question for the branch, so the push hardly waits for it.
+    const tracing = traceGit(root, env, line => clock.line(line)), branch = branchOf()
+    return { clock, result: await pushOnce(root, target, refspecs, env, show, onApproval, branch, clock, await tracing, before) }
+  }
+  const { clock, result } = await attempt(() => `? ${clonedDefaultBranch(root) ?? ""}`.trim())
+  return result.notFound && !result.lines.length ? (await attempt(() => projectDefaultBranch(root, refspecs, new URL(target.remote).origin), clock)).result : result
 }
 
 const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<string>, env: NodeJS.ProcessEnv,
-  show: boolean, onApproval: OnPushApproval | undefined, branch: string | undefined): Promise<PushResult> => new Promise((resolve, reject) => {
-  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []), "push", "--progress", target.remote, ...refspecs], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] })
+  show: boolean, onApproval: OnPushApproval | undefined, branch: string | undefined, clock: PushClock, trace?: GitTrace, before?: PushClock): Promise<PushResult> => new Promise((resolve, reject) => {
+  const child = spawn("git", [...(branch ? ["-c", `http.${target.remote}.extraHeader=effect-ci-default-branch: ${branch.split(" ").map(name => name.startsWith("?") ? `?${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name)).join(" ")}`] : []),
+    "-c", `http.${target.remote}.extraHeader=${callsHeader}: 1`, "push", "--progress", target.remote, ...refspecs], { cwd: root, env: trace?.environment ?? env, stdio: ["ignore", "pipe", "pipe"] })
   const lines: string[] = []
   const approvals: PushApproval[] = []
   const stop = new AbortController()
@@ -176,9 +189,11 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
       if (branch === "?" || branch?.startsWith("? ")) return
     }
     const line = segment.replace(/\r?\n$|\r$/, "").match(/^remote: effect-ci: (.*?)\s*$/)?.[1]
+    if (line?.startsWith(callsLine)) return clock.host(line.slice(callsLine.length))
     const approval = line === undefined ? undefined : pushApprovalOf(line)
     if (!approval) {
-      if (show) process.stderr.write(segment)
+      // The waterfall says it (index.ts).
+      if (show && !(line?.startsWith("CI ") && clock.checks())) process.stderr.write(segment)
       shown++
       if (line !== undefined) lines.push(line)
       return
@@ -202,11 +217,13 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     buffer = /[\r\n]$/.test(segments.at(-1) ?? "") ? "" : segments.pop() ?? ""
     segments.forEach(read)
   })
-  child.on("error", reject)
-  child.on("close", status => {
+  child.on("error", error => { void trace?.close(); reject(error) })
+  child.on("close", async status => {
     if (buffer) read(buffer)
     stop.abort()
-    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(notFound ? { notFound } : {}) }))
+    await trace?.close()
+    const times = clock.times(before), checks = clock.checks()
+    void answering.then(() => resolve({ status: status ?? 1, lines, approvals, ...(times ? { times } : {}), ...(checks ? { checks } : {}), ...(notFound ? { notFound } : {}) }))
   })
 })
 

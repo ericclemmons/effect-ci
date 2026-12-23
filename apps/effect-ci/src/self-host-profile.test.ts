@@ -7,7 +7,7 @@ import { hostProfile, instanceTypes } from "../host-profile.ts";
 import { buildContext, setupProject, workflowImages } from "../workflow-images.ts";
 import { requiredImage } from "./host-images.ts";
 import { checkEndLines, eventLines } from "./git-endpoint.ts";
-import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, unreadablePlan, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions } from "./standalone-program.ts";
+import { checkRunMarker, imageAsked, localIsolatePeers, overcommitPath, startOvercommit, plannedChecks, planSecrets, unreadablePlan, skippedSteps, splitPlan, selfHostContainerOptions, standaloneContainerOptions, projectCliVersion, standaloneProgram, installedBy, type CheckEnd, type StandaloneOptions, setupDone, standaloneSetup } from "./standalone-program.ts";
 import { cacheIdentity } from "../../../packages/cloudflare/src/cache-identity.ts";
 import { planProgram } from "./plan-runtime.ts";
 import * as CI from "@effect-ci/ci";
@@ -100,14 +100,14 @@ const compileStack = (env: Record<string, string>) => JSON.parse(execFileSync(pr
   stdio: ["ignore", "pipe", "pipe"],
 }).trim().split("\n").at(-1)!) as { tokens: ReadonlyArray<string>; tokenEnv: ReadonlyArray<string>; image: string; dependencyImages?: string };
 
-test("a host builds dependency images only when its owner turned them on, and not with an image of its own", () => {
+test("a host builds dependency images unless its owner turned them off, or it has an image of its own", () => {
   const why = (env: Record<string, string>) => {
     const { image, dependencyImages, tokenEnv } = compileStack(env);
     return noDependencyImages({ EFFECT_CI_DEPENDENCY_IMAGES: dependencyImages, EFFECT_CI_WORKSPACE_IMAGE: image }, tokenEnv.length > 0);
   };
-  assert.equal(why({}), "dependency images are off on this host");
-  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1" }), undefined);
-  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "1", EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
+  assert.equal(why({}), undefined);
+  assert.equal(why({ EFFECT_CI_DEPENDENCY_IMAGES: "0" }), "dependency images are off on this host");
+  assert.equal(why({ EFFECT_CI_WORKSPACE_IMAGE: `registry.cloudflare.com/a/b@sha256:${"0".repeat(64)}` }), "this host has its own workspace image");
 });
 
 test("a plain setup creates no user API tokens: one account token reaches only the Containers API", () => {
@@ -178,6 +178,24 @@ test("a baked image's effect-ci CLI is kept only at the host's version", () => {
     assert.deepEqual(readdirSync(join(root, "lib")), ["effect-ci"], "nothing left beside it");
     rmSync(installed, { recursive: true });
     assert.match(run(), /installed .*effect-ci@0\.1\.2/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a Container of an image that is set up sets up nothing, and after a release only the CLI", () => {
+  const root = mkdtempSync(join(tmpdir(), "effect-ci-setup-"));
+  try {
+    const here = (script: string) => script.replaceAll(setupDone, join(root, "share/setup"));
+    // What an image's build ends with.
+    const built = (version: string) => execFileSync("/bin/sh", ["-euc", here(standaloneSetup(version).split("\n").at(-1)!)]);
+    // Each item that would run, by its name.
+    const start = here(selfHostContainerOptions(undefined, "0.1.2").setupCommand).split("\n").flatMap(line =>
+      /^(s=|\[ "\$s"|if \[ "\$\{s%|exit 0; fi$)/.test(line) ? [line] : /^date '\+effect-ci-setup %s%3N (.+?)'/.exec(line)?.[1]!.replace(/.*/, "echo '$&'") ?? []).join("\n");
+    const run = () => execFileSync("/bin/sh", ["-c", start], { encoding: "utf8" }).trim().split("\n");
+    assert.ok(run().length > 9, "no image of ours");
+    built("0.1.1");
+    assert.deepEqual(run(), ["npm install --global effect-ci@0.1.2", "done"]);
+    built("0.1.2");
+    assert.deepEqual(run(), [""]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -720,6 +738,10 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
       return Object.fromEntries(heard.map(({ check, ...end }) => [check, end]));
     };
     assert.deepEqual(await ends({}, ["check-b"]), { "check-a": { result: "passed" }, "check-b": { result: "reused" } });
+    // The run's error is the failed check's, though the cancelled one ended first.
+    const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
+      stepId => stepId === "check-a" ? 130 : stepId === "check-b" ? 1 : undefined, undefined, stepId => stepId === "check-a" ? words["check-a"]![1] : "");
+    assert.match(String(failure), /Command failed \(1\)/);
     // Exit 130 with other words is the check's own failure.
     assert.deepEqual(await ends(words), {
       "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" },
@@ -729,6 +751,7 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
     writeFileSync(ci, readFileSync(ci, "utf8").replace("CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
     assert.deepEqual(await ends({ "check-a": [1, "broken"] }), {
       "check-a": { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkA" } }, "check-b": { result: "cancelled", why: "check-a failed" } });
+    assert.deepEqual(await ends({}), { "check-a": { result: "passed" }, "check-b": { result: "passed", after: ["check-a"] } });
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
