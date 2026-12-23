@@ -49,6 +49,9 @@ test("everything else arrives as it was sent", async () => {
   const other = "effect-ci-secret-OTHER-end, effect-ci-secret-SENTRY_DSN-en", large = "é".repeat(100_000);
   for (const body of [other, large, "", "a"]) assert.deepEqual((await send(body, { size: 4096 })).got, { text: body, whole: true });
   for (const path of ["/pages/projects/shop/deployments", "/workers/scripts/shop/secrets"]) assert.equal((await send(text, { path })).response.status, 400);
+  const page = await sendUpload(new Request("https://api.cloudflare.com/client/v4/pages/assets/upload", { method: "POST", body: Buffer.from(text).toString("base64") }), { unfilled, refused: () => {} },
+    async request => { await request.text(); return new Response("ok"); });
+  assert.equal(page.status, 400);
   // Only uploads: a report to another service of Cloudflare's goes on, and so does anything to another host.
   assert.equal((await send(text, { path: "/storage/kv/namespaces/n/values/k" })).got.text, text);
   let sent = "";

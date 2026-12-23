@@ -14,9 +14,9 @@ export interface Refusal { readonly unfilled: ReadonlyArray<Unfilled>; readonly 
 /** A static file, not a Worker's code or settings. */
 const isAsset = (url: URL) => /\/assets\//.test(url.pathname)
 
-/** Whether a request writes a Worker, its files, its settings or its secrets, or a Pages project. */
+/** Whether a request writes a Worker, its files, its settings or its secrets, or a Pages project, whose files go to an address without the account. */
 const uploads = (request: Request, url: URL) => url.hostname === "api.cloudflare.com" && !["GET", "HEAD"].includes(request.method) &&
-  /^\/client\/v4\/accounts\/[^/]+\/(workers|pages)\//.test(url.pathname);
+  /^\/client\/v4\/(accounts\/[^/]+\/)?(workers|pages)\//.test(url.pathname);
 
 const why = (name: string, url: URL) => `${name} is a placeholder in this step, and this upload has it in place of the value. The host stopped the upload. ` +
   (isAsset(url) ? "A value for the browser isn't a secret: put it in a file of the project, such as .env.production, or write it in the command."
