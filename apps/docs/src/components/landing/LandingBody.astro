@@ -221,7 +221,7 @@ const eventLights = [
 
 <Section id="profile" wide title="Profiling for every run, on your laptop or your host."
   docs={{ label: "ci profile", href: "/packages/cli/#reference" }}>
-  <Compare label="why it failed, and where the time went" max={8} source="Trial host, effect-ci 0.1.303, commits ec82506 and eb2fc4c, 2026-12-22; one run each, lines left out"
+  <Compare label="why it failed, and where the time went" hatched="Failed" max={8} source="Trial host, effect-ci 0.1.303, commits ec82506 and eb2fc4c, 2026-12-22; one run each, lines left out"
     sides={[
       { name: "Red? The push names the file and the line", lines: failedPush, lanes: profiled.failed },
       { name: "Slow? The profile names the call", lines: slowPush, lanes: profiled.slow },
@@ -273,7 +273,7 @@ const eventLights = [
 
 <Section id="supersede" wide title="A new commit restarts only the checks it affects."
   docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <Compare label="three commits on a branch" max={supersede.max} marks={supersede.commits} source="effect-ci 0.1.307, commits 5821248, 4ecc4e2 and 980d185, 2026-12-22, one local ci run -v, lines left out. The other side is drawn with the same step times"
+  <Compare label="three commits on a branch" hatched="Cancelled" max={supersede.max} marks={supersede.commits} source="effect-ci 0.1.307, commits 5821248, 4ecc4e2 and 980d185, 2026-12-22, one local ci run -v, lines left out. The other side is drawn with the same step times"
     sides={[
       { name: "Effect CI", total: "lint ×1", lines: supersede.ours, lanes: supersede.lanes.ours },
       { name: "GitHub Actions", total: "lint ×3", lines: supersede.usual, lanes: supersede.lanes.usual },
@@ -418,7 +418,7 @@ const eventLights = [
     { at: 1700, title: "To the secret's own host", text: "your host puts the real value in its place." },
     { at: 3800, title: "To anywhere else", text: "the placeholder goes out as it is." },
   ]}>
-    <div class="scroll"><SecretGraph /></div>
+    <SecretGraph />
     <div slot="below"><Term lines={["$ ci secrets set API_TOKEN --host api.example.com"]} /></div>
   </Steps>
 </Section>
@@ -428,7 +428,6 @@ const eventLights = [
 
 <Section id="on-github" wide label="Keep GitHub"
   docs={{ label: "Add it to GitHub", href: "/examples/github/" }}>
-  <p slot="pitch">A check that passed on your branch counts on <code>main</code>, as long as nothing it read has changed there.</p>
   {preview && <><Draft waits="its run on GitHub" /><OnGitHub /></>}
   <Terminal title="one pull request on GitHub, dependencies unchanged" labels="always" source={{ kind: "recorded", note: "Real lines, some left out: effect-ci-github-baseline pull request 64, effect-ci 0.1.309, commits cde23a8, 6febf11 and 0cb9f53, 2026-12-23. Not replayed in real time" }} panes={[
     { label: "The pull request: GitHub merges only what passed", tone: "effect", lines: pullRequest },
@@ -461,7 +460,7 @@ const eventLights = [
   .under { margin: 0; font-size: .88rem; color: var(--nb-muted-foreground); }
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: #0d1015; }
   .source { border-top: 1px solid var(--nb-border); } .source :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; } .source :global(.nb-code-figure) { border: 0; border-radius: 0; box-shadow: none; background: none; }
-  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } .scroll { overflow-x: auto; } .scroll > :global(svg) { width: 44rem; } }
+  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
   .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: #f38020; font-weight: 700; }

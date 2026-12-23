@@ -9,8 +9,9 @@ import { Code } from "../ui/code"
 import type { Line } from "./lines"
 import type { Phase } from "./race"
 type Side = { name: string; total?: string; lines?: ReadonlyArray<Line>; code?: string; lanes: Lane[]; speed?: number }
-interface Props { label: string; sides: readonly [Side, Side]; max: number; ms?: number; marks?: { at: number; label: string }[]; stamps?: boolean; empty?: boolean; source?: string; only?: Phase["key"][] }
-const { label, sides, max, ms = 1000, marks, stamps = true, empty = false, source } = Astro.props
+interface Props { label: string; sides: readonly [Side, Side]; max: number; ms?: number; marks?: { at: number; label: string }[]; stamps?: boolean; empty?: boolean; source?: string; hatched?: string; only?: Phase["key"][] }
+const { label, sides, max, ms = 1000, marks, stamps = true, empty = false, source, hatched } = Astro.props
+if (!hatched && sides.some(side => side.lanes.some(lane => lane.steps.some(step => step.cancelled)))) throw new Error(`${label}: the legend must say what a hatched pill means`)
 const used = new Set(sides.flatMap(side => side.lanes.flatMap(lane => lane.steps.map(step => step.phase))))
 const only = Astro.props.only ?? (["push", "wait", "setup", "install", "checks", "wrapup"] as const).filter(key => used.has(key))
 const both = sides.flatMap(side => side.lanes.map((lane, i) => ({ ...lane, of: i ? undefined : side.name })))
@@ -25,7 +26,7 @@ const both = sides.flatMap(side => side.lanes.map((lane, i) => ({ ...lane, of: i
     </div>)}
   </div>
   <Timeline class="shared" lanes={both} max={max} ms={ms} marks={marks} empty={empty} />
-  <div class="foot"><Legend only={only} />{!empty && <button type="button" data-replay-btn aria-label={`Replay ${label}`}>Replay</button>}</div>
+  <div class="foot"><Legend only={only} hatched={hatched} />{!empty && <button type="button" data-replay-btn aria-label={`Replay ${label}`}>Replay</button>}</div>
 </div>
 
 <style>

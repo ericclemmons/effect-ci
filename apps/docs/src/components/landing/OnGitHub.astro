@@ -51,8 +51,9 @@ const cell = (side: "left" | "right", value?: Cell) => ({ side, ...(value ?? { n
   .gone { background: color-mix(in oklab, #e5484d 13%, transparent); }
   .gone code { text-decoration: line-through; text-decoration-color: color-mix(in oklab, #e5484d 75%, transparent); color: var(--nb-muted-foreground); }
   .gone .sign { color: #e5484d; }
-  .new { background: color-mix(in oklab, #3b82f6 15%, transparent); }
-  .new .sign { color: #3b82f6; }
+  /* The same green as the lines Slack adds (Ide.astro). */
+  .new { background: color-mix(in oklab, #2da44e 22%, transparent); }
+  .new .sign { color: #2da44e; }
   .none { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--nb-foreground) 5%, transparent) 0 3px, transparent 3px 8px); }
   @media (max-width: 760px) {
     /* One under the other: what goes, then what comes. */

@@ -19,7 +19,7 @@ const named = lanes.some(lane => lane.name), totals = lanes.some(lane => lane.to
   <div class="grid"><Axis max={max} blank={empty} />{marks.map(mark => <span class="mark" style={`left:${pct(mark.at)}`} data-at={at(mark.at)}><b>{mark.label.split(" ").map((word, i, all) => i < all.length - 1 ? <i>{word} </i> : word)}</b></span>)}</div>
   {lanes.map(lane => <>{lane.of && <b class="of">{lane.of}</b>}<div class="lane">
     {named && <span class="who">{lane.name}</span>}
-    <div class="track" role="img" style={`--tracks:${1 + Math.max(0, ...lane.steps.map(step => step.track ?? 0))}`} aria-label={`${lane.name}: ${lane.steps.map(step => `${step.label}${step.cancelled ? ", cancelled" : ""}`).join(", ") || "not measured yet"}`}>
+    <div class="track" role="img" style={`--tracks:${1 + Math.max(0, ...lane.steps.map(step => step.track ?? 0))}`} aria-label={`${lane.name}: ${lane.steps.map(step => `${step.label}${step.cancelled && !/failed/.test(step.label) ? ", cancelled" : ""}`).join(", ") || "not measured yet"}`}>
       {lane.steps.map(step => <span class:list={["seg", { cancelled: step.cancelled }]} data-phase={step.phase} title={step.label} style={`left:${pct(step.start)};width:${pct(step.end - step.start)};--t:${step.track ?? 0}`} data-start={at(step.start)} data-end={at(step.end)}><i></i></span>)}
     </div>
     {totals && <span class="total">{lane.total}</span>}

@@ -40,7 +40,7 @@ const lit = (file: { code: string; added?: string[]; marked?: string }) => ({ li
 const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "data-off": view !== views[0]?.id ? "" : undefined } : {}
 ---
 <Window title={title} class="ide" light source={source} gate={gate}>
-  <div class:list={["grid", { beside: !views.length, wide: !files.length }]} data-tabs>
+  <div class:list={["grid", { beside: !views.length, wide: !files.length, fits: across }]} data-tabs>
     {across && <div class="across"><TabBar label={viewsLabel} group="view" tabs={views} /></div>}
     {files.length > 0 && <div class="stack" data-stack>
       {columns.map(({ view, files }) => <div class="files" {...panel(view)}>
@@ -86,7 +86,13 @@ const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "dat
   .editor :global(.line.added) { background: color-mix(in oklab, #2da44e 22%, transparent); }
   .editor :global(.line.marked) { background: color-mix(in oklab, #f38020 20%, transparent); }
   .editor :global(.nb-code-figure)::before { display: none; }
+  /* Projects differ too much in length for one size (`across`): each is as tall as its own. */
+  .fits [data-off] { display: none; }
+  .fits .terminal :global(.body) { min-height: 0 !important; }
   @media (max-width: 760px) {
+    /* Nor on a phone, where the empty room would fill the screen. */
+    .stack [data-off] { display: none; }
+    .terminal :global(.body) { min-height: 0 !important; }
     .grid, .side { grid-template-columns: minmax(0, 1fr); }
     .grid .editor :global(pre.astro-code) { font-size: .7rem; }
   }

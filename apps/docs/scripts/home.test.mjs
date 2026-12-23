@@ -74,6 +74,8 @@ test("the races use Eric's timeline: ask him before changing its look", () => {
 test("an unfinished part can't go live", () => {
   if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(homepage, /data-draft|draft: waits for|▒/, "only a preview shows what still waits for a result")
   assert.match(readFileSync(resolve(import.meta.dirname, "../src/components/landing/Draft.astro"), "utf8"), /if \(!preview\) throw/, "the build itself refuses it too")
+  // The first number on the page is a claim about every use case: no build goes out before all of them ran.
+  if (process.env.DOCS_PREVIEW !== "1" && process.env.DOCS_UNCONFIRMED !== "1") assert.ok(JSON.parse(readFileSync(resolve(import.meta.dirname, "../src/data/use-cases.json"), "utf8")).final, "the hero's number is confirmed")
 })
 
 test("nothing on the homepage is labelled as recorded, drawn or sped up", () => {
@@ -116,7 +118,10 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /You approved|A person decides: ask them|instances events send/, "no approval by an agent until it is proven")
   // H1, then a heading per theme, then its features: nothing else is an h2 between the table and the end.
   assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.search(/id="(projects|try-it)"/)).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), chapters, "one h2 per chapter")
-  for (const id of ["on-github", "trusted-checks"]) assert.match(landing.slice(landing.indexOf(`id="${id}"`)), /^[^]{0,1500}?A check that passed on your branch counts on <code[^>]*>main<\/code>, as long as nothing it read has changed there\./, `${id}: a branch's pass counts on main`)
+  const counts = /A check that passed on your branch counts on <code[^>]*>main<\/code>, as long as nothing it read has changed there\./g
+  assert.equal(landing.match(counts)?.length, 1, "a branch's pass counts on main: said once")
+  assert.match(landing.slice(landing.indexOf('id="trusted-checks"')), new RegExp(`^[^]{0,1500}?${counts.source}`), "under Branch protection")
+  for (const [label, hatched] of [["why it failed", "Failed"], ["three commits", "Cancelled"]]) assert.match(landing.slice(landing.indexOf(label)), new RegExp(`^[^]*?class="hatched"[^>]*></i>${hatched}</li>`), `${hatched}: the hatched pills are in the legend`)
   const footer = landing.match(/<footer class="end" id="try-it"[^]*?<\/footer>/)?.[0] ?? ""
   assert.match(footer, /npm i -g cf[^]*?npm i -g effect-ci/, "the footer has the install lines")
   assert.deepEqual([...footer.matchAll(/<a [^>]*href="([^"]+)"/g)].map(([, href]) => href), ["/examples/features/", "https://github.com/ericclemmons/effect-ci"], "and two links: Docs, GitHub")
