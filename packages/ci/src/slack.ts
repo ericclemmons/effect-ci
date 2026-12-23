@@ -36,13 +36,26 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
     return result
   }
 
+  /** Asked too often, Slack took nothing: the same is sent again, at most 3 times. A lost answer isn't, as that could double a message. */
+  const send = async (...request: Parameters<typeof call>) => {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await call(...request)
+      } catch (error) {
+        const wait = throttled(error)
+        if (wait === undefined || wait > 5000 || tries === 3) throw error
+        await new Promise(resolve => setTimeout(resolve, wait))
+      }
+    }
+  }
+
   const show = async () => {
     const content = card.message(), next = JSON.stringify(content)
     // Nothing is sent when it stays the same.
     if (next === shown) return
-    if (message) await call("chat.update", { ...message, ...content })
+    if (message) await send("chat.update", { ...message, ...content })
     else {
-      const posted = await call("chat.postMessage", { channel: options.channel, ...content, unfurl_links: false, unfurl_media: false })
+      const posted = await send("chat.postMessage", { channel: options.channel, ...content, unfurl_links: false, unfurl_media: false })
       if (!posted.channel || !posted.ts) throw new Error("Slack chat.postMessage returned no message")
       message = { channel: posted.channel, ts: posted.ts }
     }
@@ -54,20 +67,12 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
   const ended: Array<string> = []
   let replying: Promise<void> | undefined
   const reply = async ({ channel, ts }: NonNullable<typeof message>) => {
-    for (let tries = 0; ended.length;) {
+    while (ended.length) {
       let count = 1
       while (count < ended.length && ended.slice(0, count + 1).join("\n").length <= 3000) count++
       const text = ended.slice(0, count).join("\n")
-      try {
-        await call("chat.postMessage", { channel, thread_ts: ts, text, unfurl_links: false, unfurl_media: false })
-      } catch (error) {
-        // Only what Slack surely didn't take is sent again: a lost answer never doubles a reply.
-        const wait = error instanceof SlackRefused ? error.retryMs : undefined
-        if (wait !== undefined && wait <= 5000 && tries++ < 3) {
-          await new Promise(resolve => setTimeout(resolve, wait))
-          continue
-        }
-      }
+      // A reply Slack refuses is left out: the run's message says how it goes.
+      await send("chat.postMessage", { channel, thread_ts: ts, text, unfurl_links: false, unfurl_media: false }).catch(() => undefined)
       ended.splice(0, count)
     }
     replying = undefined
@@ -79,7 +84,12 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
       card.add(event)
       const line = endedLine(event)
       if (line) ended.push(SlackCard.escape(line.slice(0, 500)))
-      await show()
+      try {
+        await show()
+      } catch (error) {
+        // Still asked too often: the next event shows the run as it is then.
+        if (throttled(error) === undefined || RunEvent.$is("Finished")(event)) throw error
+      }
       if (message && ended.length) replying ??= reply(message)
       if (RunEvent.$is("Finished")(event)) await replying
     }),
@@ -91,6 +101,8 @@ class SlackRefused extends Data.TaggedError("SlackRefused")<{
   /** Slack was asked too often: when it takes the same again. */
   readonly retryMs?: number
 }> {}
+
+const throttled = (error: unknown) => error instanceof SlackRefused ? error.retryMs : undefined
 
 /** The most questions one message shows: Slack takes at most 50 blocks. */
 const mostQuestions = 10
