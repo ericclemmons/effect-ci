@@ -473,12 +473,12 @@ const budgetsAfterPush = async (root: string, connection: ReturnType<typeof host
  * `--budgets` checks the runs' median phase times against `.agents/budgets.json` instead, and fails over them. */
 const runProfile = async (input: ReadonlyArray<string>, cwd: string, detected: OutputFormat): Promise<void> => {
   const requested = input.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
-  if (requested !== undefined && requested !== "text" && requested !== "json")
-    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci profile supports --format=text or --format=json")
-  const format: OutputFormat = requested ?? detected
+  if (requested !== undefined && requested !== "text" && requested !== "json" && requested !== "otlp")
+    throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci profile supports --format=text, --format=json or --format=otlp")
+  const otlp = requested === "otlp", format: OutputFormat = otlp ? "json" : requested ?? detected
   const runs = input.filter(arg => !arg.startsWith("-"))
-  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile [<step, run or commit>] [--format=text|json]
-       ci [--env-file <path>] profile <run> <step> [--format=text|json]
+  if (input.includes("--help") || input.includes("-h")) return console.log(`Usage: ci [--env-file <path>] profile [<step, run or commit>] [--format=text|json|otlp]
+       ci [--env-file <path>] profile <run> <step> [--format=text|json|otlp]
        ci [--env-file <path>] profile <run> <after run> [--format=text|json]
        ci [--env-file <path>] profile <run>... --budgets[=<file>] [--format=text|json]
 
@@ -488,13 +488,17 @@ checkout, whichever was later. It never runs anything. A step has the name ci ru
 gives it: the last run that had it, with only its calls and those of the steps it needed.
 A run is its id or its URL; a commit is anything Git can name. With two runs,
 compare their phases before → after.
+--format=otlp prints the run as an OpenTelemetry trace, for any viewer that opens
+OTLP JSON: ci profile --format=otlp > trace.json
 --budgets fails when the runs' median time in a phase is over its budget in
 .agents/budgets.json. Give three runs, so one slow Container fails nothing.
 A Container start over 2 s is cold: listed apart, not counted.`)
   const budgetsFlag = input.find(arg => arg === "--budgets" || arg.startsWith("--budgets="))
   if ((budgetsFlag && runs.length < 1) || (!budgetsFlag && runs.length > 2)) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Use ci profile [<step, run or commit>], ci profile <run> <step>, ci profile <run> <after run>, or ci profile <run>... --budgets")
   const { onlyOf, profileOf, renderProfile, renderTimeline, runIdOf, timelineOf } = await import("./profile.ts")
+  const oneTrace = () => new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--format=otlp is for one run: ci profile [<run or commit>] [<step>] --format=otlp")
   if (budgetsFlag) {
+    if (otlp) throw oneTrace()
     const path = budgetsFlag.includes("=") ? resolve(cwd, budgetsFlag.slice("--budgets=".length)) : join(gitOptional(cwd, "rev-parse", "--show-toplevel") ?? cwd, budgetsFile)
     const budgets = await projectBudgets(path)
     if (!budgets) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `No budgets at ${path}`)
@@ -515,6 +519,7 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     // What a reused step took is in the run that did the work.
     const did = from === undefined ? undefined : records.find(run => run.id === from), run = did ?? local
     const lanes = asked && neededBy(run, asked.id), timeline = lanes ? onlyOf(localTimeline(run), lanes) : localTimeline(run)
+    if (otlp) return console.log(JSON.stringify((await import("./otlp.ts")).otlpOf(run, localTimeline(run), { began: run.at, name: run.command, version: cliVersion(), only: lanes })))
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: run.ok, command: "profile", ...(asked ? { step: asked.id, ...(from === undefined ? {} : { reusedIn: local.id }) } : {}),
       ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))
     if (asked?.status === "reused") console.log(`${asked.id} reused${from === undefined ? "" : ` from ${from}`}${asked.thenMs === undefined ? "" : ` · ${(asked.thenMs / 1000).toFixed(1)} s then`}`)
@@ -525,6 +530,7 @@ A Container start over 2 s is cold: listed apart, not counted.`)
   const name = step ? undefined : runs.length === 2 ? await namesRun(runs[1]!, root) ? undefined : runs[1] : runs[0] !== undefined && !await namesRun(runs[0], root) ? runs[0] : undefined
   if (name !== undefined) {
     const run = `ci run ${name}`
+    if (otlp) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${name} hasn't run yet, so it has no trace: ${run}`)
     return console.log(format === "json" ? JSON.stringify({ schemaVersion: 2, ok: true, command: "profile", step: name, steps: [], more: run }) : `${name} hasn't run ${runs.length === 2 ? `in ${runs[0]}` : "here"} yet: ${run}`)
   }
   const connection = hostConnection(cwd)
@@ -534,6 +540,12 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     if (!whole.runs.length && ciSeconds === undefined) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `The host has no run of ${revision?.slice(0, 7) ?? runs[0]}`)
     const run = await hostRun(found, whole, times, new URL(connection.remoteUrl).origin), asked = step && run.steps.find(({ id }) => id === step.id)
     const lanes = step && neededBy(run, step.id), timeline = lanes ? onlyOf(whole, lanes) : whole
+    if (otlp) {
+      // The timeline's 0, as in timelineOf.
+      const began = times?.stored ?? Math.min(...found.flatMap(({ events }) => events.map(({ timestamp }) => timestamp)))
+      if (!Number.isFinite(began) || step && !asked) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.workflowFailure, `${step ? `${step.id} hasn't run there` : "No run: earlier results answered it"}, so it has no trace`)
+      return console.log(JSON.stringify((await import("./otlp.ts")).otlpOf(run, whole, { began, name: "CI", revision, version: cliVersion(), only: lanes })))
+    }
     if (format === "json") return console.log(JSON.stringify({ schemaVersion: 2, ok: run.ok, command: "profile", ...(step ? { step: step.id } : {}), ...(revision ? { revision } : {}),
       ...runJson(lanes ? { ...run, steps: run.steps.filter(({ id }) => lanes.has(id)), calls: run.calls.filter(call => call.step !== undefined && lanes.has(call.step)) } : run, true) }))
     if (step && !asked) return console.log(`${step.id} hasn't run in ${runs[0]}: ci run ${step.id}`)
@@ -545,6 +557,7 @@ A Container start over 2 s is cold: listed apart, not counted.`)
     if (!timeline.runs.length) console.log("No run: earlier results answered it.")
     return
   }
+  if (otlp) throw oneTrace()
   const profiles = await Promise.all(runs.map(async run => profileOf(runIdOf(run), await runEvents(connection, runIdOf(run)))))
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 1, ok: true, command: "profile", runs: profiles }))
   else console.log(renderProfile(profiles[0]!, profiles[1]))
