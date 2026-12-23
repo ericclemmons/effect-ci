@@ -152,7 +152,7 @@ test("a variable with the project's envPrefix, set for the first time: the bundl
   assert.equal(kept, bundle())
 })
 
-test("inside a host's trace a Vite+ step uses no record of its own: a variable set for the first time counts", { skip }, () => {
+test("inside a host's trace a Vite+ step uses no record of its own, not even one that is there: a variable set for the first time counts", { skip }, () => {
   using at = project("vp run env", { tasks: `env: { command: "node env.mjs", cache: { env: ["MY_A"] } }`,
     files: { "env.mjs": `import "node:process"\nconsole.log("got", process.env.MY_A)\n` } })
   assert.match(at.run().output, /got undefined/)

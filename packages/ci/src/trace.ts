@@ -69,7 +69,7 @@ export interface TraceRecord {
   readonly folders?: ReadonlyArray<string>
   /** What `npm ci` left in `node_modules`: never copied, so it counts only while it is still there, untouched. */
   readonly installed?: Installed
-  /** The variables a Vite+ task declares, by keyed hash; null when unset. Only Vite+'s own record of a run has it, and no CI uses one. */
+  /** The variables a Vite+ task declares, by keyed hash; null when unset. Only Vite+'s own record of a run has it, only where `bestEffort`. */
   readonly env?: Readonly<Record<string, string | null>>
 }
 
@@ -1100,6 +1100,9 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
   return { version: 8, command, files, dirs, outputs, folders, replaced, ...(made.size ? { installed: { by: installedBy(root), folders: installed } } : {}) }
 }
 
+/** Whether this is a person's own machine: no host, no other CI. A reuse there may be wrong now and then, and `--force` is the answer. */
+export const bestEffort = (env: NodeJS.ProcessEnv = process.env): boolean => !env.CI && !tracedEnvironment(env)
+
 /**
  * The first input that changed since `record` ran, or undefined when every input matches. A file the
  * run wrote must be as the run found it when Git tracks it or the run read it (it is in `files`).
@@ -1107,7 +1110,7 @@ export const recordRun = (root: string, cwd: string, command: string, trace: Raw
  * is someone's change, which a replay would overwrite.
  */
 export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "dirs" | "outputs" | "replaced" | "folders" | "installed" | "env">): string | undefined => {
-  if (record.env && process.env.CI) return "$CI"
+  if (record.env && !bestEffort()) return "where it runs"
   for (const [name, digest] of Object.entries(record.env ?? {})) if (variableDigest(name) !== digest) return `$${name}`
   const replaced = new Set(record.replaced)
   for (const [path, digest] of Object.entries(record.outputs)) {

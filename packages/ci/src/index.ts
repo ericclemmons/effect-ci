@@ -1367,7 +1367,7 @@ const vitePlusRun = (
   /** Runs it once. A cached pass gives the step its record, so an unchanged step starts no `vp` next time. */
   const recorded = (flags: string, trace: boolean) => Effect.gen(function* () {
     // Only on a person's machine: Vite+ doesn't say which variables were unset, and a CI's pass must be right without `--force`.
-    if (!executing || !replay || !adHoc?.tracer || flags !== " --cache" || process.env.CI) return yield* once(flags, trace)
+    if (!executing || !replay || !adHoc?.tracer || flags !== " --cache" || !Trace.bestEffort()) return yield* once(flags, trace)
     const secretWrites = yield* SecretWrites, before = Trace.beforeRun(root), held = Trace.heldBefore(secretWrites, root, before)
     const result = yield* once(flags, trace)
     const record = yield* vitePlusRecord({ root, workspace, name, shown, tracer: adHoc.tracer, before, held, secretWrites })

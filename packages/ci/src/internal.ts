@@ -495,7 +495,7 @@ const reusedWork = ({ status, tasks }: PlanNode): string =>
 
 /** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */
 export const forceHint = (plan: WorkflowPlan): string =>
-  plan.mode === "execute" && !process.env.CI && plan.nodes.some(node => reusedWork(node)) ? "\n\nLooks stale? --force runs everything again" : ""
+  plan.mode === "execute" && Trace.bestEffort() && plan.nodes.some(node => reusedWork(node)) ? "\n\nLooks stale? --force runs everything again" : ""
 
 export const formatPlan = (plan: WorkflowPlan): string => {
   const lines = [
