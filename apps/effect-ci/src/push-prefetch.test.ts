@@ -31,7 +31,7 @@ interface Checked { readonly revision: string; readonly head: string; readonly t
 
 const start = async (options: { readonly answered?: Answered; readonly checkTakes?: number } = {}) => {
   const checked: Checked[] = [], asks: { who: string; want: string; have: string | undefined }[] = [], tokens = new Set<string>();
-  const state: { fault?: Fault | undefined; beforeCheckout?: ((revision: string) => Promise<void>) | undefined } = {};
+  const state: { fault?: Fault | undefined; beforeCheckout?: ((revision: string) => Promise<void>) | undefined; beforeChecks?: ((revision: string) => Promise<void>) | undefined } = {};
   // GitPackStore, in memory.
   const store = () => {
     let pack: Uint8Array | undefined, base: string | undefined, after: Record<string, number> = {};
@@ -80,6 +80,7 @@ const start = async (options: { readonly answered?: Answered; readonly checkTake
 
   const host = await setup({ ...(options.answered ? { answered: options.answered } : {}), checks: async ({ params }) => {
     await pause(away.untilCheck);
+    await state.beforeChecks?.(params.revision);
     checked.push(...await Promise.all([checkout(params.revision), checkout(params.revision)]));
     await pause(options.checkTakes ?? 0);
     return true;
@@ -139,6 +140,11 @@ test("a check that asks while the push's fetch still runs gets it: one request f
     await host.send("main");
     assert.equal((await host.packs(`${remote}:main-base`).base())?.commit, main, "main's pack is the stored base");
     host.right(main);
+    // On the host a check comes ~0.8 s after the push's fetch began. Here nothing keeps them apart, and on a busy machine a
+    // check could ask for one of the two first. Given up after 10 s, for what is asserted below to say what is wrong.
+    host.state.beforeChecks = async revision => {
+      for (const end = Date.now() + 10_000; host.asks.filter(({ want }) => want === revision).length < 2 && Date.now() < end;) await pause(1);
+    };
     for (const to of ["main", "feature", "feature"]) {
       host.asks.length = 0;
       const before = host.reads();
@@ -148,7 +154,7 @@ test("a check that asks while the push's fetch still runs gets it: one request f
       await host.send(`HEAD:${to}`);
       assert.ok(host.right(pushed).every(({ baseline }) => baseline === main), "from the stored base");
       assert.deepEqual(host.asks.map(({ want, have }) => [want, have]), Array(2).fill([pushed, main]), "its two framings, once each");
-      assert.equal(new Set(host.asks.map(({ who }) => who)).size, 1);
+      assert.ok(host.asks.every(({ who }) => who !== "check"), "by the push, never by a check");
       // Main's base stays, so nothing is asked for when it lands.
       assert.equal(host.reads() - before, 1, "one token for all of it");
       assert.equal(await host.packs(await checkoutPackKey(remote, pushed)).has(), false, "never the whole pack");

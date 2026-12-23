@@ -458,7 +458,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
       checked = true;
       tasks.push((async () => {
         const run = await (context.calls ?? untimed).time("worker", "startArtifactsBranchRun", () =>
-          startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after, context.answered));
+          startArtifactsBranchRun(context.environment, context.workflow, context.index, repo, update.ref, update.after, context.answered, update.before));
         queued();
         if (!run) return;
         const label = `${update.ref.slice(11)} ${update.after.slice(0, 7)}`;
