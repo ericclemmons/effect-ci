@@ -50,7 +50,7 @@ export const formatDuration = (ms: number): string =>
 /** A host tells pnpm 10 and older where its downloads are in a variable (`packageCacheEnvironment`) that npm warns of. The project
  * can do nothing about it. One that sets it itself is told. */
 const ownNpmWarning = (line: string): boolean => /^npm warn unknown env config "store-dir"/i.test(line)
-  && globalThis.process?.env.npm_config_store_dir === packageCacheEnvironment.npm_config_store_dir
+  && (globalThis as { readonly process?: { readonly env: Readonly<Record<string, string | undefined>> } }).process?.env.npm_config_store_dir === packageCacheEnvironment.npm_config_store_dir
 
 const final = new Set<StepRenderStatus>(["complete", "reused", "verified", "warning", "failed", "skipped"])
 
