@@ -53,29 +53,29 @@ test("no Container gets another's Vite+ results", async () => {
   assert.deepEqual(given.flatMap(variables => Object.keys(variables ?? {})).filter(name => /CACHE/.test(name)), []);
 });
 
-test("after a yes, the build before the question deletes its maps again", { timeout: 120_000 }, async t => {
+for (const [answer, what] of [["approved", "after a yes, the build before the question"], ["rejected", "after a no, a build that undoing the deploy runs"]] as const) test(`${what} deletes its maps again`, { timeout: 120_000 }, async t => {
   const root = project(t, "");
   const maps: boolean[] = [];
   const here = (command: string) => spawnSync("sh", ["-c", command.replaceAll(checkoutDirectory, root)], { cwd: root, encoding: "utf8", env: environment });
   let asker: string | undefined;
   const { failure } = await run({}, {
-    onApproval: () => "approved",
+    onApproval: () => answer,
     onLaunch: async ({ stepId, command }) => {
       if (command.startsWith("rm -rf ")) { here(command); return; }
       if (!command.includes("$r run") || (asker ??= stepId) !== stepId) return;
       const built = here("node_modules/.bin/vp run site");
       assert.equal(built.status, 0, built.stdout + built.stderr);
       maps.push(existsSync(join(root, "dist/app.js.map")));
-      if (!command.includes(CIInternal.approvedRequestPrefix))
-        return { exitCode: 4, stdout: "", stderr: `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n` };
+      if (!command.includes(CIInternal.approvedRequestPrefix) && !command.includes(CIInternal.undoVariable))
+        return { exitCode: 4, stdout: "", stderr: `${CIInternal.approvalRequestMarker}${JSON.stringify({ stepId, title: "Ship?", summary: "", key: "0123456789abcdef" })}\n${CIInternal.approvalUndoMarker}${JSON.stringify(["release"])}\n` };
     },
   });
-  assert.equal(failure, undefined);
-  assert.deepEqual(maps, [false, false], "before the question, and after the yes");
+  assert.equal(failure === undefined, answer === "approved");
+  assert.deepEqual(maps, [false, false], "before the question, and after the answer");
 });
 
-/** The merge queue's run of a commit, then main's run of it, which reads the queue's receipts. */
-const land = async (root: string) => {
+/** The merge queue's run of a commit (`passes` times in the same files, as after a question), then main's run of it, which reads the queue's receipts. */
+const land = async (root: string, passes = 1) => {
   const host = { EFFECT_CI_RECEIPT_KEY: JSON.stringify(generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" })), EFFECT_CI_ARTIFACTS_NAMESPACE: "effect-ci" };
   const receipts: CheckReceipt[] = [], main = "refs/heads/main", revision = "a".repeat(40);
   const exports = { Host: { getByName: () => ({ forRepository: async () => receipts, add: async (_repo: string, _key: string, receipt: CheckReceipt) => { receipts.push(receipt); } }) } };
@@ -87,10 +87,12 @@ const land = async (root: string) => {
       execFileSync("pnpm", ["install", "--frozen-lockfile"], { cwd: checkout, stdio: "ignore" });
       const namespaces = reuseNamespacesOf({ trigger: "remote", revision, ref: main, ...(queue ? { queue: { base: "main" } } : {}) }, main, !queue);
       writeFileSync(trusted, JSON.stringify(await trustedEvidence(host, exports, { repository }, namespaces, "image")));
+      for (let pass = queue ? passes : 1; pass > 0; pass--) {
       const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "ship", "--format=text"], { cwd: checkout, encoding: "utf8",
         env: { ...environment, AI_AGENT: "", EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOST_EVIDENCE: evidence, EFFECT_CI_TRUSTED_EVIDENCE: trusted } });
       assert.equal(status, 0, stdout + stderr);
-      outputs.push(stdout + stderr);
+      if (pass === 1) outputs.push(stdout + stderr);
+      }
       await issueHostReceipts(host, exports, { repository }, `run-${queue}`, existsSync(evidence) ? readFileSync(evidence, "utf8") : "", namespaces.own, "image");
     } finally { rmSync(base, { recursive: true, force: true }); }
   }
@@ -103,6 +105,10 @@ for (const [what, script, sees] of [
   ["changes a file's mode", `fs.chmodSync("src/tool.sh", 0o755)`, `(fs.statSync("src/tool.sh").mode & 0o100) !== 0`],
 ] as const) test(`a script that only ${what} runs again when its commit lands`, { timeout: 120_000 }, async t => {
   assert.deepEqual(await land(project(t, script, sees)), [{ sees: "true", skipped: false }, { sees: "true", skipped: false }]);
+});
+
+test("a script that only deletes a file runs again when its commit lands, though a second pass found nothing to delete", { timeout: 120_000 }, async t => {
+  assert.deepEqual(await land(project(t, `execSync("rm -f src/draft.txt")`, `!fs.existsSync("src/draft.txt")`), 2), [{ sees: "true", skipped: false }, { sees: "true", skipped: false }]);
 });
 
 test("a script that leaves the checkout as it was is skipped when its commit lands, temporary files or not", { timeout: 120_000 }, async t => {

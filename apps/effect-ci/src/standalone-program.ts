@@ -980,6 +980,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
             if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
             const restored = yield* saved.restore();
+            yield* restored.exec(clearTaskCache, { diagnostic: true });
             for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
               Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
           }))));

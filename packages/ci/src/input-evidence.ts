@@ -143,10 +143,19 @@ const checkoutState = (cwd: string): ReadonlyMap<string, number> => {
   return state
 }
 
+/** The first file of the commit that is gone here, or has another mode. */
+const unlikeCommit = (root: string): string | undefined => {
+  let raw: string
+  try { raw = git(root, ["diff", "--raw", "--no-renames", "--no-ext-diff", "HEAD"]) } catch { return undefined }
+  // `:100644 000000 <hash> <hash> D\t<path>`: gone is mode 0.
+  return raw.split("\n").map(line => /^:(\d+) (\d+) \S+ \S+ \S+\t(.+)$/.exec(line)).find(found => found && found[1] !== found[2])?.[3]
+}
+
 /**
  * Vite+ lists the files a run wrote, not what it deleted, the empty folders it made or a mode it changed:
  * such a run looks as if it wrote nothing. Call it before the run, and what it returns after: that names
- * the first such path, so its pass is never skipped.
+ * the first such path, so its pass is never skipped. A second run in the same files finds its work done, so
+ * the commit counts too.
  */
 export const watchUnlisted = (cwd: string): (() => string | undefined) => {
   const before = checkoutState(cwd)
@@ -155,7 +164,7 @@ export const watchUnlisted = (cwd: string): (() => string | undefined) => {
     const holds = new Set([...after.keys()].map(path => resolve(path, "..")))
     const found = [...before].find(([path, mode]) => after.get(path) !== mode)?.[0]
       ?? [...after].find(([path, mode]) => !before.has(path) && (mode & 0o170000) === 0o040000 && !holds.has(path))?.[0]
-    return found && relative(root, found)
+    return found ? relative(root, found) : unlikeCommit(root)
   }
 }
 
