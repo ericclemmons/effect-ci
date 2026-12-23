@@ -477,7 +477,7 @@ remote: effect-ci: ✓ main → 99e6ae4 (<seconds>)
 remote: effect-ci: 99e6ae4 on main: run https://<host>/runs/artifacts-my-app-99e6ae4…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/artifacts-my-app-99e6ae4…-main
+remote: effect-ci:   View on Cloudflare: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/artifacts-my-app-99e6ae4…-main
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ 99e6ae4 on main: checks passed
@@ -507,7 +507,7 @@ $ git push
 …
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
+remote: effect-ci:   View on Cloudflare: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
 remote: effect-ci: 🤖 99e6ae4 is on main. Its run waits up to 7 days for a person: ask them "Ship it?", and don't answer for them.
 remote: effect-ci:    Only after their yes (for their no, write "no"): cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
 remote: effect-ci:    Then see how it ends: git push https://<host>/git/app.git HEAD:refs/effect-ci/follow/main/<commit>
