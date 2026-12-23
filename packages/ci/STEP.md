@@ -101,7 +101,6 @@ A plan doesn't make a step's own `fetch` either. The step gets an empty answer (
 goes on, so the plan still shows the secrets and approvals after it:
 
 - If the workflow uses what such a step returns, only a run knows what comes next. A host then runs the workflow whole, in one Container.
-- If the step reads the answer, a host runs it on every push.
 - A secret that only the answer asks for isn't in the plan, so a host doesn't give it: ask for it before the call.
 - Other calls of a step's own code are made while planning: `node:http`, a file it writes, a process it starts. Put them in a command, or in `CI.whenPlanning`.
 

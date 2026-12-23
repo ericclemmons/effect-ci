@@ -80,21 +80,31 @@ test("a secret only the answer asks for: the step fails and says what to do, and
   assert.match(text, /MY_TOKEN\b.*ask for this one before the step's own call/);
   assert.doesNotMatch(text, /SHIPPED/);
 });
-for (const [name, asks] of Object.entries({ "": "yield* answer; ", ", if the answer says so": "if ((yield* answer).deploy) " }))
-  test(`an approval after the call${name}: the host knows it may be asked, and it is, before the secret and the command after it`, async t => {
-    const { checks: [check, after], run } = await project(t, `const deploy = CI.step("deploy", function* () { ${asks}yield* CI.approval({ title: "Ship?" }); yield* CI.env("MY_TOKEN"); yield* ship() })
+test("a secret that isn't set, or is withheld: the step says that, not what a plan can't know", async t => {
+  const { checks: [check], run } = await project(t, `const deploy = CI.step("deploy", function* () { yield* CI.secret("NOPE"); yield* ship() })\nexport default CI.on({ Push: () => deploy })`);
+  assert.deepEqual(check!.secrets, ["NOPE"]);
+  for (const list of ["EFFECT_CI_ENV_UNSET", "EFFECT_CI_ENV_WITHHELD"]) assert.match((await run("--step=deploy", { [list]: "NOPE" })).text, /Missing required secret: NOPE\n/);
+});
+test("an approval after the call: the host knows it may be asked, and it is, before the secret and the command after it", async t => {
+  const { checks: [check, after], run } = await project(t, `const deploy = CI.step("deploy", function* () { yield* answer; yield* CI.approval({ title: "Ship?" }); yield* CI.env("MY_TOKEN"); yield* ship() })
 const announce = CI.step("announce", ship)\nexport default CI.on({ Push: function* () { yield* deploy; yield* announce } })`);
-    assert.deepEqual([check!.approval, check!.always, check!.secrets, check!.question, after!.approval], [true, true, ["MY_TOKEN"], undefined, true]);
-    const { text, exit } = await run("--step=deploy", { MY_TOKEN: "a-secret", EFFECT_CI_ENV: "MY_TOKEN" });
-    assert.equal(exit, 4, text);
-    assert.match(text, /effect-ci-approval-request::.*"Ship\?"/);
-    assert.doesNotMatch(text, /SHIPPED/);
-  });
-test("a CI.always step or an untraced command that only the answer asks for: the check always runs, untraced", async t => {
-  const { checks: [check] } = await project(t, `const inner = CI.always(CI.step("inner", ship))\nconst deploy = CI.step("deploy", function* () { if ((yield* answer).deploy) yield* inner })\nexport default CI.on({ Push: () => deploy })`);
+  assert.deepEqual([check!.approval, check!.secrets, check!.question, after!.approval], [true, ["MY_TOKEN"], undefined, true]);
+  const { text, exit } = await run("--step=deploy", { MY_TOKEN: "a-secret", EFFECT_CI_ENV: "MY_TOKEN" });
+  assert.equal(exit, 4, text);
+  assert.match(text, /effect-ci-approval-request::.*"Ship\?"/);
+  assert.doesNotMatch(text, /SHIPPED/);
+});
+test("an approval only the answer asks for: it is still asked", async t => {
+  const { run } = await project(t, `const deploy = CI.step("deploy", function* () { if ((yield* answer).deploy) yield* CI.approval({ title: "Ship?" }); yield* ship() })\nexport default CI.on({ Push: () => deploy })`);
+  const { text, exit } = await run("--step=deploy");
+  assert.equal(exit, 4, text);
+  assert.doesNotMatch(text, /SHIPPED/);
+});
+test("a CI.always step and an untraced command after the call: the check always runs, untraced", async t => {
+  const { checks: [check] } = await project(t, `const inner = CI.always(CI.step("inner", function* () { yield* (yield* CI.workspace).exec("true", { trace: false }) }))\nconst deploy = CI.step("deploy", function* () { yield* answer; yield* inner })\nexport default CI.on({ Push: () => deploy })`);
   assert.deepEqual([check!.always, check!.untraced], [true, true]);
 });
-test("a call whose answer the step doesn't read is planned like any other step, also to an address that is a secret", async t => {
+test("a call to an address that is a secret is planned like any other step", async t => {
   const { checks: [check], run } = await project(t, `const deploy = CI.step("deploy", function* () {
   const hook = yield* CI.secret("HOOK")
   if (!(yield* Effect.promise(() => fetch(Redacted.value(hook), { method: "POST" }))).ok) throw Error("not deployed")

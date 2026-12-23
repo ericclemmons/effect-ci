@@ -151,7 +151,7 @@ test("npm scripts and no CI file: an empty commit and a README change start no r
   assert.notEqual(await push(commit({ ".agents/ci.ts": null })), "answered", "and is gone again");
 });
 
-test("a deploy hook a step calls with fetch: a push whose test fails never calls it, one whose test passes calls it once", e2e, async t => {
+test("a deploy hook a step calls with fetch: a push whose test fails never calls it, one whose test passes calls it once, and one that changes nothing starts no run", e2e, async t => {
   // In a process of its own: this one waits for every command it runs.
   const log = join(mkdtempSync(join(tmpdir(), "effect-ci-calls-")), "calls"), calls = () => readFileSync(log, "utf8");
   writeFileSync(log, "");
@@ -166,14 +166,16 @@ const test = CI.step("test", function* () { yield* (yield* CI.workspace).exec("t
 const lint = CI.step("lint", function* () { yield* (yield* CI.workspace).exec("true") })
 const deploy = CI.step("deploy", function* () {
   yield* test
-  const answer = yield* Effect.promise(() => fetch("http://127.0.0.1:${port}/deploy", { method: "POST" }))
-  if (!answer.ok) throw Error("not deployed")
+  const said = yield* Effect.promise(() => fetch("http://127.0.0.1:${port}/deploy", { method: "POST" }).then(answer => answer.text()))
+  yield* Effect.logInfo(said)
 })
 export default CI.on({ Push: () => CI.all([lint, deploy]) })
 `;
   assert.deepEqual(await push(commit({ ".agents/ci.ts": ci, "red.txt": "" }), { red: true }), ["deploy", "lint", "plan"]);
   assert.equal(calls(), "");
   await push(commit({ "red.txt": null }));
+  assert.equal(calls(), "POST /deploy\n");
+  assert.equal(await push(commit()), "answered");
   assert.equal(calls(), "POST /deploy\n");
 });
 

@@ -255,8 +255,6 @@ export interface PlanNode {
   readonly inline?: true
   /** The workflow asks for it after a step gave it a value only a run knows, so a run may do without it, or do more. Or it gives that value. */
   readonly unsure?: true
-  /** Its code read the answer of its own network call, which a plan doesn't make: a run of it may ask for more, such as a secret or an approval. */
-  readonly answered?: true
   /** What its code sets though it didn't make it (`changed = …`, `Ref.set(shared, …)`): only the process that runs it sees that. */
   readonly sets?: string
   /** `CI.always`: it runs every time. */
@@ -455,8 +453,8 @@ export interface RuntimeShape {
   /** What a plan can't know: the steps that looked for a file that isn't there yet, those that gave the workflow's own
    * code a value a run may change, and those it asked for after that, or an approval with such a text. */
   readonly guess: { readonly absent: Set<string>; readonly given: Set<string>; readonly unsure: Set<string>
-    /** The steps that made a network call, which a plan answers itself (`emptyAnswer`), and those that read that answer. */
-    readonly called: Set<string>; readonly answered: Set<string> }
+    /** The steps that made a network call, which a plan answers itself (`emptyAnswer`). */
+    readonly called: Set<string> }
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
   readonly registerRollback: (
     primaryId: string,
@@ -818,11 +816,7 @@ const planBody = <A, E, R>(runtime: RuntimeShape, id: string, body: Effect.Effec
 const emptyAnswer = (steps: ReadonlyArray<{ readonly id: string; readonly runtime: RuntimeShape }>): Response => {
   planGuesses.count++
   for (const { id, runtime } of steps) runtime.guess.called.add(id)
-  return new Proxy(Response.json({}), { get: (answer, key) => {
-    if (!["ok", "redirected", "status", "statusText", "then", "type", "url"].includes(String(key))) for (const { id, runtime } of steps) runtime.guess.answered.add(id)
-    const value = Reflect.get(answer, key, answer) as unknown
-    return typeof value === "function" ? value.bind(answer) : value
-  } })
+  return Response.json({})
 }
 // The workflow's own code may ask what to run. In a Worker, a call that no fiber makes may be another request's.
 const inWorker = globalThis.navigator?.userAgent === "Cloudflare-Workers"
@@ -3004,7 +2998,7 @@ const makeRuntime = (
     /** What each step, and the workflow, got from other steps so far. */
     const received = new Map<string, Map<string, unknown>>()
     const guessesBefore = planGuesses.count
-    const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>(), called: new Set<string>(), answered: new Set<string>() }
+    const guess = { absent: new Set<string>(), given: new Set<string>(), unsure: new Set<string>(), called: new Set<string>() }
     const demanders = new Map<string, Set<string>>()
     /** What a step may hold of that: its own, and for one made while others ran, theirs. */
     const givenValues = (stepId: string): Record<string, unknown> => {
@@ -4144,7 +4138,6 @@ const toPlan = (
       ...(exportNames.has(runtime.definitions.get(node.id) ?? node) ? { target: exportNames.get(runtime.definitions.get(node.id)!)! } : {}),
       ...(madeInRun(runtime.definitions.get(node.id)) ? { inline: true as const } : {}),
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
-      ...(runtime.guess.answered.has(node.id) ? { answered: true as const } : {}),
       ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
@@ -4166,18 +4159,19 @@ const interpret = <A>(
   return Effect.gen(function* () {
     const environment = options.env ?? "development"
     const event: Event = options.event ?? Event.Push({ raw: { provider: "local" } })
+    // A host says it for the names the plan showed it. For any other it is unknown, so the step fails.
+    const absent: SecretResolver["absent"] = (name) => options.executor || typeof process === "undefined" ? undefined
+      : !onHost() ? givenVariable(name) === undefined ? "unset" : undefined
+      : givenVariable("EFFECT_CI_ENV_WITHHELD")?.split(",").includes(name) ? "withheld"
+      : givenVariable("EFFECT_CI_ENV_UNSET")?.split(",").includes(name) ? "unset" : undefined
     const secrets: SecretResolver = options.secrets ?? {
       allowEnv: options.executor || typeof process === "undefined" ? [] :
         givenVariable("EFFECT_CI_ENV")?.split(",").map((name: string) => name.trim()).filter(Boolean) ?? [],
-      // A host says it for the names the plan showed it. For any other it is unknown, so the step fails.
-      absent: (name) => options.executor || typeof process === "undefined" ? undefined
-        : !onHost() ? givenVariable(name) === undefined ? "unset" : undefined
-        : givenVariable("EFFECT_CI_ENV_WITHHELD")?.split(",").includes(name) ? "withheld"
-        : givenVariable("EFFECT_CI_ENV_UNSET")?.split(",").includes(name) ? "unset" : undefined,
+      absent,
       resolve: (name) => {
         const value = typeof process === "undefined" ? undefined : givenVariable(name)
         return value === undefined
-          ? Effect.fail(onHost() ? new SecretError(name, `${name} isn't given to this step. ${notPlanned}`) : new SecretError(name))
+          ? Effect.fail(onHost() && !absent(name) ? new SecretError(name, `${name} isn't given to this step. ${notPlanned}`) : new SecretError(name))
           : Effect.succeed(Redacted.make(value, { label: name }))
       },
     }
