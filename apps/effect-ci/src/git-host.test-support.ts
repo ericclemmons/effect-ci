@@ -63,6 +63,8 @@ export interface StorageOptions {
   readonly calls?: boolean;
   /** What a run's Workflow says it did, before how it ended. */
   readonly told?: (id: string) => ReadonlyArray<object>;
+  /** How long a run's event stream takes to say its first event, in ms. */
+  readonly eventsAfter?: number;
   /** Whether an earlier run answers a commit, so that it needs none. */
   readonly answered?: Answered;
   /** The password a Git request needs. Default: none is asked. */
@@ -199,7 +201,8 @@ export const setup = async (options: StorageOptions = {}) => {
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
-  const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
+  const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
+    if (options.eventsAfter) await new Promise(resolve => setTimeout(resolve, options.eventsAfter));
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
     if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: Date.now(),
       stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
