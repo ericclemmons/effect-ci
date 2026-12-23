@@ -36,10 +36,10 @@ Create one check per branch:
 
 ## Run the branches in parallel
 
-Create `.agents/ci.ts`. Neither check yields the other, so both run
-at once. `prepare()` runs once. Exporting `left` and `right` lets an Effect CI
-host run each check in its own Container; each Container checks out and runs
-`prepare()` itself, as a GitHub job does:
+Create `.agents/ci.ts`. Neither check yields the other, so both run at once.
+With `effect-ci run`, `prepare()` runs once. On an Effect CI host each check has
+its own Container, which checks out and runs `prepare()` itself, as a GitHub job
+does:
 
 [`.agents/ci.ts`](./.agents/ci.ts "source {5-6,8}")
 
