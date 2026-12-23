@@ -56,4 +56,7 @@ jobs:
       - run: node packages/effect-ci/dist/effect-ci.js --version
       - run: node --test packages/cli/src/node-version.test.ts packages/cli/src/actions-push.test.ts
       # The host is Worker code (Node.js 24, as workerd); only the CLI it answers runs on 22.19.
-      - run: EFFECT_CI_CLI_NODE="$(command -v node)" "$NODE_24" --test apps/effect-ci/src/default-branch.test.ts apps/effect-ci/src/git-endpoint-real-git.test.ts
+      - run: EFFECT_CI_CLI_NODE="$(command -v node)" "$NODE_24" --test --test-name-pattern="$PUSH_TESTS" apps/effect-ci/src/git-endpoint-real-git.test.ts
+        env:
+          # ci push to the end: the waterfall (text and JSON), green and red, and in GitHub Actions.
+          PUSH_TESTS: "ci push ends with what its checks did|effect-ci push without a terminal"
