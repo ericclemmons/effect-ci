@@ -29,14 +29,14 @@ const spot = (i: number) => {
 </div>
 
 <style>
-  .hub { position: relative; width: 100%; height: 26rem; max-width: 52rem; margin: 0 auto; }
+  .hub { position: relative; width: 100%; height: 27rem; max-width: 40rem; margin: 0 auto; }
   .spokes { position: absolute; inset: 0; width: 100%; height: 100%; }
   .spokes line { stroke: color-mix(in oklab, #f38020 55%, var(--nb-border)); stroke-width: 1.5; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
   .core, .node { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; text-align: center; }
   .core { left: 50%; top: 50%; gap: .35rem; padding: 1rem 1.2rem; border-radius: 16px; border: 2px solid #f38020; background: var(--nb-background); box-shadow: 0 12px 30px -18px rgb(243 128 32 / .7); }
   .core img { border-radius: 10px; }
   .core b { font-size: 1rem; white-space: nowrap; }
-  .node { left: var(--x); top: var(--y); gap: .15rem; width: 10rem; padding: .55rem .5rem; border-radius: 12px; border: 1px solid var(--nb-border); background: var(--nb-background); }
+  .node { left: var(--x); top: var(--y); gap: .15rem; width: 9rem; padding: .55rem .4rem; border-radius: 10px; border: 1px solid var(--nb-border); background: var(--nb-background); }
   .node svg { width: 1.6rem; height: 1.6rem; fill: #f38020; }
   .node b { font-size: .88rem; }
   .node span { font-size: .74rem; color: var(--nb-muted-foreground); line-height: 1.3; }

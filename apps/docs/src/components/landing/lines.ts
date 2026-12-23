@@ -2,7 +2,10 @@
 // ⚡ cached by Vite+ · ↺ reused from a host-signed receipt · ✗ failed · ⏸ waits for a human.
 // `at` is ms after the replay starts; `mark` highlights a line for good (the point of it).
 export type Kind = "cmd" | "err" | "skip" | "ok" | "ask" | "dim" | "meta" | ""
-export type Line = string | { text: string; at?: number; kind?: Kind; mark?: boolean }
+// `on`: only shown while the window's question is open ("open"), or after that answer.
+// `answers`: the prompt's y and n are buttons that answer it.
+export type On = "open" | "yes" | "no"
+export type Line = string | { text: string; at?: number; kind?: Kind; mark?: boolean; on?: On; answers?: boolean }
 export const kind = (text: string): Kind =>
   /^\$ /.test(text) ? "cmd"
   : /✗|^× |Error|rejected|cancelled|Canceling|superseded/.test(text) ? "err"
@@ -18,7 +21,8 @@ export const timed = (lines: ReadonlyArray<Line>, step = 240) => {
     const text = typeof line === "string" ? line : line.text
     const k = typeof line === "string" ? kind(text) : line.kind ?? kind(text)
     clock = typeof line === "string" ? clock + (k === "cmd" ? step * 2.5 : step) : line.at ?? clock + step
-    return { text, at: Math.round(clock), kind: k, mark: typeof line === "string" ? false : !!line.mark }
+    return { text, at: Math.round(clock), kind: k, mark: typeof line === "string" ? false : !!line.mark,
+      on: typeof line === "string" ? undefined : line.on, answers: typeof line === "string" ? false : !!line.answers }
   })
 }
 // Log-style stamp from the start: 0:04.56

@@ -12,6 +12,14 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   // Each says "dependencies unchanged", and its source note names release, commit or run, and date.
   const time = /\$\d|\d(\.\d+)?\s?(s|ms|seconds|minutes)\b/
   let rest = homepage.slice(homepage.indexOf('class="landing"'))
+  // The race draws measured files only (src/components/landing/race.ts refuses samples), each with
+  // its release, date and condition; a preview build (DOCS_PREVIEW=1) may show samples, marked.
+  const race = homepage.match(/<section class="wow" id="race"[^]*?(?=<section class="matrix")/)?.[0] ?? ""
+  rest = rest.replace(race, "")
+  if (process.env.DOCS_PREVIEW !== "1" && time.test(race.replace(/<[^>]+>/g, ""))) {
+    assert.match(race, /effect-ci \d+\.\d+\.\d+, 20\d\d-\d\d-\d\d, (one real run each, )?dependencies unchanged/, "the race names its release, date and condition")
+    assert.doesNotMatch(race, /Sample data/, "samples stay out of a build that could be published")
+  }
   for (const id of ["nothing-changed", "waterfall"]) {
     const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
     rest = rest.replace(section, "")
@@ -50,14 +58,16 @@ test("the hero leads straight into the features; the walkthrough stays on Effect
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof", () => {
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
   assert.match(landing, /Prototype[^]*?Effect Days[^]*?December 2026/, "the prototype banner leads")
-  // The page leads with the agent demo (push, failure, fix, land), then trying it locally.
-  const top = landing.slice(0, landing.indexOf('id="feature-matrix"'))
-  assert.ok(top.indexOf("Effect Days") < top.indexOf('id="push-errors"'), "the banner comes before the demo")
-  assert.match(top, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →[^]*?id="try-it"[^]*?no server[^]*?npm i -g cf effect-ci[^]*?ci list[^]*?ci run build/i, "agent demo, then try it locally")
-  // The feature matrix ranks what typical CI leaves to you; every row links to its proof.
-  const matrix = landing.slice(landing.indexOf('id="feature-matrix"'), landing.indexOf('id="speed"'))
+  // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
+  const story = ["Effect Days", "CI for agentic scale", "25×", 'id="themes"', 'class="hub"', 'id="feature-matrix"', 'id="push-errors"', 'id="planning"', 'id="nothing-changed"', 'id="supersede"', 'id="parallel-tests"', 'id="ask"', 'id="protected-main"', 'id="merge-queue"', 'id="least-privilege"', 'id="zero-config"', 'id="flywheel"', 'id="try-it"']
+  const places = story.map(part => landing.indexOf(part))
+  for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
+  assert.match(landing, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →/, "the agent demo")
+  assert.match(landing, /id="try-it"[^]*?no server[^]*?npm i -g cf effect-ci[^]*?ci list[^]*?ci run build/i, "try it locally")
+  // The feature matrix lists what typical CI leaves to you; every row links to its proof.
+  const matrix = landing.slice(landing.indexOf('id="feature-matrix"'), landing.indexOf('id="agents"'))
   const rows = [...matrix.matchAll(/<a class="row"[^>]*href="#([^"]+)"/g)].map(([, id]) => id)
-  assert.deepEqual(rows.slice(0, 5), ["speed", "push-errors", "planning", "approvals", "green-main"], "ranked: fast, git push, plan, approvals, protected main")
+  assert.deepEqual(rows, ["planning", "push-errors", "speed", "approvals", "green-main", "zero-config-chapter"].sort((a, b) => homepage.indexOf(`id="${a}"`) - homepage.indexOf(`id="${b}"`)), "in the order of the sections")
   for (const id of rows) assert.ok(homepage.includes(`id="${id}"`), id)
   assert.doesNotMatch(landing, />Source: |<details class="mrow"|cancel-in-progress: true\n/, "no source footers, no collapsed rows")
   assert.doesNotMatch(landing, /--delete-branch|--set-upstream|Prototype\.<\/strong> CI experiments/, "examples show intent only")
@@ -65,25 +75,24 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Every section names one differentiator and shows it running: a terminal, a graph or code.
   const sections = [...landing.matchAll(/<section class="feature[^"]*" id="([^"]+)"[^]*?(?=<section class="feature|<section class="end"|<section class="case|<h2 class="chapter")/g)]
   assert.ok(sections.length >= 12, `${sections.length} sections`)
-  // Features with a GitHub equivalent compare Effect CI on the left with GitHub Actions on the right.
-  // One window per comparison, split down the middle: Effect CI left, GitHub Actions right.
+  // One window per demo: an editor over its terminal, or two panes split down the middle.
   const split = /class="panes[^"]*\btwo\b|class="window[^"]*\bide\b/
-  // Monorepos show Effect CI alone: a recorded profile of each workspace.
-  assert.ok(sections.filter(([html]) => split.test(html)).length >= 3, "features are split-window comparisons")
+  assert.ok(sections.filter(([html]) => split.test(html)).length >= 3, "demos are one split window")
   assert.doesNotMatch(landing, /class="side typical/, "no separate side-by-side windows")
-  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="approvals"')), split, "planning has no GitHub equivalent")
-  for (const [html, id] of sections) assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)
+  assert.doesNotMatch(landing.slice(landing.indexOf('id="planning"'), landing.indexOf('id="waterfall"')), split, "planning has no GitHub equivalent")
+  // A preview keeps a place for the profile recording.
+  for (const [html, id] of sections) if (id !== "profile" || process.env.DOCS_PREVIEW !== "1") assert.match(html, /class="term|class="graph"|class="window|class="hub"|astro-code/, `${id} shows its proof`)
   assert.doesNotMatch(landing, /artifacts-ci|id="lineage"/i, "no lineage section")
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
-  // On a host the terminal asks, and its link opens Cloudflare's dashboard; Slack is a layer.
-  const asks = landing.slice(landing.indexOf('id="typescript"'), landing.indexOf('id="swappable-layers"'))
-  assert.match(asks, /Approve\? \[y\/n, Enter to answer later\] y[^]*?Cloudflare&#39;s dashboard/, "the prompt, then the dashboard")
-  const approvals = landing.slice(landing.indexOf('id="swappable-layers"'), landing.indexOf('id="agent-output"'))
-  for (const tab of ["Slack", "Phone"]) assert.match(approvals, new RegExp(`data-tab-for="[a-z]+"[^>]*>${tab.replace(/[()]/g, "\\$&")}<`), tab)
-  assert.match(approvals, /Ship it\?[^]*?>Approve<[^]*?>Reject</, "Slack shows the real Approve and Reject buttons")
-  assert.doesNotMatch(approvals, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
+  // One window: the code, the plan with its question, the terminal that waits. Every place that asks answers it.
+  const asks = landing.slice(landing.indexOf('id="ask"'), landing.indexOf('id="agent-output"'))
+  assert.match(asks, /class="window[^"]*\bide\b[^>]*data-gate="\d+"/, "the run waits")
+  for (const tab of ["file:ci.ts", "file:ci.steps.ts", "view:terminal", "view:dashboard", "view:slack", "view:phone"]) assert.ok(asks.includes(`data-tab-for="${tab}"`), tab)
+  assert.ok(asks.match(/data-answer="yes"/g).length >= 4, "the terminal, dashboard, Slack and phone each say yes")
+  assert.match(asks, /Approve\? \[y\/n, Enter to answer later\][^]*?data-answer="yes"[^]*?data-answer="no"/, "y and n answer the prompt")
+  assert.doesNotMatch(asks, /GitHub Actions|\.github\/|github\.com/, "approvals have no GitHub equivalent")
   for (const cut of ["under-the-hood", "how-it-works", "concurrent", "effect-week-intro", "fast", "never-runs"]) assert.doesNotMatch(landing, new RegExp(`id="${cut}"`), `${cut} was cut`)
 })
 

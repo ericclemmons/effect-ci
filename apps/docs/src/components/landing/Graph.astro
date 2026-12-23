@@ -1,23 +1,24 @@
 ---
 // A plan drawn as a pipeline: each node is a step, each edge a `depends on` from
 // `ci plan`. Rendered finished; play.client.ts lights nodes in order on scroll.
-type Node = { id: string; label: string; col: number; row: number; at: number; state?: "ran" | "cached" | "wait" | "reused"; note?: string }
-interface Props { title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
-const { title, nodes, edges } = Astro.props
-const W = 150, H = 40, GX = 46, GY = 22, PAD = 14
+type Node = { id: string; label: string; col: number; row: number; at: number; state?: "ran" | "cached" | "wait" | "reused" | "no" | "skipped"; note?: string; mark?: string; on?: "open" | "yes" | "no" }
+// `bare`: only the drawing, for a pane of a window that has its own frame and replay.
+interface Props { bare?: boolean; w?: number; gx?: number; title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
+const { title, nodes, edges, bare = false, w: W = 150, gx: GX = 46 } = Astro.props
+const H = 40, GY = 22, PAD = 14
 const cols = Math.max(...nodes.map(n => n.col)) + 1
 const rows = Astro.props.rows ?? Math.max(...nodes.map(n => n.row)) + 1
 const width = PAD * 2 + cols * W + (cols - 1) * GX
 const height = PAD * 2 + rows * H + (rows - 1) * GY
 const pos = (n: Node) => ({ x: PAD + n.col * (W + GX), y: PAD + n.row * (H + GY) })
 const byId = new Map(nodes.map(n => [n.id, n]))
-const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺" } as const
+const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗", skipped: "–" } as const
 ---
-<figure class="graph" data-play>
-  <figcaption>
+<figure class:list={["graph", { bare }]} data-play={bare ? undefined : ""}>
+  {!bare && <figcaption>
     <span class="title">{title}</span>
     <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>
-  </figcaption>
+  </figcaption>}
   <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}: ${nodes.map(n => n.label).join(", ")}`}>
     {edges.map(([from, to]) => {
       const a = pos(byId.get(from)!), b = pos(byId.get(to)!)
@@ -26,9 +27,9 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺" } as const
     })}
     {nodes.map(n => {
       const { x, y } = pos(n)
-      return <g class={`node ${n.state ?? "ran"}`} data-at={n.at}>
+      return <g class={`node ${n.state ?? "ran"}`} data-at={n.at} data-on={n.on} hidden={n.on !== undefined && n.on !== "yes" ? "" : undefined}>
         <rect x={x} y={y} width={W} height={H} rx="8" />
-        <text x={x + 12} y={y + (n.note ? 17 : 25)} class="label">{mark[n.state ?? "ran"]} {n.label}</text>
+        <text x={x + 12} y={y + (n.note ? 17 : 25)} class="label">{n.mark ?? mark[n.state ?? "ran"]} {n.label}</text>
         {n.note && <text x={x + 12} y={y + 32} class="note">{n.note}</text>}
       </g>
     })}
@@ -49,6 +50,16 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺" } as const
   .node.ran rect { stroke: var(--nb-muted-foreground); fill: var(--nb-background); }
   .node.cached rect, .node.reused rect { stroke: #f38020; fill: color-mix(in oklab, #f38020 12%, var(--nb-background)); }
   .node.wait rect { stroke: #3b82f6; stroke-dasharray: 4 3; fill: color-mix(in oklab, #3b82f6 10%, var(--nb-background)); }
+  .node.no rect { stroke: var(--nb-foreground); stroke-width: 2; }
+  .node.skipped { opacity: .55; }
+  .node.skipped rect { stroke-dasharray: 3 3; }
+  .node[hidden] { display: none; }
+  .bare { border: 0; border-radius: 0; background: none; }
+  .bare svg { padding: 0; }
+  /* In a window that waits, what comes after the question stays faint. */
+  .bare [data-pending].edge { opacity: .2; }
+  .bare [data-pending].node { opacity: .4; }
+  .bare [data-pending].node rect { fill: var(--nb-background); stroke: var(--nb-border-strong, var(--nb-border)); }
   .graph.playing [data-pending].edge { opacity: 0; }
   .graph.playing [data-pending].node rect { fill: var(--nb-background); stroke: var(--nb-border); }
   .graph.playing [data-pending].node { opacity: .45; }

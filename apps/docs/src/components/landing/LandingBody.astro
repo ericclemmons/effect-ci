@@ -1,9 +1,9 @@
 ---
-// The landing page's value propositions, shown rather than told: Effect CI on the left,
-// GitHub Actions on the right, or Effect CI alone where GitHub has no equivalent.
-// Effect CI output is copied from the walkthrough, the CLI reference, an example's
+// Below the hero, the page zooms in: what makes Effect CI different (Themes), the whole
+// development cycle raced against GitHub Actions (Race), then each feature with its proof
+// running, in the order of that cycle. Effect CI output is copied from the walkthrough, the CLI reference, an example's
 // recorded run or the replay data. GitHub snippets are minimal, standard Actions syntax.
-// No times or costs here (CLAIMS, 2026-12-21): a number comes back only from a host run a user
+// No times or costs here but in the race and its measured files (CLAIMS, 2026-12-21): a number comes back only from a host run a user
 // would get today, linked to its run id. Durations are trimmed from recorded output.
 import { Code } from "../ui/code"
 import Section from "./Section.astro"
@@ -15,9 +15,12 @@ import Approvals from "./Approvals.astro"
 import MergeQueue from "./MergeQueue.astro"
 import RunView from "./RunView.astro"
 import AgentLoop from "./AgentLoop.astro"
-import CloudflareHub from "./CloudflareHub.astro"
+import Themes from "./Themes.astro"
+import Race from "./Race.astro"
+import { preview } from "./race"
+import OnGitHub from "./OnGitHub.astro"
+import { agentChat, agentPush } from "./agent-demo"
 import Flywheel from "./Flywheel.astro"
-import dashboard from "./approval-dashboard.png"
 import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
 
 // Never throw away work: the page's example app on a branch, recorded with `ci run -v`
@@ -43,134 +46,7 @@ const supersedeEffect = [
   { text: "▸ build  $ pnpm build", at: 7754 },
   { text: "✓ build", at: 7949 },
 ]
-// The one example on this page: install → lint + test (at once) → build → cf deploy, which
-// asks a human first on main. Every Effect CI terminal below is real output of this file
-// (a Vite+ app, run locally; `cf deploy` ran with --dry-run, its own output trimmed).
-const conditional = `import * as CI from "effect-ci"
-
-const lint = CI.step("lint", function* () {
-  const workspace = yield* CI.workspace
-  yield* workspace.exec("pnpm lint")
-})
-
-const test = CI.step("test", function* () {
-  const workspace = yield* CI.workspace
-  yield* workspace.exec("pnpm test")
-})
-
-const build = CI.step("build", function* () {
-  yield* CI.all([lint, test])
-  const workspace = yield* CI.workspace
-  return yield* workspace.exec("pnpm build")
-})
-
-export default CI.on({
-  Push: function* ({ branch }) {
-    const workspace = yield* build
-    if (branch === "main") {
-      const approval = yield* CI.Approval
-      yield* approval.request({ title: "Ship it?", summary: "Deploys dist/ to production." })
-      yield* workspace.exec("cf deploy")
-    }
-  },
-  MergeQueue: build,
-})`
-// `ci run` on main, approved at the prompt: recorded with timestamps (ms), trimmed (effect-ci
-// with CLI-2's step headers and footers, #719, approval lines from #735; `cf deploy` ran with --dry-run, output cut).
-const approvedRun = [
-  { text: "$ ci run", at: 0 },
-  { text: "▸ install  $ pnpm install --frozen-lockfile", at: 313 },
-  { text: "✓ install", at: 360 },
-  { text: "▸ lint  $ pnpm lint", at: 481 },
-  { text: "▸ test  $ pnpm test", at: 483 },
-  { text: "  lint    │ $ vp lint src ○ cache miss: 'src/main.ts' modified, executing", at: 576 },
-  { text: "  test    │ $ vp test run ⚡ cached", at: 577 },
-  { text: "  test    │       Tests  2 passed (2)", at: 577 },
-  { text: "✓ test", at: 581 },
-  { text: "  lint    │ Found 0 warnings and 0 errors.", at: 696 },
-  { text: "✓ lint", at: 721 },
-  { text: "▸ build  $ pnpm build", at: 815 },
-  { text: "  build   │ $ vp build ○ cache miss: 'src/main.ts' modified, executing", at: 900 },
-  { text: "✓ build", at: 1051 },
-  { text: "⏸ Approval requested: Ship it?", at: 1059 },
-  { text: "  Deploys dist/ to production.", at: 1059 },
-  { text: "Approve? [y/N] y", at: 1668 },
-  { text: "✓ Ship it?  approved", at: 1669 },
-  { text: "▸ cf deploy", at: 1778 },
-  { text: "✓ cf deploy", at: 2243 },
-]
-// `ci push` of the walkthrough's app to its host, answered with y: effect-ci 0.1.270,
-// fdb3070, 2026-12-22. Whole lines left out; the links are cut short. The dashboard
-// picture is the same waiting run.
-const asked = "effect-ci 0.1.270, commit fdb3070, 2026-12-22"
-const askedPush = [
-  { text: "$ ci push", at: 0 },
-  { text: "remote: effect-ci: ✓ main fdb3070: checks passed", at: 900 },
-  { text: "remote: effect-ci: ⏸ Approval requested: Ship it?", at: 1600 },
-  { text: "remote: effect-ci:   Lint and build passed.", at: 1600 },
-  { text: "remote: effect-ci:   Answer: https://dash.cloudflare.com/…", at: 1600, mark: true },
-  { text: "Approve? [y/n, Enter to answer later] y", at: 2900 },
-  { text: "remote: effect-ci: ✓ fdb3070 on main: checks passed", at: 3900 },
-]
-const setup = `      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile`
-// The same pipeline in GitHub Actions. Required reviewers on an environment are answered on
-// github.com ("Review deployments", then "Approve and deploy"); for private repositories
-// they need GitHub Enterprise: "If you are on a GitHub Free, GitHub Pro, or GitHub Team plan,
-// required reviewers are only available for public repositories."
-// https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers
-const typicalDeploy = `on:
-  push:
-    branches: [main]
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm lint
-  test:
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm test
-  build:
-    needs: [lint, test]
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist
-  deploy:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-${setup}
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist
-      - run: cf deploy`
-
-// The same app's scripts, and the GitHub workflow that runs them.
-const baselineYaml = `on: push
-jobs:
-  checks:
-    runs-on: ubuntu-latest
-    steps:
-${setup}
-      - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm build`
+// The example app's scripts: with no .agents/ci.ts, they are the workflow.
 const baselineScripts = `{
   "scripts": {
     "lint": "vp lint src",
@@ -178,13 +54,6 @@ const baselineScripts = `{
     "build": "vp build"
   }
 }`
-// The same workflow, asking somewhere else: one layer each (packages/ci/src/slack.ts, ntfy.ts).
-const withLayer = (importLine: string, layer: string) =>
-  conditional.replace(`import * as CI from "effect-ci"`, `import * as CI from "effect-ci"\n${importLine}`).replace(/\}\)$/, `}).pipe(CI.provide(${layer}))`)
-const approvalLayers = {
-  slack: withLayer(`import * as Slack from "effect-ci/slack"`, `Slack.layer({ channel: "#deploys" })`),
-  phone: withLayer(`import * as Ntfy from "effect-ci/ntfy"`, `Ntfy.layer({ topic: "my-app-deploys" })`),
-}
 // A Turborepo with no .agents/ci.ts (examples/turbo-ci's packages, root scripts calling
 // turbo): `ci list` and `ci run build check`, run locally. build and check share
 // checkout and install, then run at once.
@@ -274,18 +143,14 @@ const shards = [1, 2, 3, 4].map(n => CI.step(\`test \${n}/4\`, function* () {
 }))
 
 export default CI.on(["Push", "MergeQueue"], CI.all(shards))`
-// The feature matrix: what typical CI leaves to you, ranked by what CI can't do today.
+// The feature matrix: what typical CI leaves to you, in the order of the sections below.
 const matrix = [
-  { name: "Reuse", href: "#speed", typical: "Cache keys and concurrency groups, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
   { name: "Runs on git push", href: "#push-errors", typical: "Push, then open the Actions tab", effect: "git push prints the checks; a failure rejects the push" },
   { name: "Plan before pushing", href: "#planning", typical: "Push, then read the graph on github.com", effect: "ci plan shows every step and condition locally" },
+  { name: "Reuse", href: "#speed", typical: "Cache keys and concurrency groups, by hand", effect: "Traces what a check reads, so it can reuse an earlier pass" },
   { name: "Human approvals", href: "#approvals", typical: "Environments with required reviewers", effect: "One line in your workflow: terminal, Slack or phone" },
   { name: "Protected main", href: "#green-main", typical: "Branch protection, required checks, a merge queue to set up", effect: "On by default: main moves only when checks pass; branches can fail" },
   { name: "Zero config", href: "#zero-config-chapter", typical: "A YAML file per repository", effect: "Your scripts are the CI config", sub: ["package.json", "Vite+", "Turborepo", "caching"] },
-]
-const whyNow = [
-  { big: "25×", text: "CI jobs in 6 months at Anthropic", href: "https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic" },
-  { big: ">40%", text: "of GitHub PRs started by agents, September 2026", href: "https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/" },
 ]
 // CI is a flywheel (EVENTS-1, #800, #806, #817): examples/event-routing's .agents/ci.ts, run
 // locally with EFFECT_CI_EVENT (recorded, trimmed). Push, MergeQueue and FlagChanged reach the
@@ -320,9 +185,12 @@ const eventRuns = [
 ---
 <div class="chapters">
 
-<ul class="why-now" aria-label="Why now">
-  {whyNow.map(item => <li><a href={item.href}><b>{item.big}</b> {item.text} ↗</a></li>)}
-</ul>
+<Themes />
+
+<section class="wow" id="race" aria-labelledby="race-title">
+  <h2 id="race-title">One pull request, from open to <code>main</code>.</h2>
+  <Race example="vite-react-cloudflare" />
+</section>
 
 <section class="matrix" id="feature-matrix" aria-labelledby="feature-matrix-title">
   <h2 id="feature-matrix-title">Today's CI makes you build it. Effect CI does it by default.</h2>
@@ -336,62 +204,17 @@ const eventRuns = [
   </div>
 </section>
 
-<h2 class="chapter" id="speed"><span>01</span> Reuse <em>Don't start over.</em></h2>
+<h2 class="chapter" id="agents">Agents first <em>The push is the feedback loop.</em></h2>
 
-<Section id="nothing-changed" wide kicker="git push" title="Nothing your checks read changed? Nothing runs."
+<Section id="push-errors" wide title="The push answers. Your agent reads it, fixes it and lands it."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
-  <Terminal title="two pushes to main, dependencies unchanged" labels="always" source={{ kind: "illustration", note: "Draft: the host's push messages; commits and times come from a recorded run" }} panes={[
-    { label: "README.md changed: no check, no Container", lines: [
-      "$ git commit -am \"docs: Say how it deploys\"",
-      "$ git push",
-      { text: "remote: effect-ci: ✓ ▒▒▒: checks passed, nothing they read changed (▒▒▒)", mark: true },
-      "remote: effect-ci: ✓ main → ▒▒▒ (▒▒▒)",
-    ] },
-    { label: "src/port.ts changed: the checks that read it", tone: "github", lines: [
-      "$ git commit -am \"feat: Change the port\"",
-      "$ git push",
-      "remote: effect-ci: checking ▒▒▒ on main (▒▒▒)",
-      "remote: effect-ci: ✓ lint: passed",
-      "remote: effect-ci: ✓ build: passed",
-      "remote: effect-ci: ✓ main → ▒▒▒ (▒▒▒)",
-    ] },
-  ]} />
+  <AgentLoop title="your agent pushes a type error" chat={agentChat as never} lines={agentPush}
+    source={{ kind: "illustration", note: "Scripted chat and timing; the push lines are the host's real messages" }} />
 </Section>
 
-<Section id="supersede" wide kicker="Supersede" title="A new commit doesn't have to restart every check."
-  docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
-  <ul class="explain" slot="pitch">
-    <li><b>▸</b>Two commits land while test runs. Each changes only <code>test/</code>.</li>
-    <li><b>↺</b>Effect CI restarts test and keeps lint's pass: here, lint didn't read <code>test/</code>.</li>
-  </ul>
-  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Local ci run -v" }} lines={supersedeEffect} />
-</Section>
+<OnGitHub />
 
-<Section id="parallel-tests" wide kicker="Split checks" title="Split tests into shards. Each gets its own Container."
-  docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
-  <Code code={shardCode} lang="ts" meta='title=".agents/ci.ts"' />
-</Section>
-
-<h2 class="chapter" id="events"><span>02</span> Events <em>A loop, not a line.</em></h2>
-
-<Section id="flywheel" wide kicker="CI.on" title="CI is a flywheel, not a pipeline."
-  docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
-  <ul class="explain" slot="pitch">
-    <li><b>▸</b> Push work runs only on pushes.</li>
-    <li><b>○</b> An event with no handler starts nothing.</li>
-    <li><b>✓</b> A flag or alert handler runs only code that landed on <code>main</code>.</li>
-    <li><b>↺</b> Each delivery runs once. A retried delivery doesn't run twice.</li>
-  </ul>
-  <div class="split-proof">
-    <Code code={eventRouting.slice(eventRouting.indexOf("export default"))} lang="ts" meta='title=".agents/ci.ts"' />
-    <Window title="one ci.ts, every event" light play={false} source={{ kind: "illustration", note: "Each stop is a key of CI.on in this ci.ts; dashed ones reach the host next" }}>
-      <Flywheel stops={flywheelStops} spokes={flywheelSpokes} />
-    </Window>
-  </div>
-  <Terminal title="one ci.ts, four events" source={{ kind: "recorded", note: "Local ci run of examples/event-routing; the slack_reaction event has no handler, so nothing runs", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }} lines={eventRuns} />
-</Section>
-
-<h2 class="chapter" id="plan"><span>03</span> Plan <em>See it before you push. And after.</em></h2>
+<h2 class="chapter" id="plan">Plan and profile <em>What will happen. Then where the time went, and why.</em></h2>
 
 <Section id="planning" kicker="ci plan" title="See every step and condition before anything runs."
   docs={{ label: "Walkthrough: zero-config tasks", href: "/walkthrough/#3-zero-config-tasks" }}>
@@ -428,33 +251,52 @@ const eventRuns = [
   <RunView />
 </Section>
 
-<h2 class="chapter" id="approvals"><span>04</span> Approvals <em>A human in the loop, built in.</em></h2>
+{preview && <Section id="profile" wide title="CI got slow. Your agent finds out why, and fixes it.">
+  <p class="gap">Place for a recording: <code>ci profile</code> shows where the time went, an agent fixes it, the next run is faster.</p>
+</Section>}
 
-<Section id="typescript" wide kicker="Human in the loop" title="Ask a human before deploying. No Environments to set up."
-  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
-  <Ide title="deploy on main, after approval" source={{ kind: "recorded", note: "Effect CI: real ci run output of this file. Today's CI: illustration; required reviewers on private repos need Enterprise (GitHub docs)", href: "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers" }}
-    effect={{ file: ".agents/ci.ts", code: conditional, lang: "ts", lines: approvedRun }}
-    github={{ file: ".github/workflows/ci.yml", code: typicalDeploy, lang: "yaml", lines: [
-      "$ git push origin main",
-      "▸ lint",
-      "▸ test",
-      "▸ build",
-      "⏸ deploy waits for a reviewer, on github.com:",
-      "  Review deployments → Approve and deploy",
-      "  (private repos: GitHub Enterprise only)",
-    ] }} />
-  <div class="split-proof">
-    <Terminal title="on your host: ci push asks" source={{ kind: "recorded", note: `Real ci push output, trimmed: ${asked}` }} lines={askedPush} />
-    <Window title="or its link, in Cloudflare's dashboard" light play={false} source={{ kind: "recorded", note: `The same waiting run: ${asked}` }}>
-      {/* Not said until tried: Send approves, the payload "no" rejects. */}
-      <img class="dashboard" src={dashboard.src} width={dashboard.width / 2} height={dashboard.height / 2} loading="lazy" alt="Cloudflare's Send Event dialog, its event type already filled in: approve-deploy-742806a5" />
-    </Window>
-  </div>
+<h2 class="chapter" id="speed">Reuse <em>Don't start over.</em></h2>
+
+<Section id="nothing-changed" wide kicker="git push" title="Nothing your checks read changed? Nothing runs."
+  docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
+  <Terminal title="two pushes to main, dependencies unchanged" labels="always" source={{ kind: "illustration", note: "Draft: the host's push messages; commits and times come from a recorded run" }} panes={[
+    { label: "README.md changed: no check, no Container", lines: [
+      "$ git commit -am \"docs: Say how it deploys\"",
+      "$ git push",
+      { text: "remote: effect-ci: ✓ ▒▒▒: checks passed, nothing they read changed (▒▒▒)", mark: true },
+      "remote: effect-ci: ✓ main → ▒▒▒ (▒▒▒)",
+    ] },
+    { label: "src/port.ts changed: the checks that read it", tone: "github", lines: [
+      "$ git commit -am \"feat: Change the port\"",
+      "$ git push",
+      "remote: effect-ci: checking ▒▒▒ on main (▒▒▒)",
+      "remote: effect-ci: ✓ lint: passed",
+      "remote: effect-ci: ✓ build: passed",
+      "remote: effect-ci: ✓ main → ▒▒▒ (▒▒▒)",
+    ] },
+  ]} />
 </Section>
 
-<Section id="swappable-layers" wide kicker="Built on Effect" title="Approvals ask in your terminal. One line moves them to Slack."
-  docs={{ label: "Approve in Slack: the notifications example", href: "/examples/notifications/" }}>
-  <Approvals code={approvalLayers} />
+<Section id="supersede" wide kicker="Supersede" title="A new commit doesn't have to restart every check."
+  docs={{ label: "Keep unaffected checks running", href: "/examples/supersede-by-inputs/" }}>
+  <ul class="explain" slot="pitch">
+    <li><b>▸</b>Two commits land while test runs. Each changes only <code>test/</code>.</li>
+    <li><b>↺</b>Effect CI restarts test and keeps lint's pass: here, lint didn't read <code>test/</code>.</li>
+  </ul>
+  <Terminal title="three commits on a branch, one run" source={{ kind: "recorded", note: "Local ci run -v" }} lines={supersedeEffect} />
+</Section>
+
+<Section id="parallel-tests" wide kicker="Split checks" title="Split tests into shards. Each gets its own Container."
+  docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
+  <Code code={shardCode} lang="ts" meta='title=".agents/ci.ts"' />
+</Section>
+
+<h2 class="chapter" id="approvals">In the loop <em>A human or an agent, asked where they already are.</em></h2>
+
+<Section id="ask" wide title="Nothing ships until someone says yes."
+  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
+  <p slot="pitch">This run waits for you. Answer it in the terminal, in Cloudflare's dashboard, <a href="/examples/notifications/">in Slack</a> or on your phone.</p>
+  <Approvals />
 </Section>
 
 <Section id="agent-output" wide kicker="Agent output" title="Humans get a prompt. Agents get JSON and the next command."
@@ -522,7 +364,7 @@ const eventRuns = [
   ]} />
 </Section>
 
-<h2 class="chapter" id="green-main"><span>05</span> Protected <code>main</code> <em>Only verified commits land.</em></h2>
+<h2 class="chapter" id="green-main">Protected <code>main</code> <em>Only verified commits land.</em></h2>
 
 <Section id="protected-main" wide kicker="On by default" title="Branches can fail. `main` is protected and queued by default."
   docs={{ label: "Push to your host: land on main", href: "/packages/cli/#land-on-main" }}>
@@ -579,6 +421,8 @@ const eventRuns = [
   ]} />
 </Section>
 
+<h2 class="chapter" id="secrets">Secrets <em>Each one goes only where it's needed.</em></h2>
+
 <Section id="least-privilege" wide kicker="Least privilege" title="A secret reaches one check, and only the commands after it."
   docs={{ label: "The test that proves it", href: lpTest }}>
   <ul class="explain" slot="pitch">
@@ -617,20 +461,20 @@ const eventRuns = [
   ]} />
 </Section>
 
-<h2 class="chapter" id="zero-config-chapter"><span>06</span> Zero config <em>package.json, Vite+, Turborepo, caching.</em></h2>
+<h2 class="chapter" id="zero-config-chapter">Zero config <em>package.json, Vite+, Turborepo, caching.</em></h2>
 
-<Section id="zero-config" wide kicker="package.json" title="Your package.json is the CI config."
+<Section id="zero-config" wide title="Your `package.json` is the CI config. Delete the rest."
   docs={{ label: "Run without a workflow", href: "/examples/zero-config/" }}>
-  <Ide title="the same app, no ci.ts" source={{ kind: "recorded", note: "Real ci list output. ci.yml: illustration" }}
-    effect={{ file: "package.json", code: baselineScripts, lang: "json", lines: [
+  <Ide title="an app with no ci.ts" source={{ kind: "recorded", note: "Real ci list output" }}
+    files={[{ name: "package.json", code: baselineScripts, lang: "json" }]}
+    terminals={[{ lines: [
       "$ ci list",
       "Workflow: my-app",
       "Run commands:",
       "  ci run build",
       "  ci run lint",
       "  ci run test",
-    ] }}
-    github={{ file: ".github/workflows/ci.yml", code: baselineYaml, lang: "yaml" }} />
+    ] }]} />
 </Section>
 
 <Section id="monorepos" wide kicker="Vite+ and Turborepo" title="Monorepos too. Independent packages run at once."
@@ -688,14 +532,23 @@ const eventRuns = [
   ]} />
 </Section>
 
-<h2 class="chapter" id="cloudflare"><span>07</span> Powered by Cloudflare <em>Your host, on your account.</em></h2>
+<h2 class="chapter" id="events">Events <em>A loop, not a line.</em></h2>
 
-<Section id="self-host" wide kicker="Self-hosted" title="One host on your Cloudflare account. Every piece is a Cloudflare product."
-  docs={{ label: "Self-hosting guide", href: "/apps/effect-ci/self-host/" }}>
-  <CloudflareHub />
-  <ul class="explain">
-    <li><b>⏸</b> A monthly budget for Containers, on by default. Once it's used, new pushes are refused: <code>ci setup --budget</code> changes it.</li>
+<Section id="flywheel" wide kicker="CI.on" title="CI is a flywheel, not a pipeline."
+  docs={{ label: "A workflow for any event", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }}>
+  <ul class="explain" slot="pitch">
+    <li><b>▸</b> Push work runs only on pushes.</li>
+    <li><b>○</b> An event with no handler starts nothing.</li>
+    <li><b>✓</b> A flag or alert handler runs only code that landed on <code>main</code>.</li>
+    <li><b>↺</b> Each delivery runs once. A retried delivery doesn't run twice.</li>
   </ul>
+  <div class="split-proof">
+    <Code code={eventRouting.slice(eventRouting.indexOf("export default"))} lang="ts" meta='title=".agents/ci.ts"' />
+    <Window title="one ci.ts, every event" light play={false} source={{ kind: "illustration", note: "Each stop is a key of CI.on in this ci.ts; dashed ones reach the host next" }}>
+      <Flywheel stops={flywheelStops} spokes={flywheelSpokes} />
+    </Window>
+  </div>
+  <Terminal title="one ci.ts, four events" source={{ kind: "recorded", note: "Local ci run of examples/event-routing; the slack_reaction event has no handler, so nothing runs", href: "https://github.com/ericclemmons/effect-ci/tree/main/examples/event-routing" }} lines={eventRuns} />
 </Section>
 
 </div>
@@ -703,14 +556,18 @@ const eventRuns = [
 <style>
   .chapters { margin-top: 1rem; }
   .chapter { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .9rem; margin: 4.5rem 0 0; padding-bottom: .25rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.1; letter-spacing: -.025em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
-  .chapter span { font: 600 .9rem/1 var(--nb-font-mono, ui-monospace, monospace); color: #f38020; letter-spacing: 0; }
   .chapter em { font-style: normal; font-weight: 500; color: var(--nb-muted-foreground); font-size: .6em; letter-spacing: -.01em; }
   .chapters :global(.nb-code-figure) { margin: 0; }
-  .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; max-height: 20rem; overflow: auto; }
+  .chapters :global(pre.astro-code) { margin: 0; font-size: .78rem; overflow: visible !important; white-space: pre-wrap !important; overflow-wrap: anywhere; }
+  .chapters :global(pre.astro-code :is(code, code *)) { white-space: inherit !important; }
+  .chapters :global(pre.astro-code code) { width: auto !important; }
+  .chapters :global(.nb-code-copy) { display: none; }
   /* Skim rule: no red or green. github-light/dark color keywords red and YAML keys green;
      on this page keywords are orange and keys gray. */
   .chapters :global(.astro-code span[style*="--shiki-light:#D73A49"]) { --shiki-light: #c2620c !important; --shiki-dark: #ffa552 !important; }
   .chapters :global(.astro-code span[style*="--shiki-light:#22863A"]) { --shiki-light: #57606a !important; --shiki-dark: #9da7b3 !important; }
+  .wow { margin: 5rem 0 0; }
+  .wow h2 { margin: 0 0 1.2rem; font-size: clamp(1.8rem, 3.6vw, 2.7rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
   .matrix { margin: 4rem 0 0; padding-top: 2.5rem; border-top: 1px solid var(--nb-border); }
   .matrix h2 { margin: 0 0 1.2rem; font-size: clamp(1.4rem, 2.6vw, 1.9rem); line-height: 1.15; letter-spacing: -.02em; font-weight: 700; color: var(--nb-foreground); text-wrap: balance; }
   .rows { display: grid; border: 1px solid var(--nb-border); border-radius: 12px; overflow: hidden; }
@@ -728,13 +585,14 @@ const eventRuns = [
   .row small { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
   .row small em { font-style: normal; font-size: .74rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); }
   @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: .3rem; } .row.head { display: none; } }
-  .dashboard { display: block; width: min(20rem, 100% - 1.6rem); height: auto; margin: .8rem auto; border-radius: 10px; border: 1px solid var(--nb-border); }
+  .gap { margin: 0; padding: 3rem 1.5rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); text-align: center; font-size: .9rem; color: var(--nb-muted-foreground); }
   .explain { margin: 0; padding: 0; list-style: none; display: grid; gap: .7rem; }
   .explain li { position: relative; padding-left: 1.8rem; font-size: .95rem; line-height: 1.5; color: var(--nb-foreground); }
   .explain b { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; color: #f38020; font-weight: 700; }
   .explain code { font-size: .85em; padding: .05rem .3rem; border-radius: 4px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
   .split-proof { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: .9rem; align-items: start; }
   @media (max-width: 900px) { .split-proof { grid-template-columns: minmax(0, 1fr); } }
+  .wow h2 code { font-size: .92em; letter-spacing: -.06em; background: none; padding: 0; }
   .chapter code { font-size: .9em; padding: 0 .2em; border-radius: 6px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
   .events[hidden] { display: none; }
   .events { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
@@ -742,10 +600,6 @@ const eventRuns = [
   .tabs button { all: unset; cursor: pointer; display: grid; gap: .15rem; padding: .45rem .8rem; border: 1px solid var(--nb-border); border-radius: 8px; font-size: .86rem; font-weight: 600; color: var(--nb-muted-foreground); }
   .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
   .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
-  .why-now { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; margin: 2.2rem 0 0; padding: 0; list-style: none; font-size: .86rem; }
-  .why-now a { color: var(--nb-muted-foreground); text-decoration: none; }
-  .why-now a:hover { color: var(--nb-foreground); }
-  .why-now b { font-size: 1.35rem; font-weight: 750; letter-spacing: -.02em; color: #e0700f; }
 
   .lp { margin: 0; padding: .4rem 0; list-style: none; display: grid; }
   .lp li { display: grid; grid-template-columns: minmax(0, 1fr) auto 6.5rem; gap: .8rem; align-items: baseline; padding: .5rem .9rem; font-size: .8rem; color: var(--nb-muted-foreground); }

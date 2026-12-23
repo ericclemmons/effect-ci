@@ -5,7 +5,7 @@
 // left, typical CI (GitHub Actions) on the right.
 import Bars, { type Bar } from "./Bars.astro"
 type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
-interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
+interface Props { id: string; kicker?: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
 const { id, kicker, title, stat, docs } = Astro.props
 // `main` in a title is a branch name: backticks render as code.
 const parts = title.split("`")
@@ -14,7 +14,7 @@ const wide = Astro.props.wide || compare
 ---
 <section class:list={["feature", { wide, compare }]} id={id} aria-labelledby={`${id}-title`}>
   <div class="copy">
-    <p class="kicker">{kicker}</p>
+    {kicker && <p class="kicker">{kicker}</p>}
     <div class="head">
       <h3 id={`${id}-title`}>{parts.map((part, i) => i % 2 ? <code>{part}</code> : part)}</h3>
       {docs && <a class="docs" href={docs.href} title={docs.label} aria-label={`Docs: ${docs.label}`}>Docs →</a>}

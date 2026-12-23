@@ -1,0 +1,134 @@
+---
+// The same change, raced: GitHub Actions and ci.ts on one clock, one tab per step of the
+// development cycle. Every bar is a job or a check, its segments the steps that really ran,
+// from a measured file (race.ts). The replay is faster than the runs, and says how much.
+import Window from "./Window.astro"
+import TabBar from "./TabBar.astro"
+import { doing, lanes, races } from "./race"
+interface Props { example: string }
+const { example } = Astro.props
+const tabs = races(example)
+const nice = (span: number) => [1, 2, 5, 10, 20, 30, 60, 120, 300].find(step => span / step <= 6) ?? 600
+const kinds = [["wait", "waits"], ["machine", "sets up the machine"], ["install", "installs"], ["work", "your checks"]] as const
+const drawn = tabs.map(tab => {
+  if (!tab.result) return { ...tab, sides: [], span: 0, speed: 1, ticks: [] as number[] }
+  const { github, effectCi } = tab.result.sides
+  const span = Math.max(github.total ?? 0, effectCi.total ?? 0)
+  const speed = Math.max(1, Math.round(span / 7)), tick = nice(span)
+  return { ...tab, span, speed, ticks: Array.from({ length: Math.floor(span / tick) + 1 }, (_, i) => i * tick),
+    sides: [{ tone: "github", ...github }, { tone: "effect", ...effectCi }] }
+})
+const eventsFile = (result: { example: string; step: string }) => `/race/${result.example}/${result.step}.effect-ci.ndjson`
+---
+{drawn.length > 0 && <Window title="GitHub Actions and ci.ts on one clock" light play={false} class="race">
+  <div data-tabs>
+    <TabBar label="Step of the development cycle" tabs={drawn} />
+    <div class="stack" data-stack>
+    {drawn.map((tab, i) => <div class="panel" data-tab-panel={tab.id} data-off={i > 0 ? "" : undefined} data-play={tab.result ? "" : undefined}>
+      {!tab.result ? <p class="none">Not measured yet.</p> : <>
+        <div class="top">
+          <p>{tab.result.change}</p>
+          <button type="button" class="replay" data-replay-btn>↻ Replay</button>
+        </div>
+        {tab.result.sample && <p class="sample"><b>Sample data.</b> {tab.result.note?.replace(/^Sample\. /, "")}</p>}
+        {tab.sides.map(side => <section class:list={["side", side.tone]} aria-label={`${side.label}: ${side.total ? `${side.total.toFixed(1)} seconds, ${side.status}` : "not measured yet"}`}>
+          <div class="head">
+            <h4>{side.label}</h4>
+            {side.total === undefined ? <p class="doing">Not measured yet</p> : <>
+              <p class="doing" aria-hidden="true">
+                {doing(side).map(said => <span data-at={said.from * 1000 / tab.speed} data-until={said.to * 1000 / tab.speed} data-pending>{said.text}</span>)}
+                <span data-at={side.total * 1000 / tab.speed}>{side.link || (side.tone === "effect" && !tab.result!.sample)
+                  ? <a href={side.tone === "effect" ? eventsFile(tab.result!) : side.link}>{side.tone === "effect" ? "Every event of this run" : "Open this run"}</a>
+                  : side.status}</span>
+              </p>
+              <p class="clock"><b data-clock={side.total} data-speed={tab.speed} data-stopped>{side.total.toFixed(1)}</b> s</p>
+            </>}
+          </div>
+          {side.total !== undefined && <ul>
+            {lanes(side).map(lane => <li>
+              <span class="lane">{lane.name}{lane.result && <small>{lane.result}</small>}</span>
+              <span class="track">{lane.rows.filter(row => row.end > row.start).map(row => {
+                const width = (row.end - row.start) / tab.span * 100, name = row.how === "waited" ? row.detail ?? "waits" : row.name.replace(/^Run /, "")
+                return <i class={row.how === "ran" ? row.kind : row.how} style={`left:${row.start / tab.span * 100}%;width:${width}%`}
+                  title={`${row.name}: ${(row.end - row.start).toFixed(1)} s${row.detail ? `, ${row.detail}` : ""}${row.machine ? ` (${row.machine})` : ""}`}
+                  data-start={row.start * 1000 / tab.speed} data-end={row.end * 1000 / tab.speed}>{width * 8.5 > name.length * 6.7 + 12 && <span>{name}</span>}</i>
+              })}{lane.rows.at(-1)?.how === "reused" && <em data-at={lane.rows.at(-1)!.end * 1000 / tab.speed} style={`left:${lane.rows.at(-1)!.end / tab.span * 100}%`}>reused, same files</em>}</span>
+            </li>)}
+          </ul>}
+          {side.setup && <p class="setup">{side.setup}</p>}
+        </section>)}
+        <div class="axis" aria-hidden="true"><span class="lane"></span><span class="track">{tab.ticks.map(tick => <i style={`left:${tick / tab.span * 100}%`}>{tick} s</i>)}</span></div>
+        <div class="foot">
+          <ul class="legend">{kinds.map(([kind, label]) => <li><i class={kind === "wait" ? "waited" : kind}></i>{label}</li>)}</ul>
+          <p>{tab.speed > 1 && `Replayed ${tab.speed}× faster. `}{tab.result.source}, {tab.result.sample ? "" : `effect-ci ${tab.result.versions.effectCi}, `}{tab.result.date.slice(0, 10)}, {tab.result.sample ? "" : "one real run each, "}dependencies unchanged{[...tab.result.runs.skipped ?? [], ...tab.result.runs.repeats ?? []].map(left => `. Not shown: a run of ${tab.result!.sides[left.side].label}, ${left.reason}`)}</p>
+        </div>
+      </>}
+    </div>)}
+    </div>
+  </div>
+</Window>}
+
+<style>
+  .stack { display: grid; }
+  .panel { grid-area: 1 / 1; min-width: 0; padding: 1.1rem 1.2rem 1.2rem; display: grid; align-content: start; gap: 1.1rem; }
+  /* Every step takes the same room: a tab never makes the page jump. */
+  .panel[data-off] { visibility: hidden; }
+  p, h4, ul { margin: 0; padding: 0; list-style: none; }
+  .none { align-self: center; justify-self: center; font-size: .95rem; color: var(--nb-muted-foreground); }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; font-size: .82rem; }
+  .top p { min-width: 0; font-size: .95rem; color: var(--nb-foreground); }
+  .replay { all: unset; flex: none; cursor: pointer; font: 500 .74rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .replay:hover { color: var(--nb-foreground); }
+  .replay:focus-visible { outline: 2px solid #f38020; outline-offset: 4px; }
+  .sample { padding: .55rem .8rem; border-radius: 6px; font-size: .84rem; line-height: 1.45; color: var(--nb-foreground); background: repeating-linear-gradient(-45deg, color-mix(in oklab, #f38020 16%, transparent) 0 10px, color-mix(in oklab, #f38020 8%, transparent) 10px 20px); }
+  .side { display: grid; gap: .35rem; }
+  .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 1rem; }
+  h4 { font-size: 1.05rem; font-weight: 700; color: var(--nb-foreground); }
+  .doing { display: grid; font: .78rem/1.3 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .doing span { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doing [data-pending] { visibility: hidden; }
+  .doing a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  .doing a:hover { color: var(--nb-foreground); }
+  .clock { font-size: 1rem; color: var(--nb-muted-foreground); }
+  .clock b { font-size: 2.1rem; line-height: 1; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .effect .clock b[data-stopped] { color: #d2650a; }
+  .side ul { display: grid; gap: .3rem; }
+  .side li, .axis { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); align-items: center; }
+  .lane { font: .76rem/1.25 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); overflow-wrap: anywhere; padding-right: .5rem; }
+  .lane small { display: block; font-size: .92em; color: var(--nb-foreground); }
+  .track { position: relative; height: 1.7rem; background: color-mix(in oklab, var(--nb-foreground) 4%, transparent); }
+  .track i { position: absolute; inset-block: 0; min-width: 2px; font-style: normal; overflow: hidden; box-shadow: inset -1px 0 0 var(--nb-background); clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); }
+  .track em { position: absolute; padding-left: .5rem; font: 500 .7rem/1.7rem var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); white-space: nowrap; }
+  .track em[data-pending] { visibility: hidden; }
+  .track i span { position: absolute; inset: 0; padding: 0 .45rem; font: 500 .7rem/1.7rem var(--nb-font-mono, ui-monospace, monospace); white-space: nowrap; }
+  /* GitHub in grays, Effect CI in orange; darker is closer to your own checks. */
+  .side, .legend { --c: var(--nb-foreground); }
+  .effect { --c: #f38020; }
+  .machine, .other { background: color-mix(in oklab, var(--c) 20%, var(--nb-background)); color: var(--nb-foreground); }
+  .install { background: color-mix(in oklab, var(--c) 42%, var(--nb-background)); color: var(--nb-foreground); }
+  .work { background: color-mix(in oklab, var(--c) 82%, var(--nb-background)); color: var(--nb-background); }
+  .effect .work { background: #f38020; color: #1a0e02; }
+  .waited { background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--c) 26%, transparent) 0 2px, transparent 2px 7px); color: var(--nb-muted-foreground); }
+  .track .waited span { right: auto; padding-right: .45rem; background: var(--nb-background); }
+  .reused { border: 1.5px solid var(--c); color: var(--nb-foreground); }
+  .setup { padding-left: 6.5rem; font-size: .76rem; color: var(--nb-muted-foreground); }
+  .axis .track { height: 1rem; background: none; }
+  .axis .track i { clip-path: none; overflow: visible; white-space: nowrap; box-shadow: none; font: .7rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
+  .axis { margin-top: -.7rem; }
+  .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; font-size: .76rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .foot p { flex: 1 1 20rem; text-align: right; }
+  .legend { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; }
+  .legend li { display: flex; align-items: center; gap: .4rem; }
+  .legend i { width: 1rem; height: .7rem; }
+  @media (max-width: 760px) {
+    .panel { padding: 1rem .9rem; }
+    .head { grid-template-columns: minmax(0, 1fr) auto; gap: .1rem 1rem; }
+    .doing { grid-row: 2; grid-column: 1 / -1; }
+    .side li, .axis { grid-template-columns: 4.4rem minmax(0, 1fr); }
+    .setup { padding-left: 0; }
+    .track em { position: absolute; padding-left: .5rem; font: 500 .7rem/1.7rem var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); white-space: nowrap; }
+  .track em[data-pending] { visibility: hidden; }
+  .track i span { display: none; }
+    .foot p { text-align: left; }
+  }
+</style>

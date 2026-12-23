@@ -1,0 +1,235 @@
+{
+  "format": 1,
+  "sample": true,
+  "note": "Sample. effect-ci: the local host on a Mac (scripts/examples.ts --lifecycle, effect-ci packed from this commit), not a Cloudflare host. GitHub: a stored push run from an earlier round (push 3), not this step's own event.",
+  "example": "vite-react-cloudflare",
+  "step": "affects-nothing",
+  "change": "Push one line in README.md to it",
+  "source": "examples/vite-react-cloudflare @ f81c95ef",
+  "date": "2026-12-23T04:06:21.757Z",
+  "versions": {
+    "effectCi": "packed from this commit"
+  },
+  "runs": {
+    "count": 1,
+    "shown": {
+      "github": "only run",
+      "effectCi": "first warm run"
+    }
+  },
+  "sides": {
+    "github": {
+      "label": "GitHub Actions",
+      "status": "passed",
+      "total": 21,
+      "rows": [
+        {
+          "name": "Waits for a runner",
+          "group": "build",
+          "start": 1,
+          "end": 6,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "build",
+          "start": 7,
+          "end": 8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "build",
+          "start": 8,
+          "end": 8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run voidzero-dev/setup-vp@v1.23.1",
+          "group": "build",
+          "start": 8,
+          "end": 19,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run vp run build",
+          "group": "build",
+          "start": 19,
+          "end": 21,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "group": "build",
+          "start": 21,
+          "end": 21,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "build",
+          "start": 21,
+          "end": 21,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "build",
+          "start": 21,
+          "end": 21,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Waits for a runner",
+          "group": "lint",
+          "start": 1,
+          "end": 6,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "lint",
+          "start": 7,
+          "end": 7,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "lint",
+          "start": 7,
+          "end": 8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run voidzero-dev/setup-vp@v1.23.1",
+          "group": "lint",
+          "start": 8,
+          "end": 18,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run vp run lint",
+          "group": "lint",
+          "start": 18,
+          "end": 18,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "group": "lint",
+          "start": 18,
+          "end": 18,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "lint",
+          "start": 18,
+          "end": 19,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "lint",
+          "start": 19,
+          "end": 19,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        }
+      ],
+      "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job"
+    },
+    "effectCi": {
+      "label": "ci.ts",
+      "status": "passed",
+      "total": 8.4,
+      "rows": [
+        {
+          "name": "works out the checks",
+          "group": "",
+          "start": 0,
+          "end": 0.1,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "Worker"
+        },
+        {
+          "name": "lint: same files as before, reused",
+          "group": "lint",
+          "start": 0.1,
+          "end": 0.2,
+          "status": "passed",
+          "how": "reused",
+          "kind": "other",
+          "machine": "local host on a Mac"
+        },
+        {
+          "name": "build: installs",
+          "group": "build",
+          "start": 0.3,
+          "end": 1.2,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "local host on a Mac"
+        },
+        {
+          "name": "build: runs",
+          "group": "build",
+          "start": 1.2,
+          "end": 8.4,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "local host on a Mac"
+        }
+      ]
+    }
+  }
+}

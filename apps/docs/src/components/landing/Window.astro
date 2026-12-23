@@ -3,14 +3,15 @@
 // (play.client.ts). `split`: two panes side by side, Effect CI left, GitHub right,
 // stacked on narrow screens. `light`: the frame follows the site theme (white in light
 // mode), for editors and chat; terminals inside stay dark.
+// `gate`: the replay waits there (ms) until the reader answers (play.client.ts).
 // `source`: where the panel comes from, as an icon in the title bar. "recorded": a real run
 // or real CLI output, linked to where it was measured; "illustration": hand-written.
 export type Source = { kind: "recorded" | "illustration"; href?: string; note?: string }
-interface Props { title: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source }
-const { title, split = false, play = true, light = false, source } = Astro.props
+interface Props { title: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number }
+const { title, split = false, play = true, light = false, source, gate } = Astro.props
 const Src = source?.href ? "a" : "span"
 ---
-<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined}>
+<figure class:list={["window", Astro.props.class, { split, light }]} data-play={play ? "" : undefined} data-gate={gate}>
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="title">{title}</span>

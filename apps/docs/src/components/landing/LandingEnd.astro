@@ -1,7 +1,22 @@
 ---
-// The way into the docs. Trying it lives at the top of the page (LandingHero's #try-it).
+// The end of the page: try it, then the way into the docs.
+import { Tabs, TabItem } from "@/components/ui/tabs"
 ---
 <section class="end" aria-label="Next steps">
+  {/* Try it: runs locally, no server, no account; works in a repository with no CI yet. */}
+  <div class="try" id="try-it">
+    <div>
+      <h2>Try it on your own repository.</h2>
+      <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
+    </div>
+    <Tabs>
+      {["npm i -g cf effect-ci", "pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
+        <TabItem label={install.split(" ")[0]}>
+          <pre aria-label="Try it"><span class="dim">$</span> {install}{"\n"}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
+        </TabItem>
+      ))}
+    </Tabs>
+  </div>
   <div class="cta">
     <a class="primary" href="/walkthrough/">Start the walkthrough</a>
     <a href="/examples/features/">Every feature</a>
@@ -10,6 +25,13 @@
 </section>
 
 <style>
+  .try { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.5rem; align-items: center; margin: 0 0 2.5rem; padding: 1.3rem 1.4rem; border-radius: 14px; background: var(--nb-card, var(--nb-background)); }
+  .try h2 { margin: 0 0 .35rem; font-size: 1.15rem; letter-spacing: -.01em; font-weight: 700; color: var(--nb-foreground); }
+  .try p { margin: 0 0 .9rem; font-size: .9rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .try pre { margin: 0; padding: .8rem 1rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .84rem/1.7 var(--nb-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; min-height: 7rem; }
+  .try .dim { color: #5d6776; }
+  .try > :global(*) { min-width: 0; }
+  @media (max-width: 760px) { .try { grid-template-columns: minmax(0, 1fr); } }
   .end { margin: 3rem 0 2rem; }
   .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }
   .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
