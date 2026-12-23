@@ -294,6 +294,9 @@ const pushThroughHost = async (options: {
   await reportPush(options, result, began)
 }
 
+/** The host's words for how a run it followed ended. */
+const verdictOf = ({ lines }: PushResult) => lines.filter(line => /^(?:[✓✗] .*: checks (?:passed|failed)|↷ .*: (?:replaced|superseded) by )/.test(line)).at(-1)
+
 /** What a push says once its runs ended, or wait for a person: its result, for a reader and as JSON. */
 const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "root" | "format" | "connection" | "revision" | "branch" | "alongside"> & { readonly command: "push" | "merge" | "approve" | "reject" },
   result: PushResult, began: number, answer?: object) => {
@@ -308,7 +311,7 @@ const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "
   if (format === "text" && run.id && !answer) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
   const last = result.checks?.last
   /** How the run ended, in the host's words: none while it waits for another answer. */
-  const verdict = answer && result.lines.filter(line => /^[✓✗] .*: checks (passed|failed)/.test(line)).at(-1)
+  const verdict = answer && verdictOf(result)
   const facts = { command, branch, revision, ...answer, ...(verdict ? { verdict } : {}), ...runJson(run), ...(result.checks?.notes ? { notes: result.checks.notes } : {}), ...(last ? { last } : {}) }, more = run.id ? { more: `ci profile ${run.id} --format=json` } : {}
   const approvals = result.approvals.length ? { approvals: result.approvals } : {}
   // This commit has no verdict of its own: not a pass, though nothing failed.
@@ -319,6 +322,10 @@ const reportPush = async (options: Pick<Parameters<typeof pushThroughHost>[0], "
     throw new CliFailure(result.lines.length ? "CI_WORKFLOW_FAILED" : "CI_REMOTE_FAILED",
       result.lines.length ? ExitCode.workflowFailure : ExitCode.providerUnavailable, message, { lines: result.lines, ...approvals }, { ...facts, ...more })
   }
+  // An answer's exit code is the run's: without a result, it is not a pass.
+  if (answer && !verdict)
+    throw new CliFailure("CI_RUN_UNFINISHED", ExitCode.workflowFailure, `${revision.slice(0, 7)} on ${branch} ${result.approvals.length ? `waits for another answer: ${result.approvals.map(({ title }) => title).join(", ")}`
+      : "hasn't ended yet, so whether it passes isn't known. The same command follows it again"}`, { lines: result.lines, ...approvals }, { ...facts, ...more })
   const overBudget = await budgetsAfterPush(root, connection, result.lines)
   if (format === "text") for (const failure of overBudget ?? []) console.error(`effect-ci: ✗ budget: ${failure}`)
   if (format === "json") console.log(JSON.stringify({ schemaVersion: 2, ok: true, ...facts, ...approvals, ...(overBudget?.length ? { overBudget } : {}), ...more }))
@@ -655,7 +662,7 @@ const runAnswer = async (command: "approve" | "reject", input: ReadonlyArray<str
   if (values.help) return console.log(`Usage: ci ${command} [<commit>[.<question>]] [--branch <branch>] [--to <git remote>] [--format=text|json]
 
 Pass on a person's ${command === "approve" ? "yes" : "no"} to the question a commit's run waits on, then follow the run
-to its end: exit 1 when it fails. The push that asked prints the command, such as
+to its end: exit 0 only when it passed. The push that asked prints the command, such as
 ci ${command} 7b3e19d.3fa92c. Without the question it answers nothing and lists the commands
 of those that wait. The commit's run on the protected branch comes first, then the
 checked-out branch's; --branch names another.`)
@@ -697,7 +704,8 @@ checked-out branch's; --branch names another.`)
       if (!ok && !late) throw new CliFailure("CI_REMOTE_FAILED", ExitCode.providerUnavailable, `Could not record the answer (${status}): ${title} still waits`)
       return ok ? { answered: { decision, title, stepId }, note: `${decision === "approved" ? "Approved" : "Rejected"}: ${title} for ${short} on ${branch}` } : { answered: null, note: `${title} for ${short} on ${branch}: ${late}` }
     }
-    const result = await gitPush(root, target, [`HEAD:refs/effect-ci/follow/${branch}/${revision}`], env, false, undefined, true, { signal: stop.signal, line: line => {
+    const shown = new Set<string>()
+    const follow = () => gitPush(root, target, [`HEAD:refs/effect-ci/follow/${branch}/${revision}`], env, false, undefined, true, { signal: stop.signal, line: line => {
       const id = line.match(/: run https?:\/\/\S+\/runs\/([A-Za-z0-9_-]+)$/)?.[1]
       if (id && !answering) {
         answering = answer(id)
@@ -708,13 +716,18 @@ checked-out branch's; --branch names another.`)
           held.splice(0).forEach(show)
         }, () => stop.abort())
       }
-      show(line)
+      // Followed again, the run says everything again.
+      if (!shown.has(line)) { shown.add(line); show(line) }
     } })
+    let result = await follow()
     if (!answering) {
       if (result.lines.length || result.notFound) return reportPush({ root, format, connection, command, revision, branch }, result, began, {})
       continue
     }
-    return reportPush({ root, format, connection, command, revision, branch }, result, began, await answering)
+    const answered = await answering
+    // The host stops following a run that only waits for a person, also when the answer was still on its way.
+    for (let again = 0; again < 10 && result.status === 0 && !verdictOf(result) && (!result.approvals.length || result.approvals.some(({ asked }) => asked?.code === code)); again++) result = await follow()
+    return reportPush({ root, format, connection, command, revision, branch }, result, began, answered)
   }
   throw new CliFailure("CI_RUN_NOT_FOUND", ExitCode.workflowFailure, `${short} has no run on ${branches.join(" or ")}. Name the branch it was pushed to: ci ${command} ${short} --branch <branch>`)
 }

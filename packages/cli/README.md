@@ -531,7 +531,7 @@ Approved: Ship it? for 99e6ae4 on main
 ✓ 99e6ae4 on main: checks passed
 ```
 
-It uses your sign-in to the host, follows the run to its end, and exits 1 when that fails.
+It uses your sign-in to the host, follows the run to its end, and exits 0 only when the run passed: not when it still waits for another answer.
 The push prints the command: the commit, and the one question it answers. So a late yes never
 answers another question. `ci approve` alone answers nothing, and lists the command of each question
 that `HEAD` waits on.
