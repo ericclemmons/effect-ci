@@ -60,7 +60,7 @@ test("monorepo parent keeps its segmented bar for validation and actual main dep
     const steps = progressSteps({ trigger, ref });
     const card = new RunCard({ instanceId: "fixture", repository: "owner/repo", revision: "a".repeat(40) }, { progressSteps: steps });
     const initial = card.render({ statusOnly: true }).text;
-    assert.match(initial, new RegExp(`${"▱".repeat(total)} 0/${total}$`));
+    assert.match(initial, new RegExp(`${"▱".repeat(Math.min(total, 15))} 0/${total}$`));
     const seen = new Set<string>();
     const runningFrames: string[] = [];
     const result = await CI.runPromise(workflow, {
@@ -80,7 +80,7 @@ test("monorepo parent keeps its segmented bar for validation and actual main dep
     assert.equal(steps.length, total);
     assert.ok(runningFrames.length > 0);
     assert.ok(runningFrames.every(frame => /[▰▱]/.test(frame) && !/steps? done/.test(frame)));
-    assert.match(card.render({ statusOnly: true }).text, new RegExp(`${"▰".repeat(total)} ${total}/${total}$`));
+    assert.match(card.render({ statusOnly: true }).text, new RegExp(`${"▰".repeat(Math.min(total, 15))} ${total}/${total}$`));
     const details = JSON.stringify(card.renderDetails().blocks);
     assert.match(details, /"type":"table"/);
     assert.doesNotMatch(details, /complete/);

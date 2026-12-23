@@ -28,7 +28,7 @@ text of `ci.ts`, so a message never runs a step's code. A step the text doesn't 
 such as one in a loop, joins the list when it starts:
 
 ```text
-∗ notifications · Ship it? · Awaiting review · 2 steps done
+∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
 1. ✅ lint
 2. ✅ build

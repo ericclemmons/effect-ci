@@ -158,10 +158,10 @@ test("Slack gets one message: progress, source, the step list and a waiting ques
   assert.ok(calls.every(({ auth }) => auth === "Bearer xoxb-test"))
   // One message, posted once and then updated. Nothing in a thread.
   assert.deepEqual({ method: calls[0]?.method, channel: calls[0]?.body.channel, text: calls[0]?.body.text },
-    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing" })
+    { method: "chat.postMessage", channel: "#deploys", text: "► ci · Preparing · ▱▱▱▱ 0/4" })
   assert.ok(calls.slice(1).every(({ method, body }) => method === "chat.update" && body.channel === "C0DEPLOYS" && body.ts === "1765900000.000100"))
   assert.ok(calls.every(({ body }) => !("thread_ts" in body)))
-  assert.ok(calls.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · 2 steps done"))
+  assert.ok(calls.some(({ body }) => body.text === "∗ ci · Ship it? · Awaiting review · ▰▰▱▱ 2/4"))
   // While it waits: the step list, the question and its buttons.
   assert.equal(updates.length, 1)
   const shown = updates[0]!.split("\n")
@@ -176,7 +176,7 @@ test("Slack gets one message: progress, source, the step list and a waiting ques
       { type: "button", text: { type: "plain_text", text: "Reject" }, style: "danger", url: "https://approve.example/approvals/no?via=slack" },
     ] })
   assert.deepEqual(calls.at(-1)!.body.blocks, [
-    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · 4 steps done*", verbatim: true } },
+    { type: "section", text: { type: "mrkdwn", text: "*✓ ci · deploy · ▰▰▰▰ 4/4*", verbatim: true } },
     { type: "context", elements: [{ type: "mrkdwn", verbatim: true, text:
       `<https://github.com/acme/shop|acme/shop>@<https://github.com/acme/shop/commit/${sha}|0123456> • <https://github.com/acme/shop/actions/runs/42|Dashboard>` }] },
     { type: "section", text: { type: "mrkdwn", text: "1. ✅ lint\n2. ✅ build\n3. ✅ Ship it? by eric — approved\n4. ✅ deploy\n", verbatim: true } },
@@ -189,12 +189,15 @@ test("the Slack step list shows what is still to come, two questions of a run, w
     yield* (yield* source.checkout()).exec(command)
   })
   const all: ReadonlyArray<StepAhead> = [{ step: "test" }, { question: "Ship it?" }, { step: "deploy" }, { step: "smoke" }, { question: "Announce it?" }, { step: "announce" }, { step: "tag", skipped: true }]
+  const titles: Array<string> = []
   const lists = async (smoke: string, known?: ReadonlyArray<StepAhead>, twice = false) => {
     const seen: Array<string> = [], sent = new Map<string, string>(), original = globalThis.fetch
+    titles.length = 0
     globalThis.fetch = async (_, init) => {
       const { blocks, ts, text } = JSON.parse(String(init?.body)), content = JSON.stringify([ts, text, blocks])
       assert.notEqual(content, sent.get(ts), "the same message is not sent again")
       sent.set(ts, content)
+      titles.push(text)
       const list = (blocks as ReadonlyArray<{ readonly text?: { readonly text: string } }>).map(block => block.text?.text.trim() ?? "").find(shown => /^1\. /.test(shown))
       if (list && list !== seen.at(-1)) seen.push(list)
       return Response.json({ ok: true, channel: "C1", ts: ts ?? String(sent.size) })
@@ -224,7 +227,11 @@ test("the Slack step list shows what is still to come, two questions of a run, w
   assert.equal(green[0], "1. ○ test\n2. ○ Ship it?\n3. ○ deploy\n4. ○ smoke\n5. ○ Announce it?\n6. ○ announce\n7. ➖ tag — skipped")
   assert.ok(green.includes("1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ▶️ *smoke* — running\n5. ○ Announce it?\n6. ○ announce\n7. ➖ tag — skipped"), green.join("\n\n"))
   assert.equal(green.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ✅ smoke\n5. ✅ Announce it? — approved\n6. ✅ announce\n7. ➖ tag — skipped")
+  // What the event skips isn't counted. What a failure left out is, and stays open.
+  assert.ok(titles.includes("► ci · smoke · ▰▰▰▱▱▱ 3/6"), titles.join("\n"))
+  assert.equal(titles.at(-1), "✓ ci · announce · ▰▰▰▰▰▰ 6/6")
   const red = await lists("false", all)
+  assert.equal(titles.at(-1), "✗ ci · smoke · ▰▰▰▰▱▱ 4/6")
   assert.equal(red.at(-1), "1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ deploy\n4. ❌ smoke — failed\n5. ➖ Announce it? — skipped\n6. ➖ announce — skipped\n7. ➖ tag — skipped")
   // What isn't known shows when it comes, before what is still to come. Without a list, each line comes with its event.
   const part = await lists("true", [{ step: "test" }, { step: "deploy" }, { step: "announce" }], true)
@@ -232,6 +239,9 @@ test("the Slack step list shows what is still to come, two questions of a run, w
   assert.ok(part.includes("1. ✅ test\n2. ✅ Ship it? — approved\n3. ✅ Really? — approved\n4. ✅ deploy\n5. ▶️ *smoke* — running\n6. ○ announce"), part.join("\n\n"))
   const none = await lists("true")
   assert.equal(none[0], "1. ▶️ *test* — running")
+  // Without a list there is no total until the run ends.
+  assert.ok(titles.slice(0, -1).every(title => !/[▰▱]/.test(title)) && titles.includes("► ci · smoke · 3 steps done"), titles.join("\n"))
+  assert.match(titles.at(-1)!, / · ▰{6} 6\/6$/)
   assert.equal(none.at(-1), green.at(-1))
 })
 
@@ -256,6 +266,7 @@ test("one Slack message holds a run of any size", async () => {
   for (const { text, blocks } of sent) assert.ok(blocks.length <= 50 && text.length <= 3000 && blocks.every(block => (block.text?.text.length ?? 0) <= 3000))
   assert.deepEqual(shown(0).slice(1), [...Array.from({ length: 15 }, (_, index) => `${index + 1}. ○ step ${index + 1}`), "○ 85 more"])
   const running = shown(41)
+  assert.equal(running[0], "*► ci · step 4  · ▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱ 40/100*")
   assert.deepEqual(running.slice(1, 6), ["✅ 39 done", "4. ❌ step 4  — failed", "41. ▶️ *step 41 * — running", "42. ○ step 42", "43. ○ step 43"])
   assert.equal(running.at(-1), "○ 46 more")
 })

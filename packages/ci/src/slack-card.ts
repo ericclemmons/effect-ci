@@ -50,18 +50,24 @@ export const sourceLinks = (source: CardSource): string => {
   return [where, dashboard].filter(Boolean).join(" • ")
 }
 
+/** `▰▰▱ 2/3`, one cell a step. Past 15 the bar gets no longer, and it is full only when all is done. */
+export const progress = (done: number, total: number): string => {
+  const cells = Math.min(total, 15), full = Math.floor(done / total * cells)
+  return `${"▰".repeat(full)}${"▱".repeat(cells - full)} ${done}/${total}`
+}
+
 /** `► deploy-flow · deploy · ▰▰▱ 2/3`: the phase, the step that matters now, and progress. */
 export const statusTitle = (options: {
   readonly workflowId: string
   readonly phase: CardPhase
   readonly current?: string
   readonly done: number
-  /** A declared step total; without one the title counts finished steps. */
+  /** How many there are in all. Without it the title counts finished steps. */
   readonly total?: number
   readonly restored?: boolean
 }): string => {
   const { workflowId, phase, current, done, total, restored } = options
-  const count = total ? `${"▰".repeat(done)}${"▱".repeat(total - done)} ${done}/${total}` :
+  const count = total ? progress(done, total) :
     done ? `${done} step${done === 1 ? "" : "s"} done` : undefined
   const symbol = { running: "►", waiting: "∗", success: "✓", failure: "✗" }[phase]
   return `${symbol} ${workflowId.slice(0, 70)}${current ? ` · ${current.slice(0, 100)}` : " · Preparing"}${phase === "waiting" ? " · Awaiting review" : ""}${restored ? " · Restored" : ""}${count ? ` · ${count}` : ""}`.replace(/[\r\n]/g, " ")

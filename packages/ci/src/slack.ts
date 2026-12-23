@@ -63,9 +63,13 @@ const runCard = () => {
   let phase: SlackCard.CardPhase = "running"
   let source: SlackCard.CardSource = {}
   // What is known to come, in order, and what only the run knew. A question is its own line, before the step that asks it.
-  type Line = { readonly id: string; readonly label: string; readonly status: SlackCard.CardStatus }
+  type Line = { readonly id: string; readonly label: string; readonly status: SlackCard.CardStatus
+    /** Skipped because the run ended first, not by the workflow. */
+    readonly missed?: true }
   const lines: Array<Line> = []
   let last: string | undefined
+  /** Whether the lines are the whole run: its text said so at the start, or it has ended. */
+  let whole = false
   /** Changes the line `id`. A new one goes before `before`, or else before what is still to come. */
   const show = (id: string, label: string, status: SlackCard.CardStatus, before?: string): void => {
     const line: Line = { id, label, status }, at = lines.findIndex(each => each.id === id)
@@ -102,6 +106,7 @@ const runCard = () => {
           workflow = started.workflow
           source = { ...(started.repository ? { repository: started.repository } : {}),
             ...(started.revision ? { revision: started.revision } : {}), ...(started.url ? { detailsUrl: started.url } : {}) }
+          whole = started.steps !== undefined
           lines.push(...(started.steps ?? []).map((ahead, index): Line => "question" in ahead
             ? { id: `question:${index}`, label: ahead.question, status: "planned" }
             : { id: ahead.step, label: ahead.step, status: ahead.skipped ? "skipped" : "planned" }))
@@ -112,7 +117,7 @@ const runCard = () => {
         StepFinished: ({ step, status }) => {
           if (isOwnQuestion(workflow, step)) return
           show(step, step, status === "passed" ? "complete" : status === "replayed" ? "reused" : status)
-          last = step
+          if (status !== "skipped") last = step
         },
         ApprovalRequested: ({ step, request, title, summary, approveLabel, rejectLabel, links }) => {
           phase = "waiting"
@@ -127,9 +132,10 @@ const runCard = () => {
         },
         Finished: ({ conclusion }) => {
           phase = conclusion
+          whole = true
           waiting.clear()
           // What the run never came to.
-          lines.forEach((line, index) => { if (line.status === "planned") lines[index] = { ...line, status: "skipped" } })
+          lines.forEach((line, index) => { if (line.status === "planned") lines[index] = { ...line, status: "skipped", missed: true } })
         },
       })
     },
@@ -139,7 +145,8 @@ const runCard = () => {
         lines.find(line => line.status === "running")?.label ??
         lines.find(line => line.id === last)?.label
       const title = SlackCard.statusTitle({ workflowId: workflow, phase, ...(current ? { current } : {}),
-        done: lines.filter(line => SlackCard.finished.has(line.status)).length })
+        done: lines.filter(({ status }) => status !== "skipped" && SlackCard.finished.has(status)).length,
+        ...(whole ? { total: lines.filter(({ status, missed }) => status !== "skipped" || missed).length } : {}) })
       return { text: title, blocks: [
         ...SlackCard.summaryBlocks(title, SlackCard.sourceLinks(source)),
         ...(lines.length ? SlackCard.checklistBlocks(list()) : []),

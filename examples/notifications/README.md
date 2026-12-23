@@ -47,7 +47,7 @@ every step from the start, with the current one in bold. It updates in place
 (`chat.postMessage`, then `chat.update`):
 
 ```text
-∗ notifications · Ship it? · Awaiting review · 2 steps done
+∗ notifications · Ship it? · Awaiting review · ▰▰▱▱ 2/4
 acme/shop@0123456 • Dashboard
 1. ✅ lint
 2. ✅ build
