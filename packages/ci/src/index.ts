@@ -1556,7 +1556,7 @@ const traceRun = (workspace: Workspace, command: string, tracer: string, root: s
     if (next) {
       Trace.writeRecord(root, key, next)
     } else {
-      const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before, bindings ? undefined : command) ?? "it read nothing in the checkout"
+      const reason = changed !== undefined ? `'${changed}' changed while it ran` : secret ?? Trace.uncacheable(root, trace, before, bindings ? undefined : command) ?? Trace.incompleteText(trace) ?? "it read nothing in the checkout"
       recordNotKept(stepId, reason)
       // It runs again every time: said without --verbose.
       yield* (secret !== undefined && changed === undefined ? Effect.logWarning : Effect.logInfo)(`${command}: not cached: ${reason}`)
