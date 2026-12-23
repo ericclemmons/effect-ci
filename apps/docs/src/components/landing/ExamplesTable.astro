@@ -2,17 +2,14 @@
 // Common use cases, why each is faster, and by how much: also where GitHub Actions is faster. A row
 // opens to both timelines, on one scale, in the look of Eric's timeline (Replay.astro).
 import Axis from "./Axis.astro"
-import Draft from "./Draft.astro"
-import { compared, costRule, docs, lanes, rule, useCases, whole } from "./examples-table"
-import { phases, preview } from "./race"
+import { compared, costRule, docs, lanes, pushes, rule, slower, useCases, version, whole } from "./examples-table"
+import { phases } from "./race"
 const s = (n: number) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}s`
-const open = "▒▒▒"
 const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", readme: "Edit the README", merged: "Merge" }
 ---
 <section class="projects" id="projects" aria-labelledby="projects-title">
   <h2 id="projects-title">Real projects, real runs</h2>
-  <p class="sum">{(whole || preview) && <>A whole pull request is typically <b>{whole ? whole.median : `${open}× faster`}</b>. </>}The right defaults make CI faster, and that makes it cheaper.</p>
-  {preview && !whole && <Draft waits="new runs of every row. ▒▒▒ has none yet; Turborepo, API and Docker leave out GitHub's wait for a machine" />}
+  <p class="sum">A whole pull request is typically <b>{whole.ratio}× faster</b> and <b>{whole.cheaper}% cheaper</b>. Over {whole.apps} apps it goes from {whole.worst}× to {whole.best}× faster.</p>
 
   {useCases.map(({ title, line, rows }) => <div class="group">
     <h3 class="group-title">{title}</h3><p class="rule">{line}</p>
@@ -20,7 +17,6 @@ const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", 
       <div class="row head" aria-hidden="true"><span></span><span>GitHub Actions</span><span>Effect CI</span><span>Faster</span><span>Cheaper</span><span></span></div>
       {rows.map(row => {
         const name = <span class="name"><b>{row.title}</b><small>{row.why}</small></span>
-        if (!row.ran) return <div class="project row waits">{name}<span class="num"><small>GitHub Actions</small>{open}</span><span class="num"><small>Effect CI</small>{open}</span><span class="times">{open}</span><span class="num"><small>Cheaper</small>{open}</span><span class="open none"></span></div>
         const github = row.github!, effectCi = row.effectCi!, result = compared(github.seconds, effectCi.seconds), max = Math.max(github.seconds, effectCi.seconds)
         const steps = Object.entries(row.steps ?? {}).filter(([, step]) => step.github && step.effectCi)
         return <details class="project">
@@ -29,7 +25,7 @@ const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", 
             <span class:list={["num", { best: !result.ours }]}><small>GitHub Actions</small>{s(github.seconds)}</span>
             <span class:list={["num", { best: result.ours }]}><small>Effect CI</small>{s(effectCi.seconds)}</span>
             <span class:list={["times", { best: result.ours }]}>{result.text}</span>
-            <span class="num cheap"><small>Cheaper</small>{row.cheaper ? `${row.cheaper.percentLow}%+` : preview ? open : "–"}</span>
+            <span class="num cheap"><small>Cheaper</small>{row.cheaper ? row.cheaper.percentLow > 0 ? `${row.cheaper.percentLow}%+` : `0–${row.cheaper.percentHigh}%` : "–"}</span>
             <span class="open" aria-hidden="true"></span>
           </summary>
           <div class="more">
@@ -57,8 +53,10 @@ const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", 
 
   <details class="fine">
     <summary>How the two sides compare</summary>
-    <p>{rule}</p>
-    <p>GitHub's caches are filled and our image is built, unless a row says otherwise. The first start of a new image takes about ten seconds longer, once after a dependency change. GitHub runs one job per check.</p>
+    <p>{rule} Every row ran on effect-ci {version}. "Typically" is the middle one of {whole.apps} apps, at the highest price of ours.</p>
+    <p>GitHub Actions was faster in {slower.length} of the {pushes.length} pushes: {slower.map(({ app, id, github, effectCi }) => `${app}, "${stepNames[id]}", ${github.seconds}s against ${effectCi.seconds}s`).join("; ")}. When our machines start slowly, that counts.</p>
+    <p>GitHub's caches are filled and our image is built. The first start of a new image takes about ten seconds longer, once after a dependency change. GitHub runs one job per check; Turborepo's checks are one command on both sides.</p>
+    <p>A merge is the commit its button makes, pushed by us. "Push again" counts from the second push; its price covers both. "Update a dependency" counts the pull request's push; its price covers the new image too, and our install is in the check's own bar. When two checks need the build, each of ours makes it itself.</p>
     <p>GitHub's machine has 4 vCPU and 16 GB, ours 4 vCPU and 4 GB. The price is a private repository's, which gets 2 vCPU and 8 GB there. {costRule}</p>
   </details>
 </section>
@@ -110,8 +108,6 @@ const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", 
   .legend li { display: flex; align-items: center; gap: .4rem; }
   .legend i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
   .fine { font-size: .84rem; color: var(--nb-muted-foreground); }
-  .none { visibility: hidden; }
-  .waits :is(.num, .times) { opacity: .55; }
   .to-docs { margin-left: auto; } .to-docs a { color: inherit; text-decoration: none; font-weight: 500; } .to-docs a:hover { color: var(--nb-foreground); }
   .more code { font-size: .9em; }
   .steps-of { display: flex; flex-wrap: wrap; gap: .6rem 1.8rem; margin: 0; padding-top: .9rem; border-top: 1px solid var(--nb-border); font-size: .84rem; }

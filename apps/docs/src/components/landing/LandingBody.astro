@@ -22,7 +22,6 @@ import SecretGraph from "./SecretGraph.astro"
 import ExamplesTable from "./ExamplesTable.astro"
 import LandingPrice from "./LandingPrice.astro"
 import OnGitHub from "./OnGitHub.astro"
-import { whole } from "./examples-table"
 import { preview, unconfirmed } from "./race"
 import { green, red } from "./keep-github"
 import { agentChat, agentPassesOn, agentTerminal } from "./agent-demo"
@@ -30,6 +29,7 @@ import * as queue from "./merge-queue"
 import * as supersede from "./supersede"
 import { ci, steps } from "./ship"
 import type { Lane } from "./Timeline.astro"
+import split from "../../data/split-pair.json"
 import eventRouting from "../../../../../examples/event-routing/.agents/ci.ts?raw"
 
 // The host puts the real value in a real request: tried on a real host first (GATE-1).
@@ -151,6 +151,13 @@ const test = CI.step("test", function* () {
 })
 
 export default CI.on(["Push", "MergeQueue"], test)`
+// Each machine's own time; the last one's end is the run's. All start within half a second.
+const splitLanes = ({ seconds, machines }: { seconds: number; machines: number[] }): Lane[] => {
+  const start = seconds - Math.max(...machines)
+  return machines.map((time, i) => ({ name: machines.length > 1 ? `test ${i + 1}/${machines.length}` : "test", steps: [
+    { label: `starts, ${start}s`, start: 0, end: start, phase: "wait" }, { label: `tests, ${minutes(time)}`, start, end: start + time, phase: "checks" }] }))
+}
+const minutes = (seconds: number) => `${Math.floor(seconds / 60)} min ${seconds % 60} s`
 // Type-checked against effect-ci 0.1.316; the error is tsc's own.
 const typo = `import * as CI from "effect-ci"
 import { checks, deploy } from "./ci.steps.ts"
@@ -284,24 +291,15 @@ const eventLights = [
   <p class="under">Commits 2 and 3 change only <code>test/</code>. Dependencies unchanged. GitHub Actions is drawn with the same step times, cancelling the older run.</p>
 </Section>
 
-{preview ? <Section id="parallel-tests" wide title="Split a slow suite over machines."
+<Section id="parallel-tests" wide title="Split a slow suite over machines."
   docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
-  <Draft waits="the runs of a real suite, whole and split" />
-  <Compare label="one suite, whole and split" max={60} empty only={["setup", "checks"]} sides={[
-    { name: "Before: one step", code: wholeCode, lanes: [{ name: "test", steps: [] }] },
-    { name: "After: four parts, four machines", code: shardCode, lanes: [1, 2, 3, 4].map(n => ({ name: `test ${n}/4`, steps: [] })) },
-  ]} />
-</Section> : <Section id="parallel-tests" wide title="Split a slow suite over machines."
-  docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
-  <Ide title="one suite, four containers" files={[{ name: "ci.ts", lang: "ts", code: shardCode }]} views={[{ id: "plan", label: "Plan" }]}
-    source={{ kind: "recorded", note: "Real ci plan output for this ci.ts" }}
-    terminals={[{ lines: ["$ ci plan", "○ install", "  $ pnpm install --frozen-lockfile",
-      ...[1, 2, 3, 4].flatMap(n => [`○ test ${n}/4 depends on install`, `  $ pnpm vitest run --shard=${n}/4`])].map((text, i) => ({ text, at: i ? 400 + i * 140 : 0 })) }]}>
-    <div slot="plan" class="drawing"><Graph bare title="ci plan" rows={4}
-      nodes={[1, 2, 3, 4].flatMap(n => [{ id: `i${n}`, label: "install", col: 0, row: n - 1, at: 540, mark: "○" }, { id: `t${n}`, label: `test ${n}/4`, col: 1, row: n - 1, at: 540 + n * 280, mark: "○" }])}
-      edges={[1, 2, 3, 4].map(n => [`i${n}`, `t${n}`] as [string, string])} /></div>
-  </Ide>
-</Section>}
+  <Compare label="one suite, whole and split" max={split.oneMachine.seconds} ms={12} source="Trial host, effect-ci 0.1.320, commits 16ada9b and a58db8c, 2026-12-23, one run each. The code is the shortest form of what ran"
+    sides={[
+      { name: "One machine", total: minutes(split.oneMachine.seconds), code: wholeCode, lanes: splitLanes(split.oneMachine) },
+      { name: "Four machines", total: `${minutes(split.fourMachines.seconds)} · ${split.timesFaster}× faster`, code: shardCode, lanes: splitLanes(split.fourMachines) },
+    ]} />
+  <p class="under">Timed with {split.sameTests.files} of our own test files, the same on both sides, split by our own script. Four machines took {split.moreMachineTimePercent}% more machine time. Dependencies unchanged.</p>
+</Section>
 
 <h2 class="chapter" id="zero-config">Zero config <em>Your <code>package.json</code> is the CI config.</em></h2>
 
@@ -406,7 +404,7 @@ const eventLights = [
 <h2 class="chapter" id="approvals">Human in the loop <em>Nothing ships until someone says yes.</em></h2>
 
 <Section id="ask" wide label="Human in the loop"
-  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#9-ship-with-a-human-in-the-loop" }}>
+  docs={{ label: "Walkthrough: ship with a human in the loop", href: "/walkthrough/#10-ship-with-a-human-in-the-loop" }}>
   <p slot="pitch">A push to your host waits for the terminal or Cloudflare's dashboard. A <code>ci run</code> can also ask <a href="/examples/notifications/">in Slack</a> or on your phone.</p>
   <Approvals />
 </Section>
@@ -441,7 +439,7 @@ const eventLights = [
   ]} />
 </Section>
 
-{(whole || preview) && <ExamplesTable />}
+<ExamplesTable />
 
 </div>
 

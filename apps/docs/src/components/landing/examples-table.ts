@@ -2,18 +2,18 @@
 // It is about what the reader does, never an example's name (Eric, 2026-12-23: "here's these very common
 // use cases ... this is why it's faster, and how much faster, and how much cheaper").
 import data from "../../data/use-cases.json"
-import { preview, type Phase } from "./race"
+import { share, type Phase } from "./race"
 type Span = { group: string; phase: string; kind: string; from: number; to: number }
-type Measured = { status: string; seconds: number; timeline: Span[]; billedMinutes?: number }
-type Pair = { github?: Measured & { link?: string }; effectCi?: Measured & { version: string; date?: string }; timesFaster?: number; cheaper?: { percentLow: number } }
+type Measured = { status: string; seconds: number; machineSeconds: number; timeline: Span[]; dollars?: number; dollarsLow?: number; dollarsHigh?: number }
+type Pair = { github?: Measured & { link?: string }; effectCi?: Measured & { version: string; date?: string }; timesFaster?: number; cheaper?: { percentLow: number; percentHigh?: number } }
 export type Case = Pair & { id: string; title: string; why: string; docs: string; change: string; status: string; note?: string
-  whole?: { github?: { seconds: number }; effectCi?: { seconds: number }; timesFaster?: number; cheaper?: { percentLow: number } }; steps?: Record<string, Pair> }
+  whole?: { github?: { seconds: number }; effectCi?: { seconds: number }; timesFaster?: number; cheaper?: { percentLow: number; percentHigh?: number } }; steps?: Record<string, Pair> }
 const groups = data.groups as unknown as { id: string; title: string; line: string; rows: Case[] }[]
-const ran = (row: Pair) => row.github?.status === "passed" && row.effectCi?.status === "passed"
-/** A preview shows every row; any other build only the measured ones: `earlier run` holds a place, from
- *  older releases and partly without GitHub's wait for a machine. */
-export const useCases = groups.map(group => ({ ...group, rows: group.rows.filter(row => preview || row.status === "measured" && ran(row)).map(row => ({ ...row, ran: ran(row) })) }))
-  .filter(({ rows }) => rows.length > 0)
+// Only final data may be shown: every row measured, all on one release of ours.
+const all = groups.flatMap(({ rows }) => rows), versions = [...new Set(all.map(row => row.effectCi?.version))]
+if (!data.final || versions.length !== 1 || !versions[0] || all.some(row => row.status !== "measured" || row.github?.status !== "passed" || row.effectCi?.status !== "passed"))
+  throw new Error(`src/data/use-cases.json isn't final, or mixes releases (${versions.join(", ")})`)
+export const useCases = groups, version = versions[0]
 export const { rule, costRule } = data
 /** Where a row's `docs` leads. */
 export const docs: Record<string, string> = {
@@ -29,11 +29,20 @@ export const compared = (github: number, effectCi: number) => {
   // Less than a second is no run at all: a ratio of it says nothing.
   return { ours, text: effectCi < 1 ? "nothing runs" : `${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1).replace(/\.0$/, "")}× ${ours ? "faster" : "slower"}` }
 }
-/** The typical whole pull request over the apps, once every row is measured. The hero then takes its number from here. */
-// Rounded down once, so the hero and the table say the same.
-const typical = (data.summary.whole as { median?: number }).median, median = typical && Math.floor(typical * 10) / 10
-if (data.final && !median) throw new Error("The final use-cases.json has no summary.whole.median")
-export const whole = data.final && median ? { ratio: median, median: compared(median, 1).text } : undefined
+/** Every push of the apps' whole pull requests. */
+export const pushes = all.flatMap(row => row.whole ? Object.entries(row.steps ?? {}).map(([id, step]) => ({ app: row.title, id, github: step.github!, effectCi: step.effectCi! })) : [])
+const machines = (side: "github" | "effectCi") => pushes.reduce((total, push) => total + push[side].machineSeconds, 0)
+// Rounded down once, so the hero, the price and the table say the same.
+const down = (n: number) => Math.floor(n * 10) / 10
+/** The typical whole pull request over the apps. */
+export const whole = {
+  apps: data.summary.apps, ratio: down(data.summary.whole.median), worst: down(data.summary.whole.worst), best: down(data.summary.whole.best), cheaper: data.summary.cheaperPercent,
+  // The machines' time, ours as a share of GitHub's: 4 vCPU on both sides.
+  compute: share(machines("effectCi") / machines("github")),
+}
+if (!(whole.ratio > 1) || !(whole.cheaper > 0)) throw new Error("src/data/use-cases.json doesn't give the hero its numbers")
+/** The pushes in which GitHub Actions was faster: the small print names them. */
+export const slower = pushes.filter(({ github, effectCi }) => github.seconds < effectCi.seconds)
 
 const key = (side: "github" | "effectCi", span: Span): Phase["key"] =>
   /^Waits/.test(span.phase) ? "wait" : /^Saves|^Uploads|^Post |^Complete job/.test(span.phase) ? "wrapup" : /^Takes in|^GitHub creates/.test(span.phase) ? "push"

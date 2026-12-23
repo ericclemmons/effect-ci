@@ -9,7 +9,7 @@ const step = [1, 2, 5, 10, 20, 30, 60, 120, 300].find(step => max / step <= 6) ?
 const ticks = Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step)
 ---
 <div class="axis" data-axis aria-hidden="true">
-  {ticks.map((at, i) => <span class:list={["tick", { few: i % 2 === 1, last: at / max > .96 }]} style={`left:${at / max * 100}%`}>{!blank && <b>{at}s</b>}</span>)}
+  {ticks.map((at, i) => <span class:list={["tick", { few: i % 2 === 1, last: at / max > .96 }]} style={`left:${at / max * 100}%`}>{!blank && <b>{step < 60 ? `${at}s` : `${at / 60}m`}</b>}</span>)}
 </div>
 
 <style>

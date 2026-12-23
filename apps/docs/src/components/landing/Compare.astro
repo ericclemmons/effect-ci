@@ -19,7 +19,7 @@ const both = sides.flatMap(side => side.lanes.map((lane, i) => ({ ...lane, of: i
 <div class="compare" data-play={empty ? undefined : ""} role="group" aria-label={label} data-source={source}>
   <div class="two">
     {sides.map(side => <div class="card">
-      <div class="top"><b>{side.name}</b>{side.total && <span>{side.total}</span>}</div>
+      <div class="top"><b>{side.name}</b>{side.total && <span data-at={side.lines ? undefined : ms * Math.max(...side.lanes.flatMap(lane => lane.steps.map(step => step.end)))}>{side.total}</span>}</div>
       {side.code && <Code code={side.code} lang="ts" />}
       {side.lines && <div class="black"><Term lines={side.lines} stamps={stamps} speed={1000 / ms} height="17rem" /></div>}
       <Timeline class="own" lanes={side.lanes} max={max} ms={ms} marks={marks} empty={empty} />
@@ -35,6 +35,8 @@ const both = sides.flatMap(side => side.lanes.map((lane, i) => ({ ...lane, of: i
   .card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; background: var(--nb-card); }
   .top { display: flex; justify-content: space-between; gap: 1rem; padding: .6rem .9rem; border-bottom: 1px solid var(--nb-border); font-size: .9rem; color: var(--nb-foreground); }
   .top b { font-weight: 650; } .top span { font-family: var(--nb-font-mono, ui-monospace, monospace); font-weight: 700; }
+  /* Without a terminal, a side's time shows when it is done. */
+  .top [data-pending] { opacity: 0; }
   .black { flex: 1; display: grid; background: #0d1015; }
   .card :global(.nb-code-figure) { flex: 1; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .card :global(pre.astro-code) { margin: 0; padding: .9rem 1rem; border: 0; background: none; font-size: .78rem; line-height: 1.6; }

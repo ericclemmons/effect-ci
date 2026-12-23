@@ -1,0 +1,33 @@
+{
+  "about": "effect-ci's own test suite, the same 80 test files on one machine and on four. Trial host, Effect CI 0.1.320, 2026-12-23, one run each, dependencies ready. Clock: from code stored to last result.",
+  "final": true,
+  "what": "node scripts/test.ts rest, without the 22 files listed in left-out.json",
+  "sameTests": {
+    "files": 80,
+    "parts": 168,
+    "checked": "the four shares together are exactly the parts of the single one"
+  },
+  "difference": "the four-machine commit has one more changed line in packages/ci/src/index.ts",
+  "oneMachine": {
+    "status": "passed",
+    "seconds": 548,
+    "machineSeconds": 544,
+    "machines": [
+      544
+    ]
+  },
+  "fourMachines": {
+    "status": "passed",
+    "seconds": 246,
+    "machineSeconds": 672,
+    "machines": [
+      119,
+      194,
+      242,
+      117
+    ]
+  },
+  "timesFaster": 2.2,
+  "moreMachineTimePercent": 24,
+  "otherFourMachineRuns": "of the four counted pushes with four machines, two passed on all four (246 s and 253 s) and two failed on one flaky test file, packages/cli/src/step-values.test.ts"
+}

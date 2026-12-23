@@ -1,20 +1,14 @@
 ---
 // The landing page's first screen: what this is and why now, beside what it is built from.
-// "Faster" and the share of the compute are calculated from the race files by the build, never typed.
+// Its numbers are the use-case table's (src/data/use-cases.json), so it never says more than the table.
 import CloudflareHub from "./CloudflareHub.astro"
-import { cheaper } from "./price"
 import { whole } from "./examples-table"
-import { claim, unconfirmed } from "./race"
-const { faster, compute } = claim()
-// "4×" is from two apps, until every use case has its run.
-if (!whole) unconfirmed("its number waits for the final src/data/use-cases.json")
 ---
 <header class="hero">
   <div class="first">
     <div class="copy">
       <h1>CI for Agentic Scale</h1>
-      <p class="lead">Agents drive <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">25× the CI jobs</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>. {whole ? <>With Effect CI <a href="#projects">a pull request is done {whole.ratio}× faster</a> than on GitHub Actions, <a href="#price">{cheaper}% cheaper</a>, on <a href="#race">{compute} the compute</a>.</>
-          : <>Effect CI is <a href="#race">{faster}× faster</a> and <a href="#price">{cheaper}% cheaper</a> than GitHub Actions, on <a href="#race">{compute} the compute</a>.</>}</p>
+      <p class="lead">Agents drive <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">25× the CI jobs</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>. With Effect CI, a whole pull request is typically <a href="#projects">{whole.ratio}× faster</a> than on GitHub Actions and <a href="#price">{whole.cheaper}% cheaper</a>, on <a href="#projects">{whole.compute} the compute</a>.</p>
     </div>
     <div class="host" id="self-host">
       <CloudflareHub />

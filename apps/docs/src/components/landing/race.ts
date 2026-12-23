@@ -94,14 +94,8 @@ export const phasesOf = (side: "github" | "effectCi", parts: Part[]): Phase[] =>
   return found
 })
 
-const sum = (key: "github" | "effectCi", of: (side: Side) => number | undefined) =>
-  Object.values(files).filter(({ sample }) => !sample).reduce((total, { sides }) => total + (of(sides[key]) ?? NaN), 0)
-/** The hero's two numbers, over every measured step: how many times faster the checks are done,
- *  rounded down, and our share of the machines' time (both sides' machines have 4 vCPU). */
-export const claim = () => {
-  const faster = Math.floor(sum("github", side => side.total) / sum("effectCi", side => side.total))
-  const share = sum("effectCi", side => side.machineSeconds) / sum("github", side => side.machineSeconds)
-  if (!(faster >= 2) || !Number.isFinite(share)) throw new Error("The race files don't give the hero its two numbers")
-  const word = ([["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2]] as const).find(([, part]) => Math.abs(share - part) < 0.01)?.[0]
-  return { faster, compute: word ?? `${Math.round(share * 100)}%` }
+/** A share in the words the page uses: a plain fraction when it is one. */
+export const share = (part: number) => {
+  if (!Number.isFinite(part)) throw new Error("A share of the compute has no number")
+  return ([["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2]] as const).find(([, of]) => Math.abs(part - of) < 0.01)?.[0] ?? `${Math.round(part * 100)}%`
 }

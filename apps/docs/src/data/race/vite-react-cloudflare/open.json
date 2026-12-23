@@ -4,114 +4,29 @@
   "example": "vite-react-cloudflare",
   "step": "open",
   "change": "Open a pull request with one changed source line",
-  "source": "examples/vite-react-cloudflare @ 7fca7841",
-  "date": "2026-12-23T05:25:08Z",
+  "source": "examples/vite-react-cloudflare @ v0.1.319",
+  "date": "2026-12-23T08:36:46Z",
   "versions": {
-    "effectCi": "0.1.309"
+    "effectCi": "0.1.320"
   },
   "runs": {
     "count": 1,
     "shown": {
       "github": "only run",
-      "effectCi": "first warm run"
-    },
-    "repeats": [
-      {
-        "side": "effectCi",
-        "reason": "the first push failed for an outside reason: the race script appended a name main already had (\"opened has already been declared\")"
-      }
-    ]
+      "effectCi": "only run"
+    }
   },
   "sides": {
     "github": {
       "label": "GitHub Actions",
       "status": "passed",
-      "total": 27,
+      "total": 22,
       "rows": [
         {
           "name": "Waits for a runner",
-          "group": "lint",
-          "start": 3,
-          "end": 10,
-          "status": "passed",
-          "how": "waited",
-          "kind": "machine"
-        },
-        {
-          "name": "Set up job",
-          "group": "lint",
-          "start": 11,
-          "end": 12,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Run actions/checkout@v7",
-          "group": "lint",
-          "start": 12,
-          "end": 12,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Run voidzero-dev/setup-vp@v1.23.1",
-          "group": "lint",
-          "start": 12,
-          "end": 22,
-          "status": "passed",
-          "how": "ran",
-          "kind": "install",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Run vp run lint",
-          "group": "lint",
-          "start": 22,
-          "end": 22,
-          "status": "passed",
-          "how": "ran",
-          "kind": "work",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Post Run voidzero-dev/setup-vp@v1.23.1",
-          "group": "lint",
-          "start": 22,
-          "end": 22,
-          "status": "passed",
-          "how": "ran",
-          "kind": "install",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Post Run actions/checkout@v7",
-          "group": "lint",
-          "start": 22,
-          "end": 23,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Complete job",
-          "group": "lint",
-          "start": 23,
-          "end": 23,
-          "status": "passed",
-          "how": "ran",
-          "kind": "other",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Waits for a runner",
           "group": "build",
-          "start": 3,
-          "end": 11,
+          "start": 1,
+          "end": 7,
           "status": "passed",
           "how": "waited",
           "kind": "machine"
@@ -119,8 +34,8 @@
         {
           "name": "Set up job",
           "group": "build",
-          "start": 12,
-          "end": 13,
+          "start": 8,
+          "end": 9,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -129,8 +44,8 @@
         {
           "name": "Run actions/checkout@v7",
           "group": "build",
-          "start": 13,
-          "end": 13,
+          "start": 9,
+          "end": 9,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -139,8 +54,8 @@
         {
           "name": "Run voidzero-dev/setup-vp@v1.23.1",
           "group": "build",
-          "start": 13,
-          "end": 24,
+          "start": 9,
+          "end": 17,
           "status": "passed",
           "how": "ran",
           "kind": "install",
@@ -149,8 +64,8 @@
         {
           "name": "Run vp run build",
           "group": "build",
-          "start": 24,
-          "end": 27,
+          "start": 17,
+          "end": 20,
           "status": "passed",
           "how": "ran",
           "kind": "work",
@@ -159,8 +74,8 @@
         {
           "name": "Post Run voidzero-dev/setup-vp@v1.23.1",
           "group": "build",
-          "start": 27,
-          "end": 27,
+          "start": 20,
+          "end": 20,
           "status": "passed",
           "how": "ran",
           "kind": "install",
@@ -169,8 +84,8 @@
         {
           "name": "Post Run actions/checkout@v7",
           "group": "build",
-          "start": 27,
-          "end": 27,
+          "start": 20,
+          "end": 21,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -179,41 +94,119 @@
         {
           "name": "Complete job",
           "group": "build",
-          "start": 27,
-          "end": 27,
+          "start": 21,
+          "end": 21,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Waits for a runner",
+          "group": "lint",
+          "start": 1,
+          "end": 6,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "lint",
+          "start": 7,
+          "end": 8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "lint",
+          "start": 8,
+          "end": 8,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run voidzero-dev/setup-vp@v1.23.1",
+          "group": "lint",
+          "start": 8,
+          "end": 16,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run vp run lint",
+          "group": "lint",
+          "start": 16,
+          "end": 17,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run voidzero-dev/setup-vp@v1.23.1",
+          "group": "lint",
+          "start": 17,
+          "end": 17,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "lint",
+          "start": 17,
+          "end": 17,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "lint",
+          "start": 17,
+          "end": 17,
           "status": "passed",
           "how": "ran",
           "kind": "other",
           "machine": "GitHub ubuntu-latest, 4 CPUs"
         }
       ],
-      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244528591",
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51288312505",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
-      "base": "life/vite-react-cloudflare/base-main",
-      "machineSeconds": 31,
+      "base": "rows/react/main",
+      "machineSeconds": 28,
       "machineHow": "2 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 9,
+      "total": 7.9,
       "link": "race/vite-react-cloudflare/open.effect-ci.ndjson",
       "rows": [
         {
-          "name": "Takes in the push, sends the answer (not measured apart)",
+          "name": "Takes in the push, starts the run",
           "group": "",
           "start": 0,
           "end": 1.2,
           "status": "passed",
           "how": "ran",
-          "kind": "other",
-          "detail": "The CLI's time from the end of the push to the answer, less what the run's events place; the events can't tell before from after"
+          "kind": "other"
         },
         {
           "name": "Hands out the checks",
           "group": "",
           "start": 1.2,
-          "end": 3.7,
+          "end": 3.1,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -221,8 +214,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "lint",
-          "start": 3.7,
-          "end": 4,
+          "start": 3.1,
+          "end": 3.3,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -230,18 +223,17 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "lint",
-          "start": 4,
-          "end": 4.1,
+          "start": 3.3,
+          "end": 3.4,
           "status": "passed",
           "how": "ran",
-          "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1 s for Container start, checkout and the image's packages (nothing installed); 4 vCPU, 4096 MiB, AMD EPYC 9684X 96-Core Processor"
+          "kind": "machine"
         },
         {
           "name": "Runs lint, records what it read",
           "group": "lint",
-          "start": 4.1,
-          "end": 6.5,
+          "start": 3.4,
+          "end": 5.4,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -249,8 +241,8 @@
         {
           "name": "Starts the check, compares what it read last time",
           "group": "build",
-          "start": 3.7,
-          "end": 4,
+          "start": 3.1,
+          "end": 3.3,
           "status": "passed",
           "how": "ran",
           "kind": "other"
@@ -258,18 +250,17 @@
         {
           "name": "Gets ready: Container, code, the image's packages",
           "group": "build",
-          "start": 4,
-          "end": 4.1,
+          "start": 3.3,
+          "end": 3.4,
           "status": "passed",
           "how": "ran",
-          "kind": "machine",
-          "detail": "The Container was prepared from the push, while the run started: 1 s for Container start, checkout and the image's packages (nothing installed); 4 vCPU, 4096 MiB, AMD EPYC 9684X 96-Core Processor"
+          "kind": "machine"
         },
         {
           "name": "Runs build, records what it read",
           "group": "build",
-          "start": 4.1,
-          "end": 8.9,
+          "start": 3.4,
+          "end": 7.8,
           "status": "passed",
           "how": "ran",
           "kind": "work"
@@ -277,15 +268,15 @@
         {
           "name": "Saves the results",
           "group": "Then",
-          "start": 8.9,
-          "end": 9,
+          "start": 7.8,
+          "end": 7.9,
           "status": "passed",
           "how": "ran",
           "kind": "other"
         }
       ],
-      "machineSeconds": 13.0,
-      "machineHow": "Billed Container seconds of this step, start to stop, idle included (Cloudflare's instance list); 4 vCPU, 4 GB; project image already built"
+      "machineSeconds": 10.7,
+      "machineHow": "Every Container of the run, from start to stop, from Cloudflare's own list"
     }
   }
 }

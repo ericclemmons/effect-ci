@@ -23,13 +23,13 @@ test("the homepage states no time or cost until a current run backs it (CLAIMS)"
   }
   // The bill and the examples table show measured data only, with their rule beside them.
   const projects = homepage.match(/<section class="projects"[^]*?<h2 id="projects-title"[^]*?How the two sides compare[^]*?<\/section>/)?.[0] ?? ""
-  if (process.env.DOCS_PREVIEW === "1") assert.match(projects, /from the push to the last result/i, "the table says what it measures")
+  assert.match(projects, /from the push to the last result/i, "the table says what it measures")
   // It is about what the reader does: no example's folder name, no word of our own (Eric, 2026-12-23).
   const read = projects.replace(/<[^>]+>/g, " ")
   assert.doesNotMatch(read, /supersede|\binputs?\b|fan-?out|\btraced?\b|zero-config|turbo-ci|workers-deploy|vite-react|docker-in|matrix/i, "the table speaks plainly")
   for (const [row] of projects.matchAll(/<details class="project"[^]*?<\/details>/g)) assert.match(row, /See the run on GitHub[^]*?Docs →/, "a row opens to GitHub's run and the docs")
   rest = rest.replace(projects, "")
-  for (const id of ["automatic-caching", "profile", "supersede", "queue", "on-github"]) {
+  for (const id of ["automatic-caching", "profile", "supersede", "parallel-tests", "queue", "on-github"]) {
     const section = homepage.match(new RegExp(`<section class="feature[^"]*" id="${id}"[^]*?</section>`))?.[0] ?? ""
     rest = rest.replace(section, "")
     if (!time.test(section.replace(/<[^>]+>/g, ""))) continue
@@ -74,8 +74,16 @@ test("the races use Eric's timeline: ask him before changing its look", () => {
 test("an unfinished part can't go live", () => {
   if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(homepage, /data-draft|draft: waits for|▒/, "only a preview shows what still waits for a result")
   assert.match(readFileSync(resolve(import.meta.dirname, "../src/components/landing/Draft.astro"), "utf8"), /if \(!preview\) throw/, "the build itself refuses it too")
-  // The first number on the page is a claim about every use case: no build goes out before all of them ran.
-  if (process.env.DOCS_PREVIEW !== "1" && process.env.DOCS_UNCONFIRMED !== "1") assert.ok(JSON.parse(readFileSync(resolve(import.meta.dirname, "../src/data/use-cases.json"), "utf8")).final, "the hero's number is confirmed")
+  // The page shows one release of ours, and the hero's numbers are the table's.
+  const data = name => readFileSync(resolve(import.meta.dirname, "../src/data", name), "utf8"), uses = JSON.parse(data("use-cases.json"))
+  const released = [...new Set([...data("use-cases.json").matchAll(/"version": ?"([^"]+)"/g)].map(([, version]) => version))]
+  assert.deepEqual([uses.final, released.length], [true, 1], "the table is final, on one release")
+  for (const step of ["open", "affects-something", "affects-nothing", "merge-squash"]) assert.equal(JSON.parse(data(`race/vite-react-cloudflare/${step}.json`)).versions.effectCi, released[0], `the race's ${step} ran on the table's release`)
+  const { whole, cheaperPercent } = uses.summary
+  for (const [where, from, to] of [["the hero", '<header class="hero"', "</header>"], ["the table", 'id="projects"', "</section>"]]) {
+    const at = homepage.indexOf(from), said = homepage.slice(at, homepage.indexOf(to, at)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ")
+    assert.match(said, new RegExp(`whole pull request is typically ${whole.median}× faster[^.]*? ${cheaperPercent}% cheaper`), `${where} says the median of whole pull requests`)
+  }
 })
 
 test("nothing on the homepage is labelled as recorded, drawn or sped up", () => {
@@ -106,10 +114,10 @@ test("the hero leads straight into the features; the walkthrough stays on Effect
 test("the homepage is a landing page: prototype banner, then each value proposition with its proof", () => {
   const landing = homepage.slice(homepage.indexOf('class="landing"'))
   assert.match(landing, /class="banner"[^]*?Proof of concept[^]*?artifacts-ci[^]*?Effect Days[^]*?CI for Agentic Scale/, "the proof of concept banner leads")
-  assert.match(landing, /\d× faster<\/a> (and|than)[^]*?\d+% cheaper<\/a>[^]*?on <a[^>]*>([¼⅓½]|\d+%) the compute/, "the numbers come from the data files")
+  assert.match(landing, /\d× faster<\/a> than[^]*?\d+% cheaper<\/a>[^]*?on <a[^>]*>([¼⅓½]|\d+%) the compute/, "the numbers come from the data files")
   // The story zooms in: what it is and why now, what makes it different, the features in the order of the cycle, try it.
   const chapters = ["agents", "caching", "zero-config", "typescript", "events", "branch-protection", "merge-queue", "approvals", "secrets", "github"]
-  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="race"', 'id="price"', 'id="different"', ...["agents", "push-errors", "profile", "structured", "planning", "caching", "automatic-caching", "supersede", "parallel-tests", "zero-config", "scripts", "typescript", "types", "events", "any-event", "branch-protection", "protected-main", "trusted-checks", "merge-queue", "queue", "approvals", "ask", "secrets", "placeholders", "github", "on-github"].map(id => `id="${id}"`), ...(landing.includes('id="projects"') ? ['id="projects"'] : []), 'id="try-it"']
+  const story = ["Effect Days", "CI for Agentic Scale", "25×", 'class="hub"', 'id="race"', 'id="price"', 'id="different"', ...["agents", "push-errors", "profile", "structured", "planning", "caching", "automatic-caching", "supersede", "parallel-tests", "zero-config", "scripts", "typescript", "types", "events", "any-event", "branch-protection", "protected-main", "trusted-checks", "merge-queue", "queue", "approvals", "ask", "secrets", "placeholders", "github", "on-github"].map(id => `id="${id}"`), 'id="projects"', 'id="try-it"']
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
@@ -134,7 +142,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.doesNotMatch(landing.replace(/<[^>]+>/g, " "), /install once|(install|build|step|prepare)s? runs? once|shared (install|build|step)/i, "no step is said to run once for all checks")
   // Two sides are always called the same, and every timeline has its seconds.
   assert.match(landing, /id="supersede"[^]*?<b[^>]*>Effect CI<\/b>[^]*?<b[^>]*>GitHub Actions<\/b>/)
-  for (const [timeline] of landing.matchAll(/<div class="timeline(?![^"]*\bempty\b)[^]*?<div class="lane"/g)) assert.ok([...timeline.matchAll(/class="tick[^>]*><b[^>]*>\d+s</g)].length >= 3, "a timeline has its time axis")
+  for (const [timeline] of landing.matchAll(/<div class="timeline(?![^"]*\bempty\b)[^]*?<div class="lane"/g)) assert.ok([...timeline.matchAll(/class="tick[^>]*><b[^>]*>\d+[sm]</g)].length >= 3, "a timeline has its time axis")
   assert.doesNotMatch(landing, />Source: |<details class="mrow"|cancel-in-progress: true\n/, "no source footers, no collapsed rows")
   assert.doesNotMatch(landing, /--delete-branch|--set-upstream|Prototype\.<\/strong> CI experiments/, "examples show intent only")
   assert.doesNotMatch(landing, /effect-ci-bench|0db135ec/, "no real account or namespace")

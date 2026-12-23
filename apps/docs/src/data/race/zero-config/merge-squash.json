@@ -4,38 +4,38 @@
   "example": "zero-config",
   "step": "merge-squash",
   "change": "Merge it: squash",
-  "source": "examples/zero-config @ 7fca7841",
-  "date": "2026-12-23T05:25:08Z",
+  "source": "examples/zero-config @ v0.1.319",
+  "date": "2026-12-23T09:07:15Z",
   "versions": {
-    "effectCi": "0.1.309"
+    "effectCi": "0.1.320"
   },
   "runs": {
     "count": 1,
     "shown": {
       "github": "only run",
-      "effectCi": "first warm run"
+      "effectCi": "only run"
     }
   },
   "sides": {
     "github": {
       "label": "GitHub Actions",
       "status": "passed",
-      "total": 18,
+      "total": 41,
       "rows": [
         {
           "name": "Waits for a runner",
-          "group": "build",
-          "start": 3,
-          "end": 10,
+          "group": "lint",
+          "start": 1,
+          "end": 8,
           "status": "passed",
           "how": "waited",
           "kind": "machine"
         },
         {
           "name": "Set up job",
-          "group": "build",
-          "start": 11,
-          "end": 12,
+          "group": "lint",
+          "start": 9,
+          "end": 10,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -43,8 +43,8 @@
         },
         {
           "name": "Run actions/checkout@v7",
-          "group": "build",
-          "start": 12,
+          "group": "lint",
+          "start": 10,
           "end": 12,
           "status": "passed",
           "how": "ran",
@@ -53,7 +53,7 @@
         },
         {
           "name": "Run actions/setup-node@v7",
-          "group": "build",
+          "group": "lint",
           "start": 12,
           "end": 16,
           "status": "passed",
@@ -63,7 +63,7 @@
         },
         {
           "name": "Run npm ci",
-          "group": "build",
+          "group": "lint",
           "start": 16,
           "end": 18,
           "status": "passed",
@@ -72,99 +72,10 @@
           "machine": "GitHub ubuntu-latest, 4 CPUs"
         },
         {
-          "name": "Run npm run build",
-          "group": "build",
-          "start": 18,
-          "end": 18,
-          "status": "passed",
-          "how": "ran",
-          "kind": "work",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Post Run actions/setup-node@v7",
-          "group": "build",
-          "start": 18,
-          "end": 18,
-          "status": "passed",
-          "how": "ran",
-          "kind": "install",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Post Run actions/checkout@v7",
-          "group": "build",
-          "start": 18,
-          "end": 18,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Complete job",
-          "group": "build",
-          "start": 18,
-          "end": 18,
-          "status": "passed",
-          "how": "ran",
-          "kind": "other",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Waits for a runner",
-          "group": "lint",
-          "start": 4,
-          "end": 9,
-          "status": "passed",
-          "how": "waited",
-          "kind": "machine"
-        },
-        {
-          "name": "Set up job",
-          "group": "lint",
-          "start": 10,
-          "end": 10,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Run actions/checkout@v7",
-          "group": "lint",
-          "start": 10,
-          "end": 11,
-          "status": "passed",
-          "how": "ran",
-          "kind": "machine",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Run actions/setup-node@v7",
-          "group": "lint",
-          "start": 11,
-          "end": 11,
-          "status": "passed",
-          "how": "ran",
-          "kind": "install",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
-          "name": "Run npm ci",
-          "group": "lint",
-          "start": 11,
-          "end": 12,
-          "status": "passed",
-          "how": "ran",
-          "kind": "install",
-          "machine": "GitHub ubuntu-latest, 4 CPUs"
-        },
-        {
           "name": "Run npm run lint",
           "group": "lint",
-          "start": 12,
-          "end": 12,
+          "start": 18,
+          "end": 18,
           "status": "passed",
           "how": "ran",
           "kind": "work",
@@ -173,8 +84,8 @@
         {
           "name": "Post Run actions/setup-node@v7",
           "group": "lint",
-          "start": 12,
-          "end": 12,
+          "start": 18,
+          "end": 18,
           "status": "passed",
           "how": "ran",
           "kind": "install",
@@ -183,8 +94,8 @@
         {
           "name": "Post Run actions/checkout@v7",
           "group": "lint",
-          "start": 12,
-          "end": 12,
+          "start": 18,
+          "end": 19,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -193,8 +104,97 @@
         {
           "name": "Complete job",
           "group": "lint",
-          "start": 12,
-          "end": 12,
+          "start": 19,
+          "end": 19,
+          "status": "passed",
+          "how": "ran",
+          "kind": "other",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Waits for a runner",
+          "group": "build",
+          "start": 1,
+          "end": 8,
+          "status": "passed",
+          "how": "waited",
+          "kind": "machine"
+        },
+        {
+          "name": "Set up job",
+          "group": "build",
+          "start": 9,
+          "end": 10,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "group": "build",
+          "start": 10,
+          "end": 11,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run actions/setup-node@v7",
+          "group": "build",
+          "start": 11,
+          "end": 15,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm ci",
+          "group": "build",
+          "start": 15,
+          "end": 16,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Run npm run build",
+          "group": "build",
+          "start": 16,
+          "end": 16,
+          "status": "passed",
+          "how": "ran",
+          "kind": "work",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/setup-node@v7",
+          "group": "build",
+          "start": 16,
+          "end": 16,
+          "status": "passed",
+          "how": "ran",
+          "kind": "install",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Post Run actions/checkout@v7",
+          "group": "build",
+          "start": 16,
+          "end": 16,
+          "status": "passed",
+          "how": "ran",
+          "kind": "machine",
+          "machine": "GitHub ubuntu-latest, 4 CPUs"
+        },
+        {
+          "name": "Complete job",
+          "group": "build",
+          "start": 16,
+          "end": 16,
           "status": "passed",
           "how": "ran",
           "kind": "other",
@@ -203,8 +203,8 @@
         {
           "name": "Waits for a runner",
           "group": "test",
-          "start": 4,
-          "end": 10,
+          "start": 1,
+          "end": 23,
           "status": "passed",
           "how": "waited",
           "kind": "machine"
@@ -212,8 +212,8 @@
         {
           "name": "Set up job",
           "group": "test",
-          "start": 11,
-          "end": 11,
+          "start": 24,
+          "end": 26,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -222,8 +222,8 @@
         {
           "name": "Run actions/checkout@v7",
           "group": "test",
-          "start": 11,
-          "end": 12,
+          "start": 26,
+          "end": 27,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -232,8 +232,8 @@
         {
           "name": "Run actions/setup-node@v7",
           "group": "test",
-          "start": 12,
-          "end": 13,
+          "start": 27,
+          "end": 34,
           "status": "passed",
           "how": "ran",
           "kind": "install",
@@ -242,8 +242,8 @@
         {
           "name": "Run npm ci",
           "group": "test",
-          "start": 13,
-          "end": 14,
+          "start": 34,
+          "end": 37,
           "status": "passed",
           "how": "ran",
           "kind": "install",
@@ -252,8 +252,8 @@
         {
           "name": "Run npm test",
           "group": "test",
-          "start": 14,
-          "end": 14,
+          "start": 37,
+          "end": 37,
           "status": "passed",
           "how": "ran",
           "kind": "work",
@@ -262,8 +262,8 @@
         {
           "name": "Post Run actions/setup-node@v7",
           "group": "test",
-          "start": 14,
-          "end": 14,
+          "start": 37,
+          "end": 38,
           "status": "passed",
           "how": "ran",
           "kind": "install",
@@ -272,8 +272,8 @@
         {
           "name": "Post Run actions/checkout@v7",
           "group": "test",
-          "start": 14,
-          "end": 14,
+          "start": 38,
+          "end": 38,
           "status": "passed",
           "how": "ran",
           "kind": "machine",
@@ -282,59 +282,59 @@
         {
           "name": "Complete job",
           "group": "test",
-          "start": 14,
-          "end": 14,
+          "start": 38,
+          "end": 38,
           "status": "passed",
           "how": "ran",
           "kind": "other",
           "machine": "GitHub ubuntu-latest, 4 CPUs"
         }
       ],
-      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51244768626",
+      "link": "https://github.com/ericclemmons/effect-ci-github-baseline/actions/runs/51293975903",
       "setup": "Runs on pull_request and on push to the base branch, one job per check; no paths-ignore, so a README change runs every job",
-      "base": "life/zero-config/base-main",
-      "machineSeconds": 21,
+      "base": "rows/no-ci-file/main",
+      "machineSeconds": 42,
       "machineHow": "3 jobs, each from start to completion (unrounded), without the wait for a runner; ubuntu-latest, 4 CPUs, 16 GB"
     },
     "effectCi": {
       "label": "ci.ts",
       "status": "passed",
-      "total": 2,
+      "total": 1.1,
       "link": "race/zero-config/affects-something.effect-ci.ndjson",
       "rows": [
         {
           "name": "lint",
           "group": "lint",
           "start": 0,
-          "end": 2,
+          "end": 1.1,
           "status": "passed",
           "how": "reused",
           "kind": "work",
-          "detail": "same code as on the branch (0d74ad8): its pass counts on main"
+          "detail": "reused from 6c9ef86: inputs unchanged"
         },
         {
           "name": "test",
           "group": "test",
           "start": 0,
-          "end": 2,
+          "end": 1.1,
           "status": "passed",
           "how": "reused",
           "kind": "work",
-          "detail": "same code as on the branch (0d74ad8): its pass counts on main"
+          "detail": "reused from 6c9ef86: inputs unchanged"
         },
         {
           "name": "build",
           "group": "build",
           "start": 0,
-          "end": 2,
+          "end": 1.1,
           "status": "passed",
           "how": "reused",
           "kind": "work",
-          "detail": "same code as on the branch (0d74ad8): its pass counts on main"
+          "detail": "reused from 6c9ef86: inputs unchanged"
         }
       ],
       "machineSeconds": 0,
-      "machineHow": "No Container ran: main reused the branch's pass (same code)"
+      "machineHow": "No Container ran: earlier passes counted"
     }
   }
 }
