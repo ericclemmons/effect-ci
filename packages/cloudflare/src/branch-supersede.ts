@@ -815,7 +815,7 @@ const becauseOf = ({ input, variable }: { readonly input: string; readonly varia
 const becauseText = ({ reason, files, name, from, to }: Because): string =>
   reason === "inputs-changed" ? `${files!.join(", ")} changed` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
     : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before"
-    : reason === "first-run" ? "its first run" : reason === "forced" ? "asked to run everything" : "it always runs"
+    : reason === "first-run" ? "its first run" : reason === "asks-approval" ? "it asks for approval each time" : reason === "forced" ? "asked to run everything" : "it always runs"
 
 /** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
 const asksFirst: Because = { reason: "asks-approval" }
@@ -829,7 +829,7 @@ const changedText = (input: string): string =>
 /** What differs from the check's last run, when it had another key: for people, never a decision. */
 const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Because | undefined> => {
   const step = checkStep(check), found = [await options.coordinator.previous(step, check.run)]
-  if (!found[0]) {
+  if (found[0] === undefined) {
     // Where a pass to reuse is looked for: its branch's run of the same files, then what landed, newest first. The queue keeps
     // what it ran with each commit, so the default branch's own record of the check can be much older.
     const [pushed, landed, main] = await Promise.all([options.pushed?.().then(from => from?.coordinator.previous(step, check.run)),
@@ -837,9 +837,10 @@ const whyAnew = async (options: SupersedeOptions, check: AskedCheck): Promise<Be
     const changes = pushed && await options.changes(pushed.commit, check.commit), same = changes && !changes.unknown && !changes.files.size && !changes.dirs.size
     found.push(...same ? [pushed] : [], ...landed ?? [], main, pushed)
   }
-  const before = found.find(Boolean)
-  // Null: it ran, too long ago to say more.
-  if (!before) return found.includes(null) ? undefined : { reason: "first-run" }
+  const before = found.find(attempt => attempt !== undefined)
+  if (before === undefined) return { reason: "first-run" }
+  // It ran, and its record is gone: an older one would give a reason that isn't true.
+  if (!before) return undefined
   const was = before.installed, now = options.installed
   const updated: Because | undefined = before.version && options.version && before.version !== options.version
     ? { reason: "setting-changed", name: "effect-ci", from: before.version, to: options.version } : undefined
