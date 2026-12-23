@@ -108,6 +108,28 @@ test("the rest is reused only when the whole script would do the same", { skip: 
   assert.match(at.ci("run", "deploy").output, /more/)
 })
 
+for (const clean of ["rm -rf out", "node clean.mjs"]) test(`a script that cleans up first is reused when nothing changed: ${clean}`, { skip: !traceBinary() && "no effect-ci-trace for this platform" }, () => {
+  using at = project({ scripts: { clean, compile: "node build.mjs", build: "npm run clean && npm run compile", bundle: "npm run clean && node build.mjs", deploy: "npm run clean && npm run compile && node deploy.mjs" } },
+    { "clean.mjs": `import { rmSync } from "node:fs"\nrmSync("out", { recursive: true, force: true })\n` })
+  for (const [name, parts] of [["bundle", ["clean", "bundle"]], ["deploy", ["clean", "compile", "deploy"]], ["build", ["clean", "compile"]]] as const) {
+    rmSync(join(at.root, "out"), { recursive: true, force: true })
+    rmSync(join(at.root, ".effect-ci"), { recursive: true, force: true })
+    assert.deepEqual(at.ci("run", name).started, parts)
+    const again = at.ci("run", name)
+    assert.deepEqual(again.started, [], again.output)
+    assert.match(again.output, new RegExp(`⚡ ${name} +reused`))
+    // What it made comes back.
+    rmSync(join(at.root, "out"), { recursive: true })
+    assert.deepEqual(at.ci("run", name).started, [], name)
+    assert.equal(readFileSync(join(at.root, "out/length.txt"), "utf8"), "4")
+    at.write("src.txt", "longer\n")
+    const changed = at.ci("run", name)
+    assert.ok(changed.started.includes(parts.at(-1)!), changed.output)
+    assert.equal(readFileSync(join(at.root, "out/length.txt"), "utf8"), "7")
+    at.write("src.txt", "one\n")
+  }
+})
+
 test("a failed first script stops the rest; the rest's exit code is the script's", () => {
   using at = project({ scripts: { bad: "exit 3", stopped: "npm run bad && node deploy.mjs", code: "npm run build && exit 7" } })
   const stopped = at.ci("run", "stopped")

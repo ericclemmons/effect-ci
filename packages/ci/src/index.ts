@@ -152,6 +152,8 @@ interface StepAttemptReplay {
   readonly split: () => void
   /** Steps yielded after the gate: a replay doesn't run them, so what they read counts as this step's. */
   readonly later: Set<string>
+  /** Its commands and those of the later steps are one script. */
+  whole?: true
 }
 
 let commandsRun = 0
@@ -3282,7 +3284,7 @@ const makeRuntime = (
             recordNotKept(id, "")
             return
           }
-          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at))
+          const combined = StepReplay.combine(root, [...workflowCode.commands, ...replay.commands, ...later.map(command => ({ ...command, silent: true as const }))].sort((a, b) => a.at - b.at), replay.whole)
           if (typeof combined === "string") return `'${combined}' changed while it ran`
           const stored = combined && encodeStepValue(root, value)
           if (!combined || !stored) {
@@ -4615,11 +4617,12 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
       }
       const workspace = yield* install, chain = options.chains?.[name]
       if (chain && workspace.kind === "local" && chain.manager === (yield* managerOf(workspace))) {
-        for (const first of chain.first) {
-          yield* steps[first]!
-          // Reused only when the whole script would do the same: what they read is an input of this step too.
-          ;(yield* ownReplay)?.later.add(first)
-        }
+        // Reused only when the whole script would do the same, so before any of it starts: what the first ones read and
+        // made is this step's too.
+        const replay = yield* ownReplay
+        if (replay) replay.whole = true
+        yield* gateReplay
+        for (const first of chain.first) yield* steps[first]!
         if (!chain.rest) return workspace
         const root = Trace.cacheRoot(workspace.cwd), { command, file, text } = restCommand(Trace.recordsDirectory(root), name, chain)
         if ((yield* currentMode) === "execute" && !existsSync(file)) {

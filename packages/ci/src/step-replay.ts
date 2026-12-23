@@ -122,9 +122,12 @@ const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
  * it ran no command, or one of them wasn't cached or ran under another root. A string names a file that
  * something else changed while the step ran: one command read or left it one way, and it was another
  * way for a later command, or at the end.
+ *
+ * `whole`: they are one script (`npm run clean && npm run build && …`), so as in the trace of a single command, what it
+ * made itself is no input: a `clean` at its start finds the last run's output, and that says nothing about this one.
  */
-export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
-  if (commands.every(({ silent }) => silent)) return undefined
+export const combine = (root: string, commands: ReadonlyArray<StepCommand>, whole = false) => {
+  if (!whole && commands.every(({ silent }) => silent)) return undefined
   const files: Record<string, string | null> = {}
   const dirs: Record<string, ReadonlyArray<string> | null> = {}
   const outputs: Record<string, string> = {}
@@ -141,7 +144,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     for (const [path, digest] of Object.entries(record.files)) {
       const last = path in outputs ? outputs[path]! : path in files ? files[path]! : undefined
       // Gone after a command wrote it: a later command removed it (the tracer doesn't see that).
-      if (last !== undefined && last !== digest && !(path in outputs && digest === null)) return path
+      if (last !== undefined && last !== digest && !(path in outputs && digest === null) && !(whole && folders.has(path))) return path
       if (!(path in files) && !written(path)) files[path] = digest
     }
     for (const [path, digest] of Object.entries(record.dirs)) if (!(path in dirs) && !written(path)) dirs[path] = digest
@@ -158,6 +161,7 @@ export const combine = (root: string, commands: ReadonlyArray<StepCommand>) => {
     delete outputs[path]
     files[path] ??= null
   }
+  if (whole) for (const seen of [files, dirs]) for (const path of Object.keys(seen)) if (seen[path] === null && written(path)) delete seen[path]
   const changed = installed && Trace.changedInstall(root, installed)
   if (changed !== undefined) return changed
   // A command ran a program the tracer can't see into: the step must end with the checkout that command ran on.
