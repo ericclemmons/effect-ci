@@ -124,7 +124,7 @@ test("only a landed commit builds an image, and every run of its repository star
   assert.match((await choose({ image: { name: "x", ref: "old", key: "other", foundation: "other" }, failed: { name, run: "dependencies-x", why: "no disk" } }, false)).reason!, /^the image build failed: no disk \(run dependencies-x\)$/);
   assert.equal((await choose({ image: { name, ref: "ref-a", key, foundation }, failed: { name: "y", run: "r", why: "no" } }, false)).imageRef, "ref-a");
   // After a release the first landing builds it again, once, and every run uses the one there is until then.
-  const older = await dependencyImageName("app", { ...dependencies, cliVersion: "0.9.0" });
+  const older = await dependencyImageName("app", { ...dependencies, setup: standaloneSetup("0.9.0") });
   assert.notEqual(older, name);
   assert.equal(await dependencyImageName("app", { ...dependencies }), name);
   assert.deepEqual(await choose({ image: { name: older, ref: "ref-a", key, foundation } }, false), { key, made, imageRef: "ref-a" });
@@ -222,7 +222,7 @@ for (const kind of ["pnpm", "npm", "yarn with node_modules", "yarn with Plug'n'P
   mkdirSync(checkout, { recursive: true });
   rmSync(join(origin, "node_modules"), { recursive: true, force: true });
   // Its context has no `.git` (writtenBuildCommand).
-  const build = shell(root, /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, command))![1]!.replace("cp -R /mnt/source/. .", "git -C /mnt/source archive HEAD | tar -x"));
+  const build = shell(root, /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0", setup: standaloneSetup("1.0.0") }, command))![1]!.replace("cp -R /mnt/source/. .", "git -C /mnt/source archive HEAD | tar -x"));
   assert.equal(build.status, 0, build.output);
   assert.match(build.output, /commits that change nothing this install read use it/);
   assert.equal(existsSync(join(checkout, "src")) || existsSync(join(checkout, ".git")), false, "no source is left");
@@ -275,7 +275,7 @@ test("an install no other commit can have is never used: one that asks for the c
       mkdirSync(checkout, { recursive: true }); mkdirSync(join(root, "home"));
       const { EFFECT_CI_TRACED: _, ...inherited } = process.env;
       const shell = (text: string) => { const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, text), "sh", checkout], { cwd: checkout, encoding: "utf8", env: { ...inherited, PATH: `${cli}:${process.env.PATH}`, HOME: join(root, "home") } }); return { status, output: stdout + stderr }; };
-      const build = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, install))![1]!);
+      const build = shell(/DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0", setup: standaloneSetup("1.0.0") }, install))![1]!);
       assert.equal(build.status, 0, build.output);
       // The same files, as another commit.
       write(checkout, Object.fromEntries(["package.json", "package-lock.json", "a.txt", ...Object.keys(pnp)].map(path => [path, readFileSync(join(root, "source", path), "utf8")])));
@@ -298,7 +298,7 @@ test("what an install made outside the checkout goes with it, one that changes w
     write(join(root, "source"), { "package.json": manifest({ scripts: { prepare: "node p.js" } }), "package-lock.json": JSON.stringify({ name: "r", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "r", version: "1.0.0" } } }), "p.js": prepare, "a.txt": "1" });
     mkdirSync(checkout, { recursive: true }); write(home, { ".profile": "1" });
     // As `docker build` runs a RUN line: with every variable the image and its base declare.
-    const [, script, start] = /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE\n(?:#.*\n)*(.*)\n/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0" }, "npm ci"))!;
+    const [, script, start] = /DEPENDENCIES_NODE'\n([\s\S]*?)\nDEPENDENCIES_NODE\n(?:#.*\n)*(.*)\n/.exec(dependencyDockerfile({ key: "a", cliVersion: "1.0.0", setup: standaloneSetup("1.0.0") }, "npm ci"))!;
     write(root, { "workspace/.install.sh": local(root, script!) });
     const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, start!.replace("su node -s ", ""))], { encoding: "utf8", env: { PATH, HOME: "/root", NODE_VERSION: "24.20.0", YARN_VERSION: "1.22.22", IMAGE_ONLY: "1" } });
     return { status, output: stdout + stderr };
@@ -403,7 +403,7 @@ test("an image whose CLI can't start, or is another version, isn't built", () =>
   try {
     // The setup itself runs in Docker only: here, what the build does once it has installed the tools.
     const after = (cliVersion: string) => {
-      const dockerfile = dependencyDockerfile({ key: "a", cliVersion }, "npm ci");
+      const dockerfile = dependencyDockerfile({ key: "a", cliVersion, setup: standaloneSetup(cliVersion) }, "npm ci");
       const setup = /DEPENDENCIES_SETUP'\n([\s\S]*?)\nDEPENDENCIES_SETUP/.exec(dockerfile)![1]!;
       return `set -eu\nnpm=\n${setup.slice(setup.indexOf(standaloneSetup(cliVersion)) + standaloneSetup(cliVersion).length)}`;
     };
