@@ -2855,14 +2855,14 @@ const makeLocalCommandExecutor = (output: "inherit" | "silent" = "inherit"): Com
       if (bindings && stdoutText) onOutput("stdout", stdoutText)
       if (bindings && stderrText) onOutput("stderr", stderrText)
       if (code !== 0) {
-        // It may have failed for want of one. The ones it names, or else all.
-        const missing = (names: ReadonlyArray<string>) => names.filter(name => !(name in (declared ?? {})) && !bindings?.has(name))
-        const named = missing(EventInputs.hiddenNamed(`${command}\n${stdoutText}\n${stderrText}`))
-        const names = named.length ? named : missing(EventInputs.hiddenNames())
+        // It may have failed for want of one: only when the command or its output names it.
+        // A failure that names none (a syntax error, a failed test) has another cause.
+        const names = EventInputs.hiddenNamed(`${command}\n${stdoutText}\n${stderrText}`)
+          .filter(name => !(name in (declared ?? {})) && !bindings?.has(name))
         if (names.length) {
           const note = `effect-ci: ${names.join(", ")} ${names.length > 1 ? "are" : "is"} hidden from this step. Add yield* CI.env("${names.includes("GITHUB_REF") ? "GITHUB_REF" : names[0]}") if it needs ${names.length > 1 ? "one" : "it"}.\n`
           onOutput("stderr", note)
-          if (named.length) stderrText += note
+          stderrText += note
         }
       }
       // Agent failures need diagnostics from this attempt, not a second execution.
