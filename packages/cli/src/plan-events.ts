@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import type { Event, EventTag, WorkflowPlan } from "@effect-ci/ci"
 import { eventFromName, formatPlan, matchesCondition } from "@effect-ci/ci/internal"
 
@@ -47,7 +48,7 @@ export const runsFor = (plan: WorkflowPlan, event: Event): WorkflowPlan => {
 /** The steps as `ci plan` prints them, without the lines that name the workflow. */
 const stepsOf = (plan: WorkflowPlan) => formatPlan(plan).split("\n").slice(3).join("\n")
 
-const alike = (one: EventPlan, other: EventPlan) => "plan" in one && "plan" in other && stepsOf(one.plan) === stepsOf(other.plan)
+const alike = (one: EventPlan, other: EventPlan) => "plan" in one && "plan" in other && isDeepStrictEqual(one.plan.nodes, other.plan.nodes)
 
 /** Two pushes with one plan are one event. Any other event with the plan of one before it says so. */
 export const eachOnce = (plans: ReadonlyArray<EventPlan>): ReadonlyArray<ShownPlan> => {

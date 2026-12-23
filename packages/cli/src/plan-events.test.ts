@@ -42,6 +42,10 @@ test("two pushes with one plan are one", t => {
   assert.deepEqual(steps(project(t, `CI.on(["Push", "PullRequest"], checks)`)(["--format=text"]).stdout), ["▸ Push", "○ build", "○ lint", "○ test", "▸ Pull request", "  same as Push"])
 })
 
+test("plans that differ only in how a step runs aren't the same", t => {
+  assert.deepEqual(steps(project(t, `CI.on({ Push: lint, MergeQueue: CI.always(lint) })`)(["--format=text"]).stdout), ["▸ Push", "○ lint", "▸ Merge queue", "○ lint", "  always runs"])
+})
+
 test("a step CI.when skips isn't in that event's plan", t => {
   assert.deepEqual(steps(project(t, `CI.on({ Push: deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main"))) })`)(["--format=text"]).stdout),
     ["▸ Push to main", "○ build", "○ deploy depends on build", "  if: ref in [refs/heads/main]", "▸ Push to another branch", "  nothing to run"])
