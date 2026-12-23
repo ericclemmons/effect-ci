@@ -30,7 +30,9 @@ else
   lives() { grep -lsa 'sleep.987' /proc/[0-9]*/cmdline; }
   leave --end-leftovers /tmp/trace.json; if lives; then echo "a process it left lives on (traced)" >&2; exit 1; fi
   leave --untraced; if lives; then echo "a process it left lives on (untraced)" >&2; exit 1; fi
-  leave /tmp/trace.json; lives >/dev/null || { echo "a process was ended though nobody asked" >&2; exit 1; }
+  # Looked at more than once: a program that is just starting has no command line for a moment. One that was ended never gets it back.
+  leave /tmp/trace.json; for _ in 1 2 3 4 5; do if lives >/dev/null; then break; fi; sleep 0.2; done
+  lives >/dev/null || { echo "a process was ended though nobody asked" >&2; exit 1; }
   # A changed input runs it again.
   echo changed > in.txt
   run

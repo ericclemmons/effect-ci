@@ -18,15 +18,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 ```console
 $ effect-ci run
 …
-CI execution summary: my-worker
-Environment: development
-
-✓ install
-✓ build depends on install
-✓ deploy depends on build
-✓ lint depends on install
-✓ test depends on install
-✓ smoke depends on deploy after lint, test
+✓ passed in <…> s                                               ran 5 · reused 1
 ```
 
 Shared prerequisites run once: `npm ci` runs once for `lint`, `test` and `build`.

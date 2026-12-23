@@ -147,6 +147,9 @@ export interface ReadsSummary {
   readonly unknown?: string
   /** The trace's own word for why it isn't whole. */
   readonly incomplete?: string
+  /** The exact versions of the tools it ran with, by name: `node`, `pnpm`, `git`. The check's own Container says them, after
+   * the project's code ran there: they are only shown, and decide nothing. */
+  readonly tools?: Readonly<Record<string, string>>
 }
 export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined, before: CheckoutBefore | undefined): ReadsSummary => {
   if (!trace) return { unknown: noTrace }
@@ -159,18 +162,19 @@ export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined
 
 /** Where a Container leaves a check's `ReadsSummary`: beside its trace. */
 export const readsFile = (trace: string) => `${trace}.reads`
-/** Writes it, with the CLI's own file; without that file (an older CLI), nothing. */
-export const summarizeReads = (trace: string, root: string): string =>
-  `rm -f ${quote(readsFile(trace))}; [ ! -f ${quote(trace)} ] || { p="$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"; [ ! -f "$p" ] || node "$p" ${quote(trace)} ${quote(root)} >&2; }\n`
+/** The CLI's own file that writes it, as a shell word. Without that file (an older CLI), nothing does. */
+export const summarizer = `"$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"`
 export const summaryText = ({ reads, ...summary }: ReadsSummary): string =>
   JSON.stringify({ version: 1, ...summary, ...(reads ? { reads: Buffer.from(reads).toString("base64") } : {}) })
 /** Undefined for anything else than a whole summary. */
 export const summaryOf = (text: string | undefined): ReadsSummary | undefined => {
   if (!text || text.length > 2 * packedLimit) return undefined
   try {
-    const { version, reads, unknown, incomplete } = JSON.parse(text) as Record<string, unknown>
+    const { version, reads, unknown, incomplete, tools } = JSON.parse(text) as Record<string, unknown>
     if (version !== 1 || (typeof reads === "string") === (typeof unknown === "string")) return undefined
-    return typeof reads === "string" ? { reads: new Uint8Array(Buffer.from(reads, "base64")) }
-      : { unknown: String(unknown).slice(0, 500), ...(typeof incomplete === "string" ? { incomplete: incomplete.slice(0, 500) } : {}) }
+    const ran = Object.entries(tools ?? {}).filter((entry): entry is [string, string] => /^[a-z0-9.+-]{1,30}$/.test(entry[0]) && typeof entry[1] === "string" && /^[\w.+:~-]{1,60}$/.test(entry[1])).slice(0, 30)
+    const known = ran.length ? { tools: Object.fromEntries(ran) } : {}
+    return typeof reads === "string" ? { ...known, reads: new Uint8Array(Buffer.from(reads, "base64")) }
+      : { ...known, unknown: String(unknown).slice(0, 500), ...(typeof incomplete === "string" ? { incomplete: incomplete.slice(0, 500) } : {}) }
   } catch { return undefined }
 }

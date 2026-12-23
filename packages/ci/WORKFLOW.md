@@ -267,13 +267,7 @@ Run commands:
   effect-ci run test
 $ effect-ci run nightly
 …
-CI execution summary: nightly
-Environment: development
-
-✓ install
-✓ build depends on install
-✓ lint depends on install
-✓ test depends on install
+✓ passed in <…> s                                               ran 3 · reused 1
 ```
 
 On the [Effect CI host](../../apps/effect-ci/README.md), the export is the

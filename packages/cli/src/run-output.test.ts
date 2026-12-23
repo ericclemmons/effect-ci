@@ -85,7 +85,7 @@ test("agent JSON keeps each step's duration", () => {
       { cwd: root, encoding: "utf8", timeout: 30000, env })
     assert.equal(result.status, 0, result.stderr)
     const output = JSON.parse(result.stdout)
-    const test = output.plan.nodes.find((node: { id: string }) => node.id === "test")
+    const test = output.steps.find((node: { id: string }) => node.id === "test")
     assert.equal(typeof test.durationMs, "number")
     assert.ok(test.durationMs >= 1400, `test took ${test.durationMs}ms`)
   } finally { rmSync(root, { recursive: true, force: true }) }

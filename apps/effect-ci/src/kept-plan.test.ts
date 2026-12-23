@@ -60,8 +60,9 @@ const hostOf = (artifacts: Artifacts, more: object, platform: (revision: string)
       object: (name, id) => name === "Branch" ? branch(id) : undefined, tracesPlan: true, ...platform(revision),
     };
     const pushed = { repository: url, ref: "refs/heads/feature", revision };
-    if (await answer(pushed, host)) return "answered";
-    const { started, failure } = await run(pushed, host, `run-${++runs}`);
+    const earlier = await answer(pushed, host);
+    if (earlier && "run" in earlier) return "answered";
+    const { started, failure } = await run({ ...pushed, ...earlier }, host, `run-${++runs}`);
     assert.equal(!!failure, red, String(failure));
     return started.map(name => name.match(/:step=(.*)$/)?.[1] ?? "plan").sort();
   };
@@ -150,6 +151,20 @@ test("a Vite+ project and no CI file: an empty commit and a README change start 
   assert.equal(await push(commit()), "answered");
   assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
   assert.deepEqual(await push(change("vite.config.ts", "// changed\n")), ["build", "lint", "plan"]);
+});
+
+test("a run plans beside its own first steps, and once", async t => {
+  const { commit, artifacts } = repository(t), { plan } = plannedSteps([{ id: "check-a", target: "check-a", dependencies: [], after: [] }]), revision = commit(files);
+  for (const ref of ["refs/heads/feature", "refs/heads/main"]) {
+    let asked = () => {}, plans = 0;
+    const planning = new Promise<void>(resolve => { asked = resolve; }), late: string[] = [];
+    const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async () => { plans++; asked(); return { needed: [], refusals: [], planned: JSON.stringify({ plan: { plan } }) }; } }) }) };
+    // Each step waits for the plan: one that must end before the run plans never gets it.
+    const onStep = async (name: string) => { if (await Promise.race([planning, new Promise(resolve => setTimeout(resolve, 2_000, "late"))]) === "late") late.push(name); };
+    const { started, failure } = await run({ repository: url, ref, revision }, { environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, LOADER }, onStep });
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual([late, plans, started], [[], 1, ["run-1:step=check-a"]], ref);
+  }
 });
 
 const files: Files = { ".agents/ci.ts": "export default 1", "README.md": "1", "a/input.txt": "1", "b/input.txt": "1" };

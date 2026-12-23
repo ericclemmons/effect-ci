@@ -3,7 +3,7 @@
 // merge queue (`queue:` keys), and, on the default branch's Object, the repository's schedule
 // (`schedule:` keys). Queue and schedule share the Object's one alarm (`alarm:` keys hold each
 // one's due time; the alarm is set to the earliest).
-import { BranchCoordinator, SpanLog } from "@effect-ci/cloudflare";
+import { BranchCoordinator, queueCoordinator, SpanLog } from "@effect-ci/cloudflare";
 import * as Cron from "effect/Cron";
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import type { Answered, ArtifactsEnvironment, RunIndex } from "./artifacts-push.ts";
@@ -18,7 +18,7 @@ const dues: ReadonlyArray<Due> = ["queue", "schedule"];
 
 export class Branch extends BranchCoordinator implements ScheduleAlarm {
   /** standalone-worker.ts `answered`, which sets it. */
-  static answered: ((environment: never, exports: unknown, calls: Calls) => Answered) | undefined;
+  static answered: ((environment: never, exports: unknown, calls: Calls, later: (work: Promise<unknown>) => void) => Answered) | undefined;
   /** The queue's calls since the last time they were written down. */
   readonly #calls = new SpanLog();
   #queue: BranchQueue | undefined;
@@ -56,7 +56,7 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
       environment: { ...environment, ARTIFACTS: timedCalls(this.#calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
       workflow: timedCalls(this.#calls, "workflow", this.#exports.EffectCIWorkflow, { get: "workflow" }), repo, branch,
       index: timedCalls(this.#calls, "host", this.#exports.Host.getByName("host")) as unknown as RunIndex,
-      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls) } : {}),
+      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls, work => this.ctx.waitUntil(work)) } : {}),
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
       later: work => this.ctx.waitUntil(work),
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.
@@ -92,6 +92,9 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
     this.#say("enqueue", received);
     return queued;
   }
+
+  /** A push to it is still being stored: start this Object and its queue meanwhile. */
+  async wake(repo: string, branch: string, origin?: string) { await this.#open(repo, branch, origin).wake(); }
 
   async poll(repo: string, branch: string, id: string, seen: number, origin?: string) {
     const status = await this.#open(repo, branch, origin).poll(id, seen);
@@ -165,6 +168,12 @@ export const mergeQueue = (namespace: DurableObjectNamespace<Branch>, repo: stri
     poll: (id, seen) => stub.poll(repo, branch, id, seen, origin) as Promise<Awaited<ReturnType<MergeQueue["poll"]>>>,
   };
 };
+
+/** Starts what a push to `repo`'s `branch` needs once `commit` is stored: the branch's queue, and the commit's own records,
+ * an Object that never existed before. Reads only: a push that is refused leaves nothing. */
+export const wakeQueue = (namespace: DurableObjectNamespace<Branch>, push: { readonly repo: string; readonly repository: string; readonly branch: string; readonly commit: string; readonly origin?: string }) =>
+  Promise.all([branchObject(namespace, push.repo, push.branch).wake(push.repo, push.branch, push.origin),
+    queueCoordinator(namespace as unknown as DurableObjectNamespace, push.repository, push.branch, push.commit).head()]);
 
 /** `repo`'s schedule alarm: on its default branch's Object. */
 export const scheduleAlarm = (namespace: DurableObjectNamespace<Branch>) => (repo: string, defaultBranch: string): ScheduleAlarm =>

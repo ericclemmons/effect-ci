@@ -31,8 +31,9 @@ $ cd examples/retry
 $ effect-ci run
 [flaky test] ↻ attempt 1 of 2 failed, retrying
 
-CI execution summary: retry
-Environment: development
+✓ passed in 2.2 s                                                          ran 1
 
-✓ flaky test
+  flaky test  1.3 s                          ██████████████████████████████████
+
+ci profile · every call
 ```

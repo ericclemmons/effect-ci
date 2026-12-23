@@ -52,7 +52,7 @@ and says why it didn't post:
 $ ci run
 ⚠ slack: SLACK_BOT_TOKEN is not set, so this run does not post to Slack
 …
-✓ deploy depends on build, lint
+✓ deploy  <…>s
 ```
 
 A notifier never fails a run. One that throws, or takes longer than 20 seconds,

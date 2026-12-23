@@ -127,12 +127,20 @@ test("install points Git at the helper for one origin, idempotently", () => {
   const git = (args: ReadonlyArray<string>) => execFileSync("git", args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
   try {
     const command = helperCommand("/usr/local/bin/node", "/opt/effect ci's/effect-ci.js")
-    assert.equal(command, `!'/usr/local/bin/node' '/opt/effect ci'\\''s/effect-ci.js' git-credential`)
+    assert.equal(command, `!f() { test "$1" = store || '/usr/local/bin/node' '/opt/effect ci'\\''s/effect-ci.js' git-credential "$1"; }; f`)
     assert.equal(installGitCredentialHelper(`${origin}/`, command, git), true)
     assert.equal(installGitCredentialHelper(origin, command, git), false)
     assert.equal(git(["config", "--global", "--get-all", `credential.${origin}.helper`]), `\n${command}\n`)
     assert.equal(installGitCredentialHelper(origin, "!other", git), true)
     assert.equal(git(["config", "--global", "--get-all", `credential.${origin}.helper`]), "\n!other\n")
+    assert.equal(git(["config", "--global", "--get-all", `http.${origin}.proactiveAuth`]), "basic\n")
+    // Set up by an older CLI, without it.
+    git(["config", "--global", "--unset-all", `http.${origin}.proactiveAuth`])
+    assert.equal(installGitCredentialHelper(origin, "!other", git), true)
+    assert.equal(git(["config", "--global", "--get-all", `http.${origin}.proactiveAuth`]), "basic\n")
+    // A local host may want no sign-in at all.
+    installGitCredentialHelper("http://localhost:8787", command, git)
+    assert.throws(() => git(["config", "--global", "--get-all", "http.http://localhost:8787.proactiveAuth"]))
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 

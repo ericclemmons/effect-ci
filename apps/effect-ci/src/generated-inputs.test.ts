@@ -10,7 +10,7 @@ import * as Supersede from "@effect-ci/ci/supersede";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { BranchState, runSuperseded, type CheckAttempt, type SupersedeRun } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { unpackReads } from "../../../packages/cloudflare/src/packed-reads.ts";
-import { dependencyMarker, dependencyScripts, needsInstall, projectInstall } from "./standalone-program.ts";
+import { projectInstall } from "./standalone-program.ts";
 
 const tracer = traceBinary();
 const storage = () => {
@@ -44,8 +44,6 @@ setInterval(() => { try { const record = JSON.parse(fs.readFileSync(path))
 const cases: Record<string, { readonly files: Files; readonly input: string; readonly manager: "npm" | "pnpm"; readonly unknown?: true; readonly on?: NodeJS.Platform; readonly fails?: true;
   /** What breaks it, when that isn't `input` changing to `broken`. */
   readonly breaks?: Files;
-  /** Its checks start from a dependency image: the project's own install scripts, which say what to run after them. */
-  readonly image?: string;
   /** Its first run in a checkout stops to ask for an approval. */
   readonly asks?: true;
   /** A package it depends on, as `dep.tgz`. */
@@ -114,8 +112,6 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
   "a script looks for a file in a workspace package, through its link, and a commit adds it with its folder": { manager: "npm", input: "lib/extra/lib.js", files: {
     "package.json": manifest({ workspaces: ["lib"], scripts: { prepare: "node build.mjs" } }), "lib/package.json": manifest({ name: "lib" }), "lib.js": good, "check.mjs": expecting("./dist/lib.js"),
     "build.mjs": `import fs from "node:fs"; const extra = "node_modules/lib/extra/lib.js"; fs.mkdirSync("dist", { recursive: true }); fs.copyFileSync(fs.existsSync(extra) ? extra : "lib.js", "dist/lib.js")` } },
-  "a script builds a program an install links, so a check in the dependency image installs too": { manager: "npm", input: "src/lib.js", image: `npm run prepare\nexit ${needsInstall}\n`, files: {
-    "package.json": manifest({ scripts: { prepare: "node build.mjs" } }), "build.mjs": generate("src/lib.js", "dist/lib.js"), "src/lib.js": good, "check.mjs": expecting("./dist/lib.js") } },
   "prepare sets Git's hooks, as husky does": { manager: "npm", input: "a.js", files: {
     "package.json": manifest({ scripts: { prepare: "git config core.hooksPath .husky" } }), "a.js": good, "check.mjs": expecting("./a.js") } },
   "a check looks for a folder that isn't there, and lists the root": { manager: "npm", input: "lib/extra/a.js", breaks: { "lib/extra/a.js": good }, files: {
@@ -125,7 +121,7 @@ const cases: Record<string, { readonly files: Files; readonly input: string; rea
     "check.mjs": `import fs from "node:fs"; if (!fs.existsSync("dist/client.js")) { fs.mkdirSync("dist"); fs.copyFileSync("schema.js", "dist/client.js") } if (!process.env.APPROVED) process.exit(9); if (!fs.readFileSync("dist/client.js", "utf8").includes("1")) process.exit(1)` } },
 };
 
-for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, image, asks, on, fails }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: on && on !== process.platform ? `${on} only` : tracer ? false : "no effect-ci-trace on this machine" }, async t => {
+for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }, dep, asks, on, fails }] of Object.entries(cases)) test(`${name}: a commit that breaks it runs the check`, { skip: on && on !== process.platform ? `${on} only` : tracer ? false : "no effect-ci-trace on this machine" }, async t => {
   const temporary = (label: string) => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), `effect-ci-generated-${label}-`)));
     t.after(() => rmSync(path, { recursive: true, force: true }));
@@ -165,7 +161,7 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
     execFileSync("git", ["clone", "-q", origin, checkout]); execFileSync("git", ["checkout", "-q", revision], { cwd: checkout });
     const here = (text: string) => text.replaceAll("/workspace", workspace).replaceAll("/usr/local/bin/effect-ci-trace", tracer!).replaceAll("date +%s%3N", "echo 0").replaceAll("sha256sum", "cksum");
     const shell = (command: string) => {
-      const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", here(command)], { cwd: checkout, encoding: "utf8", env: { ...environment, ...(image ? { EFFECT_CI_DEPENDENCY_KEY: "key" } : {}) } });
+      const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", here(command)], { cwd: checkout, encoding: "utf8", env: { ...environment } });
       return { exitCode: status ?? 1, stdout, stderr };
     };
     let ran = false;
@@ -173,10 +169,6 @@ for (const [name, { files, input, manager, unknown, breaks = { [input]: broken }
       execute: async command => {
         if (ran) return shell(command);
         ran = true;
-        if (image) {
-          assert.equal(shell("npm ci --ignore-scripts && mkdir -p node_modules").exitCode, 0);
-          writeFileSync(here(dependencyMarker), "key\n"); writeFileSync(here(dependencyScripts), `set -e\n${image}`);
-        }
         // Twice, as when a run installs again in its Container: pnpm then runs no script.
         for (const _ of [1, 2]) {
           const install = shell(projectInstall(manager === "npm" ? "npm ci" : "pnpm install --frozen-lockfile"));

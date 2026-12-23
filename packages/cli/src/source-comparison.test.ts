@@ -73,7 +73,8 @@ test("local plans and runs see the selected checkout without an event file", () 
         cwd: directory, encoding: "utf8", env: { PATH: process.env.PATH, HOME: directory },
       })
       assert.equal(result.status, 0, result.stderr || result.stdout)
-      assert.deepEqual(JSON.parse(result.stdout).plan.nodes.map((node: { id: string }) => node.id), ["check"])
+      const { plan, steps } = JSON.parse(result.stdout)
+      assert.deepEqual((plan?.nodes ?? steps).map((node: { id: string }) => node.id), ["check"])
     }
   } finally {
     rmSync(directory, { recursive: true, force: true })
@@ -114,7 +115,7 @@ test("the CLI uses GitHub event metadata for a normal source.changed call", () =
       })
       assert.equal(result.status, 0, result.stderr || result.stdout)
       const output = JSON.parse(result.stdout)
-      assert.deepEqual(output.plan.nodes.map((node: { id: string }) => node.id), [expected])
+      assert.deepEqual([...output.reused ?? [], ...output.steps.map((step: { id: string }) => step.id)], [expected])
     }
     run("push", { before: baseline, after: revision }, "unchanged")
     run("pull_request", { number: 37, pull_request: { base: { sha: baseline }, head: { sha: revision } } }, "unchanged")

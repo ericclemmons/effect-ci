@@ -63,6 +63,9 @@ export interface RemoteWorkflowParameters {
   readonly schedule?: { readonly cron: string; readonly scheduledTime: number }
   /** Set only by the host for a commit waiting in `base`'s merge queue: the run is a `MergeQueue` event. */
   readonly queue?: { readonly base: string }
+  /** Set only by the host: the checks (kept-plan.ts `askedKey`) that no earlier pass answered when the push asked, `at` that time.
+   * `ahead`: the steps whose Containers that push starts. */
+  readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string> }
   /**
    * Set only by the host's events endpoint (event-ingest.ts): an event that is not a push, such as
    * `flag_changed`, with its payload. The run has no `ref`: it never runs as a branch.

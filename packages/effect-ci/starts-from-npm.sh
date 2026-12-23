@@ -29,5 +29,5 @@ git add . && git -c user.name=test -c user.email=test@example.invalid commit --q
 effect-ci run --format=text
 grep -q it-ran ran.txt
 # Setup's code loads too.
-for chunk in "$prefix"/lib/node_modules/effect-ci/dist/chunks/infrastructure*.js; do node "$chunk"; done
+node "$prefix/lib/node_modules/effect-ci/dist/host-setup.js"
 echo "effect-ci starts from npm"

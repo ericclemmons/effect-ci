@@ -8,9 +8,9 @@
 // One queue per repository and branch: a Durable Object in the host
 // (branch-object.ts), or in memory for tests.
 import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
-import { branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
+import { nothingChanged, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
-import { rebase, writePack } from "./rebase.ts";
+import { contains, rebase, writePack } from "./rebase.ts";
 
 const zero = "0".repeat(40);
 const short = (value: string) => value.slice(0, 7);
@@ -34,6 +34,8 @@ export interface QueueEntry {
   blocked?: string;
   /** The run ahead that it was told waits for an approval. */
   waitingOn?: string;
+  /** The entry ahead that failed: what it was checked on is gone, and it was not told yet. */
+  failedAhead?: { readonly after: string; readonly built: string };
   readonly lines: string[];
   done?: QueueOutcome;
 }
@@ -96,11 +98,20 @@ export class BranchQueue implements MergeQueue {
   /** One change at a time: a Durable Object's calls interleave at every await. */
   #exclusive<T>(work: (state: QueueState) => Promise<T>): Promise<T> {
     const next = this.#busy.then(async () => {
-      this.#state ??= await this.#store.load() ?? { entries: [], done: [] };
-      const result = await work(this.#state);
-      await this.#store.save(this.#state);
+      const state = await this.#load();
+      const result = await work(state);
+      await this.#store.save(state);
       return result;
     });
+    this.#busy = next.catch(() => undefined);
+    return next;
+  }
+
+  async #load(): Promise<QueueState> { return this.#state ??= await this.#store.load() ?? { entries: [], done: [] }; }
+
+  /** Loads the queue for a push that is on its way. In turn, as everything else, but it changes and saves nothing. */
+  wake(): Promise<void> {
+    const next = this.#busy.then(async () => { await this.#load(); });
     this.#busy = next.catch(() => undefined);
     return next;
   }
@@ -187,6 +198,8 @@ export class BranchQueue implements MergeQueue {
       if (outcome === "running" || outcome === "waiting") break;
       if (outcome === "failed") {
         entry.lines.push(`✗ ${branch} was not updated: ${short(entry.built!)} did not pass`);
+        // Their checks ran on top of it: any failure they saw may be this one's.
+        for (const behind of state.entries.slice(1)) if (behind.runId) behind.failedAhead = { after: entry.after, built: entry.built! };
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
@@ -198,9 +211,9 @@ export class BranchQueue implements MergeQueue {
       // Its run checked it as a MergeQueue event; now that it is on the branch, the branch's own run.
       const asked = Date.now(), landedRun = await startLandedRun(environment, workflow, index, repo, branch, head, answered, known);
       if (!landedRun) entry.lines.push(`could not start ${branch}'s run of ${short(head)}`);
-      const none = landedRun && "answered" in landedRun;
+      const none = landedRun && "answered" in landedRun ? landedRun.answered : undefined;
       // Names no other commit: this one's own queue run passed, or each check passed for one that may differ.
-      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? "checks passed, nothing they read changed" : "already checked in the queue"} (${since(asked)})`);
+      if (none) entry.lines.push(`✓ ${short(head)} on ${branch}: ${entry.answered ? none.why ?? nothingChanged : passedInQueue} (${since(asked)})`);
       finish(entry, { landed: head, ...(none ? { answered: true as const } : {}) });
     }
 
@@ -241,18 +254,30 @@ export class BranchQueue implements MergeQueue {
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
       delete entry.answered;
+      if (entry.failedAhead) {
+        const { after, built } = entry.failedAhead, pushed = short(entry.after);
+        entry.lines.push(`${short(built)} ahead did not land; ${await this.#contains(entry, after)
+          ? `${pushed} contains it: checking ${pushed} again` : `checking ${pushed} again without it`}`);
+        delete entry.failedAhead;
+      }
       entry.lines.push(result.built === entry.after
         ? `checking ${short(entry.after)} on ${onto === head ? branch : "the queue ahead"} (${onto === zero ? "nothing yet" : short(onto)})`
         : `rebased ${short(entry.after)} onto ${short(onto)}${onto === head ? ` (${branch})` : " (the queue ahead)"} as ${short(result.built)}; checking it`);
       if ("answered" in run) {
         entry.answered = true;
-        entry.lines.push(`✓ ${short(result.built)}: checks passed, nothing they read changed (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`);
+        entry.lines.push(`✓ ${short(result.built)}: ${run.answered.why ?? nothingChanged} (${since(asked)}): ${this.#dependencies.runUrl?.(run.instanceId) ?? run.instanceId}`);
       }
       onto = result.built;
     }
     await Promise.all(cleanup);
     // Nothing to wait for: it lands now.
     if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state, { remote: known.remote, head });
+  }
+
+  /** Whether `entry` was pushed on top of `commit`, so brings it along. */
+  async #contains(entry: QueueEntry, commit: string) {
+    using artifacts = await this.#dependencies.environment.ARTIFACTS.get(this.#dependencies.repo);
+    return contains(artifacts, commit, entry.before, entry.after);
   }
 
   /** The commit to check for `entry` on top of `onto`: the pushed commit itself when
