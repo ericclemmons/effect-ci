@@ -10,7 +10,8 @@ import { createHash } from "node:crypto"
 import { pathToFileURL } from "node:url"
 import type { Condition } from "./index.ts"
 import type { Event } from "./event.ts"
-import { readVariables } from "./internal.ts"
+import { constantEnvironment, readVariables } from "./internal.ts"
+import { givenVariable, hiddenVariables as hidden, onHost, stepEnvironment } from "./step-environment.ts"
 import * as Trace from "./trace.ts"
 
 /** The variables that say what started a run: what a host sets, and what GitHub Actions does. */
@@ -26,11 +27,8 @@ export const hostNames: ReadonlySet<string> = new Set(["EFFECT_CI_HOST_NAME", "E
 /** Whether `CI.env(name)` is a value the host compares, and no secret. */
 export const isInput = (name: string): boolean => eventVariables.has(name) || hostNames.has(name)
 
-/** The ones this process was given and hides. Shared by every loaded copy of the SDK. */
-const hidden: Map<string, string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/hiddenVariables")] ??= new Map()) as Map<string, string>
-
-/** The value of an event variable, hidden or not. */
-export const eventVariable = (name: string): string | undefined => hidden.get(name) ?? process.env[name]
+/** Before a name in a step's record: whether it was set, never its value. */
+export const whetherSet = "set:"
 
 /** The environment the CLI was started with. */
 export const startedWith = (): NodeJS.ProcessEnv => ({ ...process.env, ...Object.fromEntries(hidden) })
@@ -40,16 +38,19 @@ export const hiddenNote = (name: string) => `${name} is hidden from this step. A
 /** The hidden variables `text` names. */
 export const hiddenNamed = (text: string): ReadonlyArray<string> =>
   [...hidden.keys()].filter(name => new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`).test(text))
-export const hiddenNames = (): ReadonlyArray<string> => [...hidden.keys()]
+export const hiddenNames = (): ReadonlyArray<string> => [...hidden.keys()].filter(name => eventVariables.has(name))
 
 /**
- * Hides the event variables from everything that loads after it, until the returned function is called.
+ * Hides the event variables from everything that loads after it, until the returned function is called. On a host, ci.ts
+ * sees what its commands get, and everything else is hidden too: a value it read would change a result unseen.
  * A file of the project at `root` that reads one from `process.env` gets nothing, and `warn` says so once.
  */
-export const hideEventVariables = (root: string, warn: (line: string) => void): (() => void) => {
-  const env = process.env
+export const hideVariables = (root: string, warn: (line: string) => void): (() => void) => {
+  const env = process.env, before = { ...env }
   hidden.clear()
-  for (const name of eventVariables) if (env[name] !== undefined) { hidden.set(name, env[name]!); delete env[name] }
+  const given = onHost() ? stepEnvironment(env) : undefined
+  for (const name of given ? Object.keys(env).filter(name => !Object.hasOwn(given, name)) : eventVariables) if (env[name] !== undefined) { hidden.set(name, env[name]!); delete env[name] }
+  if (given) Object.assign(env, constantEnvironment)
   if (hidden.size === 0) return () => {}
   const project = pathToFileURL(`${root}/`).href, warned = new Set<string>()
   process.env = new Proxy(env, {
@@ -59,7 +60,7 @@ export const hideEventVariables = (root: string, warn: (line: string) => void): 
         const caller = new Error().stack?.split("\n")[2] ?? ""
         if (caller.includes(project) && !caller.includes("/node_modules/")) {
           warned.add(name)
-          warn(`${name} is hidden from this workflow's code. Read yield* CI.WorkflowEvent, or add yield* CI.env("${name}") for a command that needs it.`)
+          warn(`${name} is hidden from this workflow's code. ${eventVariables.has(name) ? `Read yield* CI.WorkflowEvent, or add yield* CI.env("${name}") for a command` : `Add yield* CI.env("${name}") to the step`} that needs it.`)
         }
       }
       return target[name as string]
@@ -67,7 +68,7 @@ export const hideEventVariables = (root: string, warn: (line: string) => void): 
   })
   return () => {
     process.env = env
-    for (const [name, value] of hidden) env[name] ??= value
+    for (const [name, value] of Object.entries(before)) if (hidden.has(name)) env[name] ??= value; else if (Object.hasOwn(constantEnvironment, name)) env[name] = value
     hidden.clear()
   }
 }
@@ -108,6 +109,8 @@ export const conditionFields = (condition: Condition): ReadonlyArray<string> =>
 
 /** Tells the host which of the variables it gives a run an event field came from. */
 export const reportField = (field: string): void => {
+  // The host knows whether it set a secret.
+  if (field.startsWith(whetherSet)) return
   const from = isInput(field) ? [field] : field === "_tag" ? ["EFFECT_CI_EVENT"] : field === "ref" ? ["GITHUB_REF"]
     : ["EFFECT_CI_EVENT", "GITHUB_REF", "EFFECT_CI_EVENT_PAYLOAD", "EFFECT_CI_REVISION"]
   for (const name of from) readVariables.add(name)
@@ -118,7 +121,7 @@ const open = /^(_tag|ref|sha|EFFECT_CI_EVENT|EFFECT_CI_REVISION|EFFECT_CI_BASE_R
 
 /** What `event` has in `field` (or a variable's value), as a hash. */
 const digest = (event: Event, field: string): string => {
-  const value = isInput(field) ? eventVariable(field)
+  const value = field.startsWith(whetherSet) ? givenVariable(field.slice(whetherSet.length)) !== undefined : isInput(field) ? givenVariable(field)
     : field === "*" ? event : (event as unknown as Record<string, unknown>)[field]
   const text = JSON.stringify(value) ?? ""
   return open.test(field) ? createHash("sha256").update(text).digest("hex") : Trace.keyed(text)

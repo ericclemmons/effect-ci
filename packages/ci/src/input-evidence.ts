@@ -3,7 +3,7 @@ import { createHash, sign, verify } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { relative, resolve } from "node:path"
 import type { CheckCache, CheckCacheRequest } from "./index.ts"
-import { onHost, stepEnvironment } from "./step-environment.ts"
+import { givenVariable, onHost, stepEnvironment } from "./step-environment.ts"
 import { untracedHits } from "./vite-plus.ts"
 import * as Effect from "effect/Effect"
 
@@ -101,7 +101,7 @@ const made = new Map<string, string>()
  * a secret, a developer's `.env` or what a step given one wrote, so its hash is never published. */
 const madeHere = (path: string): boolean => {
   if (made.has(path)) return made.get(path) === digestFile(path)
-  const install = process.env.EFFECT_CI_INSTALL_TRACE
+  const install = givenVariable("EFFECT_CI_INSTALL_TRACE")
   if (!install) return false
   try {
     const { scripts } = JSON.parse(readFileSync(install, "utf8")) as { readonly scripts: ReadonlyArray<{ readonly writes: ReadonlyArray<string> }> }

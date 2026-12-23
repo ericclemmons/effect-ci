@@ -141,3 +141,64 @@ export default CI.workflow("x", function* () { yield* CI.step("deploys", functio
     assert.match(unset.stdout + unset.stderr, /EFFECT_CI_HOST_NAME isn't set/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test("a name nobody set fails its step, unless it is optional; one withheld from the run always does", async () => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-unset-names-"))
+  try {
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, ".agents"), { recursive: true })
+    const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url)), bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
+    const write = (name: string) => writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
+export default CI.workflow("x", function* () { yield* CI.step("publish", function* () { yield* ${name}; yield* CI.Workspace.local(".").exec('echo x > ran; [ -n "$MY_TOKEN" ] && echo "with it" || echo "without it"') }) })`)
+    const { MY_TOKEN: _token, EFFECT_CI_ENV: _allowed, ...inherited } = process.env
+    const run = async (env: Readonly<Record<string, string>>) => {
+      await rm(join(root, "ran"), { force: true })
+      const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--force", "--format=text"], { cwd: root, encoding: "utf8", env: { ...inherited, AI_AGENT: "", ...env } })
+      return { status, output: stdout + stderr, ran: await readFile(join(root, "ran"), "utf8").then(() => true, () => false) }
+    }
+    const host = { EFFECT_CI_HOST_WORKSPACE: "1" }, unset = { ...host, EFFECT_CI_ENV_UNSET: "MY_TOKEN" }, given = { EFFECT_CI_ENV: "MY_TOKEN", MY_TOKEN: "made-up-token" }
+    await write('CI.env("MY_TOKEN")')
+    for (const env of [{}, unset]) {
+      const failed = await run(env)
+      assert.deepEqual([failed.status === 0, failed.ran], [false, false], failed.output)
+      assert.match(failed.output, /MY_TOKEN isn't set\. Set it, or write CI\.optional\(CI\.env\("MY_TOKEN"\)\) if the step works without it\./)
+    }
+    for (const optional of ['CI.optional(CI.env("MY_TOKEN"))', 'CI.env("MY_TOKEN").pipe(CI.optional)']) {
+      await write(optional)
+      for (const env of [{}, unset]) {
+        const without = await run(env)
+        assert.equal(without.status, 0, without.output); assert.match(without.output, /without it/)
+      }
+      const withIt = await run({ ...host, ...given })
+      assert.equal(withIt.status, 0, withIt.output); assert.match(withIt.output, /with it/)
+      // It is set, but not for this run: that never counts as unset.
+      const withheld = await run({ ...host, EFFECT_CI_ENV_WITHHELD: "MY_TOKEN" })
+      assert.deepEqual([withheld.status === 0, withheld.ran], [false, false], withheld.output); assert.match(withheld.output, /MY_TOKEN is withheld from this run/)
+      // A name the plan never showed the host: it knows nothing of it.
+      const unknown = await run(host)
+      assert.deepEqual([unknown.status === 0, unknown.ran], [false, false], unknown.output)
+    }
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test("on a host, ci.ts itself sees only what its commands get, and is told how to ask", async () => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-workflow-environment-"))
+  try {
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, ".agents"), { recursive: true })
+    const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url)), bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
+    await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
+const seen = [process.env.API_URL, process.env.MY_TOKEN, process.env.EFFECT_CI_HOST_NAME, process.env.TZ, Object.keys(process.env).filter(name => /^(API_URL|MY_TOKEN|EFFECT_CI_)/.test(name)).length].join()
+export default CI.workflow("x", function* () { yield* CI.step("a", function* () { yield* CI.env("MY_TOKEN"); yield* CI.Workspace.local(".").exec('echo "seen: ' + seen + ' [$(test -n "$MY_TOKEN" && echo given)]"') }) })`)
+    const run = (env: Readonly<Record<string, string>>) => {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--force", "--format=text"], { cwd: root, encoding: "utf8",
+        env: { ...process.env, AI_AGENT: "", TZ: "Asia/Tokyo", API_URL: "https://x.example", MY_TOKEN: "made-up-token", EFFECT_CI_ENV: "MY_TOKEN", EFFECT_CI_HOST_NAME: "ci", ...env } })
+      assert.equal(status, 0, stdout + stderr)
+      return stdout + stderr
+    }
+    const output = run({ EFFECT_CI_HOST_WORKSPACE: "1" })
+    assert.match(output, /seen: ,,,UTC,0 \[given\]/)
+    for (const name of ["API_URL", "MY_TOKEN", "EFFECT_CI_HOST_NAME"]) assert.equal(output.split(`${name} is hidden from this workflow's code. Add yield* CI.env("${name}") to the step that needs it.`).length, 2, output)
+    assert.match(run({}), /seen: https:\/\/x\.example,.*,ci,Asia\/Tokyo,\d+ \[given\]/, "on your own machine it sees your shell's")
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

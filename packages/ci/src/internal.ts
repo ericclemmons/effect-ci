@@ -36,7 +36,8 @@ import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
-export { hideEventVariables, startedWith } from "./event-inputs.ts"
+export { hideVariables, startedWith } from "./event-inputs.ts"
+export { givenVariable, onHost } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */

@@ -90,6 +90,10 @@ export const runEventName = (run: RunEventSource): { readonly name: string; read
 export const deployTokenFor = (environment: DeployCredentialsEnvironment, run: { readonly landed: boolean; readonly ref?: string; readonly event?: unknown; readonly queue?: unknown }): boolean =>
   run.landed && !run.queue && accountKnown(environment) && (!!run.event || !!run.ref && deploysFrom(environment, run.ref));
 
+/** Whether this host has a deploy token to give, to any run. */
+export const deployTokenKnown = (environment: DeployCredentialsEnvironment): boolean =>
+  accountKnown(environment) && !!(environment.CLOUDFLARE_TOKEN_ISSUER || environment.CLOUDFLARE_DEPLOY_TOKEN);
+
 /** The project command's environment: the push event, and on an allowed ref with
  * an issuer, a fresh deploy token. Called by the trusted Workflow only. */
 export const runEnvironment = async (

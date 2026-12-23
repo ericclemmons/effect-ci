@@ -7,11 +7,13 @@ import { grantedSecrets, grantsDeployToken, needsLanded, runSecrets } from "./se
 
 const secrets = { NPM_TOKEN: "npm-canary", SLACK_TOKEN: "slack-canary", CLOUDFLARE_API_TOKEN: "cf-canary" };
 
+const none = () => false;
+
 test("a command gets only the secrets it is granted, each one allowed for CI.env", () => {
-  assert.deepEqual(grantedSecrets(secrets, []), {});
-  assert.deepEqual(grantedSecrets(secrets, ["NPM_TOKEN"]), { NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "NPM_TOKEN" });
-  assert.deepEqual(grantedSecrets(secrets, ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN", "UNSET"]),
-    { CLOUDFLARE_API_TOKEN: "cf-canary", NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "CLOUDFLARE_API_TOKEN,NPM_TOKEN" });
+  assert.deepEqual(grantedSecrets(secrets, [], none), {});
+  assert.deepEqual(grantedSecrets(secrets, ["NPM_TOKEN"], none), { NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "NPM_TOKEN" });
+  assert.deepEqual(grantedSecrets(secrets, ["CLOUDFLARE_API_TOKEN", "NPM_TOKEN", "OTHER"], none),
+    { CLOUDFLARE_API_TOKEN: "cf-canary", NPM_TOKEN: "npm-canary", EFFECT_CI_ENV: "CLOUDFLARE_API_TOKEN,NPM_TOKEN", EFFECT_CI_ENV_UNSET: "OTHER" });
 });
 
 test("the host mints a deploy token only for a command granted it", () => {
@@ -22,9 +24,9 @@ test("the host mints a deploy token only for a command granted it", () => {
 
 test("the host's own deploy credentials (HOST_*) reach only a run of a commit the host landed", () => {
   const secrets = { HOST_DEPLOY_TOKEN: "deploy", NTFY_TOPIC: "topic" };
-  assert.deepEqual(grantedSecrets(runSecrets(secrets, false), ["HOST_DEPLOY_TOKEN", "NTFY_TOPIC"]),
-    { NTFY_TOPIC: "topic", EFFECT_CI_ENV: "NTFY_TOPIC" });
-  assert.deepEqual(grantedSecrets(runSecrets(secrets, true), ["HOST_DEPLOY_TOKEN"]),
+  assert.deepEqual(grantedSecrets(runSecrets(secrets, false), ["HOST_DEPLOY_TOKEN", "NTFY_TOPIC", "HOST_OTHER"], name => name in secrets),
+    { NTFY_TOPIC: "topic", EFFECT_CI_ENV: "NTFY_TOPIC", EFFECT_CI_ENV_WITHHELD: "HOST_DEPLOY_TOKEN", EFFECT_CI_ENV_UNSET: "HOST_OTHER" });
+  assert.deepEqual(grantedSecrets(runSecrets(secrets, true), ["HOST_DEPLOY_TOKEN"], none),
     { HOST_DEPLOY_TOKEN: "deploy", EFFECT_CI_ENV: "HOST_DEPLOY_TOKEN" });
   assert.equal(needsLanded(["NTFY_TOPIC"]), false);
   assert.equal(needsLanded(["HOST_NAME"]), true);

@@ -12,8 +12,14 @@ import { projectNodeHome } from "./project-node.ts"
 const passed = ["PATH", "HOME", "VP_REMOTE_CACHE", "VP_REMOTE_CACHE_URL", "NODE_EXTRA_CA_CERTS",
   "FSPY", "FSPY_PAYLOAD", "FSPY_LAUNCH", "LD_PRELOAD", "EFFECT_CI_TRACED"] as const
 
+/** What this process was given and hides from ci.ts (event-inputs.ts). Shared by every loaded copy of the SDK. */
+export const hiddenVariables: Map<string, string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/hiddenVariables")] ??= new Map()) as Map<string, string>
+
+/** A variable this process was given, hidden or not: how Effect CI reads its own. */
+export const givenVariable = (name: string): string | undefined => hiddenVariables.get(name) ?? process.env[name]
+
 /** Whether this process runs a host's check, not a run on your own machine. */
-export const onHost = (): boolean => process.env.EFFECT_CI_HOST_WORKSPACE === "1"
+export const onHost = (): boolean => givenVariable("EFFECT_CI_HOST_WORKSPACE") === "1"
 
 export const stepEnvironment = (env: NodeJS.ProcessEnv): Record<string, string> => {
   const given = { ...Object.fromEntries(passed.flatMap(name => env[name] === undefined ? [] : [[name, env[name]!]])), ...constantEnvironment }

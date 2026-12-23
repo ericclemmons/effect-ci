@@ -15,7 +15,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, 
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
-import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, deployTokenKnown, revokeRunCredentials, runEnvironment, runEventName, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { taskCacheNamespace } from "./task-cache.ts";
@@ -409,8 +409,12 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   const landed = needsLanded(secrets) && await (remote?.event ? landedEventRun : hostLandedRun)(environment, exports, parameters);
   const held = runSecrets(hostSecrets(environment), landed);
   const deploys = deployTokenFor(environment, { landed, ...(parameters.ref ? { ref: parameters.ref } : {}), event: remote?.event, queue: remote?.queue });
-  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}` : held[name] ?? null]));
+  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
+    : held[name] ?? (isWithheld(environment)(name) ? "\0withheld" : null)]));
 };
+/** Whether this host has `name`: a run that doesn't get it then isn't allowed to, which is not the same as nobody having set it. */
+const isWithheld = (environment: Environment) => (name: string): boolean =>
+  !!hostSecrets(environment)[name] || (name === deployTokenName && deployTokenKnown(environment));
 
 /** What identifies a run's event to runEnvironment. */
 const runEventOf = (parameters: GitHubCloudflare.WorkflowParameters) => ({
@@ -813,7 +817,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
             { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed });
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
-            ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
+            ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
+              isWithheld(environment as unknown as Environment)) };
         })(),
         ...taskCacheEnvironment(environment as unknown as Environment, run.instanceId, parameters),
         ...plainEnvironment(environment as unknown as Environment, parameters) }

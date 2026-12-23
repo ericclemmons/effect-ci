@@ -1014,7 +1014,7 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
   checkout: Effect.sync(() => CI.Workspace.local(root)),
   reference: { kind: "local", path: root },
 }): CI.RunConfiguration => {
-  // The event, branch and commit are hidden from the workflow (hideEventVariables), not from us.
+  // The event, branch and commit are hidden from the workflow (hideVariables), not from us.
   const started = CIInternal.startedWith()
   const event = started.EFFECT_CI_EVENT ?? started.GITHUB_EVENT_NAME
   const revision = started.EFFECT_CI_REVISION ?? started.GITHUB_SHA
@@ -1032,21 +1032,21 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
   const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
   // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from a phone.
   let links: Promise<LocalApprovalLinks> | undefined
-  const approval = environmentApprovalHandler(process.env, prompt,
+  const approval = environmentApprovalHandler(started, prompt,
     ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "),
-    notifies && (prompt || process.env.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(process.env) : undefined)
+    notifies && (prompt || started.EFFECT_CI_APPROVAL_URL) ? () => links ??= startApprovalLinks(started) : undefined)
 
   // Only a trusted runner's evidence lets a check skip: in the host's container, the
   // host's own receipts; elsewhere, Git notes signed by a trusted runner (check-evidence.ts).
-  const checkCache = process.env.EFFECT_CI_HOST_WORKSPACE === "1"
+  const checkCache = CIInternal.onHost()
     ? hostTrustedCheckCache() : environmentCheckCache(root)
 
   const provider: CI.EventProvider = process.env.GITHUB_ACTIONS === "true" ? "github"
-    : process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? "cloudflare" : "local"
+    : CIInternal.onHost() ? "cloudflare" : "local"
 
   const reference: CI.SourceReference | undefined = repository && revision
     ? { kind: "git", repository: `https://github.com/${repository}.git`, revision }
-    : event === undefined && process.env.EFFECT_CI_HOST_WORKSPACE !== "1"
+    : event === undefined && !CIInternal.onHost()
     ? source.reference
     : undefined
 
@@ -1176,7 +1176,7 @@ const selectedWorkflow = (
 
 /** On a host: the run's checks that failed so far. The workflow may ask for a step only then. */
 const failedChecks = (): ReadonlyArray<CIInternal.FailedCheck> | undefined => {
-  const text = process.env.EFFECT_CI_FAILED_CHECKS
+  const text = CIInternal.givenVariable("EFFECT_CI_FAILED_CHECKS")
   return text === undefined ? undefined : JSON.parse(text) as ReadonlyArray<CIInternal.FailedCheck>
 }
 
@@ -1239,7 +1239,7 @@ export const main = async (
   const waterfall = (ok: boolean, waiting?: string) => {
     const run = runEnded?.(ok, waiting)
     runEnded = undefined
-    if (run && format === "text" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
+    if (run && format === "text" && !CIInternal.onHost()) console.log(`\n${renderWaterfall(run, { colour: inColour(), columns: process.stdout.columns })}`)
     return run
   }
 
@@ -1288,25 +1288,25 @@ export const main = async (
     const root = projectRoot(workflowPath)
     // A host's workspace already is the run's machine (as a GitHub job's runner), so the
     // project's `local` export, a runner for developer machines, does not apply there.
-    const overrides = process.env.EFFECT_CI_HOST_WORKSPACE === "1" ? {}
+    const overrides = CIInternal.onHost() ? {}
       : typeof program.local === "function"
       ? program.local({ root, workflowPath })
       : program.local ?? {}
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
-    if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE === "1")
+    if (invocation.command === "run" && CIInternal.onHost())
       only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
     const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, configured)
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
-    if (invocation.command === "run" && process.env.EFFECT_CI_HOST_WORKSPACE !== "1") {
+    if (invocation.command === "run" && !CIInternal.onHost()) {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)
       if (request && nodeSatisfies(request.version, { version: process.versions.node, lts: process.release.lts }) === false) {
         console.error(`effect-ci: this is Node.js ${process.versions.node}; ${request.source} asks for ${request.version}, which a host uses`)
       }
     }
-    const rerun = invocation.command === "run" ? passedSteps(root, process.env) : undefined
+    const rerun = invocation.command === "run" ? passedSteps(root, CIInternal.startedWith()) : undefined
     let ended: CI.WorkflowAttempt | undefined
     // On a host each check is a run of its own, and the push says how all of them went.
-    const onHost = process.env.EFFECT_CI_HOST_WORKSPACE === "1", followed = invocation.command === "run" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
+    const onHost = CIInternal.onHost(), followed = invocation.command === "run" ? followRun(["ci", "run", ...invocation.targets].join(" "), !!invocation.force) : undefined
     if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost,
       Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(step ?? {}); return id ? [[name, id]] : [] })))
     const isolate = makeLocalProjectChecks()
@@ -1405,7 +1405,7 @@ export const main = async (
         },
         ...(failedPlan ? { workflow: failedPlan.workflowId, ...(run ? runJson(run) : { plan: failedPlan }) } : {}),
         ...(logs.length ? { logs } : {}),
-        ...(run && process.env.EFFECT_CI_HOST_WORKSPACE !== "1" ? { more: `ci profile ${run.id} --format=json` } : {}),
+        ...(run && !CIInternal.onHost() ? { more: `ci profile ${run.id} --format=json` } : {}),
       })
     } else if (!(error instanceof CI.ApprovalError && hostedApprovals.has(error))) {
       console.error(`Error [${failure.code}]: ${failure.message}`)
@@ -1539,7 +1539,7 @@ export const runCli = async (
     }
     if (!explicit && !findWorkflow(cwd)) {
       const invocation = parseInvocation(args, value => { format = value })
-      if (invocation.command === "run") restoreEnvironment = CIInternal.hideEventVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
+      if (invocation.command === "run") restoreEnvironment = CIInternal.hideVariables(realpathSync(cwd), line => console.error(`effect-ci: ${line}`))
       let program: Program
       try { program = inferJavaScriptProgram(resolve(cwd), invocation.command === "run" ? invocation.targets : []) }
       catch (error) {
@@ -1554,7 +1554,7 @@ export const runCli = async (
       process.exitCode = await main(program, args, resolve(cwd, ".agents/ci.ts"))
       return
     }
-    restoreEnvironment = CIInternal.hideEventVariables(realpathSync(projectRoot(extractWorkflow(args, cwd).path)), line => console.error(`effect-ci: ${line}`))
+    restoreEnvironment = CIInternal.hideVariables(realpathSync(projectRoot(extractWorkflow(args, cwd).path)), line => console.error(`effect-ci: ${line}`))
     const loaded = await loadProgram(args, cwd)
     process.exitCode = await main(loaded.program, loaded.args, loaded.path)
   } catch (error) {
