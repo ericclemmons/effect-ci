@@ -327,10 +327,32 @@ export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unkno
 
 /** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
 export const callsName = "EFFECT_CI_CALLS"
-const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void }
-export const recordCalls = (write: (line: string) => void) => { calls.write = write }
-/** One call's name and time, never its output. `name` holds no secret: the caller has redacted it. */
-export const recordCall = (name: string, start: number, end = Date.now()) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end)])}\n`) }
+/** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */
+export type Why =
+  /** The first is the one that decided. `fileCount`: how many changed, once the step's own record says so. */
+  | { readonly reason: "inputs-changed"; readonly files: ReadonlyArray<string>; readonly fileCount?: number }
+  /** What `step` gave it is another value now. */
+  | { readonly reason: "dependency-ran"; readonly step: string }
+  /** A field of the event, by name. */
+  | { readonly reason: "setting-changed"; readonly name: string }
+  /** No pass of this step, with this code and these settings, is kept. */
+  | { readonly reason: "no-earlier-pass" }
+  | { readonly reason: "not-reusable"; readonly name: string }
+  /** `name`: what for, where effect-ci itself runs it every time. */
+  | { readonly reason: "always"; readonly name?: string }
+const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void; why?: (stepId: string, why: Why) => void; notKept?: (stepId: string, reason: string) => void }
+/** Beside a file the host already reads them from. */
+export const recordCalls = (write: (line: string) => void) => { const before = calls.write; calls.write = before ? line => { before(line); write(line) } : write }
+/** One call's name, time and step, never its output. `name` holds no secret: the caller has redacted it. */
+export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId])])}\n`) }
+export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.why = why }
+export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
+/** A step passed and its pass can't be reused: why, for the next run that asks. */
+export const recordNotKepts = (notKept: (stepId: string, reason: string) => void) => { calls.notKept = notKept }
+/** Why a step's pass isn't kept for the next run; "" when that isn't certain. */
+export const recordNotKept = (stepId: string, reason: string) => { calls.notKept?.(stepId, reason) }
+/** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
+export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
 
 /** In a Container that started from its host's fallback image, not the one the host chose: nothing it
  * runs may be reused as if it ran there. */

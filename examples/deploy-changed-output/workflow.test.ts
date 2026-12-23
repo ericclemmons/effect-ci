@@ -24,7 +24,8 @@ test("standalone CLI publishes only changed output, including a shared-only edit
       })
       if (!success) { assert.notEqual(result.status, 0); return [] }
       assert.equal(result.status, 0, result.stderr || result.stdout)
-      return JSON.parse(result.stdout).plan.nodes.map((node: { id: string }) => node.id)
+      const { plan, reused = [], steps } = JSON.parse(result.stdout)
+      return command === "plan" ? plan.nodes.map((node: { id: string }) => node.id) : [...reused, ...steps.map((step: { id: string }) => step.id)]
     }
     const current = join(root, ".effect-ci/deployments/site/current.json")
     invoke("plan")

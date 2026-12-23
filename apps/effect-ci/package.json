@@ -63,7 +63,8 @@
     "./budget-change": "./src/budget-change.ts",
     "./host-project": "./host-project.ts",
     "./host-source": "./host-source.ts",
-    "./run-ids": "./src/run-ids.ts"
+    "./run-ids": "./src/run-ids.ts",
+    "./run-steps": "./src/run-steps.ts"
   },
   "files": [
     "infrastructure.ts",

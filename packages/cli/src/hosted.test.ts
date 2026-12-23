@@ -28,7 +28,7 @@ test("local and hosted CLIs discover a fresh project's authored workflow without
       assert.equal(result.status, 0, result.stdout + result.stderr)
       const output = JSON.parse(result.stdout)
       assert.equal(output.workflow, "conference")
-      assert.deepEqual(output.plan.nodes.map((node: { id: string }) => node.id), ["write release notes"])
+      assert.deepEqual(output.steps.map((step: { id: string }) => step.id), ["write release notes"])
       assert.equal(readFileSync(join(root, "notes.txt"), "utf8"), "authored")
       assert.equal(readFileSync(join(root, "package.json"), "utf8"), '{"type":"module"}')
       assert.equal(existsSync(join(root, "node_modules")), false)

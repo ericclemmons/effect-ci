@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import type { Why } from "./internal.ts"
 
 /** The parts of a `vp run --dry-run --json` run plan (version 1, Vite+ 1.8) that the log uses. */
 interface RunPlanStep {
@@ -123,6 +124,20 @@ export const cacheLog = (body: string): CacheLogLine[] => {
   }
   visit(plan.plan, "")
   return lines
+}
+
+/** Why Vite+ runs a task of this plan again, from the changes it found itself. Undefined when it names none. */
+export const planWhy = (body: string, root: string): Why | undefined => {
+  const plan = parseRunPlan(body)
+  const steps = (tasks: RunPlan["plan"]): ReadonlyArray<RunPlanStep> =>
+    Object.values(tasks).flatMap(task => task.steps.flatMap(step => step.plan ? steps(step.plan) : [step]))
+  const missed = steps(plan.plan).map(({ cache }) => cache).find(cache => cache?.changes?.length)
+  const changes = missed?.changes ?? []
+  const files = changes.flatMap(change => change.kind === "file" ? [relative(root, resolve(plan.workspaceRoot ?? root, change.path))] : [])
+  // It may stop at the first changes it finds, so then their number isn't all of them.
+  if (files.length) return { reason: "inputs-changed", files: files.slice(0, 3), ...(missed?.changesPartial ? {} : { fileCount: files.length }) }
+  const [change] = changes
+  return change && { reason: "setting-changed", name: change.kind === "env" ? change.name : change.kind === "config" ? `Vite+'s ${change.setting}` : change.kind === "file" ? change.path : `its ${change.kind}` }
 }
 
 /**

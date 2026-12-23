@@ -229,6 +229,7 @@ export default CI.on(["Push"], build)\n`);
       command: `# effect-ci run build\nEFFECT_CI_NO_LOCAL=1 EFFECT_CI_HOST_WORKSPACE=1 '${process.execPath}' '${cli}' run build --format=text` }, undefined, undefined, { loginShell: false });
     await Promise.all(background);
     assert.equal(outcome?.exitCode, 0, JSON.stringify(outcome));
+    assert.deepEqual(outcome.because, { reason: "first-run" }, "its run hears why it ran");
     assert.match(outcome.stdout + outcome.stderr, /\[\] /, "the project's command doesn't see where its times go");
     const timeline = timelineOf([{ id: "run-1", events: [
       { type: "wait_started", timestamp: began, stepName: 'command:["build",1]:result-1' }, { type: "wait_completed", timestamp: Date.now(), stepName: 'command:["build",1]:result-1' },

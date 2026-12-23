@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test, { after } from "node:test"
-import { aliasTasks, nestedTaskReason } from "./vite-plus.ts"
+import { aliasTasks, nestedTaskReason, planWhy } from "./vite-plus.ts"
 
 const temporaryDirectories: string[] = []
 after(() => {
@@ -42,4 +42,13 @@ test("a script that only starts tasks runs as those tasks on any Vite+", () => {
     assert.deepEqual(aliasTasks(root, "both"), ["lint:source", "test:source"])
     assert.equal(aliasTasks(root, "mixed"), undefined)
   }
+})
+
+test("why a task runs again is the change Vite+ found, in this checkout's paths", () => {
+  const plan = (cache: object) => JSON.stringify({ version: 1, workspaceRoot: "/repo/app", plan: { build: { steps: [{ cache: { status: "hit" } }, { cache }] } } })
+  const file = { kind: "file", path: "src/App.css", change: "changed" }
+  assert.deepEqual(planWhy(plan({ status: "changed", changes: [file] }), "/repo"), { reason: "inputs-changed", files: ["app/src/App.css"], fileCount: 1 })
+  assert.deepEqual(planWhy(plan({ status: "changed", changes: [file], changesPartial: true }), "/repo"), { reason: "inputs-changed", files: ["app/src/App.css"] })
+  assert.deepEqual(planWhy(plan({ status: "changed", changes: [{ kind: "env", name: "MODE", change: "changed" }] }), "/repo"), { reason: "setting-changed", name: "MODE" })
+  assert.equal(planWhy(plan({ status: "noBaseline" }), "/repo"), undefined)
 })

@@ -542,8 +542,8 @@ const imageAsks = new WeakMap<object, ImageAsk>();
 const replacedChecks = new WeakMap<object, Replaced>();
 /** Where each attempt says how a check ended, by the attempt's own parameters. */
 const checkEnds = new WeakMap<object, (end: CheckEnd) => void>();
-/** What ran inside each check's `ci run`, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
-const checkCalls = new WeakMap<object, Map<string, ReturnType<Cloudflare.SpanLog["take"]>>>();
+/** What ran inside each check's `ci run` and why it ran, by the attempt's own parameters: a check's end keeps it (`ci profile`). */
+const checksRan = new WeakMap<object, Map<string, Cloudflare.CommandRan>>();
 
 /** How each attempt was planned and what it asked, by the attempt's own parameters (kept-plan.ts). */
 const plans = new WeakMap<object, { plan?: RunPlan | undefined; readonly asked: Map<string, AskedCommand> }>();
@@ -615,20 +615,28 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     if (at.main && !await calls.time("worker", "nothingSince", () => nothingSince(exports, { ...at, main: at.main! }, kept, revision))) return undefined;
     const id = at.run;
     const timed = environment.ARTIFACTS ? { ...environment, ARTIFACTS: timedCalls(calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) } : environment;
-    const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
-    const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
-    const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
-    const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
-    if (!question) return undefined;
+    let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
+    const asking = async () => {
+      const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root));
+      const parameters = { ...pushed, ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
+      const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
+      const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
+      asked = { parameters, question };
+      return question && { changes: question.changes, ask: (check: AskedCommand) => calls.time("worker", "reuse question", () => question.ask(check)) };
+    };
+    // Only the newest landing gets here (`nothingSince`). The queue's own candidates and other branches have no part in main's list.
+    const landing = at.main ? { commit: revision, coordinator: timedCalls(calls, "coordinator",
+      Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, at.main)) } : undefined;
     // Lists written before this version have no `first`.
     const first = new Map((kept.plan.first ?? []).filter(check => own || !check.conditional).map(check => [check.stepId, check]));
     // Of main's, only the checks this branch's run starts with too, whatever its event.
-    const { same, mustRun } = await askKept(kept, check => calls.time("worker", "reuse question", () => question.ask(check)), question.changes,
-      own ? kept.checks : kept.checks.filter(check => first.has(check.stepId)));
+    const told = await askKept(kept, asking(), landing, own ? kept.checks : kept.checks.filter(check => first.has(check.stepId)));
+    if (!told || !asked) return undefined;
+    const { same, mustRun } = told, { parameters, question } = asked;
     const by = own && same && !mustRun.length ? { run: kept.run, commit: kept.commit } : undefined;
     // Before anyone hears it: the next commit, the commit list and a push that asks for this run look here.
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
-    const answer = by && question.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { ...by, why: passedInQueue } : by;
+    const answer = by && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, by) : { ...by, why: passedInQueue } : by;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
     const ahead = same && later ? mustRun.flatMap(check => first.get(check.stepId) ?? []) : [];
@@ -745,8 +753,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => {
-          const spans = checkCalls.get(parameters)?.get(end.check);
-          checkEnds.get(parameters)?.(spans ? { ...end, spans } : end);
+          const { calls: spans, because } = checksRan.get(parameters)?.get(end.check) ?? {};
+          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
         },
         versions: () => versions,
         planInIsolate }).workflow;
@@ -761,7 +769,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
     // Each command runs in its Container's Durable Object, which sends the run its result
     // (WorkspaceContainer.notifyRun): the run waits on an event, never on an RPC or a poll.
     checkEvents: true,
-    commandCalls: (parameters, stepId, calls) => { checkCalls.set(parameters, (checkCalls.get(parameters) ?? new Map()).set(stepId, calls)); },
+    commandRan: (parameters, stepId, what) => { checksRan.set(parameters, (checksRan.get(parameters) ?? new Map()).set(stepId, what)); },
     // At most EFFECT_CI_MAX_CONTAINERS check Containers at once across the host's runs: a check
     // past it waits for a slot by event (container-budget.ts). A run's own plan Container doesn't count.
     containerSlots: (environment, { exports, instanceId, parameters }) => GitHubCloudflare.runBuild(parameters) ? undefined : {

@@ -35,9 +35,9 @@ test("the real CLI fans out from one snapshot without modifying the checkout", (
     assert.equal(result.status, 0, result.stdout + result.stderr)
     const output = JSON.parse(result.stdout)
     for (const id of ["checkout", "prepare", "left", "right"]) {
-      const nodes = output.plan.nodes.filter((node: { id: string }) => node.id === id)
+      const nodes = output.steps.filter((node: { id: string }) => node.id === id)
       assert.equal(nodes.length, 1, `${id} executes once`)
-      assert.equal(nodes[0].status, "complete")
+      assert.equal(nodes[0].status, "ran")
     }
     for (const path of ["prepared.txt", "branch.txt"]) {
       assert.equal(existsSync(join(directory, "app", path)), false, `checkout unchanged: ${path}`)
