@@ -7,9 +7,9 @@ from depends on the branch:
 
 | This run is on | It reuses passes from | Its own passes are visible to |
 |---|---|---|
-| a branch | that branch's earlier runs, and main | that branch, and the merge queue for the same commit |
+| a branch | that branch's earlier runs, and main | that branch, and the merge queue when that branch's files land |
 | main | main | main, and every branch |
-| the merge queue (main's candidate) | its own candidate, earlier candidates that landed, and its commit's own push run (`pushedResult`) | main once it lands |
+| the merge queue (main's candidate) | its own candidate, earlier candidates that landed, and the push runs of the branch whose files it has (`pushedResult`) | main once it lands |
 | a tag or detached commit | main | nobody |
 
 There are two mechanisms, and the scope is the same for both:
@@ -26,8 +26,9 @@ There are two mechanisms, and the scope is the same for both:
 
 ## Why one branch never reuses another branch's pass
 
-- **Main's trust:** a pass reaches main only by landing. An unlanded run's receipts never count
-  for main or a deploy.
+- **Main's trust:** an unlanded run's receipts never count for main or a deploy. The queue does take a
+  branch's pass when that branch's files land and nothing the check read changed since (2026-12-22): someone
+  who can push could fake one. Never for a check with a secret or an approval.
 - **Isolation between branches:** one branch's run (its CI definition, its environment) can't
   vouch for another's.
 - **Small cost:** a new branch's commit with the same tree as another unlanded branch is rare.

@@ -5,7 +5,7 @@ import { plannedSteps } from "./plan.test-support.ts";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
+import { BranchState, reusedResult, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
 import * as Effect from "effect/Effect";
@@ -618,24 +618,26 @@ test("the merge queue takes what a branch passed for the commit that squashes it
     assert.deepEqual(await pushes(app("2"), last), { answered: [], ran: ["check-b"] }));
   await t.test("from the README's own commit when it read that", async () =>
     assert.deepEqual(await pushes(app("2"), last, { reads: "readme.txt" }), { answered: both, ran: ["check-b"] }));
-  await t.test("not when the commit it ran on has a file that the squash hasn't", async () =>
-    assert.deepEqual(await pushes(app("2", { "evil.txt": "1" }), app("2")), { answered: [], ran: both }));
-  await t.test("not when the commit it ran on has a file in an older version than main and the squash", async () =>
-    assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, { ...tree, "readme.txt": "2" }] })).ran, both));
+  await t.test("after two README changes, the first with the code", async () =>
+    assert.deepEqual(await pushes(app("2", { "readme.txt": "2" }), app("2", { "readme.txt": "3" })), { answered: [], ran: ["check-b"] }));
+  // Accepted: whoever can push may have forged that pass (SELF-HOST.md).
+  await t.test("though the commit it ran on had a file that didn't land", async () =>
+    assert.deepEqual(await pushes(app("2", { "evil.txt": "1" }), app("2")), { answered: [], ran: ["check-b"] }));
+  await t.test("though main changed a file it never read", async () =>
+    assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, { ...tree, "readme.txt": "2" }] })).ran, ["check-b"]));
+  await t.test("not when it asks for an approval", async () => {
+    const { commit, push, queue } = landing(), asks = { asks: true };
+    await push("feature", commit(app("2", { "readme.txt": "2" }) as never), asks);
+    await push("feature", commit(app("2", { "readme.txt": "3" }) as never), asks);
+    assert.deepEqual(await queue(commit(app("2", { "readme.txt": "3" }) as never), asks), both);
+  });
   await t.test("not when main, or a commit ahead in the queue, changed what it read", async () =>
     assert.deepEqual((await pushes(app("2"), last, { onMain: [tree, app("3")], squash: app("3", { "readme.txt": "2" }) })).ran, both));
-  await t.test("not when what landed last can't be compared", async () => {
-    const { commit, push, queue, landed } = landing();
-    await push("feature", commit(app("2") as never));
-    await push("feature", commit(last as never));
-    landed.unshift("f".repeat(40));
-    assert.deepEqual(await queue(commit(last as never)), both);
-  });
-  await t.test("not when nothing landed yet", async () => {
+  await t.test("when nothing landed yet", async () => {
     const { commit, push, queue } = landing();
     await push("feature", commit(tree));
     assert.deepEqual(await push("feature", commit(readme)), []);
-    assert.deepEqual(await queue(commit(readme)), both);
+    assert.deepEqual(await queue(commit(readme)), ["check-b"]);
   });
   await t.test("not when the last commit with these files failed", async () => {
     const { commit, push, queue } = landing();
@@ -651,14 +653,17 @@ test("the merge queue takes what a branch passed for the commit that squashes it
 });
 
 // `evil.txt` makes the checks of its commit report whatever it likes. Its author deletes it, and squashes.
-test("what a forged commit reports never reaches the queue through the clean commit after it", async t => {
+test("a pass never holds a step's result from an earlier commit that didn't land", async t => {
   const forged = { ...tree, "evil.txt": "1" }, evidence = { root: ".", inputs: {}, env: {}, set: [] };
   const report = JSON.stringify({ subject: { workflowId: "ci", stepId: "check-a", task: "check-a", command: "true", scope: "inputs" }, evidence });
-  await t.test("the forged pass answers the clean commit, and nothing on main", async () => {
-    const { commit, push, queue } = landing();
-    assert.deepEqual(await push("feature", commit(forged)), both);
-    assert.deepEqual(await push("feature", commit(tree)), [], "it fools its own branch");
-    assert.deepEqual(await queue(commit(tree)), both);
+  // Accepted: whoever can push is trusted that far (SELF-HOST.md). Never with a secret or an approval.
+  await t.test("the forged pass itself does count for the clean commit, but not for a check with a secret or an approval", async () => {
+    for (const asks of [false, true]) {
+      const { commit, push, queue } = landing();
+      await push("feature", commit(forged), { asks });
+      await push("feature", commit(tree), { asks });
+      assert.deepEqual(await queue(commit(tree), { asks }), asks ? both : ["check-b"]);
+    }
   });
   await t.test("the clean commit's checks run: they get no result of a step from an earlier run", async () => {
     // Even receipts this host signed: the one of the forged commit's own run in the queue, and the same as its branch's.
@@ -688,6 +693,19 @@ test("what a forged commit reports never reaches the queue through the clean com
     await land(squash, { always: true });
     assert.match(given().text, /host-run:own/);
   });
+});
+
+test("the queue takes a branch's pass only when what changed since is known, and is nothing the check read", async () => {
+  const [ran, tip] = ["1".repeat(40), "2".repeat(40)], feature = new BranchState(storage()), root = "/workspace/checkout";
+  const check = { stepId: "check-a", command: "# effect-ci run checkA\n", root, cwd: root };
+  const options = (coordinator: BranchState, changed: object) => ({ branch: "b", coordinator, environment: "image", changes: async (from: string, to: string) => ({ from, to, files: new Set(), dirs: new Set(), ...changed }),
+    subscribe: async () => async () => {}, pushed: async () => ({ coordinator: feature, runs: ["push"] }) }) as unknown as Parameters<typeof runSuperseded>[0];
+  await runSuperseded({ ...options(feature, {}), pushed: undefined } as never, { ...check, run: "push", commit: ran, interrupt: async () => {}, execute: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+    readFile: async (path: string) => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/app.txt`], readDirs: [], writes: [] }) } as never);
+  const reused = async (changed: object) => !!await reusedResult(options(new BranchState(storage()), changed), { ...check, run: "queue", commit: tip });
+  assert.equal(await reused({ files: new Set(["readme.txt"]) }), true);
+  assert.equal(await reused({ files: new Set(["app.txt"]) }), false);
+  assert.equal(await reused({ unknown: true }), false);
 });
 
 // `MergeQueue: test`, and main only deploys: `test` is never a check of main's own.
@@ -873,11 +891,11 @@ test("the merge queue runs a check itself when the branch's pass may not be of t
     await push("feature", revision, { names });
     assert.deepEqual(await queue(revision, { names }), ["check-b"]);
   });
-  await t.test("its pass is an older commit's of the branch", async () => {
+  await t.test("its pass is an older commit's of the branch: only the check with a secret", async () => {
     const { commit, push, queue } = landing(), revision = commit({ ...tree, "readme.txt": "2" });
     await push("feature", commit(tree));
     assert.deepEqual(await push("feature", revision), []);
-    assert.deepEqual(await queue(revision), both);
+    assert.deepEqual(await queue(revision), ["check-b"], "nothing it read changed since");
   });
   await t.test("its pass is main's", async () => {
     const { commit, push, queue, land } = landing(), first = commit(tree), newer = commit({ ...tree, "app.txt": "2" }), revision = commit({ ...tree, "readme.txt": "2" });

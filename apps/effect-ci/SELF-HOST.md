@@ -506,12 +506,14 @@ branch's run of that same commit reads it. No other run writes or reads any. The
 evidence comes from the run's own container, where the project's code runs beside
 the CLI that reports it, so a branch could forge it. The queue therefore runs every
 check again, unless an earlier commit that landed passed it there with the same inputs, or
-a branch with exactly the same files already passed it. So while main hasn't moved, a squash, a
-rebase or a merge takes the branch's passes. The branch's last commits may have changed files the check
-doesn't read, such as a README: its pass still counts, as long as every file of the commit it
-ran on is landing now or is in the last commit that landed. A commit with any other file could
-have forged the pass, so the check runs. When main moved, the files differ, and the check runs
-if anything it reads changed since it last passed on main.
+the branch whose files are landing passed it, and nothing it read changed since the commit it
+ran on. So while main hasn't moved, a squash, a rebase or a merge runs nothing that passed on the
+branch. When main moved, the files differ, and the check runs if anything it reads changed since it
+last passed on main.
+The price: someone who can push could fake a pass on a branch, and main would take it, even when
+the commit that faked it is gone from the final diff. Later commits can keep reusing it until
+something makes the check run: `--force`, another command, image or dependencies, or a new
+effect-ci version.
 The branch's pass doesn't count for a check that uses the event, reads the commit's message
 or history, is granted a secret, asks for an approval or waits for one.
 A check never gets another check's Vite+ results: it runs those tasks itself.

@@ -408,7 +408,11 @@ const sharedRoot = (repo: string, commit: string, handle: () => Promise<Artifact
     return read.treeHash
   })
 /** `commit`'s files, as Artifacts names them: never as a push, the CLI or a Container says. */
-export const artifactsTree = (artifacts: Artifacts, repo: string, commit: string): Promise<string> => sharedRoot(repo, commit, () => artifacts.get(repo))
+export const artifactsTree = async (artifacts: Artifacts, repo: string, commit: string): Promise<string> => {
+  let opened: Promise<ArtifactHandle> | undefined
+  try { return await sharedRoot(repo, commit, () => opened ??= artifacts.get(repo)) }
+  finally { (await opened?.catch(() => undefined))?.[Symbol.dispose]?.() }
+}
 
 /**
  * What changed between two commits of an Artifacts repository: a walk of both trees that skips
@@ -900,8 +904,7 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 
 /** A merge queue run's first look at a check: the push of its own commit, or of the one it squashes, already ran it, with the same command and image,
  * and given the same variables. What a step does only for some events it reports as a variable, so such a check runs again.
- * So did an earlier commit of that branch, when nothing the check read changed since and each file of that commit is here too, or in the newest commit
- * that landed: a commit with any other file may have forged the pass, and a later one deleted what did.
+ * So did an earlier commit of that branch, when nothing the check read changed since. Someone who can push may have forged that pass: accepted (SELF-HOST.md).
  * Never a check that is granted a secret, or one a person approves in the queue (it, or what it waits for). */
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
@@ -910,17 +913,12 @@ const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
   if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
   const changes = await changesFor(options, check, proven.commit, check.commit)
   if (changes.unknown) return undefined
-  const same = !changes.files.size && !changes.dirs.size
-  if (!same) {
-    const [landed] = await options.landings?.() ?? [], since = landed && await options.changes(landed.commit, proven.commit)
-    if (!since || since.unknown || [...changes.files].some(path => since.files.has(path))) return undefined
-  }
   // The host's own run of that commit, on this branch: whoever starts one by hand chooses its ref.
   const from = proven.commit === check.commit ? pushed : await options.pushed(proven.commit)
   if (!from?.runs.includes(ownRun(proven.run))) return undefined
   if (Object.values(proven.variables ?? {}).some(({ secret }) => secret) || await changedVariable(options, proven, check) !== undefined) return undefined
   if (changedRead(proven.reads, changes) !== undefined) return undefined
-  return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run${same ? "" : ", and nothing it read changed since"}: reused`)
+  return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run, and nothing it read changed since: reused`)
 }
 
 /** Then the last candidate that landed with an attempt at it. `ranThere`: with one that ran there, not a pass it took over from an earlier one.

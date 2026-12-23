@@ -295,10 +295,10 @@ test("an answer says why: the commit passed on its branch or in the queue, or no
 });
 
 // A change that passes, a README change on top, and the branch lands: main gets the same files, whichever way.
-for (const how of ["squash", "rebase", "merge"] as const) test(`a branch landed by a ${how} runs nothing again, and says whose pass counts`, async () => {
+for (const how of ["squash", "rebase", "merge"] as const) for (const readmeFirst of [false, true]) test(`a branch landed by a ${how} runs nothing again${readmeFirst ? ", though its code came with a README change too" : ""}, and says whose pass counts`, async () => {
   const { commit, push, branch, index, workflow, environment, platform, created } = host({ shared: true }), base = commit();
   await push(base);
-  const change = commit({ "app.txt": "v2" }, base), files = { "app.txt": "v2", "README.md": "2" }, readme = commit(files, change);
+  const change = commit({ "app.txt": "v2", ...(readmeFirst ? { "README.md": "1.5" } : {}) }, base), files = { "app.txt": "v2", "README.md": "2" }, readme = commit(files, change);
   assert.deepEqual(await branch(change), ["test"]);
   assert.equal(await branch(readme), "answered");
   const rebased = how === "rebase" ? commit({ "app.txt": "v2" }, base) : undefined, runs = created.length;
@@ -314,11 +314,11 @@ test("the queue takes what an earlier commit of the same branch passed", async t
     assert.equal(await branch(empty), "answered");
     assert.deepEqual(await queue(empty), []);
   });
-  await t.test("not from a commit with another file, when nothing landed to compare it with", async () => {
+  await t.test("from a commit with another README, which no check read", async () => {
     const { commit, branch, queue } = host(), change = { "app.txt": "v2" }, readme = commit({ ...change, "README.md": "2" });
     await branch(commit(change));
     assert.equal(await branch(readme), "answered");
-    assert.deepEqual(await queue(readme), ["test"]);
+    assert.deepEqual(await queue(readme), []);
   });
   await t.test("not from a run started by hand", async () => {
     const { commit, branch, queue, byHand } = host(), change = { "app.txt": "v2" };

@@ -91,8 +91,9 @@ remote: effect-ci: ✓ main → bb58993
 | `push` to `main` | `main` | merge-queue gate: `main` moves only if it passed; [main-only deploy credentials](../../apps/effect-ci/SELF-HOST.md#deploy-from-main-with-short-lived-credentials) apply |
 
 [Signed receipts](../../apps/effect-ci/SELF-HOST.md#the-host-reuses-its-own-passes)
-bind the host repository, the check and the files its trace saw. A pass on a pull
-request's branch doesn't count on `main`. A
+bind the host repository, the check and the files its trace saw. They count
+only for the commit they were made for. A check that passed on the pull request doesn't
+run again on `main` when the files are the same and nothing it read changed since. A
 zero-config project (scripts, no `.agents/ci.ts`) gets no receipts and reruns.
 
 ## Compared with the GitHub App
