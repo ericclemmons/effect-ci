@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import test, { after } from "node:test";
 import { packageBuild } from "./machine-slots.ts";
@@ -89,7 +89,9 @@ const published = async () => {
 };
 
 // Two scenarios, each from its own first publish, so test shards can share them (scripts/test.ts).
-test("outside the monorepo: an unchanged site publishes once, README skips CI, failed build keeps baseline", { timeout: 240_000 }, async () => {
+// It builds the package beside the tutorial's own install and checks: a check's usual Container ran out of memory.
+const skip = totalmem() <= 4 * 2 ** 30 && "needs more than 4 GiB of memory";
+test("outside the monorepo: an unchanged site publishes once, README skips CI, failed build keeps baseline", { timeout: 240_000, skip }, async () => {
   const { root, run, invoke, parsed, pointer, hasPublish, first } = await published();
   assert.ok(!hasPublish(parsed()));
   assert.equal(readFileSync(pointer, "utf8"), first);
@@ -106,7 +108,7 @@ test("outside the monorepo: an unchanged site publishes once, README skips CI, f
   assert.equal(readFileSync(pointer, "utf8"), first);
 });
 
-test("outside the monorepo: shared TS changes publish once, failed build keeps the new baseline", { timeout: 240_000 }, async () => {
+test("outside the monorepo: shared TS changes publish once, failed build keeps the new baseline", { timeout: 240_000, skip }, async () => {
   const { root, run, invoke, parsed, pointer, hasPublish, first } = await published();
   run("git", ["switch", "-c", "demo/shared"]);
   const appSource = readFileSync(join(root, "src/app.ts"), "utf8");

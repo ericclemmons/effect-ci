@@ -22,6 +22,10 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, 
 import { dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 
+/** What the host's commands call /workspace, here: no folder, as on any other machine. These tests may themselves run in a
+ * check's Container, and an install in its real /workspace deletes what that check's own install made, in /tmp too. */
+const noWorkspace = "/no-workspace";
+
 test("standalone uid/non-login policy cannot restore the old root runner's transport snapshot", async () => {
   assert.equal(standaloneContainerOptions.loginShell, false);
   assert.match(standaloneContainerOptions.readyCommand, /process\.getuid\(\)!==1000/);
@@ -436,7 +440,7 @@ test("standalone selects authored goals in root and nested workspaces without ru
           commands.push({ cwd: command.workspace.cwd, command: command.command });
           // Only the transport's image-local runtime path changes for this local
           // process proof. The real CLI discovers and imports the project itself.
-          const local = command.command.replaceAll("/opt/effect-ci/src/hosted.ts",
+          const local = command.command.replaceAll("/workspace", noWorkspace).replaceAll("/opt/effect-ci/src/hosted.ts",
             fileURLToPath(new URL("../../../packages/cli/src/hosted.ts", import.meta.url)));
           try {
             const stdout = execFileSync("/bin/sh", ["-c", local], { cwd: command.workspace.cwd,
@@ -549,7 +553,7 @@ const runHost = async (project: string, program: ReturnType<typeof standalonePro
             commands.push({ stepId, command, started, ended: started, secrets });
             return resolve({ exitCode: code, stdout: stdout(stepId), stderr: stderr(stepId) });
           }
-          execFile("/bin/sh", ["-c", command.replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
+          execFile("/bin/sh", ["-c", command.replaceAll("/workspace", noWorkspace).replaceAll("/opt/effect-ci/src/hosted.ts", cli)], {
             cwd: checkout(stepId, workspace.cwd), encoding: "utf8", timeout: 60_000,
             env: { PATH: process.env.PATH, CHECK_SECONDS: "1", ...event, ...granted, ...(secrets.length ? { EFFECT_CI_ENV: Object.keys(granted).join(",") } : {}) },
           }, (error, stdout, stderr) => {
@@ -1196,7 +1200,7 @@ test("a host run reports its passing checks for receipts from a monorepo subfold
         executor: {
           execute: (command) => Effect.sync(() => {
             try {
-              execFileSync("/bin/sh", ["-c", command.command.replace("$r run", `sh ${cli}`)], { cwd: command.workspace.cwd, stdio: "pipe" });
+              execFileSync("/bin/sh", ["-c", command.command.replaceAll("/workspace", noWorkspace).replace("$r run", `sh ${cli}`)], { cwd: command.workspace.cwd, stdio: "pipe" });
               return { exitCode: 0, stdout: "", stderr: "" };
             } catch (error) {
               return { exitCode: 1, stdout: "", stderr: String((error as { stderr?: unknown }).stderr) };

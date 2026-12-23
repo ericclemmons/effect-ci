@@ -8,7 +8,7 @@ import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import * as Supersede from "@effect-ci/ci/supersede"
-import { BranchState, branchSupersede, reusedResult, runSuperseded, type SupersedeRun } from "./branch-supersede.ts"
+import { BranchState, branchSupersede, installTracePath, reusedResult, runSuperseded, type SupersedeRun } from "./branch-supersede.ts"
 
 const bin = fileURLToPath(new URL("../../cli/src/effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
@@ -50,7 +50,7 @@ export default CI.workflow("w", function* () { yield* verify })\n`)
     return runSuperseded(options, { ...check, interrupt: async () => {},
       execute: async command => {
         rmSync(join(root, ".effect-ci"), { recursive: true, force: true })
-        const done = spawnSync("sh", ["-c", command], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, HOME: home, ...plain } as unknown as NodeJS.ProcessEnv })
+        const done = spawnSync("sh", ["-c", command.replaceAll(installTracePath, join(base, "no-install"))], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, HOME: home, ...plain } as unknown as NodeJS.ProcessEnv })
         return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
       },
       readFile: async path => existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined })
