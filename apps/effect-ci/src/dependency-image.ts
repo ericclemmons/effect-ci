@@ -10,7 +10,7 @@
  * - A run without an image, or whose image doesn't start, installs, and says why. */
 import type { IdentifiedImage } from "./host-images.ts";
 import { MissingObject, readEntries } from "./read-object.ts";
-import { hostImageName, packageCacheEnvironment } from "@effect-ci/ci/internal";
+import { hostImageName, constantEnvironment } from "@effect-ci/ci/internal";
 import { nodeFiles } from "@effect-ci/ci/project-node";
 import { beforeImageInstall, recordImageInstall } from "../../../packages/cloudflare/src/source-checkout.ts";
 import { managedImage, projectInstall, standaloneSetup } from "./standalone-program.ts";
@@ -77,8 +77,14 @@ export const commitDependencyKey = async (repo: string, open: () => Promise<Depe
   return key;
 };
 
-/** What an image is built on, such as a release of Debian, and how it holds its install: one built on another isn't used. */
-export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage}`;
+/** What a run's steps execute in, by content. Another Container size is another one: a tool may choose what it does by the
+ * CPUs and memory it finds. */
+export const contentsOf = (parts: ReadonlyArray<string | null>, instance: unknown): Promise<string> =>
+  hex(JSON.stringify(["image-contents", "v1", ...parts, instance, constantEnvironment]));
+
+/** What an image is built on, such as a release of Debian, how it holds its install, and the variables that install had: one
+ * built on another isn't used. */
+export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage} ${JSON.stringify(constantEnvironment)}`;
 
 /** The image's name and registry tag, one per repository, key, base image and setup with its CLI's version: repositories never share an image.
  * No pass depends on it: built again after a release, it reruns nothing.
@@ -108,7 +114,7 @@ set -eu
 export HOME=/home/node
 # The settings of a check's own commands. Off: pnpm would keep what an install script made here, and give it to a later
 # install of another commit.
-export ${Object.entries({ ...packageCacheEnvironment, ...(install.startsWith("pnpm ") ? { npm_config_side_effects_cache: "false", pnpm_config_side_effects_cache: "false" } : {}) }).map(([name, value]) => `${name}=${value}`).join(" ")}
+export ${Object.entries({ ...constantEnvironment, ...(install.startsWith("pnpm ") ? { npm_config_side_effects_cache: "false", pnpm_config_side_effects_cache: "false" } : {}) }).map(([name, value]) => `${name}=${value}`).join(" ")}
 cd /workspace/repository
 cp -R /mnt/source/. .
 # A commit of its own, as in a check's checkout: an install that asks for the commit counts for no other.

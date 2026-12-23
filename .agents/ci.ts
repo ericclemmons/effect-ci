@@ -118,7 +118,7 @@ export const deployHost = CI.step("deploy host", function* () {
   // Docker, so a deploy can build a changed CI.image. Only a landed main run reaches this step:
   // the host starts that run in this image (its checks replay from the queue run's receipts).
   yield* CI.image(new URL("./ci/deploy-host.Dockerfile", import.meta.url));
-  for (const name of hostSecrets) yield* CI.env(name);
+  for (const name of [...hostSecrets, "EFFECT_CI_HOST_NAME", "EFFECT_CI_DEPLOY_ACCOUNT_ID", "EFFECT_CI_HOST_REPOSITORY"]) yield* CI.env(name);
   const workspace = (yield* install).directory("apps/effect-ci");
   return yield* workspace.exec([
     'CI=true EFFECT_CI_SELF_DEPLOY=1 EFFECT_CI_STATE_STORE=cloudflare',

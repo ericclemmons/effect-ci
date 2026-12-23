@@ -7,6 +7,7 @@
  * wrote (as blobs), the folders it made and its output. Its step replays from these records
  * (step-replay.ts); a command's own record also predicts what a new commit supersedes.
  */
+import { givenVariable } from "./step-environment.ts"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import {
@@ -251,7 +252,7 @@ export const traceBinary = (): string | undefined => {
   const here = dirname(fileURLToPath(import.meta.url))
   const shipped = `trace/${process.platform}-${process.arch}/effect-ci-trace`
   const candidates = [
-    process.env.EFFECT_CI_TRACE,
+    givenVariable("EFFECT_CI_TRACE"),
     // The npm package: dist/*.js or dist/chunks/*.js, with trace/ beside dist/.
     resolve(here, "..", shipped),
     resolve(here, "../..", shipped),

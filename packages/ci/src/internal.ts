@@ -36,7 +36,8 @@ import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
-export { hideEventVariables, startedWith } from "./event-inputs.ts"
+export { hideVariables, startedWith } from "./event-inputs.ts"
+export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
@@ -252,6 +253,14 @@ export const packageCacheEnvironment: Readonly<Record<string, string>> = {
   pnpm_config_store_dir: ".effect-ci/cache/pnpm",
   YARN_CACHE_FOLDER: ".effect-ci/cache/yarn",
   BUN_INSTALL_CACHE_DIR: ".effect-ci/cache/bun",
+}
+
+/** The same for every step, install and plan on every host. A change here is a new image, and runs every check again. */
+export const constantEnvironment: Readonly<Record<string, string>> = {
+  CI: "true", LANG: "C.UTF-8", TZ: "UTC", TERM: "dumb",
+  // Some tools ask Git for the commit to send it: a check that reads the commit would run again on every one.
+  DO_NOT_TRACK: "1", ALCHEMY_TELEMETRY_DISABLED: "1",
+  ...packageCacheEnvironment,
 }
 
 /**

@@ -15,7 +15,7 @@ import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, 
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
 import { deleteSnapshots } from "./snapshot-sweep.ts";
-import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, revokeRunCredentials, runEnvironment, runEventName, type Minting, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
+import { containersApiEnabled, containersToken, deployCredentialsEnabled, deployTokenFor, deployTokenKnown, revokeRunCredentials, runEnvironment, runEventName, type Minting, type DeployCredentialsEnvironment } from "./deploy-credentials.ts";
 
 import { issueHostReceipts, reuseNamespacesOf, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
@@ -30,7 +30,7 @@ import { builtImageRef, deleteImages, ImageAsked, inRequiredImage, prepareImage,
   type IdentifiedImage, type ImageHost } from "./host-images.ts";
 import { boundImage, committedImage, imageRecordName, isImageRecordName, unreadImageName } from "./image-source.ts";
 import { buildFailure } from "./check-failure.ts";
-import { chooseDependencies, commitDependencyKey, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, imageFoundation, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
+import { chooseDependencies, commitDependencyKey, contentsOf, dependencyDockerfile, dependencyKey, dependencyRunId, dependencySlot, imageFoundation, noDependencyImages, setupDependencies, tooSlow, type Dependencies, type DependencyChoice, type DependencySource } from "./dependency-image.ts";
 
 export { GitCheckoutOutbound } from "@effect-ci/github-cloudflare";
 // One per repository and branch: hands a new commit to the run in flight there (supersede by inputs).
@@ -148,8 +148,8 @@ const imageContents = (parameters: GitHubCloudflare.WorkflowParameters): string 
 const identifyContents = async (environment: Environment, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string): Promise<string> => {
   const dependencies = runDependencies(parameters);
   const image = GitHubCloudflare.runImage(parameters) ? (parameters as { readonly imageName?: string }).imageName : await hostImage(environment);
-  return hex(JSON.stringify(["image-contents", "v1", image ?? `unknown in ${instanceId}`, dependencies?.key ?? (dependencies?.imageRef ? `unknown in ${instanceId}` : null),
-    selfHostContainerOptions(undefined, environment.EFFECT_CI_CLI_VERSION || undefined).setupCommand, environment.EFFECT_CI_CLI_PACKAGE ?? null]));
+  return contentsOf([image ?? `unknown in ${instanceId}`, dependencies?.key ?? (dependencies?.imageRef ? `unknown in ${instanceId}` : null),
+    selfHostContainerOptions(undefined, environment.EFFECT_CI_CLI_VERSION || undefined).setupCommand, environment.EFFECT_CI_CLI_PACKAGE ?? null], instance(environment));
 };
 /** The host's default image: Cloudflare's, by name, or the operator's own, by the digest its deploy bound. */
 const hostImage = async (environment: Environment): Promise<string | undefined> => {
@@ -397,8 +397,12 @@ const givenSecrets = async (environment: Environment, exports: unknown, paramete
   const landed = needsLanded(secrets) && await (remote?.event ? landedEventRun : hostLandedRun)(environment, exports, parameters);
   const held = runSecrets(hostSecrets(environment), landed);
   const deploys = deployTokenFor(environment, { landed, ...(parameters.ref ? { ref: parameters.ref } : {}), event: remote?.event, queue: remote?.queue });
-  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}` : held[name] ?? null]));
+  return Object.fromEntries(secrets.map(name => [name, name === deployTokenName && deploys ? `account ${environment.EFFECT_CI_DEPLOY_ACCOUNT_ID}`
+    : held[name] ?? (isWithheld(environment)(name) ? "\0withheld" : null)]));
 };
+/** Whether this host has `name`: a run that doesn't get it then isn't allowed to, which is not the same as nobody having set it. */
+const isWithheld = (environment: Environment) => (name: string): boolean =>
+  !!hostSecrets(environment)[name] || (name === deployTokenName && deployTokenKnown(environment));
 
 /** Writes down in the host's Object that a run mints a token: its end asks there whether there is anything to revoke. */
 const minting = (exports: unknown): Minting => run => imageStore(exports).minting(run);
@@ -416,10 +420,9 @@ const plainEnvironment = (environment: Environment, parameters: GitHubCloudflare
   EFFECT_CI_IMAGE: GitHubCloudflare.runImage(parameters) ?? "default",
   ...(runDependencies(parameters)?.imageRef ? { EFFECT_CI_DEPENDENCY_KEY: runDependencies(parameters)!.key! } : {}),
   ...(runDependencies(parameters)?.reason ? { EFFECT_CI_DEPENDENCY_REASON: runDependencies(parameters)!.reason! } : {}),
-  // Where this host is (not secret): a deploy step in the project deploys the host itself.
-  ...hostIdentity(environment),
-  // Whose images that deploy may remove (workflow-images.ts placeImages).
-  ...repositoryOnHost(environment, parameters.repository),
+  // Where this host is (not secret), and whose images a deploy may remove (workflow-images.ts placeImages): a step in the
+  // project may deploy the host itself. It gets the ones it names with CI.env.
+  ...hostIdentity(environment), ...repositoryOnHost(environment, parameters.repository),
   ...(environment.EFFECT_CI_CLI_PACKAGE ? { EFFECT_CI_CLI_PACKAGE: environment.EFFECT_CI_CLI_PACKAGE } : {}),
 });
 
@@ -827,7 +830,8 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
           const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account, ...event } = await runEnvironment(environment as unknown as Environment,
             { instanceId: run.instanceId, ...runEventOf(parameters), landed: grantsDeployToken(run.secrets) && landed }, minting(run.exports));
           return { ...event, ...(account && token ? { CLOUDFLARE_ACCOUNT_ID: account } : {}),
-            ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets) };
+            ...grantedSecrets({ ...runSecrets(hostSecrets(environment), landed), ...(token ? { [deployTokenName]: token } : {}) }, run.secrets,
+              isWithheld(environment as unknown as Environment)) };
         })(),
         ...plainEnvironment(environment as unknown as Environment, parameters) }
       : {},

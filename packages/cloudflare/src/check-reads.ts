@@ -139,6 +139,17 @@ const readsOf = (root: string, cwd: string, raw: RawTrace, before: CheckoutBefor
 
 export const noTrace = "no trace"
 export const tooManyFiles = "more than a record holds"
+/** Where most of `paths` are, for people: `, most in .effect-ci/cache/pnpm`. Also runs in a Container, from its text. */
+export const mostIn = (paths: ReadonlyArray<string>): string => {
+  const counts = new Map<string, number>()
+  for (const path of paths) { const folder = path.split("/").slice(0, -1).slice(0, 3).join("/"); counts.set(folder, (counts.get(folder) ?? 0) + 1) }
+  const [folder] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? []
+  return folder ? `, most in ${folder}` : ""
+}
+/** Run in a Container that has no summary of what a check read, and more than the host reads back: says so in `trace`'s place. `$f` are the records. */
+export const sayTooMany = (root: string, trace: string): string =>
+  `cat $f 2>/dev/null | node -e ${quote(`const mostIn = ${String(mostIn)}, root = process.argv[1] + "/", files = new Set([...require("fs").readFileSync(0, "utf8").matchAll(/"([^"]+)"/g)].map(match => match[1]).filter(path => path.startsWith(root)).map(path => path.slice(root.length)))
+require("fs").writeFileSync(process.argv[2], JSON.stringify({ incomplete: "it and its install read or wrote " + files.size + " files" + mostIn([...files]) + ", ${tooManyFiles}" }))`)} ${quote(root)} ${quote(trace)}`
 
 /** What is kept of what a check read: its record, or why there is none. */
 export interface ReadsSummary {
@@ -157,7 +168,7 @@ export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined
   const reads = before ? readsOf(root, cwd, trace, before) : "its checkout's untracked files aren't known"
   if (typeof reads === "string") return { unknown: reads }
   const packed = packReads(reads)
-  return packed ? { reads: packed } : { unknown: `it read ${Object.keys(reads.files).length} files, ${tooManyFiles}` }
+  return packed ? { reads: packed } : { unknown: `it read ${Object.keys(reads.files).length} files${mostIn(Object.keys(reads.files))}, ${tooManyFiles}` }
 }
 
 /** Where a Container leaves a check's `ReadsSummary`: beside its trace. */

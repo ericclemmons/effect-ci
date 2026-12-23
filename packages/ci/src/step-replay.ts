@@ -10,6 +10,7 @@
  * the files, prints the output and returns the value, without running a command, asking for
  * the approval or resolving a secret.
  */
+import { startedWith } from "./event-inputs.ts"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
@@ -263,10 +264,10 @@ interface ApprovalRecord extends ApprovedWork {
  */
 export const approvalStore = (root: string, workflowFile: string) => {
   const directory = join(Trace.recordsDirectory(root), "approvals")
-  const key = (request: ApprovalIdentity) => Trace.accountKnown(process.env)
+  const key = (request: ApprovalIdentity) => Trace.accountKnown(startedWith())
     ? sha256(JSON.stringify({
       id: request.id, key: request.key, source: request.source ?? null,
-      modules: moduleGraph(workflowFile, root), env: Trace.keyedVariables(process.env), platform: `${process.platform}-${process.arch}`,
+      modules: moduleGraph(workflowFile, root), env: Trace.keyedVariables(startedWith()), platform: `${process.platform}-${process.arch}`,
     }))
     : undefined
   const tree = () => Trace.tracedEnvironment() || !Supersede.headCommit(root) ? undefined : sha256(workingTree(root))
