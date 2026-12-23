@@ -19,7 +19,7 @@ export const { rule, costRule } = data
 export const docs: Record<string, string> = {
   packages: "/apps/effect-ci/self-host/#the-workspace-image", reuse: "/walkthrough/#4-automatic-caching", "newer-push": "/examples/supersede-by-inputs/",
   monorepo: "/examples/vite-plus-cache/", turborepo: "/examples/turbo-ci/", parallel: "/examples/workers-deploy/", docker: "/examples/docker-in-docker/",
-  "no-ci-file": "/examples/zero-config/", split: "/examples/test-splitting/", "share-files": "/examples/snapshot-fanout/",
+  "no-ci-file": "/examples/zero-config/", split: "/examples/test-splitting/", "share-files": "/apps/effect-ci/self-host/#the-workspace-image",
 }
 for (const { rows } of groups) for (const row of rows) if (!docs[row.docs]) throw new Error(`The row "${row.title}" has no docs page: ${row.docs}`)
 

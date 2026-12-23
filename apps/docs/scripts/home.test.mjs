@@ -124,6 +124,9 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // The row of what's different: each links to its chapter, in the order of the chapters.
   const row = [...landing.match(/<nav class="different"[^]*?<\/nav>/)[0].matchAll(/href="#([^"]+)"/g)].map(([, id]) => id)
   assert.deepEqual(row, chapters.filter(id => id !== "secrets" && id !== "github"))
+  // On a host a step that several checks need runs once per check: no drawing or word may say otherwise.
+  assert.doesNotMatch(landing.slice(landing.indexOf('id="ask"'), landing.search(/id="(secrets|github)"/)), />[^<]*install<\/text>/, "the plan of a push to a host has no shared install")
+  assert.doesNotMatch(landing.replace(/<[^>]+>/g, " "), /install once|(install|build|step|prepare)s? runs? once|shared (install|build|step)/i, "no step is said to run once for all checks")
   // Two sides are always called the same, and every timeline has its seconds.
   assert.match(landing, /id="supersede"[^]*?<b[^>]*>Effect CI<\/b>[^]*?<b[^>]*>GitHub Actions<\/b>/)
   for (const [timeline] of landing.matchAll(/<div class="timeline(?![^"]*\bempty\b)[^]*?<div class="lane"/g)) assert.ok([...timeline.matchAll(/class="tick[^>]*><b[^>]*>\d+s</g)].length >= 3, "a timeline has its time axis")

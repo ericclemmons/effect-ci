@@ -128,7 +128,8 @@ const zeroTerminals = [
     [3033, "  check   │  Tasks:    4 successful, 4 total"], [3049, "✓ check"],
   ]) },
 ]
-// The same suite in one step, then one step per shard; each step gets its own Container on the host.
+// The same suite in one step, then one step per shard; each step gets its own Container on the host,
+// with its own install: a step that several checks need runs once per check there, so never draw one.
 const shardCode = `import * as CI from "effect-ci"
 
 const shards = [1, 2, 3, 4].map(n =>
@@ -294,8 +295,8 @@ const eventLights = [
     terminals={[{ lines: ["$ ci plan", "○ install", "  $ pnpm install --frozen-lockfile",
       ...[1, 2, 3, 4].flatMap(n => [`○ test ${n}/4 depends on install`, `  $ pnpm vitest run --shard=${n}/4`])].map((text, i) => ({ text, at: i ? 400 + i * 140 : 0 })) }]}>
     <div slot="plan" class="drawing"><Graph bare title="ci plan" rows={4}
-      nodes={[{ id: "install", label: "install", col: 0, row: 1.5, at: 540, mark: "○" }, ...[1, 2, 3, 4].map(n => ({ id: `t${n}`, label: `test ${n}/4`, col: 1, row: n - 1, at: 540 + n * 280, mark: "○" }))]}
-      edges={[1, 2, 3, 4].map(n => ["install", `t${n}`] as [string, string])} /></div>
+      nodes={[1, 2, 3, 4].flatMap(n => [{ id: `i${n}`, label: "install", col: 0, row: n - 1, at: 540, mark: "○" }, { id: `t${n}`, label: `test ${n}/4`, col: 1, row: n - 1, at: 540 + n * 280, mark: "○" }])}
+      edges={[1, 2, 3, 4].map(n => [`i${n}`, `t${n}`] as [string, string])} /></div>
   </Ide>
 </Section>}
 
