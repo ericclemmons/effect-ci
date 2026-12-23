@@ -288,6 +288,8 @@ export interface PlannedCheck {
   readonly needs?: ReadonlyArray<string>;
   /** It asks for an approval, or waits for a check that does, maybe through others. */
   readonly approval?: true;
+  /** The one question it asks, prerequisites included, when a run surely asks this very one: the plan guessed nothing before it. */
+  readonly question?: Pick<WorkspaceApprovalRequest, "stepId" | "key">;
   /** One of its steps runs only on some events (`CI.when`). */
   readonly conditional?: true;
   /** A command it runs can't run under a tracer (`trace: false`), so the host runs it untraced. */
@@ -318,7 +320,7 @@ interface PlanNodeShape {
   readonly condition?: CI.Condition;
   readonly unused?: boolean;
   readonly kind?: string;
-  readonly approvals?: ReadonlyArray<unknown>;
+  readonly approvals?: ReadonlyArray<Pick<CI.PlanApproval, "key" | "guessed">>;
   readonly unsure?: boolean;
   readonly sets?: string;
   readonly commands?: ReadonlyArray<{ readonly trace?: false }>;
@@ -558,9 +560,13 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   // What a step sets, only its own Container sees: the code that decides by it runs elsewhere.
   const sets = [...byId.values()].some(node => node.sets && !node.rollbackFor && !isSkipped(node, event));
   if (varies || made.length || unsure || sets || (!next.length && !asked.length)) return { made, varies };
+  const questionOf = (runs: ReadonlyArray<string>) => {
+    const [only, ...more] = runs.flatMap(node => (byId.get(node)?.approvals ?? []).map(({ key, guessed }) => ({ stepId: node, key, guessed })));
+    return only && !more.length && !only.guessed ? { question: { stepId: only.stepId, key: only.key } } : {};
+  };
   const checks = next.map(({ id, after, runs, recovers, looks, needs }): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
-    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
+    target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
     // Its whole run (prerequisites included) is one traced process on the host, and fspy can't
     // trace inside a trace: one `trace: false` command makes the check untraced.
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
@@ -731,8 +737,9 @@ export interface StandaloneOptions {
   readonly reuse?: (check: CheckCommand) => Promise<boolean | { readonly commit: string; readonly why: string }>;
   /** Whether the check's last approved pass counts for this commit: `command` is its command once this
    * same request is approved, `asked` the one that just stopped to ask. `sameFiles`: only a pass of a commit with the same files does,
-   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time. */
-  readonly approved?: (check: CheckCommand & { readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
+   * and only if the checks that wait for this one (`later`, undefined when not all are known) get the same secrets as last time.
+   * `ahead`: asked before the step starts, so its question isn't in this run yet. */
+  readonly approved?: (check: CheckCommand & { readonly ahead?: true; readonly asked: string; readonly sameFiles: boolean; readonly later: ReadonlyArray<AskedCommand> | undefined }) => Promise<boolean>;
   /** The commit that landed later and already passed this check, when the host left it to that one: asked
    * of the host's own records, never of the check's output. */
   readonly replaced?: (stepId: string) => Promise<string | undefined>;
@@ -917,6 +924,19 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     for (const check of checks) if (!await options.reuse(askedCheck(check)).catch(() => false)) return false;
     return true;
   };
+  /** The checks whose question this commit's own plan asks: never a kept plan's, whose text may hold an earlier day. */
+  const asksNow = new Set<string>();
+  /** Its question was answered before and nothing it read changed, so no Container has to ask it. Only when nothing after it
+   * runs either: each is reused, or its own question was answered the same way. With such a question after it, only the same files count,
+   * as when a run asks. */
+  const approvedBefore = async (check: PlannedCheck, all: ReadonlyMap<string, PlannedCheck>): Promise<boolean> => {
+    const { question, stepId } = check, later = checksAfter(check, all), next = question && nextApproval([], question);
+    if (!next || !later || !options.approved || !options.reuse || force || check.always || !asksNow.has(stepId)) return false;
+    let sameFiles = false;
+    for (const each of later) if (!await options.reuse(askedCheck(each))) { sameFiles = true; if (!await approvedBefore(each, all)) return false; }
+    const { command: asked, ...rest } = askedCheck(check);
+    return options.approved({ ...rest, asked, command: goalsCommand([check.target], true, trusted !== undefined, next, check), ahead: true, sameFiles, later: later.map(askedCheck) });
+  };
 
   /** Evidence from receipts this host signed and verified, as the command that writes it. The CLI reads it once at
    * startup, before any project module, and reuses a check only when this checkout still has every input it names.
@@ -1072,6 +1092,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         return noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]);
       }
       yield* Effect.logInfo(`planned ${next.checks.length} checks with no Container`);
+      for (const { stepId } of next.checks) asksNow.add(stepId);
       options.planned?.({ ...planOf(next.checks), reads: isolated.reads, dirs: isolated.dirs });
       return { ...next, ...noticedWith([...differs, ...skippedSteps(isolated.planned, options.event)]) };
     }
@@ -1155,6 +1176,11 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (reused) {
           yield* Effect.logInfo(`${check.stepId}: ${reused === true ? "passed on an earlier commit, inputs unchanged, reused" : `reused from ${reused.commit.slice(0, 7)}: ${reused.why}`}`);
           saw(check, { result: "reused", ...(reused === true ? {} : reused) });
+          return { check: check.target };
+        }
+        if (check.question && (yield* Effect.promise(() => approvedBefore(check, all).catch(() => false)))) {
+          yield* Effect.logInfo(`${check.stepId}: ⚡ previously approved: same request, inputs unchanged, reused`);
+          saw(check, { result: "reused" });
           return { check: check.target };
         }
       }
