@@ -605,6 +605,11 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
 const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit }: AnsweredBy): Promise<AnsweredBy> => {
   const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
   for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}` };
+  // The branch's last push started no run: an earlier one of that branch answered it.
+  for (const run of pushed?.runs ?? []) {
+    const by = await runIndex(exports).answeredBy?.(run).catch(() => undefined);
+    if (by) return { run: by.run, commit: by.commit, why: `reused from ${by.commit.slice(0, 7)}: same code as on ${pushed!.branch}` };
+  }
   // Its checks passed one by one, over more than one run.
   return { run: first, commit, why: "checks passed" };
 };

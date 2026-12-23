@@ -397,7 +397,7 @@ remote: effect-ci: ✓ main 149f63d: checks passed
 
 `ci merge` squashes the current branch into one commit and lands it on
 the default branch the same way. The branch's checks don't need to pass first;
-main's do. Checks the branch already passed with the very same files don't run again. It refuses uncommitted changes. A branch you haven't pushed goes up
+main's do. Checks the branch already passed don't run again when the files that land are the branch's. It refuses uncommitted changes. A branch you haven't pushed goes up
 with the merge, and its own run streams beside main's:
 
 ```console
