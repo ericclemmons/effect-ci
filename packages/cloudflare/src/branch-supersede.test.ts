@@ -328,6 +328,14 @@ test("Artifacts changes match git diff --name-status: added, deleted and modifie
   }
 })
 
+test("a check that read Git's list and a file names the file that changed, and the list only when no file it read did", () => {
+  const record = { files: { ".git/index": true, ".git/refs/heads/main": true, "src/a.ts": true }, dirs: {}, answers: { "its files": "" } }
+  const after = (path: string) => Supersede.changedInput(record, Supersede.changesOf("c0", "c1", [["M", path]]))
+  assert.equal(after("src/a.ts"), "src/a.ts")
+  assert.equal(after("README.md"), ".git, asked for its files")
+  assert.equal(Supersede.changedInput({ ...record, answers: {} }, Supersede.changesOf("c0", "c1", [["M", "README.md"]])), ".git/index")
+})
+
 test("what a check wrote, and what it used under node_modules, is changed by a commit that changes a file there", () => {
   const of = (trace: object) => checkReadsOf(root, root, { exitCode: 0, incomplete: null, followed: true, reads: [`${root}/package.json`], readDirs: [], writes: [], ...trace } as Parameters<typeof checkReadsOf>[2])
   const after = (trace: object, path: string, status = "M") => Supersede.changedInput(of(trace)!, Supersede.changesOf("c0", "c1", [[status, path]]))

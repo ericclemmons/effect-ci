@@ -277,8 +277,7 @@ test("event-driven checks: a deploy that restarts the Object while its Container
       // The Container the deploy left running: the command finished there and wrote its capture.
       container(){const storage=this.ctx.storage;return {running:true,async exec(argv){
         const script=argv[2]??'';const reply=(exitCode,stdout='',stderr='')=>({output:async()=>({exitCode,stdout:bytes(stdout),stderr:bytes(stderr)})});
-        if(script.includes('part "$1/stdout"')){await storage.put('reattached',argv[4]);return reply(0,'survived\\n','');}
-        if(script.includes('"$d/result"'))return reply(0,'{"version":1,"exitCode":0}\\n');
+        if(script.includes('part "$d/stdout"')){await storage.put('reattached',argv[4]);return reply(0,'{"version":1,"exitCode":0}\\n\\nsurvived\\n','');}
         return reply(0);}};}
       async interrupt(){}
       async reset(){this.ctx.abort('deploy');}

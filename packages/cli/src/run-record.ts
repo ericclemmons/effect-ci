@@ -10,6 +10,8 @@ import type { Timeline, TimelineRow, Where } from "./profile.ts"
 /** Why a step ran. Undefined where nothing knows for certain. */
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
   | { readonly reason: "first-run" | "failed-before" | "forced" }
+  /** Reused: no file changed since `commit`. */
+  | { readonly reason: "commit-id-only" }
   /** It didn't run: this step it needs failed. */
   | { readonly reason: "waits-for"; readonly step: string }
   /** The host's own version. */
@@ -40,6 +42,8 @@ export interface StepTime {
   readonly needs?: ReadonlyArray<string>
   /** Reused: the run that did the work, and how long it took then. */
   readonly from?: string
+  /** Reused on a host: the commit that run was of. */
+  readonly commit?: string
   readonly thenMs?: number
 }
 
@@ -53,6 +57,8 @@ export interface EndedRun {
   readonly host?: { readonly url?: string; readonly pushMs?: number; readonly containers?: number
     /** Nothing ran: this earlier run, or what the queue already checked, answered. */
     readonly earlier?: true
+    /** That run's commit, when only the commit id changed since. */
+    readonly commit?: string
     /** In the host's words, where it isn't that nothing they read changed. */
     readonly why?: string
     /** Its checks were left to a newer commit: not a pass, and nothing failed. */
@@ -91,9 +97,9 @@ export const neededBy = (run: Pick<EndedRun, "steps">, id: string): ReadonlySet<
 }
 
 /** The checks of a push, from when the host had the code. */
-export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, needs, waitsFor, why, because }) => {
+export const hostSteps = (steps: ReadonlyArray<HostStep>, stored: number): ReadonlyArray<StepTime> => steps.map(({ id, status, start, end, own, waitMs, needs, waitsFor, why, because, commit }) => {
   const durationMs = start === undefined ? undefined : Math.max(0, (end ?? start) - start), before = start === undefined || own === undefined ? 0 : Math.max(0, own - start - (waitMs ?? 0))
-  return { id, status, ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}), ...(needs ? { needs } : {}),
+  return { id, status, ...(start === undefined ? {} : { startMs: Math.max(0, start - stored), durationMs: durationMs! }), ...(waitMs ? { waitMs } : {}), ...(before ? { machineMs: before } : {}), ...(needs ? { needs } : {}), ...(commit ? { commit } : {}),
     ...(waitsFor ? { why: { reason: "waits-for" as const, step: waitsFor } } : why ? { why: { reason: "replaced" as const, name: why } } : because ? { why: because as StepWhy } : {}) }
 })
 
@@ -216,14 +222,14 @@ export const runJson = (run: EndedRun, detail = false) => {
   const timed = run.steps.filter(step => step.durationMs !== undefined && !step.quiet)
   const longest = timed.length ? timed.reduce((a, b) => b.durationMs! > a.durationMs! ? b : a) : undefined
   const reused = run.steps.filter(step => step.status === "reused")
-  const steps = run.steps.filter(step => detail || step.status !== "reused").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, thenMs, waitMs, machineMs }) => ({
+  const steps = run.steps.filter(step => detail || step.status !== "reused" || step.why?.reason === "commit-id-only").map(({ id, title, status, startMs, durationMs, why, tasks, needs, from, commit, thenMs, waitMs, machineMs }) => ({
     id, ...(title === undefined ? {} : { title }), status, ...(detail && startMs !== undefined ? { startMs } : {}), ...(durationMs === undefined ? {} : { durationMs }),
-    ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
+    ...(commit === undefined ? {} : { commit }), ...(why ? { why } : {}), ...(tasks ? { tasks } : {}),
     ...(startMs === undefined || durationMs === undefined ? {} : { timeMs: timeOf(run, { id, status, startMs, durationMs, ...(waitMs === undefined ? {} : { waitMs }), ...(machineMs === undefined ? {} : { machineMs }) }) }),
     ...(detail ? { ...(needs ? { needs } : {}), ...(from === undefined ? {} : { from }), ...(thenMs === undefined ? {} : { thenMs }), calls: run.calls.filter(call => call.step === id).map(({ step: _, ...call }) => call) } : {}),
   }))
   const { host } = run
-  return { run: { ...(run.id === undefined ? {} : { id: run.id }), where: host ? "host" as const : "local" as const, ...(host?.url ? { url: host.url } : {}), ...(host?.earlier ? { earlier: true as const } : {}), ...(host?.why ? { why: host.why } : {}), ...(host?.superseded ? { superseded: true as const } : {}) },
+  return { run: { ...(run.id === undefined ? {} : { id: run.id }), where: host ? "host" as const : "local" as const, ...(host?.url ? { url: host.url } : {}), ...(host?.earlier ? { earlier: true as const } : {}), ...(host?.commit ? { commit: host.commit } : {}), ...(host?.why ? { why: host.why } : {}), ...(host?.superseded ? { superseded: true as const } : {}) },
     ...(host?.pushMs === undefined ? {} : { pushMs: host.pushMs }), ciMs: run.totalMs, ...(host?.containers ? { containers: host.containers } : {}), ...(longest ? { longest: longest.id } : {}), ...(reused.length ? { reused: reused.map(step => step.id) } : {}), ...(host?.unsaid ? {} : { steps }),
     ...(detail ? { calls: run.calls.filter(call => call.step === undefined) } : {}) }
 }

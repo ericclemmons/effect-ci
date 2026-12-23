@@ -13,6 +13,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "waits-for": return `waits for ${why.step}`
     case "first-run": return "first run"
     case "failed-before": return "failed before"
+    case "commit-id-only": return "only the commit id changed"
     case "forced": return "--force"
     case "always": return `always runs${why.name ? `: ${why.name}` : ""}`
     case "replaced": return cut(why.name, 40)
@@ -37,7 +38,12 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   // Two totals, never one sum: CI's begins when the host has the code.
   const { host } = run, took = host ? `${host.pushMs === undefined ? "" : `push ${seconds(host.pushMs)}, then `}CI ${seconds(run.totalMs)}` : seconds(run.totalMs)
   const about = host ? `\n${[host.url, grey("ci profile · every call")].filter(Boolean).join("\n")}` : ""
-  if (run.ok && !timed.length) return `✓ ${host?.why ? host.why : reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
+  // Only the commit id changed: from which commit, a row for each, the last ones together.
+  const sources = [...new Set([...host?.commit ? [host.commit] : [], ...reused.flatMap(step => step.why?.reason === "commit-id-only" && step.commit ? [step.commit] : [])])].slice(0, 3)
+  const from = (commit: string) => `reused from ${commit.slice(0, 7)}: ${whyText({ reason: "commit-id-only" })}`
+  const sameId = (step: StepTime) => step.why?.reason === "commit-id-only" && step.commit !== undefined && sources.includes(step.commit), other = reused.filter(step => !sameId(step))
+  const sameFiles = sources.length === 1 && !other.length ? from(sources[0]!) : undefined
+  if (run.ok && !timed.length) return `✓ ${sameFiles ? sameFiles : host?.why ? host.why : reused.length || host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
   const longest = timed.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, timed[0]!)
   const counts = [["ran", timed.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
@@ -45,7 +51,8 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 
   // Room for the reused row, the idle one and the folded one.
-  const room = most - (reused.length ? 1 : 0) - (idle.length ? 1 : 0)
+  const sourced = sources.filter(commit => reused.some(step => sameId(step) && step.commit === commit))
+  const room = most - sourced.length - (other.length ? 1 : 0) - (idle.length ? 1 : 0)
   const kept = timed.length <= room ? timed : [...timed].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed") || (b.durationMs ?? 0) - (a.durationMs ?? 0)).slice(0, room - 1)
   const folded = timed.filter(step => !kept.includes(step)), rows = timed.filter(step => kept.includes(step)).sort((a, b) => a.startMs! - b.startMs!)
   const names = Math.min(24, Math.max(6, ...rows.map(step => nameOf(step).length))), times = Math.max(5, ...rows.map(step => seconds(step.durationMs ?? 0).length))
@@ -58,9 +65,13 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   if (!rows.length) return `${lines[0]}${about}`
   const bars = width - left - Math.max(...rows.map(step => behind(noteOf(step))), rows.length === 1 ? Math.min(42, behind(why(rows[0]!))) : 0, 0)
   const scale = (ms: number) => Math.round(ms / Math.max(1, run.totalMs) * bars)
-  if (reused.length) {
-    const text = `  ⚡ ${reused.length} reused  `
-    lines.push(`${text}${grey(cut(reused.map(nameOf).join(", "), width - text.length))}`)
+  for (const commit of sourced) {
+    const says = `  ${from(commit)}`
+    lines.push(`  ⚡ ${cut(reused.filter(step => sameId(step) && step.commit === commit).map(nameOf).join(", "), width - 4 - says.length)}${grey(says)}`)
+  }
+  if (other.length) {
+    const text = `  ⚡ ${other.length} reused  `
+    lines.push(`${text}${grey(cut(other.map(nameOf).join(", "), width - text.length))}`)
   }
   for (const step of rows) {
     const start = Math.min(scale(step.startMs!), bars - 1), length = Math.max(1, Math.min(bars, scale(step.startMs! + (step.durationMs ?? 0))) - start)

@@ -39,6 +39,9 @@ export const samePlan = async (kept: KeptPlan, ask: Ask, changes: (from: string)
   return Supersede.changedInput({ files: named(plan.reads), dirs: named(plan.dirs) }, await changes(kept.commit)) === undefined;
 };
 
+/** Nothing differs between the two commits but the commits themselves. */
+export const onlyCommitId = ({ unknown, files, dirs }: CommitChanges): boolean => !unknown && !files.size && !dirs.size;
+
 /** Whether this commit is planned the same (`same`), and which of `checks` no earlier pass answers. The kept run
  * answers for the commit when it is and there are none; otherwise, or when undefined, a run decides.
  * A landing joins the list of what the branch ran before anything is asked, as a run's commit does: a pass taken for

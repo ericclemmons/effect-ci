@@ -2,18 +2,33 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import * as CI from "@effect-ci/ci"
+import * as Ntfy from "@effect-ci/ci/ntfy"
 import * as Effect from "effect/Effect"
 import { startApprovalLinks } from "./approval-links.ts"
 import { environmentApprovalHandler } from "./approvals.ts"
 
-const example = fileURLToPath(new URL("../../../examples/approve-from-phone", import.meta.url))
+const here = fileURLToPath(new URL(".", import.meta.url))
+
+const build = CI.step("build", function* () {
+  const source = yield* CI.Source
+  const workspace = yield* source.checkout()
+
+  return yield* workspace.exec("echo built")
+})
+
+const deploy = CI.step("deploy", function* () {
+  const workspace = yield* build
+
+  yield* workspace.exec("echo cf preview")
+  yield* CI.approval({ title: "Ship it?", summary: "The preview is up." })
+  yield* workspace.exec("echo cf deploy")
+})
 
 interface Push { readonly title: string; readonly actions?: ReadonlyArray<{ readonly label: string; readonly url: string; readonly method: string }> }
 
-/** Runs the example with its links served locally; ntfy.sh is answered here, the links are real HTTP. */
-const runExample = async (environment: NodeJS.ProcessEnv) => {
-  process.env.NTFY_TOPIC = "test-topic"
-  const { default: workflow } = await import(new URL("../../../examples/approve-from-phone/.agents/ci.ts", import.meta.url).href) as { readonly default: CI.Workflow<unknown> }
+/** Runs a deploy that asks on ntfy, with its links served locally; ntfy.sh is answered here, the links are real HTTP. */
+const runDeploy = async (environment: NodeJS.ProcessEnv) => {
+  const workflow = CI.on({ Push: deploy }).pipe(CI.provide(Ntfy.layer({ topic: "test-topic" })))
   const pushes: Array<Push> = []
   const events: Array<CI.RunEvent> = []
   const original = globalThis.fetch
@@ -29,9 +44,8 @@ const runExample = async (environment: NodeJS.ProcessEnv) => {
   console.error = () => {}
   const run = CI.runPromise(workflow.pipe(CI.provide(CI.notifier("seen", (event) => { events.push(event) }))), {
     output: "silent",
-    // The example deploys only from main.
     event: CI.Event.Push({ ref: "refs/heads/main", raw: { provider: "local" } }),
-    source: { checkout: Effect.sync(() => CI.Workspace.local(example)) },
+    source: { checkout: Effect.sync(() => CI.Workspace.local(here)) },
     approval: environmentApprovalHandler(environment, undefined, "ci run", () => links),
     secrets: { resolve: (name) => Effect.fail(new CI.SecretError(name)) },
   })
@@ -46,7 +60,7 @@ const runExample = async (environment: NodeJS.ProcessEnv) => {
 }
 
 test("one tap on ntfy's Approve continues the run; a preview, a replay and a forged link never answer", async () => {
-  const run = await runExample({})
+  const run = await runDeploy({})
   try {
     assert.deepEqual(run.pushes.map(({ title }) => title), ["⏸ ci: Ship it?"])
     assert.deepEqual([run.approve.label, run.approve.method, run.reject.label], ["Approve", "POST", "Reject"])
@@ -81,7 +95,7 @@ test("one tap on ntfy's Approve continues the run; a preview, a replay and a for
 })
 
 test("an expired link is refused, and the run stops waiting for it", async () => {
-  const run = await runExample({ EFFECT_CI_APPROVAL_LINK_TTL_MS: "300" })
+  const run = await runDeploy({ EFFECT_CI_APPROVAL_LINK_TTL_MS: "300" })
   try {
     assert.match(await run.settled, /deploy was not answered: its approval links expired/)
     // The run's timer may fire a millisecond before the link's own time is up.
