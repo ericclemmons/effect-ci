@@ -595,6 +595,25 @@ test("ci approve and ci reject end with 0 only when the run passed, however slow
   assert.match(rejected.output, /"verdict": "✗ \w{7} on release: checks failed"/);
 });
 
+test("after its answer, ci approve never asks that question again: neither when the run takes it late, nor when it works on in silence", async t => {
+  // Both longer than the command follows a run that says nothing: 0.1 s here, 10 s on a host, ten times over.
+  for (const slow of [{ takesAfter: 12_000 }, { worksFor: 12_000 }]) for (const calls of [true, false]) {
+    const context = await setup({ calls, ...slow });
+    const { work, remote, commit, run, close } = context;
+    t.after(close);
+    git(work, "remote", "add", "origin", remote);
+    git(work, "switch", "--quiet", "-c", "release");
+    commit("ship it");
+    const [yes] = yeses((await run(work, ["push", "origin", "release"])).output), { bin, env } = cli(context);
+    const { status, output } = await run(work, [bin, ...yes!, "--format=text"], { command: cliNode, env });
+    assert.match(output, /^Approved: Ship it\? for \w{7} on release\n/);
+    assert.doesNotMatch(output, /ask them|ci approve|Approval requested/, JSON.stringify({ slow, calls }));
+    assert.doesNotMatch(output, /waits for another answer/);
+    if ("worksFor" in slow) assert.equal(status, 0, output);
+    else assert.match(output, /Error \[CI_RUN_UNFINISHED\]: \w{7} on release hasn't ended yet/);
+  }
+});
+
 test("ci push ends with what its checks did, from the run's own events: the waterfall for a person, the same as JSON for an agent", async t => {
   const began = Date.now(), step = (type: string, stepName: string, at: number, output?: unknown) => ({ type, stepName, timestamp: began + at, ...(output ? { output } : {}) });
   const runs = (failing: boolean) => [

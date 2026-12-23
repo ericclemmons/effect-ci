@@ -680,13 +680,14 @@ checked-out branch's; --branch names another.`)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(origin)
   const main = remoteHead(root, target, env)?.defaultBranch
-  if (!main) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch`)
+  // A new project's branch may be there before its protected branch.
+  if (!main && !values.branch) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch`)
   const find = () => gitOptional(root, "rev-parse", "--verify", "--quiet", "--end-of-options", `${named}^{commit}`)
   // The host may have landed it as another commit than the one pushed, which this clone doesn't have yet.
   const revision = find() ?? (gitFetch(root, target, `refs/heads/${values.branch ?? main}`, env), find())
   if (!revision) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `There is no one commit ${named} here or on ${values.branch ?? main}. ${usage}`)
   const short = revision.slice(0, 7), current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-  const branches = values.branch ? [values.branch] : [...new Set([main, ...(current ? [current] : [])])]
+  const branches = values.branch ? [values.branch] : [...new Set([main, current])].filter(branch => branch !== undefined)
   for (const branch of branches) {
     const stop = new AbortController()
     // The run's lines wait until its first one has said what was answered.
@@ -731,6 +732,12 @@ checked-out branch's; --branch names another.`)
     const answered = await answering
     // The host stops following a run that only waits for a person, also when the answer was still on its way.
     for (let again = 0; again < 10 && result.status === 0 && !verdictOf(result) && (!result.approvals.length || result.approvals.some(({ asked }) => asked?.code === code)); again++) result = await follow()
+    // Answered: a host that doesn't know it yet would have the person asked again.
+    const others = result.approvals.filter(({ asked }) => asked?.code !== code)
+    if (others.length < result.approvals.length) {
+      const { last: _, ...checks } = result.checks ?? {}
+      result = { ...result, approvals: others, ...(result.checks ? { checks: checks as PushedChecks } : {}) }
+    }
     return reportPush({ root, format, connection, command, revision, branch }, result, began, answered)
   }
   throw new CliFailure("CI_RUN_NOT_FOUND", ExitCode.workflowFailure, `${short} has no run on ${branches.join(" or ")}. Name the branch it was pushed to: ci ${command} ${short} --branch <branch>`)
