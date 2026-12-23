@@ -16,7 +16,7 @@ export { makeStepCoordinator, StepCanceled, type GroupRunState, type StepConcurr
 import * as Exit from "effect/Exit"
 import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
-import * as Schema from "effect/Schema"
+import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
@@ -60,7 +60,7 @@ class WorkflowOperationError extends Error {
 
 const isTaggedError = (error: unknown): error is Error & { readonly _tag: string } =>
   error instanceof Error && "_tag" in error && typeof error._tag === "string"
-export { SourceComparison, SourceChanges } from "./source-changes.ts"
+export type { SourceComparison, SourceChanges } from "./source-changes.ts"
 export { Event, type EventFields, type EventProvider, type EventTag } from "./event.ts"
 export { Notifier, notifier, RunEvent, type NotifierLayer, type NotifierService } from "./notify.ts"
 export type { SourceQueries } from "./source-changes.ts"
@@ -1145,7 +1145,8 @@ export class Workspace {
   ): Effect.Effect<S["Type"], unknown, Runtime | CurrentStep | S["DecodingServices"]> {
     return Effect.flatMap(this.readFile(path), (text) => text === undefined
       ? Effect.fail(new WorkflowOperationError(`${path} doesn't exist`))
-      : Schema.decodeEffect(Schema.fromJsonString(schema))(text).pipe(
+      : Effect.promise(() => import("effect/Schema")).pipe(
+        Effect.flatMap(Schema => Schema.decodeEffect(Schema.fromJsonString(schema))(text)),
         Effect.mapError((error) => new WorkflowOperationError(`${path}: ${error.message}`, { cause: error })),
       ))
   }

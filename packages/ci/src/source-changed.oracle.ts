@@ -719,7 +719,7 @@ oracleProperty({
     authority: `${DECISION}: SourceComparison and SourceChanges are Effect Schemas that accept exactly the values laws 1 and 6 call valid. Shapes: the SourceComparison and SourceChanges types in src/source-changes.ts and packages/ci/SOURCE.md.`,
     limits: "Keys outside the shape, and a key present with the value undefined, are not generated.",
   },
-  owns: ["src/source-changes.ts#SourceChanges", "src/source-changes.ts#SourceComparison", "src/source-changes.ts#RepositoryPath"],
+  owns: ["src/source-schemas.ts#SourceChanges", "src/source-schemas.ts#SourceComparison", "src/source-changes.ts#isSourceChanges", "src/source-changes.ts#isSourceComparison"],
   histories: {
     arbitrary: fc.record<SchemaHistory>({
       status: fc.constantFrom("known", "unknown", "partial", "null"),
@@ -753,7 +753,7 @@ oracleProperty({
   },
   driver: async (history, observe) => {
     const { changes, comparison } = candidates(history)
-    const ci = await loadCI().catch(() => undefined)
+    const ci = await import("./source-schemas.ts").catch(() => undefined)
     // A schema that cannot be used is an observed error, judged by the law.
     const accepts = (schema: () => Schema.Top, value: unknown) => {
       try { return ci ? Schema.is(schema())(value) : LOAD_FAILED } catch (error) { return `throws: ${String(error)}` }

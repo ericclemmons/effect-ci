@@ -21,8 +21,8 @@ import { nodeRequest, nodeSatisfies } from "@effect-ci/ci/project-node"
 import { nodeFolders } from "@effect-ci/ci/project-node-install"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
-import * as Logger from "effect/Logger"
-import { CurrentLogAnnotations, MinimumLogLevel } from "effect/References"
+import type { Logger } from "effect/Logger"
+import { CurrentLogAnnotations, CurrentLoggers, MinimumLogLevel } from "effect/References"
 import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-service"
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
@@ -33,7 +33,6 @@ import { runLogin } from "./login.ts"
 import { hostRepoName, projectHost } from "./project-host.ts"
 import { readProjectRemote, resolveRemote } from "./remote-config.ts"
 import { githubSourceComparison } from "./source-comparison.ts"
-import { formatPlanDot, formatPlanMermaid, planGraph } from "./plan.ts"
 import { cliVersion } from "./version.ts"
 import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
@@ -619,8 +618,9 @@ interface StepLog {
   readonly message: string
 }
 
-// Text goes to stderr, prefixed with the step; JSON collects entries for the document.
-const stepLogger = (sink: (log: StepLog) => void) => Logger.layer([Logger.make(options => {
+// Text goes to stderr, prefixed with the step; JSON collects entries for the document. Made by hand: Effect only calls its
+// `log`, and `effect/Logger` loads Effect's streams, a sixth of what `ci run` would load to start.
+const stepLogger = (sink: (log: StepLog) => void) => new Set([{ log: options => {
   const step = options.fiber.getRef(CurrentLogAnnotations)["ci.step"]
   const messages = Array.isArray(options.message) ? options.message : [options.message]
   sink({
@@ -628,7 +628,7 @@ const stepLogger = (sink: (log: StepLog) => void) => Logger.layer([Logger.make(o
     level: options.logLevel,
     message: messages.map(message => typeof message === "string" ? message : JSON.stringify(message)).join(" "),
   })
-})])
+} } as Logger<unknown, void>])
 
 const printStepLog = (log: StepLog) => {
   process.stderr.write(`${log.step === undefined ? "" : `[${log.step}] `}${log.message}\n`)
@@ -1321,7 +1321,7 @@ export const main = async (
       Effect.provideService(CIInternal.ApprovalReplay, CIInternal.localApprovalReplay(root, workflowPath)),
       Effect.provideService(CIInternal.VitePlusAvailable, workspace => workspace.kind === "local" && vitePlusAvailable(workspace.cwd)),
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
-      Effect.provide(stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
+      Effect.provideService(CurrentLoggers, stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
     )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
     const result = await (async () => {
       try {
@@ -1373,14 +1373,14 @@ export const main = async (
         ...(invocation.target ? { target: invocation.target } : {}),
         ...(invocation.targets.length > 1 ? { targets: invocation.targets } : {}),
         workflow: workflow.id,
-        ...(invocation.command === "plan" ? { plan: result.plan, graph: planGraph(result.plan) } : run ? runJson(run) : { steps: [] }),
+        ...(invocation.command === "plan" ? { plan: result.plan, graph: (await import("./plan.ts")).planGraph(result.plan) } : run ? runJson(run) : { steps: [] }),
         ...(logs.length ? { logs } : {}),
         ...(run && !onHost ? { more: `ci profile ${run.id} --format=json` } : {}),
       })
     } else if (format === "mermaid") {
-      console.log(formatPlanMermaid(result.plan))
+      console.log((await import("./plan.ts")).formatPlanMermaid(result.plan))
     } else if (format === "dot") {
-      console.log(formatPlanDot(result.plan))
+      console.log((await import("./plan.ts")).formatPlanDot(result.plan))
     } else if (unhandled) {
       console.log(`${invocation.command === "plan" ? "Nothing to run" : "Nothing ran"}: no workflow handles ${unhandled}.`)
     }
