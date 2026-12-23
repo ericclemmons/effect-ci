@@ -35,7 +35,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepsAsked, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, type Why,
+  memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
@@ -50,7 +50,7 @@ import { makeTurboToolchain } from "./turbo.ts"
 import { before, commandPrinted, givenAnswers, grantedSecrets, uncached } from "./uncached.ts"
 import { readTurboPlan, readTurboSummary, turboCommand, turboGoesOn, turboLines, turboRunFlags, turboRunsFor, type TurboGoals, type TurboRan } from "./turbo-graph.ts"
 import { restCommand, scriptOf, type ScriptChain } from "./script-parts.ts"
-import { aliasTasks, cachedTasks, cacheHits, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
+import { aliasTasks, cacheLog, knownUntraceable, envPattern, nestedTaskReason, packageScript, planInputs, planTrace, planWhy, plannedTasks, reusedTasks, generatedFile, presentCacheHits, untracedHits, vitePlusOwn } from "./vite-plus.ts"
 import { makeStepRenderer, makeStepTimings, type StepRenderer, type StepRenderLayout } from "./step-render.ts"
 
 class WorkflowOperationError extends Error {
@@ -1434,7 +1434,7 @@ const vitePlusRun = (
     ["-c", `${vp} run --dry-run --json --cache -vv${only} ${shellQuote(name)}`],
     { cwd: workspace.cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, env: inheritedEnvironment() })).stdout)
   let prediction: Supersede.TracedPaths | undefined
-  let tasks = 0
+  let planned = { commands: 0, tasks: 0 }
   if (executing) {
     // Always -vv: the cached run's inputs show whether its trace can be trusted.
     // In node_modules, so the plan is never an input of the task it describes.
@@ -1461,7 +1461,7 @@ const vitePlusRun = (
     recordCall("ask Vite+ what changed", asked, Date.now(), yield* CurrentStep)
     const why = noCache === " --no-cache" ? undefined : planWhy(body, root)
     if (why) recordWhy(yield* CurrentStep, why)
-    tasks = cachedTasks(body)
+    planned = plannedTasks(body)
     const untraced = traced ? untracedHits(body) : []
     if (untraced.length > 0) {
       // fspy can miss every read of some tools (TypeScript 7.0's `tsc` on macOS), so a hit that read no project
@@ -1482,10 +1482,10 @@ const vitePlusRun = (
     ...(trace ? { trace: { tool: "vite-plus", task: name } } : { [uncached]: true }),
     [displayedCommand]: shown,
     [vitePlusTasks]: true,
-    // The summary says what Vite+ reused: by its own mark on each replayed task, since a dry run can't always tell.
+    // The summary says what Vite+ reused: in its own words, since a dry run can't always tell.
     [commandPrinted]: ({ stdout, stderr }) => {
       printed = { stdout: presentCacheHits(stdout), stderr }
-      if (node && tasks) node.tasks = { reused: (node.tasks?.reused ?? 0) + Math.min(tasks, cacheHits(stdout)), total: (node.tasks?.total ?? 0) + tasks }
+      if (node && planned.tasks) node.tasks = { reused: (node.tasks?.reused ?? 0) + reusedTasks(stdout, planned), total: (node.tasks?.total ?? 0) + planned.tasks }
     },
   })
   const replay = yield* ownReplay, mark = replay?.commands.length ?? 0, uncachedBefore = replay?.uncached ?? true
@@ -3518,6 +3518,7 @@ const makeRuntime = (
               : node.verifiedCommands > 0 && node.executedCommands === 0
               ? "verified"
               : "complete"
+            if (node.tasks && toolReused(node.status, { ...node.tasks, otherCommands: node.otherCommands })) render?.fromCache(id)
 
             return (node.status === "complete" && !ran ? startedOnce(id) : Effect.void).pipe(Effect.andThen(emitEvent({
               type: "step.status",
