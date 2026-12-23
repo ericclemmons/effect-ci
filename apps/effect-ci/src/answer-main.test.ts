@@ -429,3 +429,18 @@ test("a Container the push started is released, with its slot, when its run reus
     assert.ok(released.includes(`${made.id}-${what}:step=test`) && freed.includes("test"), what);
   }
 });
+
+test("a push reads what changed while the image of its project is chosen, not after", async () => {
+  const at = host(), { commit, push } = at, files = { "package.json": "{}", "pnpm-lock.yaml": "1" }, first = commit(files as never);
+  await push(first);
+  let read = () => {}, inTime: boolean | undefined;
+  const reading = new Promise<true>(resolve => { read = () => resolve(true); });
+  const platform = (ran?: string[]) => {
+    const base = at.platform(ran), { ARTIFACTS } = base.environment as { ARTIFACTS: { get(repo: string): Promise<{ readCommit(id: string): Promise<unknown> }> } };
+    const artifacts = { get: async (repo: string) => { const opened = await ARTIFACTS.get(repo); return { ...opened, readCommit: (id: string) => { if (id === first) read(); return opened.readCommit(id); } }; } };
+    return { ...base, environment: { ...base.environment, ARTIFACTS: artifacts, CLOUDFLARE_CONTAINERS_TOKEN: "c", EFFECT_CI_DEPLOY_ACCOUNT_ID: "a".repeat(32) },
+      store: { ...base.store, dependencyImage: async () => { inTime ??= await Promise.race([reading, new Promise<false>(resolve => setTimeout(resolve, 500, false))]); return {}; } } };
+  };
+  await pushAhead({ ...at, platform } as typeof at, commit({ ...files, "app.txt": "v2" } as never));
+  assert.equal(inTime, true);
+});
