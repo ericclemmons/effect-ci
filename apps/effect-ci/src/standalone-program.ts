@@ -669,6 +669,8 @@ export const checksBeforeImage = (planned: unknown, imaged: ReadonlyArray<string
 
 /** Where the host checks a run's commit out (the runner's default target directory). */
 export const checkoutDirectory = "/workspace/repository";
+/** Vite+ keeps a workspace's results in its root: the repository's, or the project's own folder. */
+const clearTaskCache = `rm -rf node_modules/.vite/task-cache ${checkoutDirectory}/node_modules/.vite/task-cache`;
 
 /** A check's exact command, as the host runs it, and its folder: what `reuse` looks up. */
 export interface CheckCommand {
@@ -980,10 +982,13 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
             const later = yield* Effect.promise(async () => options.landedLater?.().catch(() => ""));
             if (later !== undefined) return yield* Effect.logWarning(`${undo.join(", ")}: not run after the no: ${later ? `${later.slice(0, 7)} landed later, and this would undo its deploy` : "couldn't tell whether a newer commit landed"}`);
             const restored = yield* saved.restore();
+            yield* restored.exec(clearTaskCache, { diagnostic: true });
             for (const id of undo) yield* restored.exec(undoCommand(id), { [CIInternal.grantedSecrets]: secrets }).pipe(
               Effect.catch(() => Effect.logError(`${id}: this rollback failed after the approval was refused, so what it undoes is still live`)));
           }))));
           const restored = yield* saved.restore();
+          // The steps before the question run again. Vite+ would replay them and bring back what they deleted.
+          yield* restored.exec(clearTaskCache, { diagnostic: true });
           yield* writeEvidence(restored);
           return yield* attempt(restored, next);
         }),
