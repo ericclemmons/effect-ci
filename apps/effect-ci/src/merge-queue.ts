@@ -310,7 +310,8 @@ export class BranchQueue implements MergeQueue {
   /** Whether `entry` was pushed on top of `commit`, so brings it along. */
   async #contains(entry: QueueEntry, commit: string) {
     using artifacts = await this.#dependencies.environment.ARTIFACTS.get(this.#dependencies.repo);
-    return contains(artifacts, commit, entry.before, entry.after);
+    // Awaited here: the handle closes on return, and a closed one refuses the next read.
+    return await contains(artifacts, commit, entry.before, entry.after);
   }
 
   /** The commit to check for `entry` on top of `onto`: the pushed commit itself when
