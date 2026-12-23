@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 import * as steps from "./ci/actions.ts"
 

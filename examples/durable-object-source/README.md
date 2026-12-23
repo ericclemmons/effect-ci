@@ -1,5 +1,8 @@
 # Reuse a fixed set of files from a Durable Object
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Keep immutable CI inputs in SQLite-backed storage and pass only their files to
 the workload.
 

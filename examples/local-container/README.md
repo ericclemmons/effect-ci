@@ -1,5 +1,8 @@
 # Run CI locally without installing its tools
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/local-container` is not on npm.
+
 Keep CI's tools and system packages out of your machine.
 
 The workflow selects `node:24-bookworm`. Effect CI starts one Docker container,

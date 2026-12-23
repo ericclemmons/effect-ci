@@ -1,5 +1,8 @@
 # Reuse downloaded packages across runs
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Avoid downloading packages again without skipping installation.
 
 The capability uses `.effect-ci/cache/npm`. The runner persists that directory;

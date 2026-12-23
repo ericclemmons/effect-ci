@@ -1,5 +1,8 @@
 # Format code in a Cloudflare Worker
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare-dynamic-worker`, `@effect-ci/source-tools` are not on npm.
+
 Run a formatter in a Worker isolate instead of starting a container.
 
 The snippets on this page come from this example's files, which CI runs end to

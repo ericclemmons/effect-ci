@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 const lint = CI.step("lint", function* () {
   const workspace = yield* CI.workspace

@@ -8,5 +8,8 @@
     "lint": "node --check src/index.js && node --check test/index.test.js",
     "test": "node --test",
     "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.3"
   }
 }

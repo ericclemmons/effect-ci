@@ -1,5 +1,8 @@
 # Balance parallel jobs using past test times
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 > How do I use previous test durations to balance the work across parallel jobs?
 
 ```mermaid

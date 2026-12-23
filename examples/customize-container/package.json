@@ -2,5 +2,8 @@
   "name": "effect-ci-customize-container-fixture",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.3"
+  }
 }

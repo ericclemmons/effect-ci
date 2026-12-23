@@ -1,8 +1,19 @@
 {
-  "extends": "../../tsconfig.json",
   "compilerOptions": {
+    "target": "ES2022",
     "allowImportingTsExtensions": true,
-    "types": ["node"]
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "exactOptionalPropertyTypes": true,
+    "types": [
+      "node"
+    ]
   },
-  "include": [".agents/**/*.ts", "groups.ts"]
+  "include": [
+    ".agents/**/*.ts",
+    "groups.ts"
+  ]
 }

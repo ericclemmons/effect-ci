@@ -1,5 +1,8 @@
 # Run CI on a specific GitLab commit
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Run the same source-reading workflow against a GitLab commit.
 
 The Git provider clones a public HTTPS repository at a full commit SHA.

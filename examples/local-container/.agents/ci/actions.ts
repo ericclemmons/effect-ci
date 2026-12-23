@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 
 export const verifyContainer = CI.step("verify container", function* () {
   const workspace = yield* CI.workspace

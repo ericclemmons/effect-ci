@@ -1,5 +1,8 @@
 # Run CI on files from a private R2 bucket
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Use files stored in a private bucket as CI input, without giving R2 credentials
 to the workload.
 
