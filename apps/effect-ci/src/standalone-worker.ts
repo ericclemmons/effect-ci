@@ -670,7 +670,7 @@ const releaseCheck = async (exports: unknown, parameters: GitHubCloudflare.Workf
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run.
  * When a run must decide, the Containers of the checks it starts with start beside it (`startAhead`). */
-export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog(), later?: (work: Promise<unknown>) => void): Answered => async ({ repository, ref, revision, queue }) => {
+export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog(), later?: (work: Promise<unknown>) => void): Answered => Object.assign(async ({ repository, ref, revision, queue }: Parameters<Answered>[0]): ReturnType<Answered> => {
   const started = Date.now(), pushed: GitHubCloudflare.WorkflowParameters = { trigger: "remote", repository, ref, revision, ...(queue ? { queue } : {}) };
   try {
     const at = await keptBranch(environment, pushed), own = at && await calls.time("worker", "host.keptPlan", async () => imageStore(exports).keptPlan(at.repo, at.ref));
@@ -739,7 +739,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
       ...(ahead.length ? { startAhead: (run: string, of: AheadOf) => later!(startAhead(environment, exports, parameters, run, ahead, of)) } : {}) };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
-};
+}, { started: ({ repository, ref, revision }: Parameters<NonNullable<Answered["started"]>>[0]) => calls.time("worker", "coordinator.push", () =>
+  Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, ref.slice("refs/heads/".length)).push(revision)) });
 const workspaces = (exports: unknown) => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
 /** Wakes the Objects of the checks a run would start with: no slot, no Container, and nothing written. */
 const wakeChecks = async (exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string, checks: ReadonlyArray<string>) => {
