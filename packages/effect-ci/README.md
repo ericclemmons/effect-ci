@@ -8,6 +8,7 @@ npm i -g cf effect-ci
 ci list                         # package.json scripts / Vite+ tasks become actions
 ci run build
 ci plan deploy    # "npm run build && cf deploy" is two steps: build, then deploy
+ci plan build     # in a Turborepo, its own tasks: web#build waits for core#build
 npm i -D effect-ci        # for the SDK, when you write a workflow
 ```
 

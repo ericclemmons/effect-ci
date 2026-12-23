@@ -14,7 +14,7 @@
 // sucrase and es-module-lexer, bundled into one ESM module by scripts/plan-sdk.mjs.
 import { parse, transform } from "./ts-strip.generated.js";
 import { planSdkModules, planSdkSpecifiers } from "./plan-sdk.generated.ts";
-import { contextSources, scriptChains, setsShell, usualScripts, type FailedCheck } from "@effect-ci/ci/internal";
+import { contextSources, scriptChains, setsShell, turboProject, usualScripts, type FailedCheck } from "@effect-ci/ci/internal";
 import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
@@ -196,18 +196,22 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
   if ((entry === ".agents/ci.ts" && "absent" in await read(entry)) || !(await text(entry)).trim()) {
     // No workflow, or an empty marker: the project's package.json scripts (the CLI's inferJavaScriptProgram).
     for (const other of ["mts", "js", "mjs"]) if (!("absent" in await read(`.agents/ci.${other}`))) throw new Refused(`its workflow is .agents/ci.${other}`);
-    const manifest = JSON.parse(await text("package.json")) as { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object };
+    const manifest = JSON.parse(await text("package.json")) as { scripts?: Record<string, string>; workspaces?: unknown; dependencies?: object; devDependencies?: object };
+    const settings = await Promise.all([".npmrc", "pnpm-workspace.yaml", "turbo.json", "turbo.jsonc"].map(read));
+    const [, pnpm, config, jsonc] = settings.map(found => "file" in found ? new TextDecoder().decode(found.file) : undefined);
+    // Its tasks are known only once it is installed: here all of them are one check.
+    const turbo = turboProject(manifest, config ?? jsonc, pnpm), scripts = Object.fromEntries(Object.entries(manifest.scripts ?? {}).filter(([name]) => !Object.hasOwn(turbo, name)));
     sdkRoots.add("sdk/ci/index.js");
-    if (!goals.length) goals = [...usualScripts(manifest.scripts)];
+    if (!goals.length) goals = [...usualScripts({ ...manifest.scripts, ...turbo })];
     // A script's step is the same whatever vite.config.ts says; only a Vite+ task needs the config loaded.
     // A check whose command loads it fails there when it crashes, with that command's own error.
-    if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies } && !(goals.length && goals.every(name => typeof manifest.scripts?.[name] === "string")))
+    if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies } && !(goals.length && goals.every(name => typeof manifest.scripts?.[name] === "string" || Object.hasOwn(turbo, name))))
       throw new Refused("it asks for a Vite+ task, and vite.config.ts says which exist once its dependencies are installed");
-    const settings = await Promise.all([".npmrc", "pnpm-workspace.yaml"].map(read));
-    const chains = settings.some(found => !("absent" in found) && (!("file" in found) || setsShell(new TextDecoder().decode(found.file)))) ? undefined
-      : scriptChains(manifest.scripts ?? {}, {}, goals.length ? goals : Object.keys(manifest.scripts ?? {}));
+    const names = [...new Set([...Object.keys(manifest.scripts ?? {}), ...Object.keys(turbo)])], asked = goals.length ? goals : names;
+    const chains = settings.slice(0, 2).some(found => !("absent" in found) && (!("file" in found) || setsShell(new TextDecoder().decode(found.file)))) ? undefined
+      : scriptChains(scripts, {}, asked);
     project = `const { fromPackageJson } = await import("./sdk/ci/index.js");
-      const inferred = fromPackageJson(${JSON.stringify({ name: (manifest as { name?: string }).name, scripts: manifest.scripts })}, ${JSON.stringify({ chains })});
+      const inferred = fromPackageJson(${JSON.stringify({ name: (manifest as { name?: string }).name, scripts: manifest.scripts })}, ${JSON.stringify({ chains, ...(Object.keys(turbo).length ? { turbo: { goals: turbo, asked, whole: true } } : {}) })});
       const project = { ...inferred.steps, default: inferred.workflow };`;
   } else {
     let bytes = 0;

@@ -1,113 +1,65 @@
-# Run all Turborepo tasks in one workspace
+# Run a Turborepo without writing a workflow
 
-Build a shared TypeScript library, a storefront, and an inventory dashboard with
-the project's existing Turbo graph. One Effect CI action runs `npm run ci`.
-Turbo schedules independent tasks and restores its cache inside one workspace.
+Already have a `turbo.json`? Run its tasks by name. Turborepo's own plan is the
+plan, and one `turbo run` does the work.
 
 The snippets on this page come from this example's files, which CI runs end to
 end.
 
-## Same apps, two execution models
+## Start with your turbo.json
 
-This project is identical to [the distributed recipe's app](../turbo-distributed).
-Both use TypeScript to compile [core](./app/packages/core/src/index.ts), esbuild
-to bundle two browser apps ([storefront](./app/packages/web/src/main.ts) and
-[inventory dashboard](./app/packages/admin/src/main.ts)), and TypeScript to
-check each app. There are no artificial delays or CPU workloads. Each app has
-ordinary package scripts:
+Two browser apps, a storefront and an inventory dashboard, use one shared
+TypeScript library:
 
-[`app/packages/web/package.json`](./app/packages/web/package.json#json=scripts "source")
+[`turbo.json`](./turbo.json#json=tasks "source")
 
-Here, normal Turbo runs all five tasks on one machine, with its own parallelism
-and native local cache. In the distributed recipe, the SDK maps the same native
-graph to separate snapshot-backed CI actions. It does not require different app
-scripts or a second package/task graph.
+The root scripts are the usual ones. They aren't needed: a name in `turbo.json`
+is enough.
 
-## Existing project configuration
+[`package.json`](./package.json#json=scripts "source")
 
-### Tag the CI tasks
-
-In the root `turbo.json`, tag the tasks CI should run with `ci`. Both app builds
-and checks require core's build through `^build`. Core's JavaScript and type
-declarations are real inputs to the apps.
-
-[`app/turbo.json`](./app/turbo.json#json=tasks "source 'tags'")
-
-Package configurations can change those tags:
-
-- Core's `build` has `!ci` but remains a required dependency.
-- Core's unused `check` has `!ci` and does not run.
-- Admin's `build` appends its own tag with `$TURBO_EXTENDS$`.
-- Legacy's `build` has both `ci` and `!ci`; its `check` clears inherited tags.
-  Neither legacy command runs.
-
-[`app/packages/core/turbo.json`](./app/packages/core/turbo.json "source")
-
-[`app/packages/admin/turbo.json`](./app/packages/admin/turbo.json "source")
-
-[`app/packages/legacy/turbo.json`](./app/packages/legacy/turbo.json "source")
-
-### Add a CI entrypoint
-
-The `ci` script queries Turbo's resolved `ci` tags, excludes `!ci` entrypoints,
-then calls normal `turbo run` with the selected targets. It is not a built-in
-`turbo run ci` command or automatic SDK detection.
-
-[`app/scripts/ci.mjs`](./app/scripts/ci.mjs "source {22-31,39}")
-
-Expose it as both `ci` and `check`. Effect CI runs `check`:
-
-[`app/package.json`](./app/package.json#json=scripts "source")
-
-## Define the workflow
-
-Create `.agents/ci.ts`. It checks out `app`, installs with the
-frozen lockfile, then runs the `check` script once:
-
-[`.agents/ci.ts`](./.agents/ci.ts "source {15}")
-
-## Run it
-
-From the repository root:
+## Run them
 
 ```sh
-npm --prefix examples/turbo-ci/app ci
-npm --prefix examples/turbo-ci/app run ci -- --plan
-npm --prefix examples/turbo-ci/app run ci
-npm --prefix examples/turbo-ci/app run ci
+effect-ci plan lint test build
+effect-ci run lint test build
+effect-ci run lint test build
 ```
 
-The first execution compiles core, bundles both apps, and checks their types.
-The next run reports five cache hits. Outputs are core's `dist/index.js` and
-`dist/index.d.ts`, plus each app's `dist/app.js` and `dist/index.html`.
+Each task is a step: `@turbo-ci/web#build` waits for `@turbo-ci/core#build`, and
+nothing is built twice. The second run reuses all eight from Turborepo's cache.
+When a test fails, tasks that don't need it still finish.
 
-To prove restoration rather than leaving previous files in place:
+- `effect-ci run --force` passes `--force` to Turborepo.
+- A root script that does something else than `turbo run` wins over the task of
+  the same name.
+- A root script like `"ci": "npm run lint && npm run test"`, where each part is a
+  `turbo run`, shows the tasks too. The tests start once every lint passed.
+- Before the dependencies are installed, a plan shows the one `turbo run`.
+- With Yarn's Plug'n'Play each root script is one step.
 
-```sh
-rm -rf examples/turbo-ci/app/packages/{core,web,admin}/dist
-npm --prefix examples/turbo-ci/app run ci
-```
+Add an `.agents/ci.ts` when you need more, such as an approval before a deploy.
 
-Change a product in `packages/core/src/index.ts` and rerun: core and both apps'
-dependent builds/checks invalidate through the native graph. The command writes
-a native run summary under `app/.turbo/runs` and stores its cache under
-`app/.effect-ci/turbo/cache`.
+## Run on your host
 
-To run the same command through Effect CI:
+`effect-ci push`, or a plain `git push`, runs `lint`, `test` and `build` as one
+check on one machine. When it ends, the push shows each task with its result
+and its time.
 
-```sh
-cd examples/turbo-ci
-effect-ci plan
-effect-ci run
-```
+- A push that changes nothing Turborepo's tasks read, such as an empty commit or
+  the README, reuses the whole check.
+- After any other change every task runs: Turborepo's cache isn't kept between
+  two pushes.
+- `cache: false` in `turbo.json` means a task always runs locally. On a push the
+  whole check is still reused when nothing it read has changed. To run something
+  on every push, use `CI.always` in an `.agents/ci.ts`.
 
-This recipe does not distribute tasks across Containers or sign execution.
-The distributed recipe demonstrates graph-to-action mapping and describes its
-remaining transport, runtime, and trust limits.
+To give each task a Container of its own, see
+[the distributed recipe](../turbo-distributed).
 
 ## Compare with GitHub Actions
 
-The GitHub Actions workflow runs the same command and persists Turbo's cache
-with `actions/cache`:
+GitHub Actions runs the same command as one step, and needs `actions/cache` to
+keep Turborepo's cache:
 
-[GitHub Actions comparison](./.github/workflows/github.yml#L11-L31 "source")
+[GitHub Actions comparison](./.github/workflows/github.yml#L11-L27 "source")

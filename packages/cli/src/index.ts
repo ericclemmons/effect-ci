@@ -1099,6 +1099,13 @@ const customShell = (root: string): boolean =>
   Object.keys(process.env).some(name => /^p?npm_config_(script_shell|shell_emulator)$/i.test(name)) ||
   [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
 
+/** The names Turborepo runs in this project: none unless it is Turborepo's root and names `turbo`. */
+const turboProject = (root: string, manifest: Parameters<typeof CIInternal.turboProject>[0]): CIInternal.TurboGoals => {
+  const read = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : undefined, jsonc = read("turbo.json") === undefined
+  try { return CIInternal.turboProject(manifest, read(jsonc ? "turbo.jsonc" : "turbo.json"), read("pnpm-workspace.yaml")) }
+  catch (error) { throw new CliFailure("CI_TURBO_CONFIG_INVALID", ExitCode.usage, `Cannot read turbo.json${jsonc ? "c" : ""}: ${error instanceof Error ? error.message : String(error)}`) }
+}
+
 /** `asked`: the names a run or a plan was asked for. */
 const inferJavaScriptProgram = (root: string, { targets, step, command }: Pick<ParsedInvocation, "targets" | "step" | "command">): Program => {
   const manifestPath = join(root, "package.json")
@@ -1117,8 +1124,9 @@ const inferJavaScriptProgram = (root: string, { targets, step, command }: Pick<P
     readonly dependencies?: Readonly<Record<string, string>>
     readonly devDependencies?: Readonly<Record<string, string>>
   }
+  const scripts = manifest.scripts ?? {}, goals = turboProject(root, manifest)
   // `--step` names one of a push's steps, and which scripts a script starts with depends on what else the push asks for.
-  const usual = CIInternal.usualScripts(manifest.scripts), asked = targets.length || step === undefined ? targets : usual, runs = command === "run"
+  const usual = CIInternal.usualScripts({ ...scripts, ...goals }), asked = targets.length || step === undefined ? targets : usual, runs = command === "run"
   let tasks: ReturnType<typeof vitePlusTasks> = { names: [], dependencies: {}, known: [] }
   // A script's step is the same whatever vite.config.ts says. Under a tracer, as on a host, a script runs as itself, not
   // through Vite+: loading that file would take 0.6 s there and count as a file every check read.
@@ -1131,22 +1139,26 @@ const inferJavaScriptProgram = (root: string, { targets, step, command }: Pick<P
         `Cannot discover Vite+ tasks. Install project dependencies and check vite.config.ts. ${error instanceof Error ? error.message : String(error)}`)
     } finally { CIInternal.recordCall("load vite.config.ts", began) }
   }
-  const names = [...Object.keys(manifest.scripts ?? {}), ...tasks.names]
+  // Vite+ and Turborepo may both know a name: then Vite+ runs it, as without Turborepo.
+  const turbo = Object.fromEntries(Object.entries(goals).filter(([name]) => !tasks.names.includes(name)))
+  const names = [...new Set([...Object.keys(scripts), ...tasks.names, ...Object.keys(turbo)])]
 
   if (names.length === 0) {
     throw new CliFailure(
       "CI_ZERO_CONFIG_NO_TASKS",
       ExitCode.usage,
-      "Zero-config CI found no package.json scripts or Vite+ run.tasks",
+      "Zero-config CI found no package.json scripts, Vite+ run.tasks or Turborepo tasks",
     )
   }
 
+  const wanted = asked.length ? asked : names
   return { usual, ...CI.fromPackageJson(manifest, {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
     dependencySteps: tasks.known,
     // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
-    ...(!customShell(root) ? { chains: CIInternal.scriptChains(manifest.scripts ?? {}, tasks.dependencies, asked.length ? asked : names) } : {}),
+    ...(!customShell(root) ? { chains: CIInternal.scriptChains(Object.fromEntries(Object.entries(scripts).filter(([name]) => !Object.hasOwn(turbo, name))), tasks.dependencies, wanted) } : {}),
+    ...(Object.keys(turbo).length ? { turbo: { goals: turbo, asked: wanted, whole: CIInternal.onHost() && !runs } } : {}),
   }) }
 }
 

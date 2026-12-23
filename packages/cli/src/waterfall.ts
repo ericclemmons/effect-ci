@@ -72,7 +72,7 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   const left = 2 + names + 2 + times + 2, mark = "← longest"
   const allFirst = rows.every(step => step.why?.reason === "first-run" || step.why?.reason === "always")
   const why = (step: StepTime) => step.tasks ? `${step.tasks.reused} of ${step.tasks.total} tasks reused` : allFirst && step.why?.reason === "first-run" ? "" : whyText(step.why) ?? ""
-  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step === longest && rows.length > 1 ? mark : ""
+  const noteOf = (step: StepTime) => step.status === "waiting" ? "⏸ waits" : step.status === "running" ? "still running" : step.status === "failed" ? step.rejected ? "× rejected" : "× failed" : step.status === "cancelled" && !step.why ? "stopped" : step === longest && rows.length > 1 ? mark : ""
   // The longest and the last bar have something behind them.
   const behind = (text: string) => text ? text.length + 2 : 0
   const marked = Math.min(24, Math.max(0, ...reused.map(step => nameOf(step).length)))

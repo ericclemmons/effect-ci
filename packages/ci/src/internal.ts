@@ -36,7 +36,9 @@ export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
 import * as StepReplay from "./step-replay.ts"
 import * as Trace from "./trace.ts"
+import { onHost } from "./step-environment.ts"
 export { contextSources, imageInputs } from "./image-inputs.ts"
+export { turboGoals, turboProject, type TurboGoals, type TurboManifest } from "./turbo-graph.ts"
 export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
 export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
@@ -422,10 +424,12 @@ export const recordCalls = (write: (line: string) => void) => { const before = c
 export interface ScriptPart { readonly name: string; readonly start?: number; readonly end?: number }
 /** What a call's command runs: the script's text, the file it is in (none: the command itself is the script), and its commands, if there are several. */
 export interface CallScript { readonly text: string; readonly file?: string; readonly parts?: ReadonlyArray<ScriptPart> }
+/** A task another tool ran, as Turborepo does, and how it ended. `of`: how many there are, as a long list is cut. */
+export interface CallTask { readonly id: string; readonly result: "passed" | "failed" | "reused" | "not run"; readonly of: number }
 /** Whether anyone reads the calls: following a command's processes is only for them. */
 export const callsRead = () => calls.write !== undefined
 /** One call's name, time and step, never its output. `name` and `script` hold no secret: the caller has redacted them. */
-export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string, script?: CallScript) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId]), ...(script && stepId !== undefined ? [script] : [])])}\n`) }
+export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string, script?: CallScript, task?: CallTask) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId]), ...(script && stepId !== undefined ? [script] : task ? [null] : []), ...(task ? [task] : [])])}\n`) }
 export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.why = why }
 export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
 /** A step passed and its pass can't be reused: why, for the next run that asks. */
@@ -671,11 +675,14 @@ export const formatPlan = (plan: WorkflowPlan): string => {
         for (const entry of segment.commands) {
           // A command in the directory you ran from needs no cwd line; any other shows its path from here.
           const cwd = relative(process.cwd(), entry.cwd)
-          lines.push(`  $ ${entry.command}`, ...(cwd ? [`    cwd: ${cwd}`] : []))
+          // `web#build` names its package.
+          lines.push(`  $ ${entry.command}`, ...(cwd && node.tool !== "turborepo" ? [`    cwd: ${cwd}`] : []))
         }
       }
     })
   }
+  if (plan.mode === "plan" && !onHost() && plan.nodes.some((node) => node.tool === "turborepo"))
+    lines.push("", "On a push, Turborepo's tasks are one check on one machine: each one's result shows when it ends")
 
   return lines.join("\n")
 }

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { renderTimeline, timelineOf } from "../../../packages/cli/src/profile.ts";
+import { checkEndLines } from "./git-endpoint.ts";
 import { setup } from "./git-host.test-support.ts";
 
 // Not checked with the Worker's types.
@@ -82,4 +83,12 @@ test("a sign-in helper that leaves a program running with the pipe open holds no
   assert.ok(Date.now() - began < 5_000, "the push ended with Git");
   assert.ok(times && !times.hostOnly);
   assert.deepEqual(folders().filter(name => !before.includes(name)), [], "the pipe's folder is gone");
+});
+
+test("a push says how each of Turborepo's tasks ended, in the order they began", () => {
+  const task = (id: string, result: "passed" | "failed" | "reused" | "not run", start: number, ms: number) => ({ name: "$ tsc", start, end: start + ms, task: { id, result, of: 5 } });
+  assert.deepEqual(checkEndLines({ check: "turbo run build", result: "passed", spans: [{ name: "node: load ci", start: 0, end: 9 }, task("web#build", "passed", 2000, 640), task("core#build", "reused", 1000, 20)] }),
+    ["✓ turbo run build: ran", "  ⚡ core#build: reused, 0.0 s", "  ✓ web#build: ran, 0.6 s", "  and 3 more tasks: their results are in the run's output"]);
+  assert.deepEqual(checkEndLines({ check: "turbo run build", result: "failed", failure: { exitCode: 1, lines: ["no"], target: "build" }, spans: [task("core#build", "failed", 1000, 300), ...["a", "b", "c", "d"].map((id, at) => task(id, "not run", 1301 + at, 0))] }),
+    ["× turbo run build: failed (exit 1)", "  × core#build: failed, 0.3 s", "  – a: not run", "  – b: not run", "  – c: not run", "  – d: not run", "  no", "  Everything it prints: ci run build"]);
 });

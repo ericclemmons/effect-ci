@@ -561,7 +561,7 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
   const plan = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: unknown; readonly next?: CIInternal.PlanChecks } } } | undefined)?.plan?.plan;
   if (planFailure(planned) !== undefined || !Array.isArray(plan?.nodes) || !Array.isArray(plan.next?.checks)) return undefined;
   const byId = new Map((plan.nodes as ReadonlyArray<PlanNodeShape>).map(node => [node.id, node] as const)), { checks: next, passes, asked } = plan.next;
-  const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && targetName.test(target) ? target : undefined; };
+  const targetOf = (id: string) => { const target = byId.get(id)?.target; return typeof target === "string" && target.split(" ").every(name => targetName.test(name)) ? target : undefined; };
   const made = next.filter(({ id }) => !targetOf(id) && byId.get(id)?.inline === true).map(({ id }) => id);
   // A value only a run knows may decide what comes after it (`if (changed) yield* approve`), so only a run asks for that.
   const unsure = [...byId.values()].some(node => node.unsure && !node.rollbackFor && !isSkipped(node, event));
@@ -718,7 +718,7 @@ export interface CheckEnd {
   /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */
   readonly because?: HostStep["because"];
   /** What ran inside its command, for `ci profile` (standalone-worker.ts adds it). */
-  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number }> | undefined;
+  readonly spans?: ReadonlyArray<{ readonly name: string; readonly start: number; readonly end: number; readonly task?: CIInternal.CallTask }> | undefined;
 }
 
 /** The project's folder, and the command that installs what it needs. */
@@ -944,9 +944,10 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const text = yield* workspace.readFile(`.agents/ci.${extension}`);
       if (typeof text === "string" && text.trim() !== "") return targets;
     }
-    const manifest = yield* workspace.readFile("package.json");
-    const scripts = manifest === undefined ? {} : (JSON.parse(manifest) as { scripts?: Record<string, unknown> }).scripts ?? {};
-    return CIInternal.usualScripts(scripts);
+    const [text, config, jsonc, pnpm] = yield* Effect.forEach(["package.json", "turbo.json", "turbo.jsonc", "pnpm-workspace.yaml"], name => workspace.readFile(name));
+    const manifest = text === undefined ? {} : JSON.parse(text) as CIInternal.TurboManifest;
+    const names = yield* Effect.try(() => ({ ...manifest.scripts, ...CIInternal.turboProject(manifest, config ?? jsonc, pnpm) })).pipe(Effect.orElseSucceed(() => manifest.scripts ?? {}));
+    return CIInternal.usualScripts(names);
   });
   const { cli, flags, reporting, goalsCommand, askedCheck, checkDirectory } = checkCommands({ root, targets, workflow, verbose, force, reports: report !== undefined, trusted: trusted !== undefined, event: options.event });
 

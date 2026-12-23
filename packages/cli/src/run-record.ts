@@ -135,7 +135,9 @@ export const followRun = (command: string, forced: boolean) => {
   const statuses = new Map<string, { status: CI.PlanNode["status"]; queued?: number; started?: number; ended?: number }>()
   const calls: Array<RunRecord["calls"][number]> = [], whys = new Map<string, CIInternal.Why>(), notKept = new Map<string, string>()
   CIInternal.recordCalls(line => {
-    const [name, start, end, step, script] = JSON.parse(line) as [string, number, number, string?, CIInternal.CallScript?]
+    const [name, start, end, step, script, task] = JSON.parse(line) as [string, number, number, string?, CIInternal.CallScript?, CIInternal.CallTask?]
+    // Its step says so already.
+    if (task?.result === "reused" || task?.result === "not run") return
     calls.push({ ...(step === undefined ? {} : { step }), name, startMs: since(start), endMs: since(end), ...(script ? { script: { ...script,
       ...(script.parts ? { parts: script.parts.map(part => ({ name: part.name, ...(part.start === undefined ? {} : { startMs: since(part.start), endMs: since(part.end!) }) })) } : {}) } } : {}) })
   })

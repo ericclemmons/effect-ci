@@ -828,7 +828,14 @@ export const checkEndOf = (event: RunEvent): CheckEnd | undefined => {
 };
 
 /** A check that ended, and for one that failed, why. Never `✗` first: `effect-ci push` fails on that, and an optional check may fail. */
-export const checkEndLines = ({ check, result, optional, dependencies, why, commit, failure, because, rejected }: CheckEnd): ReadonlyArray<string> => {
+export const checkEndLines = (end: CheckEnd): ReadonlyArray<string> => {
+  const [first, ...more] = endLines(end), tasks = (end.spans ?? []).flatMap(({ task, start, end }) => task ? [{ ...task, start, took: end - start }] : []).sort((a, b) => a.start - b.start);
+  if (!tasks.length || end.result === "reused") return [first!, ...more];
+  const marks = { passed: "✓", failed: "×", reused: "⚡", "not run": "–" }, hidden = tasks[0]!.of - tasks.length;
+  return [first!, ...tasks.map(({ id, result, took }) => `  ${marks[result]} ${id.replace(/[\r\n]+/g, " ")}${result === "not run" ? ": not run" : `: ${result === "reused" ? "reused" : result === "failed" ? "failed" : "ran"}, ${(took / 1000).toFixed(1)} s`}`),
+    ...(hidden > 0 ? [`  and ${hidden} more tasks: their results are in the run's output`] : []), ...more];
+};
+const endLines = ({ check, result, optional, dependencies, why, commit, failure, because, rejected }: CheckEnd): ReadonlyArray<string> => {
   const mark = result === "failed" ? "×" : result === "cancelled" ? "↷" : "✓";
   const about = result === "cancelled" ? why
     : dependencies === "ready" ? "dependencies ready" : dependencies ? `dependencies installed${why ? `: ${why}` : ""}` : undefined;
