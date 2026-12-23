@@ -20,7 +20,7 @@ const uploads = (request: Request, url: URL) => url.hostname === "api.cloudflare
 
 const why = (name: string, url: URL) => `${name} is a placeholder in this step, and this upload has it in place of the value. The host stopped the upload. ` +
   (isAsset(url) ? "A value for the browser isn't a secret: put it in a file of the project, such as .env.production, or write it in the command."
-    : `If it is a secret of the Worker, set it there once, not in CI: cf workers secrets update ${name} --worker <name>. A deploy keeps it. If it is a value in the code, put it in a file of the project, or write it in the command.`);
+    : `If it is a secret of the Worker, take it out of the deploy and set it on the Worker once: cf workers secrets update ${name} --worker <name>. A deploy keeps it. If it is a value in the code, put it in a file of the project, or write it in the command.`);
 
 /** Sends `request` on, and breaks off when its body holds one of `unfilled`: `refused` gets the reason, and so does the client. */
 export const sendUpload = async (request: Request, refusal: Refusal | undefined, upstream: (request: Request) => Promise<Response>): Promise<Response> => {

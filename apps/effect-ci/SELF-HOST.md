@@ -700,7 +700,9 @@ A step that asks for it, with `CI.env("API_TOKEN")`, gets a placeholder. The val
 When it stays a placeholder, the output names the secret and says what to do. A deploy to Cloudflare's Workers or Pages that would
 upload one is stopped, and the step fails:
 
-- **A secret of the Worker** is set once on the Worker, not in CI: `cf workers secrets update SENTRY_DSN --worker my-app`. A deploy keeps it.
+- **A secret of the Worker** is set once on the Worker, not in CI. Take it out of the deploy, then run
+  `cf workers secrets update SENTRY_DSN --worker my-app`. A deploy keeps it. With Alchemy, deploy once without it first: that deploy
+  deletes a secret an earlier one uploaded.
 - **A value for the browser** isn't a secret: put it in a file of the project, such as `.env.production`, or write it in the command.
 - **Not seen:** another cloud, a container image, a compressed file, a file Cloudflare already has, and a value the build changed first.
 - `cf` tries a page file five more times before it stops, about 30 seconds.
