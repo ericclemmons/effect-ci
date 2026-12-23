@@ -15,11 +15,13 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
   )
   const summary = runSummary()
   let messageId: string | undefined
+  let posted: string | undefined
 
   return {
     id: "discord",
     notify: (event) => Effect.tryPromise(async () => {
       const content = summary.add(event).slice(0, 2000)
+      if (content === posted) return
       const url = new URL(Redacted.value(webhook))
       if (messageId) {
         url.pathname = `${url.pathname.replace(/\/$/, "")}/messages/${messageId}`
@@ -36,6 +38,7 @@ export const layer: NotifierLayer = Layer.effect(Notifier, Effect.gen(function* 
         // Never echo the URL: it is the secret.
         throw new Error(`Discord webhook failed: ${response.status}`)
       }
+      posted = content
       const body = await response.json() as { readonly id?: string }
       if (!messageId && body.id) {
         messageId = body.id

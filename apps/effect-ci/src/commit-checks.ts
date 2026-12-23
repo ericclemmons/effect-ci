@@ -72,7 +72,7 @@ export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: s
       try { return [commit, await of((await index.runFor(repo, key).catch(() => undefined)) ?? own)]; } catch { /* no run */ }
       const by: AnsweredBy | undefined = await index.answeredBy?.(own).catch(() => undefined);
       // Only a green run answers, also once its record is gone.
-      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), status: "passed", sameAs: by.commit, ...(by.why ? { why: by.why } : {}) }];
+      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), ...(by.checks ? { checks: by.checks.map(name => ({ name, status: "passed" as const })) } : {}), status: "passed", sameAs: by.commit, ...(by.why ? { why: by.why } : {}) }];
     }
     return undefined;
   }));

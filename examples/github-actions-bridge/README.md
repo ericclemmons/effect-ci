@@ -3,11 +3,14 @@
 Your code, pull requests, merge button and other Actions stay on GitHub.
 One job pushes each commit to your [Effect CI host](../../apps/effect-ci/SELF-HOST.md)
 and passes or fails with its checks. No GitHub App, no webhook, nothing synced back.
+No `.agents/ci.ts` needed either: your `package.json` scripts are the checks.
 
 ```yaml
-- run: npm i -g effect-ci
-- run: git checkout -B "gh/pr-${{ github.event.pull_request.number }}"   # main on a push to main
-- run: ci push --format=text --force                                    # no --force on main
+- uses: actions/checkout@v7
+  with: { fetch-depth: 0 }
+- uses: actions/setup-node@v7
+  with: { node-version: 24 }
+- run: npx effect-ci push
   env:
     EFFECT_CI_REMOTE_URL: ${{ vars.EFFECT_CI_REMOTE_URL }}
     CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -21,6 +24,12 @@ and passes or fails with its checks. No GitHub App, no webhook, nothing synced b
 | Host branch | `gh/pr-<number>` (GitHub's merge commit) | `main` |
 | Checks | run | reused: same files, no Container |
 | Deploy | never | once, here |
+
+Inside GitHub Actions, `effect-ci push` reads which event it runs for. A pull
+request is pushed as `gh/pr-<number>` and replaces the host's copy, since each
+update is a new merge commit. Only the number is read: the branch name is the
+author's choice and never reaches Git. A push to `main` goes to the host's
+protected `main`, never replaced.
 
 ## Set up
 
@@ -52,29 +61,54 @@ asks for an update first (or its merge queue makes one), and the job checks that
 
 ## A pull request
 
-<!-- GAP: the job log of a real pull request (proof in effect-ci-github-baseline). -->
+A change that breaks the build fails the job, so the pull request shows red:
 
 ```console
-$ ci push --format=text --force
-remote: effect-ci: gh/pr-1 <commit>: run https://<host>/runs/…
-…
-remote: effect-ci: ✓ gh/pr-1 <commit>: checks passed
+$ npx effect-ci push
+remote: effect-ci: gh/pr-64 cde23a8: run https://<host>/runs/artifacts-effect-ci-github-cde23a8…
+remote: effect-ci: × test: failed (exit 1), app/index.js changed
+remote: effect-ci: × lint: failed (exit 1), app/index.js changed
+remote: effect-ci: × build: failed (exit 1), app/index.js changed
+remote: effect-ci: ✗ gh/pr-64 cde23a8: checks failed: test, lint, build
+Error [CI_WORKFLOW_FAILED]: ✗ gh/pr-64 cde23a8: checks failed: test, lint, build
 ```
 
-A failing check fails the job, so the pull request shows red and can't merge.
+and GitHub refuses the merge:
+
+```console
+$ gh pr merge 64
+X Pull request #64 is not mergeable: the base branch policy prohibits the merge.
+```
+
+The fix passes:
+
+```console
+$ npx effect-ci push
+remote: effect-ci: 3 Containers starting: test, lint, build
+remote: effect-ci: ✓ lint: ran, it didn't pass before, dependencies ready
+remote: effect-ci: ✓ build: ran, it didn't pass before, dependencies ready
+remote: effect-ci: ✓ test: ran, it didn't pass before, dependencies ready
+remote: effect-ci: ✓ gh/pr-64 6febf11: checks passed
+✓ passed · push 2.0 s, then CI 18.2 s
+```
 
 ## After the merge
 
 GitHub's merge commit, or a squash, is a new commit with the files the pull request
 checked. Main's push finds that pass and runs nothing again:
 
-<!-- GAP: main's job log and `ci profile` timeline after the merge. -->
-
 ```console
-$ ci push --format=text
+$ npx effect-ci push
 remote: effect-ci: queued for main: first in line
-…
+remote: effect-ci: checking 0cb9f53 on main (fcfe45a)
+remote: effect-ci: ✓ 0cb9f53: already passed on gh/pr-64 (2.1 s)
+remote: effect-ci: ✓ main → 0cb9f53 (0.7 s)
+remote: effect-ci: ✓ 0cb9f53 on main: already passed in the queue (0.7 s)
+✓ already passed on gh/pr-64 · push 3.9 s, then CI 4.2 s
 ```
+
+These logs are from [effect-ci-github-baseline#64](https://github.com/ericclemmons/effect-ci-github-baseline/pull/64)
+(effect-ci 0.1.309, `zero-config`, with the longer workflow from before `push` found the pull request itself).
 
 Then main's run deploys, if your project has a deploy. A pull request's run never
 can: deploy credentials go only to commits the host landed on `main`
@@ -85,16 +119,17 @@ can: deploy credentials go only to commits the host landed on `main`
 The job holds one GitHub runner while the host runs, so GitHub bills those minutes
 too (public repositories: free). A pass the host reuses ends in seconds.
 
-## Why `ci push` and not `git push`
+## Why `effect-ci push` and not `git push`
 
 A plain `git push` to the host runs the same checks but **exits 0 when a check
-fails**: Git reports the branch update as accepted. `ci push` reads the host's `✗`
-line and exits 1. `--force`: every pull request update is a new merge commit, so the
-job replaces the host's `gh/pr-<number>` instead of fast-forwarding it.
+on a branch fails**: Git reports the branch update as accepted. `effect-ci push`
+reads the host's `✗` line and exits 1. It also signs in with the Access token and
+names the pull request's branch, which a plain `git push` would need spelled out.
 
 ## Limits
 
+- Pull requests from forks get no secrets, so this check can't run for them; push the branch yourself to check it.
 - `fetch-depth: 0`: the host's repository needs history; a shallow tip is not pushed.
-- Fork pull requests get no secrets: the job fails.
+- Node.js 24: effect-ci needs it, and the runner's default is 22, so the job sets it up.
 - Approvals: a run that asks for one waits; answer it from the link in the job log.
 - A check that is granted a secret, or reads which commit or branch it is on, runs again on `main`.

@@ -33,8 +33,11 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
         // A repository's dependency image: a replaced one is kept a while, a failed build keeps the one in use.
         await host.setDependencyImage("repo", { name: "image-1", ref: "ref-1", key: "k" }, 1000);
         await host.setDependencyImage("repo", { name: "image-2", ref: "ref-2", key: "k" }, 2000);
+        await host.buildingDependencyImage("repo", { name: "image-3", run: "run-3", at: 1 });
+        await host.setDependencyImage("repo", { name: "image-2", ref: "ref-2", key: "k" }, 2000);
+        const building = (await host.dependencyImage("repo")).building;
         await host.failDependencyImage("repo", { name: "image-3", run: "run-3", why: "no" });
-        const dependencies = { now: await host.dependencyImage("repo"), other: await host.dependencyImage("repo-2") ?? null,
+        const dependencies = { building, now: await host.dependencyImage("repo"), other: await host.dependencyImage("repo-2") ?? null,
           early: await host.replacedDependencyImages(2000), due: await host.replacedDependencyImages(2001) };
         await host.forgetDependencyImage("image-1");
         dependencies.left = await host.replacedDependencyImages(9000);
@@ -57,7 +60,7 @@ test("the Host Object keeps receipts, the run index and the Container budget apa
       first: true, second: false, held: ["run-1:check"], cap: 1, receipts: ["e1"], run: "run-1", landed: true, landings: ["b", "c", "a"], landedAt: true,
       // run-2 is granted the freed slot; it has no Workflow here, so the Host frees it again.
       after: [],
-      dependencies: { now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3", why: "no" } }, other: null, early: [], due: ["image-1"], left: [] },
+      dependencies: { building: { name: "image-3", run: "run-3", at: 1 }, now: { image: { name: "image-2", ref: "ref-2", key: "k" }, failed: { name: "image-3", run: "run-3", why: "no" } }, other: null, early: [], due: ["image-1"], left: [] },
     });
   } finally { await runtime.dispose(); }
 });

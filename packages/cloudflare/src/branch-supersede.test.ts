@@ -639,11 +639,12 @@ test("a branch idle past the snapshot sweep still reuses its pass, before any Co
 
 /** One host's merge queue: a coordinator per candidate, and the commits that landed, newest first. */
 const mergeQueue = () => {
-  const objects = new Map<string, EventedState>(), landed: Array<string> = [], executed: Array<string> = []
+  const objects = new Map<string, EventedState>(), landed: Array<string> = [], executed: Array<string> = [], asked: Array<string> = []
   const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, newState()).get(name)! } as unknown as DurableObjectNamespace
   const options = (commit: string, queue: boolean, environment: string, forced: boolean): SupersedeRun => {
     const found = branchSupersede({ namespace, repository: "repo", ref: queue ? undefined : "refs/heads/main", revision: commit,
-      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => landed, defaultBranch: "main", environment, changes, ...(forced ? { forced } : {}) })!
+      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => { asked.push("landings"); return landed },
+      pushed: async () => { asked.push("pushed"); return { branch: "feature", runs: [] } }, defaultBranch: "main", environment, changes, ...(forced ? { forced } : {}) })!
     return { ...branch(found.coordinator as EventedState, found.branch), ...found }
   }
   /** Runs check-a (it reads a/) as the host does: asks for a pass first, then in its Container. */
@@ -659,8 +660,17 @@ const mergeQueue = () => {
       interrupt: async () => {} })
     return executed.length > before ? "ran" : "reused"
   }
-  return { run, land: (commit: string) => { landed.unshift(commit) } }
+  return { run, asked, land: (commit: string) => { landed.unshift(commit) } }
 }
+
+test("a check that must run looks up its branch's runs and what landed once, for the pass and for the reason both", async () => {
+  const { run, land, asked } = mergeQueue()
+  await run("c0")
+  land("c0")
+  asked.length = 0
+  assert.equal(await run("c1", { container: true }), "ran", "c1 changed a/")
+  assert.deepEqual(asked.sort(), ["landings", "pushed"])
+})
 
 test("a merge queue run reuses the pass that landed an earlier commit when the check's inputs are unchanged", async () => {
   for (const container of [false, true]) {
@@ -734,4 +744,45 @@ test("a check that runs a CI.always step runs on every run: no pass counts for i
     assert.equal(await run("c4", { command, container }), "ran")
     assert.equal(await run("c4", { command, container, queue: false }), "ran", "nor main's pass on c1")
   }
+})
+
+test("a check's records go to its branch together: all are there before its command starts, and its own before its result leaves", async () => {
+  const state = newState(), seen: Array<string> = []
+  let going = 0, most = 0, dying = false
+  // As an Object with a disk: each write takes a while.
+  const write = async (name: string, work: () => Promise<unknown>) => {
+    most = Math.max(most, ++going)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    going--
+    if (dying && name === "start") throw Error("The branch's Object was reset")
+    await work()
+    seen.push(name)
+  }
+  const slow = new Proxy(state, { get: (target, key) => {
+    const value = Reflect.get(target, key, target) as unknown
+    if (typeof value !== "function") return value
+    return key === "start" || key === "update" || key === "log" ? (...given: ReadonlyArray<unknown>) => write(key, () => value.apply(target, given)) : value.bind(target)
+  } })
+  const options = { ...branch(state, "main"), coordinator: slow }
+  await state.push("c0")
+  const run = (name: string, commit: string) => runSuperseded({ ...options, subscribe: listener => options.subscribe(listener).finally(() => seen.push("watch")) }, {
+    stepId: "check-a", command: "node check.mjs a", root, cwd: root, run: name, commit, interrupt: async () => {},
+    execute: async () => { seen.push("command"); return { exitCode: 0, stdout: "", stderr: "" } },
+    readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n"
+      : JSON.stringify({ exitCode: 0, incomplete: null, followed: true, reads: [`${root}/check.mjs`, `${root}/a/input.txt`], readDirs: [], writes: [] }),
+  })
+  await run("run0", "c0")
+  seen.push("result")
+  assert.deepEqual([...seen.slice(0, 3)].sort(), ["log", "start", "watch"])
+  assert.deepEqual([seen[3], [...seen.slice(4, 6)].sort(), seen[6]], ["command", ["log", "update"], "result"])
+  assert.equal(most, 2)
+  assert.equal((await state.attempt([...await state.storage.list({ prefix: "attempt:" })][0]![0].slice("attempt:".length)))?.state, "passed")
+
+  // Its record didn't make it: the command never starts, and nothing listens on.
+  dying = true
+  seen.length = 0
+  await state.push("c1")
+  await assert.rejects(run("run1", "c1"), /was reset/)
+  assert.ok(!seen.includes("command"))
+  assert.equal(state.listeners.size, 0)
 })

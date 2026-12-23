@@ -407,6 +407,12 @@ const sharedRoot = (repo: string, commit: string, handle: () => Promise<Artifact
     if (!read) throw new NotInArtifacts(`Commit ${commit} is not in ${repo}`)
     return read.treeHash
   })
+/** `commit`'s files, as Artifacts names them: never as a push, the CLI or a Container says. */
+export const artifactsTree = async (artifacts: Artifacts, repo: string, commit: string): Promise<string> => {
+  let opened: Promise<ArtifactHandle> | undefined
+  try { return await sharedRoot(repo, commit, () => opened ??= artifacts.get(repo)) }
+  finally { (await opened?.catch(() => undefined))?.[Symbol.dispose]?.() }
+}
 
 /**
  * What changed between two commits of an Artifacts repository: a walk of both trees that skips
@@ -898,21 +904,21 @@ const landedResult = async (options: SupersedeOptions, check: AskedCheck): Promi
 
 /** A merge queue run's first look at a check: the push of its own commit, or of the one it squashes, already ran it, with the same command and image,
  * and given the same variables. What a step does only for some events it reports as a variable, so such a check runs again.
- * So did an earlier commit of that branch with the very same files (an empty commit changes none).
- * Never a check that is granted a secret, one a person approves in the queue (it, or what it waits for), or a pass from a commit with any other file: that commit's code may have forged it. */
+ * So did an earlier commit of that branch, when nothing the check read changed since. Someone who can push may have forged that pass: accepted (SELF-HOST.md).
+ * Never a check that is granted a secret, or one a person approves in the queue (it, or what it waits for). */
 const pushedResult = async (options: SupersedeOptions, check: AskedCheck): Promise<ReusedCheck | undefined> => {
   if (!options.pushed || check.command.includes(CIInternal.approvalCheckMarker) || Object.keys(check.variables ?? {}).length) return undefined
   const pushed = await options.pushed()
   const proven = await pushed?.coordinator.latest(checkKey(options, check), check.run)
   if (!pushed || proven?.state !== "passed" || !proven.result || !proven.reads || proven.reused) return undefined
   const changes = await changesFor(options, check, proven.commit, check.commit)
-  if (changes.unknown || changes.files.size || changes.dirs.size) return undefined
+  if (changes.unknown) return undefined
   // The host's own run of that commit, on this branch: whoever starts one by hand chooses its ref.
   const from = proven.commit === check.commit ? pushed : await options.pushed(proven.commit)
   if (!from?.runs.includes(ownRun(proven.run))) return undefined
   if (Object.values(proven.variables ?? {}).some(({ secret }) => secret) || await changedVariable(options, proven, check) !== undefined) return undefined
   if (changedRead(proven.reads, changes) !== undefined) return undefined
-  return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run: reused`)
+  return adopt(options, check, proven, proven.result, `passed on ${short(proven.commit)} in its branch's run, and nothing it read changed since: reused`)
 }
 
 /** Then the last candidate that landed with an attempt at it. `ranThere`: with one that ran there, not a pass it took over from an earlier one.
@@ -970,7 +976,7 @@ const mainResult = async (options: SupersedeOptions, check: AskedCheck): Promise
  * The result of an earlier run's passed attempt of this check whose reads this commit didn't
  * change, recorded as counting for this commit; undefined otherwise. What `runSuperseded` reuses
  * first, so a host can ask before it prepares a Container for the check at all.
- * `already`: called when the pass is of this very commit, or of the same files: from its branch, or the queue that landed it.
+ * `already`: called when the pass is this commit's own, or its branch's: from its branch, or the queue that landed it.
  */
 export const reusedResult = async (options: SupersedeOptions, check: AskedCheck, already?: () => void): Promise<ReusedCheck | undefined> => {
   if (runsAlways(check) || options.forced) return undefined
@@ -1028,6 +1034,14 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)
 }
 
+/** For one check's first look: why it runs again (`whyAnew`) reads the same lists that were just looked through for a pass. */
+const lookedUpOnce = <O extends SupersedeOptions>(options: O): O => {
+  const once = <A>(look: () => Promise<A>) => { let found: Promise<A> | undefined; return () => found ??= look() }
+  const { landings, mainLandings, pushed } = options, own = pushed && once(() => pushed())
+  return { ...options, ...(landings ? { landings: once(landings) } : {}), ...(mainLandings ? { mainLandings: once(mainLandings) } : {}),
+    ...(pushed ? { pushed: (commit?: string) => commit === undefined ? own!() : pushed(commit) } : {}) }
+}
+
 export const runSuperseded = async (options: SupersedeRun, check: SupersededCommand): Promise<CheckResult> => {
   const { coordinator } = options
   const key = checkKey(options, check)
@@ -1043,16 +1057,18 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // An earlier run's attempt that counts for this commit.
   const latest = await coordinator.latest(key, check.run)
   if (fresh && latest?.state === "running") (await endIfDead(options, latest, say))()
-  const earlier = fresh ? undefined : latest
-  const pushed = options.pushed && !earlier && !fresh ? await pushedResult(options, check) : undefined
+  const earlier = fresh ? undefined : latest, first = lookedUpOnce(options)
+  const pushed = options.pushed && !earlier && !fresh ? await pushedResult(first, check) : undefined
   if (pushed) return pushed
-  const queued = options.landings && !earlier && !fresh ? await queuedResult(options, check) : undefined
+  const queued = options.landings && !earlier && !fresh ? await queuedResult(first, check) : undefined
   if (queued) return queued
-  const main = options.mainRun && !earlier && !fresh ? await mainResult(options, check) : undefined
+  const main = options.mainRun && !earlier && !fresh ? await mainResult(first, check) : undefined
   if (main) return main
   let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? { reason: "always" } : justApproved(check) ? asksFirst
-    : fresh || earlier ? undefined : await whyAnew(options, check).catch(() => undefined)
-  if (because && !fresh && because.reason !== "first-run") await say(`${becauseText(because)}: running on ${short(check.commit)}`)
+    : fresh || earlier ? undefined : await whyAnew(first, check).catch(() => undefined)
+  // What this run writes on its branch before its command goes together: `coordinator` gets it in order, and all of it is there before that starts.
+  const wrote: Array<Promise<unknown>> = []
+  if (because && !fresh && because.reason !== "first-run") wrote.push(say(`${becauseText(because)}: running on ${short(check.commit)}`))
   if (earlier && (earlier.state === "passed" || earlier.state === "running")) {
     const changes = await changesFor(options, check, earlier.commit, check.commit)
     if (earlier.state === "passed") {
@@ -1063,7 +1079,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
         return earlier.result!
       }
       because = becauseOf(since)
-      await say(`passed on ${short(earlier.commit)}; ${short(since.by)} changed '${since.input}': running on ${short(check.commit)}`)
+      wrote.push(say(`passed on ${short(earlier.commit)}; ${short(since.by)} changed '${since.input}': running on ${short(check.commit)}`))
     } else {
       const predicted = changedRead(earlier.prediction, changes)
       if (predicted === undefined) {
@@ -1088,15 +1104,16 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       }
     }
   } else if (earlier) because = notPassed(earlier)
-  if (earlier && earlier.state !== "passed" && earlier.state !== "running") await say(`${earlier.state} on ${short(earlier.commit)}${earlier.cancelled ? ` (superseded by ${short(earlier.cancelled.by)})` : ""}: running on ${short(check.commit)}`)
+  if (earlier && earlier.state !== "passed" && earlier.state !== "running") wrote.push(say(`${earlier.state} on ${short(earlier.commit)}${earlier.cancelled ? ` (superseded by ${short(earlier.cancelled.by)})` : ""}: running on ${short(check.commit)}`))
 
   // Run it here, traced, and watch the branch for newer commits.
   const prediction = await coordinator.last(key) ?? await options.fallback?.last(key)
   const id = `${check.run}\n${key}`
   const step = checkStep(check), inTurn = !!options.landed && Object.keys(check.variables ?? {}).length > 0
   if (because) check.because?.(because)
-  await coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] })
+  wrote.push(coordinator.start({ id, key, step, label, run: check.run, commit: check.commit, ...(options.installed ? { installed: options.installed } : {}), ...(options.version ? { version: options.version } : {}), ...(because ? { because } : {}), ...(inTurn ? { inTurn } : {}), ...(check.container ? { container: check.container } : {}), ...(check.variables ? { variables: check.variables } : {}), ...(prediction ? { prediction } : {}), state: "running", countsFor: [] }))
   if (inTurn) {
+    await Promise.all(wrote)
     await turn(options, check, id, say)
     // Its own run was stopped while it waited: it ships nothing. (No answer: it has its turn, so it runs.)
     if ((await coordinator.attempt(id))?.state !== "running" || await options.alive?.(check.run).catch(() => true) === false) {
@@ -1113,7 +1130,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
       return { exitCode: supersededExitCode, stdout: "", stderr: `effect-ci: ${reason}\n` }
     }
   }
-  await say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(unpackReads(prediction)?.files ?? {}).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`)
+  wrote.push(say(`running on ${short(check.commit)}, ${prediction ? `predicted reads: ${Object.keys(unpackReads(prediction)?.files ?? {}).slice(0, 3).map(path => `'${path}'`).join(", ")}` : "no trace yet"}`))
   const tracer = options.tracer ?? "/usr/local/bin/effect-ci-trace"
   // What a check leaves running could change its record. Only Linux, where a host's checks run, can find it all.
   const endLeftovers = " $([ ! -d /proc/self ] || echo --end-leftovers)"
@@ -1126,7 +1143,11 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const marked = `[ ! -e ${CIInternal.otherImageFile} ] || ${leave(otherImage)}`
   const beforePath = `${tracePath}.before`
   // As they are when it starts, whatever changes meanwhile.
-  const plain = await options.variables?.plain?.()
+  const subscribed = subscription(options.subscribe)
+  const [plain] = await Promise.all([options.variables?.plain?.(), subscribed, ...wrote]).catch(async error => {
+    await subscribed.then(({ close }) => close(), () => undefined)
+    throw error
+  })
   const variablesPath = `.effect-ci/cache/variables-${crypto.randomUUID()}.json`
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
   // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
@@ -1155,7 +1176,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     current = head
     return undefined
   }
-  const events = await subscription(options.subscribe)
+  const events = await subscribed
   const watching = (async (): Promise<{ readonly head: string; readonly input: string } | undefined> => {
     // A push before this check subscribed: the head, read once.
     const superseded = await consider(await coordinator.head().catch(() => undefined))
@@ -1172,10 +1193,11 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     watching.then(superseded => superseded ? { superseded } : new Promise<never>(() => {})),
   ])
   finished = true
-  await events.close()
+  const closed = events.close()
   if ("superseded" in outcome) {
     const { head, input } = outcome.superseded
     running.catch(() => undefined)
+    await closed
     await check.interrupt(`Superseded by ${head}`).catch(() => undefined)
     const reason = `superseded by ${short(head)}: ${changedText(input)}, cancelled; the run for ${short(head)} reruns it`
     await coordinator.update(id, { state: "cancelled", cancelled: { by: head, input } })
@@ -1183,6 +1205,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     return { exitCode: supersededExitCode, stdout: "", stderr: `effect-ci: ${reason}\n` }
   }
   if ("error" in outcome) {
+    await closed
     // No result is no proof that the command ended, and the next deploy starts once this attempt has.
     // If this fails, the attempt keeps its turn until its run ends (`ended`).
     if (inTurn) await check.interrupt("Its result was lost")
@@ -1207,15 +1230,18 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   const { reads, incomplete, unknown, tools } = summary
   const names = passed && plain ? reportedNames(variables) : undefined
   const read = names && { variables: { ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
-  await coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
-  if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
-  if (passed && current !== check.commit) {
+  const saved = coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
+  const note = async () => {
+    if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
+    if (!passed || current === check.commit) return say(`${passed ? "passed" : `failed (exit ${result.exitCode})`} on ${short(check.commit)}`)
     // Commits landed while it ran: check its real reads against everything they changed.
     const input = changedRead(reads, await changesFor(options, check, check.commit, current))
     await say(input === undefined
       ? `passed on ${short(check.commit)}, counts for ${short(current)}: inputs unchanged`
       : `passed on ${short(check.commit)}; read '${input}', which ${short(current)} changed: the run for ${short(current)} reruns it`)
-  } else await say(`${passed ? "passed" : `failed (exit ${result.exitCode})`} on ${short(check.commit)}`)
+  }
+  // The result leaves only once its record is there.
+  await Promise.all([saved, closed, note().finally(() => saved)])
   // Whoever pushed sees why it runs every time.
   return passed && unknown?.endsWith(tooManyFiles) ? { ...result, stderr: `${result.stderr}effect-ci: ${unknown}: it runs again on every push\n` } : result
 }

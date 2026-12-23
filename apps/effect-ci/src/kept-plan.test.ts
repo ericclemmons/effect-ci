@@ -1,7 +1,7 @@
 // A push that changes nothing its checks read starts no run: the host's real runs (EffectCIWorkflow) of a
 // branch's commits, and its real answer to the next one (standalone-worker.ts `answered`).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +35,7 @@ const repository = (t: TestContext) => {
       readCommit: async (id: string) => ({ treeHash: git("rev-parse", `${id}^{tree}`), parents: [] }),
       readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [mode, type, hash, name] = line.split(/\s/); return { mode, type, hash, name }; }),
       readBlob: async (hash: string) => new Blob([execFileSync("git", ["cat-file", "blob", hash], { cwd: origin })]),
-      createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts,
+      createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } as unknown as Artifacts,
   };
 };
 const storage = () => {
@@ -130,8 +130,8 @@ const pushes = async (t: TestContext, example: string, lock: string) => {
       return launch.supersede ? superseded(options, launch, at) : await at.execute(launch.command);
     } }));
   const change = (path: string, text: string) => commit({ [path]: readFileSync(join(origin, path), "utf8") + text });
-  return { commit, change, push: async (revision: string) => {
-    const started = Date.now(), ran = await push(revision);
+  return { commit, change, push: async (revision: string, given: { readonly red?: boolean } = {}) => {
+    const started = Date.now(), ran = await push(revision, given);
     t.diagnostic(`${ran === "answered" ? "answered" : `ran ${ran.join(", ") || "nothing"}`} in ${Date.now() - started} ms`);
     return ran;
   } };
@@ -149,6 +149,34 @@ test("npm scripts and no CI file: an empty commit and a README change start no r
   assert.deepEqual(await push(commit({ ".agents/ci.ts": ci })), ["one", "plan"], "a ci.ts appears");
   assert.equal(await push(commit()), "answered");
   assert.notEqual(await push(commit({ ".agents/ci.ts": null })), "answered", "and is gone again");
+});
+
+test("a deploy hook a step calls with fetch: a push whose test fails never calls it, one whose test passes calls it once, and one that changes nothing starts no run", e2e, async t => {
+  // In a process of its own: this one waits for every command it runs.
+  const log = join(mkdtempSync(join(tmpdir(), "effect-ci-calls-")), "calls"), calls = () => readFileSync(log, "utf8");
+  writeFileSync(log, "");
+  const server = spawn(process.execPath, ["-e", `const server = require("node:http").createServer((request, response) => { require("node:fs").appendFileSync(${JSON.stringify(log)}, request.method + " " + request.url + "\\n"); response.end("ok") });
+server.listen(0, "127.0.0.1", () => console.log(server.address().port))`], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => { server.kill(); rmSync(dirname(log), { recursive: true, force: true }); });
+  const port = Number(await new Promise(done => server.stdout.once("data", done)));
+  const { commit, push } = await pushes(t, "zero-config", "true");
+  const ci = `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const test = CI.step("test", function* () { yield* (yield* CI.workspace).exec("test ! -e red.txt") })
+const lint = CI.step("lint", function* () { yield* (yield* CI.workspace).exec("true") })
+const deploy = CI.step("deploy", function* () {
+  yield* test
+  const said = yield* Effect.promise(() => fetch("http://127.0.0.1:${port}/deploy", { method: "POST" }).then(answer => answer.text()))
+  yield* Effect.logInfo(said)
+})
+export default CI.on({ Push: () => CI.all([lint, deploy]) })
+`;
+  assert.deepEqual(await push(commit({ ".agents/ci.ts": ci, "red.txt": "" }), { red: true }), ["deploy", "lint", "plan"]);
+  assert.equal(calls(), "");
+  await push(commit({ "red.txt": null }));
+  assert.equal(calls(), "POST /deploy\n");
+  assert.equal(await push(commit()), "answered");
+  assert.equal(calls(), "POST /deploy\n");
 });
 
 // Its build runs /bin/ps, whose reads macOS hides, so there the build rightly runs each time. A host's checks run on Linux.

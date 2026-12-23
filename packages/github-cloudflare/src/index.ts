@@ -223,6 +223,7 @@ const approvalHandler = (
   instanceId: string,
   step: WorkflowStep,
   notify: (requestId: string, url: string) => Promise<void>,
+  workflowName: string,
   details?: string,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
@@ -230,6 +231,8 @@ const approvalHandler = (
       const url = await approvalUrl(environment, instanceId, request.requestId)
       // Unique per approval, even when one step asks the same question twice.
       const name = request.requestId.slice(request.workflowId.length + 1)
+
+      const type = await approvalEventType(request.requestId)
 
       // The pending request, on the run's event stream: whoever follows the run
       // (effect-ci push) can show it and answer it.
@@ -244,6 +247,7 @@ const approvalHandler = (
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
           path: `runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(request.requestId)}`,
           ...(details ? { detailsUrl: details } : {}),
+          event: { type, workflow: workflowName, instance: instanceId },
         },
       }))
 
@@ -251,18 +255,37 @@ const approvalHandler = (
         await notify(request.requestId, url)
       }
 
-      const type = await approvalEventType(request.requestId)
+      let held = (request as { readonly [CIInternal.heldApproval]?: CIInternal.HeldApproval })[CIInternal.heldApproval]
+      /** Whether the machine that asked is still there. An answer to one that is gone counts for nothing: its step asks anew. */
+      const here = async (held: CIInternal.HeldApproval) => {
+        if (await step.do(`approval:held:${name}`, { retries: { limit: 2, delay: "1 second" } }, held.here).catch(() => false)) return
+        held.lost()
+        throw new Error("The machine that asked is gone")
+      }
 
       // 7 days in all, however often something unclear arrives.
-      for (let wait = 1, timeout = approvalLimit; ; wait++) {
+      for (let wait = 1, timeout = held?.ms ?? approvalLimit; ; wait++) {
         const again = wait > 1 ? ` (wait ${wait})` : ""
-        const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout })
-        const answer = approvalAnswer(event.payload)
-        if (answer) return answer
+        const event = await step.waitForEvent(`approval:${name}${again}`, { type, timeout }).catch((error: unknown) => {
+          if (!held) throw error
+        })
+        const answer = event && approvalAnswer(event.payload)
+        if (answer) {
+          if (held && answer.decision === "approved") await here(held)
+          return answer
+        }
+        if (held) {
+          // Workflows keeps an answer that comes from here on for the next wait: the same question, so it counts there, once.
+          await here(held)
+          await held.save()
+          held = undefined
+          timeout = approvalLimit
+          if (!event) continue
+        }
         await step.do(`approval:unclear:${name}${again}`, async () => ({
           stdout: `That was no answer to "${request.title}", so it still waits. Send ${type} with no payload to approve, or with {"decision": "no"} to reject.`,
         }))
-        timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event.timestamp).getTime()))
+        timeout = Math.min(approvalLimit, Math.max(1_000, asked.askedAt + approvalLimit - new Date(event!.timestamp).getTime()))
       }
     },
     catch: GitHubIntegrationError.from,
@@ -584,7 +607,7 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
+          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), event.workflowName, workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,

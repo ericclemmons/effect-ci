@@ -123,3 +123,19 @@ test("every new commit gets its own run, even with a passing run's files; failur
   assert.match(retry.instanceId, new RegExp(`^${otherRun}-[a-z0-9]+$`));
   assert.deepEqual(await start(other), { http: 200, instanceId: retry.instanceId }, "the attempt is the commit's run now");
 });
+
+// The isolate's requests share these reads. In workerd, one that a push left behind never ends for the others.
+for (const state of ["new", "already started"] as const) test(`a push leaves no read of its commit behind: its run is ${state}`, async () => {
+  const revision = (state === "new" ? "8" : "9").repeat(40), runs = new Set(state === "new" ? [] : [artifactsRunId("reads", revision)]);
+  let reading = 0;
+  const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci", ARTIFACTS: { get: async () => ({ info: async () => ({ remote, defaultBranch: "main" }), log: async () => [{ hash: revision }],
+    readCommit: async () => { reading++; await new Promise(resolve => setTimeout(resolve, 50)); reading--; return { treeHash: "c".repeat(40) }; }, [Symbol.dispose]() {} }) } as unknown as Artifacts };
+  const workflow = { create: async ({ id }: { id: string }) => { runs.add(id); },
+    get: async (id: string) => { if (!runs.has(id)) throw Error("not found"); return { status: async () => ({ status: "running" }) }; } } as unknown as Workflow<never>;
+  const recorded = new Map<string, string>(), index: RunIndex = { runFor: async (_repo, key) => recorded.get(key), setRunFor: async (_repo, key, id) => { recorded.set(key, id); } };
+  const pushed = { type: "cf.artifacts.repo.pushed", source: { namespace: "acme-ci", repoName: "reads" }, payload: { ref: "refs/heads/feature", after: revision } };
+  const result = await dispatchArtifactsPush(pushed, environment, workflow, index);
+  assert.equal("started" in result && result.started, state === "new");
+  assert.equal(reading, 0);
+  assert.equal(recorded.get(`tree/${"c".repeat(40)}`), state === "new" ? revision : undefined);
+});

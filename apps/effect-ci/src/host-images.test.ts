@@ -134,12 +134,18 @@ test("the registry calls: digest of the pushed tag, preparation until ready", as
   }) as typeof fetch;
   const credential = { username: "u", password: "p" };
   assert.equal(await pushedImage(target, image, credential, fetcher), built);
-  assert.equal(await prepareImage(target, built, "token", { fetch: fetcher, wait: async () => {} }), built);
+  const waits: number[] = [];
+  assert.equal(await prepareImage(target, built, "token", { fetch: fetcher, wait: async ms => { waits.push(ms); } }), built);
+  assert.deepEqual(waits, [2_000]);
   assert.deepEqual(calls, [
     `HEAD https://registry.cloudflare.com/v2/<account>/effect-ci-bench-ci-images/manifests/${image}`,
     "POST https://api.cloudflare.com/client/v4/accounts/<account>/containers/image-preparations",
     "POST https://api.cloudflare.com/client/v4/accounts/<account>/containers/image-preparations",
   ]);
+  const never = (async () => Response.json({ success: true, result: { status: "pending" } })) as typeof fetch;
+  let waited = 0;
+  await assert.rejects(prepareImage(target, built, "token", { fetch: never, minutes: 12, wait: async ms => { waited += ms; } }), /not ready to start after 12 minutes/);
+  assert.equal(waited, 12 * 60_000);
 });
 
 test("teardown finds exactly a host's registry repositories, never a longer-named host's", async () => {
