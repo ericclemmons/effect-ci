@@ -38,6 +38,7 @@ import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
 import { changedVariables } from "./changed-variables.ts"
 import { stepsAhead } from "./steps-ahead.ts"
+import { eachOnce, formatPlans, plannedEvents, runsFor, type EventPlan } from "./plan-events.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
@@ -808,7 +809,7 @@ Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
   push    Run the commit on your host: the remote check before you merge
   run     Execute the default workflow here, or fan out to the selected exported steps
-  plan    Resolve the graph without executing commands
+  plan    Resolve the graph of each event without executing commands
   list    List runnable commands for this project
 
 Examples:
@@ -1049,6 +1050,9 @@ const localCheckout = (root: string): { readonly ref?: string; readonly sha?: st
   const ref = git("symbolic-ref", "-q", "HEAD")
   return { ...(ref ? { ref } : {}), sha, dirty: git("status", "--porcelain") !== "" }
 }
+
+/** Someone said what started this: the plan is of that event alone. */
+const eventGiven = () => { const started = CIInternal.startedWith(); return !!(started.EFFECT_CI_EVENT ?? started.GITHUB_EVENT_NAME ?? started.GITHUB_REF) }
 
 const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boolean, source: CI.SourceService = {
   checkout: Effect.sync(() => CI.Workspace.local(root)),
@@ -1369,10 +1373,16 @@ export const main = async (
       Effect.provideService(MinimumLogLevel, invocation.verbose >= 2 ? "Debug" : invocation.verbose === 1 ? "Info" : "Warn"),
       Effect.provideService(CurrentLoggers, stepLogger(log => format === "json" ? logs.push(log) : printStepLog(log))),
     )).pipe(CI.provide(...CIInternal.notifiersOf(workflow)))
+    // Told of no event, a plan shows them all: one for each of the workflow's handlers.
+    const graph = format === "mermaid" || format === "dot"
+    const routes = invocation.command === "plan" && !onHost && !overrides.event && !eventGiven() ? CIInternal.routesOf(workflow) : []
+    const every = graph || !routes.length ? [] : plannedEvents(routes, localCheckout(root))
+    if (graph && routes.length) console.error("effect-ci: this is the plan of a push to your branch. For another event: EFFECT_CI_EVENT=merge_group ci plan")
+    const plans: Array<EventPlan> = []
     const result = await (async () => {
-      try {
-        return await Effect.runPromise(CI.run(localWorkflow, {
+      const once = (event?: CI.Event) => Effect.runPromise(CI.run(localWorkflow, {
           ...configured,
+          ...(event ? { event, output: "silent" as const } : {}),
           onEvent: (event) => {
             if (event.type === "workflow.plan") failedPlan = event.plan
             followed?.event(event)
@@ -1388,10 +1398,21 @@ export const main = async (
           log: invocation.log,
           ...(format === "json" || format === "mermaid" || format === "dot"
             ? { output: "silent" as const }
-            : configured.output
+            : configured.output && !event
             ? { output: configured.output }
             : {}),
         }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+      try {
+        if (!every.length) return await once()
+        const errors: Array<unknown> = []
+        for (const each of every) plans.push({ ...each, ...await once(each.event).then(({ plan }) => ({ plan: runsFor(plan, each.event) }), (error: unknown) => {
+          errors.push(error)
+          const { code, message } = classifyFailure(error)
+          return { error: { code, message } }
+        }) })
+        // Nothing to do with any event: the one error, as it is.
+        if (errors.length === every.length && new Set(plans.map(each => "error" in each && each.error.message)).size === 1) throw errors[0]
+        return undefined
       } catch (error) {
         if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
           keepPassedSteps(root, ended)
@@ -1403,6 +1424,18 @@ export const main = async (
         try { await isolate.dispose() } finally { await configured.dispose?.() }
       }
     })()
+
+    if (!result) {
+      const shown = eachOnce(plans), ok = !shown.some(each => "error" in each && !each.example)
+      if (format === "json") {
+        const { planGraph } = await import("./plan.ts")
+        printJson({ schemaVersion: 1, ok, command: "plan", ...(invocation.target ? { target: invocation.target } : {}), workflow: workflow.id,
+          plans: shown.map(({ title, event, ...each }) => ({ title, event: event._tag,
+            ...("error" in each ? { error: each.error, ...(each.example ? { needsRealEvent: true } : {}) } : each.sameAs ? { sameAs: each.sameAs } : { plan: each.plan, graph: planGraph(each.plan) }) })),
+          ...(logs.length ? { logs } : {}) })
+      } else console.log(`\n${formatPlans(workflow.id, configured.env ?? "development", shown)}`)
+      return ok ? ExitCode.success : ExitCode.workflowFailure
+    }
 
     // A `CI.on` workflow with no handler for this event passes with an empty plan: say so.
     const event = configured.event

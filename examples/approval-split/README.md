@@ -7,7 +7,8 @@ body gates every step the workflow yields after it.
 [`.agents/ci.ts`](./.agents/ci.ts "source")
 
 ```console
-$ ci plan   # on main; a branch only builds
+$ ci plan
+▸ Push to main
 ○ build
   $ echo built
 ○ deploy before Ship it? depends on build
@@ -18,6 +19,13 @@ $ ci plan   # on main; a branch only builds
 ⏸ Announce it? after deploy
 ○ announce depends on build if approved
   $ echo announced
+
+▸ Push to another branch
+○ build
+  $ echo built
+
+▸ Merge queue
+  same as Push to another branch
 ```
 
 ```mermaid

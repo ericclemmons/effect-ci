@@ -216,6 +216,34 @@ Environment: development
     cwd: …/my-app
 ```
 
+Without a target, it shows what runs for each event that `CI.on` handles:
+
+```console
+$ ci plan
+
+CI plan: my-app
+Environment: development
+
+▸ Merge queue
+○ lint
+  $ npm run lint
+○ build
+  $ npm run build
+
+▸ Push to main
+○ build
+  $ npm run build
+○ deploy depends on build
+  $ npm run deploy
+
+▸ Push to another branch
+  same as Merge queue
+```
+
+A `CI.when` step is only in the plans of the events it runs for. Agents get the same as `plans`, one per event.
+To plan one event, or to draw a graph of another than your branch's push, name it:
+`EFFECT_CI_EVENT=push GITHUB_REF=refs/heads/main ci plan`.
+
 `--format=mermaid` prints a Mermaid flowchart, which GitHub and this site render:
 
 ```console
@@ -627,7 +655,7 @@ the account and the most a project can get.
 | --- | --- |
 | `ci list` | List the actions you can run. |
 | `ci run [actions…]` | Run the workflow, or the named actions, here. `--step <id>` runs one step by its id, exported or not; with `--needs <id>` it fails when that step does. `--force` skips caches. `--log=grouped` prints one step at a time instead of prefixing each line with its step. `-v` logs step details; `-vv` adds debug. |
-| `ci plan [actions…]` | Print the graph without running it. `--format=text\|json\|mermaid\|dot`. |
+| `ci plan [actions…]` | Print the graph without running it, for each event when no target is named. `--format=text\|json\|mermaid\|dot`. |
 | `ci --workflow <file or dir> run\|plan\|list` | Use this workflow instead of discovering `.agents/ci.ts`. |
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
