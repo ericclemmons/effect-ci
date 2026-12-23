@@ -4296,10 +4296,14 @@ const installStands = (workspace: Workspace, command: string): boolean => {
     const { untraced, scripts } = JSON.parse(readFileSync(trace, "utf8")) as { readonly untraced?: string; readonly scripts: ReadonlyArray<{ readonly reads: ReadonlyArray<string> }> }
     // Such as Bun's: nobody knows which files it read.
     if (untraced || readFileSync(mark, "utf8") !== `${command}\n${workspace.cwd}\n${existsSync(join(workspace.cwd, "node_modules")) ? "node_modules\n" : ""}`) return false
-    // Also one that wasn't there, such as an .npmrc. Git's own files and effect-ci's change with any check.
+    // Also one that wasn't there, such as an .npmrc. Git's own files and effect-ci's change with any check, and a folder with any file in it.
     const read = scripts.flatMap(({ reads }) => reads).filter(path => !/\/(\.git|\.effect-ci|node_modules)\//.test(path))
-    return ["package.json", "node_modules", ...lockfileNames[manager]].map(file => join(workspace.cwd, file)).concat([...new Set(read)])
-      .every(file => (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) <= ctimeMs)
+    const older = (path: string, folder: boolean) => {
+      const found = statSync(path, { throwIfNoEntry: false })
+      return !found || found.ctimeMs <= ctimeMs || !folder && found.isDirectory()
+    }
+    return older(join(workspace.cwd, "node_modules"), true)
+      && ["package.json", ...lockfileNames[manager]].map(file => join(workspace.cwd, file)).concat([...new Set(read)]).every(file => older(file, false))
   } catch { return false }
 }
 const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const
