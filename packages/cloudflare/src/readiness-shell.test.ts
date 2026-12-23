@@ -23,17 +23,17 @@ test(
       let gitInstalled=false;
       if(input.start){
         // What the checkout asks first: it fails, or never answers.
-        let asked=0;const running=new Promise(()=>{});
+        let asked=0,prepared=0;const running=new Promise(()=>{});
         const fork={__proto__:WorkspaceContainer.prototype,spans:new SpanLog(),container:()=>({running:false}),ctx:{storage:{get:async()=>undefined,delete:async()=>{}},waitUntil(){}},ensureRunning:async()=>{},
           gitPackCache:()=>({has:()=>++asked&&input.start==='fails'?Promise.reject(Error('no store')):running,take:async()=>undefined}),
-          checkoutAncestors:async function*(){yield 'b'.repeat(40);await running;}};
+          checkoutAncestors:async function*(){yield 'b'.repeat(40);await running;},prepareQuestions:async()=>{prepared++;throw Error('no commit');}};
         const start=()=>WorkspaceContainer.prototype.startFork.call(fork,'live:1','https://github.com/acme/private.git','a'.repeat(40));
         await start();await start();fork.forking=undefined;await start();
         if(input.start==='fails'){
           const before=asked;await Promise.all([1,2].map(()=>fork.gitAhead('https://github.com/acme/private.git','a'.repeat(40),'token')));
           return Response.json([before,asked]);
         }
-        return Response.json([asked]);
+        return Response.json([asked,prepared]);
       }
       const receiver={__proto__:WorkspaceContainer.prototype,spans:new SpanLog(),ensureRunning:async()=>{},markMutation:async()=>{},checkoutAncestors:async function*(){},run:async(argv)=>{
         commands.push([...argv]);
@@ -79,7 +79,7 @@ test(
     };
     try {
       // A fork starts whatever its checkout asks first does. That is asked once, and once more for the checkout when nothing was found.
-      assert.deepEqual(await call({ start: "waits" }), [1]);
+      assert.deepEqual(await call({ start: "waits" }), [1, 1], "asked and prepared once for a commit, and a preparation that fails stops nothing");
       assert.deepEqual(await call({ start: "fails" }), [1, 2]);
       assert.deepEqual(await call({ readyCommand: "fixed-ready", loginShell: false }), [
         ["/bin/sh", "-c", "fixed-ready"],

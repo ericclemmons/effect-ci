@@ -10,7 +10,7 @@ import { artifactsRunId, landPendingMerge, queueRef, startArtifactsBranchRun, st
 import { commitsChecks } from "./commit-checks.ts";
 import { imageFoundation } from "./dependency-image.ts";
 import { plannedSteps } from "./plan.test-support.ts";
-import { answer, run, type Platform } from "./standalone-run.test-support.ts";
+import { answer, run, WorkspaceContainer, type Platform } from "./standalone-run.test-support.ts";
 registerHooks({ resolve: (specifier, context, next) => specifier === "cloudflare:workers"
   ? { url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}};export const waitUntil=()=>{}", shortCircuit: true } : next(specifier, context) });
 const { Host } = await import("./host-object.ts") as any;
@@ -33,9 +33,9 @@ type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<strin
 /** One host. `test` reads app.txt; `ship`, granted a secret, only runs on main and makes the commit's app.txt live;
  * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. `first`: what else `test` is planned with. */
 const host = ({ always = false, names = [], asks = false, shared = false, first = {} }: Options = {}) => {
-  const commits = new Map<string, Files>(), trees = new Map<string, ReadonlyArray<object>>(), store = new Host({ storage: storage() }, {});
+  const commits = new Map<string, Files>(), trees = new Map<string, ReadonlyArray<object>>(), parentsOf = new Map<string, ReadonlyArray<string>>(), store = new Host({ storage: storage() }, {});
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: url }), log: async () => [],
-    readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: [] }; },
+    readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: parentsOf.get(id) ?? [] }; },
     readTree: async (hash: string) => trees.get(hash) ?? null,
     createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts;
   const branches = new Map<string, object>(), asked: string[] = [];
@@ -90,7 +90,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   /** The queue's run of a commit, and main's once it landed: the checks each ran, or "answered". */
   const queue = async (revision: string) => { const made = await started(startQueueRun(environment, workflow, index, "app", "main", revision, answered)); return made ? execute(made) : "answered"; };
   const land = async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision, answered)); };
-  const commit = (files: Partial<Record<"app.txt" | "smoke.txt" | "README.md", string>> = {}) => { const id = sha(`${name} ${count++}`); commits.set(id, { "app.txt": "v1", "smoke.txt": "1", "README.md": "1", ...files }); return id; };
+  const commit = (files: Partial<Record<"app.txt" | "smoke.txt" | "README.md", string>> = {}, ...parents: string[]) => { const id = sha(`${name} ${count++}`); commits.set(id, { "app.txt": "v1", "smoke.txt": "1", "README.md": "1", ...files }); parentsOf.set(id, parents); return id; };
   return { commit, platform, queue, /** Main's coordinator fails its next call of `method`. */ branchFails: (method: "push") => {
       const [state] = [...branches].filter(([id]) => /branch/.test(id) && /main/.test(id)).map(([, each]) => each as BranchState), works = state!.push.bind(state!);
       state![method] = async () => { state![method] = works; throw Error("the object restarted"); };
@@ -467,4 +467,18 @@ test("a push reads what changed while the image of its project is chosen, not af
   };
   await pushAhead({ ...at, platform } as typeof at, commit({ ...files, "app.txt": "v2" } as never));
   assert.equal(inTime, true);
+});
+
+test("while a check's Container gets ready its host reads what the commit changed, so the check's question reads nothing", async () => {
+  const at = host(), first = at.commit(), second = at.commit({ "app.txt": "v2" }, first);
+  let opened = 0;
+  const base = at.platform(), { ARTIFACTS } = base.environment as { ARTIFACTS: { get(repo: string): Promise<object> } };
+  const environment = { ...base.environment, ARTIFACTS: { get: (repo: string) => { opened++; return ARTIFACTS.get(repo); } } };
+  const exports = { Branch: { getByName: () => ({}) }, Host: { getByName: () => ({}) } }, repository = url;
+  await WorkspaceContainer.prepareWith!(environment, repository, second);
+  assert.ok(opened > 0);
+  opened = 0;
+  const branch = await WorkspaceContainer.supersedeWith!(environment, { exports, parameters: { trigger: "remote", repository, revision: second, ref: "refs/heads/feature" } as never });
+  assert.deepEqual([...(await branch!.changes(first, second)).files], ["app.txt"]);
+  assert.equal(opened, 0);
 });

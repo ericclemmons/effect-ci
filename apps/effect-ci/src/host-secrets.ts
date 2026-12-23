@@ -114,6 +114,13 @@ export class WorkspaceContainer extends Base {
     return WorkspaceContainer.supersedeWith?.(this.env, { exports: this.ctx.exports, parameters: context as never }, calls);
   }
 
+  /** What `supersedeWith` will read of a commit (standalone-worker.ts). */
+  static prepareWith: ((environment: unknown, repository: string, revision: string) => Promise<void>) | undefined;
+
+  protected override async prepareQuestions(repository: string, revision: string) {
+    await WorkspaceContainer.prepareWith?.(this.env, repository, revision);
+  }
+
   /** The running command's Cloudflare credentials, held here: its process gets placeholders. */
   private deployment: { readonly capability: string; readonly proxy: DeploymentProxy } | undefined;
 
