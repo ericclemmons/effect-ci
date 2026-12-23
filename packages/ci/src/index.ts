@@ -4260,7 +4260,7 @@ export const packageManagerOf = (
 
 /** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again. */
 const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInstall): boolean =>
-  manager === "npm" ? existsSync(process.env.EFFECT_CI_INSTALL_TRACE ?? "") : installStands(workspace, lockedInstall[manager])
+  manager === "npm" ? !!process.env.EFFECT_CI_INSTALL_TRACE && existsSync(process.env.EFFECT_CI_INSTALL_TRACE) : installStands(workspace, lockedInstall[manager])
 
 /** This very install is the one the host ran, or kept from the image, in this folder: no command ran since, and no code
  * of a step wrote to its files. So it isn't started. */
