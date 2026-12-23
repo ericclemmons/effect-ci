@@ -133,6 +133,15 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
   assert.equal(again.executed(), 0)
 })
 
+test("a check cancelled before any run of it is on record says that, not that a file changed", async () => {
+  const state = newState(), options = branch(state, "feature")
+  await state.push("c1")
+  const first = check(options, "run1", "c1", "a", 0.3)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await state.push("c2")
+  assert.match((await first.result).stderr, /superseded by c2: nothing earlier to compare with on this version, cancelled; the run for c2 reruns it/)
+})
+
 test("a check's pass counts only in the image it ran in", async () => {
   const state = newState()
   await state.push("c0")

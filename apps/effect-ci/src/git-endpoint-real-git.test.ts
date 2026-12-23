@@ -380,8 +380,8 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.equal(shown.status, 0, shown.output);
   const end = shown.output.slice(shown.output.search(/^✓ passed/m));
   assert.match(end, /^✓ passed · push \d+\.\d s, then CI \d+\.\d s +ran 2 · reused 1\n\n {2}⚡ 1 reused {2}lint\n/, shown.output);
-  assert.match(end, /^ {2}test {4}8\.0 s .*░+█+ {2}← longest$/m, end);
-  assert.match(end, /^ {2}e2e {5}4\.0 s .*░+█+$/m, end);
+  assert.match(end, /^ {2}test {4}8\.0 s .*░+█+ {2}← longest {2}src\/a\.ts changed$/m, end);
+  assert.match(end, /^ {2}e2e {5}4\.0 s .*░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/m, end);
   assert.ok(end.endsWith(`\n${url}\nci profile · every call\n`), end);
   assert.ok(!/remote: effect-ci: (calls |CI )/.test(shown.output), "only once, and no line for the CLI alone");
   assert.ok(end.split("\n").every(line => line.length <= 80 || line === url), end);
@@ -403,11 +403,12 @@ test("ci push ends with what its checks did, from the run's own events: the wate
   assert.deepEqual(whole.steps.map((step: { id: string; status: string }) => [step.id, step.status]), [["test", "ran"], ["e2e", "ran"], ["lint", "reused"]]);
   const one = JSON.parse(await profile("test", "--format=json"));
   assert.deepEqual([one.step, one.steps.length, one.steps[0].calls.map((call: { name: string }) => call.name)], ["test", 1, ["start", "command 1", "command 2", "check"]], JSON.stringify(one));
-  assert.match(await profile("e2e"), /^In seconds\. 0 = the first of these calls\.[^]* 2\.00 {2}e2e {2}workflow {2}waitForEvent: slot [^]*^Total: 4\.10 s, not covered: /m, "from the answer it waited for");
+  assert.match(await profile("e2e"), /^e2e ran: effect-ci 0\.1\.277 → 0\.1\.278\nIn seconds\. 0 = the first of these calls\.[^]* 2\.00 {2}e2e {2}workflow {2}waitForEvent: slot [^]*^Total: 4\.10 s, not covered: /m, "from the answer it waited for");
   // With the checks it waited for, as the host's own event says.
   const needed = JSON.parse(await profile("e2e", "--format=json"));
   assert.deepEqual([needed.step, needed.steps.map((step: { id: string }) => step.id), needed.steps[0].needs], ["e2e", ["e2e", "lint"], ["lint"]]);
   assert.match(await profile("lint"), new RegExp(`lint reused in ${said.run.id}: nothing it reads changed`));
+  assert.match(await profile(), /^test ran: src\/a\.ts changed\ne2e ran: effect-ci 0\.1\.277 → 0\.1\.278\n/m);
   assert.match(await profile(id, "test"), /^Total: 8\.00 s/m);
   assert.equal(await profile("deploy"), "deploy hasn't run here yet: ci run deploy\n");
 

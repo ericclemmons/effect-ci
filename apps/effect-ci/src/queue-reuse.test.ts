@@ -514,6 +514,23 @@ const landing = (project?: { image?: { readonly key: string; readonly ref: strin
   };
 };
 
+test("a check given a secret that passed on its branch says why the queue runs it again", async () => {
+  const { commit, push, queue, said } = landing(), revision = commit(tree);
+  await push("feature", revision);
+  assert.deepEqual(await queue(revision), ["check-b"]);
+  assert.deepEqual(said()["check-b"], { reason: "not-reusable", name: "it is given a secret" });
+});
+
+test("a step with an approval says it always runs, to ask: never that it failed before", async () => {
+  const { commit, queue, land, said } = landing(), asks = { reason: "always", name: "asks for an approval" }
+  for (const [files, says] of [[tree, asks], [{ ...tree, "app.txt": "2" }, asks], [{ ...tree, "app.txt": "2" }, asks]] as const) {
+    const revision = commit(files)
+    await queue(revision, { asks: true })
+    await land(revision, { asks: true })
+    assert.deepEqual(said()["check-b"], says)
+  }
+});
+
 test("the merge queue takes what the commit's own push passed, and main takes it too, but never a step that is granted a secret", async () => {
   const { commit, push, queue, land } = landing(), revision = commit(tree);
   assert.deepEqual(await push("feature", revision), both);
@@ -863,6 +880,7 @@ test("a pass counts whether the project's dependencies came from its image or an
     const { "pnpm-lock.yaml": _, ...unlocked } = files, keyless = commit(unlocked);
     assert.deepEqual(await queue(keyless, none), both);
     assert.equal((await because(keyless))["check-a"], undefined, "no key: as when the host can't read it in time");
+    assert.deepEqual(said()["check-a"], { reason: "no-earlier-pass" }, "a push says what is true all the same");
     assert.deepEqual(await run({ "app.txt": "2" }), { reason: "inputs-changed", files: ["app.txt"] });
     assert.deepEqual(await run({}, { version: "1.2.4" }), { reason: "setting-changed", name: "effect-ci", from: "1.2.3", to: "1.2.4" });
     assert.deepEqual(await run({ "readme.txt": "2" }, { force: true }), { reason: "forced" });
