@@ -398,13 +398,14 @@ Where you push decides what a failed check does:
 | `main`, the protected branch | before the push | Git rejects the push |
 | Any other branch | after the push: the commit is stored | `git push` still exits 0, `ci push` exits 1 |
 
-On such a branch you can press Ctrl-C once the output shows the run: it carries on. A failed one ends with both facts:
+On such a branch you can press Ctrl-C once the output shows the run: it carries on. A failed one ends with both facts, and the first error of each failed check:
 
 ```console
 $ git push cloudflare my-branch
 …
 remote: effect-ci: CI <seconds> · ci profile artifacts-my-app-5df4365…
 remote: effect-ci: ✗ my-branch 5df4365: checks failed: test
+remote: effect-ci:   test: ✖ greets by name (1.2ms)
 remote: effect-ci: my-branch is stored all the same: failed checks only stop main
    7ffcb8d..5df4365  my-branch -> my-branch
 ```
@@ -435,6 +436,8 @@ Pushing a commit that is already in line follows that push instead of queuing it
 A failing commit, or one that conflicts with the commits ahead, is rejected:
 
 ```console
+remote: effect-ci: ✗ main 4f4e1e6: checks failed: test
+remote: effect-ci:   test: ✖ greets by name (1.2ms)
 remote: effect-ci: ✗ main was not updated: 4f4e1e6 did not pass
  ! [remote rejected] main -> main (checks failed (https://<host>/runs/artifacts-gate-demo-4f4e1e6…))
 
@@ -531,7 +534,7 @@ Approved: Ship it? for 99e6ae4 on main
 ✓ 99e6ae4 on main: checks passed
 ```
 
-It uses your sign-in to the host, follows the run to its end, and exits 1 when that fails.
+It uses your sign-in to the host, follows the run to its end, and exits 0 only when the run passed: not when it still waits for another answer.
 The push prints the command: the commit, and the one question it answers. So a late yes never
 answers another question. `ci approve` alone answers nothing, and lists the command of each question
 that `HEAD` waits on.

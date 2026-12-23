@@ -14,7 +14,7 @@
 // sucrase and es-module-lexer, bundled into one ESM module by scripts/plan-sdk.mjs.
 import { parse, transform } from "./ts-strip.generated.js";
 import { planSdkModules, planSdkSpecifiers } from "./plan-sdk.generated.ts";
-import { contextSources, scriptChains, setsShell, turboProject, type FailedCheck } from "@effect-ci/ci/internal";
+import { contextSources, scriptChains, setsShell, turboProject, usualScripts, type FailedCheck } from "@effect-ci/ci/internal";
 import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
@@ -145,7 +145,6 @@ const asFunction = (path: string, code: string, resolve: (specifier: string) => 
   catch (error) { throw failed(error); }
   return `export const imports = ${JSON.stringify(first)}, names = ${JSON.stringify(names)}, exported = ${JSON.stringify(exported.flatMap(found => "name" in found && typeof found.name === "string" ? [found.name] : []))}; export const run = async function (exports, require, __effectCiImport) { ${body}\n};`;
 };
-const usualScripts = ["check", "lint", "test", "build"];
 
 export const planInIsolate = async (options: {
   readonly loader: WorkerLoader;
@@ -203,7 +202,7 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
     // Its tasks are known only once it is installed: here all of them are one check.
     const turbo = turboProject(manifest, config ?? jsonc, pnpm), scripts = Object.fromEntries(Object.entries(manifest.scripts ?? {}).filter(([name]) => !Object.hasOwn(turbo, name)));
     sdkRoots.add("sdk/ci/index.js");
-    if (!goals.length) goals = usualScripts.filter(name => typeof manifest.scripts?.[name] === "string" || Object.hasOwn(turbo, name));
+    if (!goals.length) goals = [...usualScripts({ ...manifest.scripts, ...turbo })];
     // A script's step is the same whatever vite.config.ts says; only a Vite+ task needs the config loaded.
     // A check whose command loads it fails there when it crashes, with that command's own error.
     if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies } && !(goals.length && goals.every(name => typeof manifest.scripts?.[name] === "string" || Object.hasOwn(turbo, name))))

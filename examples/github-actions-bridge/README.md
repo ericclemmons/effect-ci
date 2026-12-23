@@ -68,7 +68,13 @@ remote: effect-ci: × test: failed (exit 1), app/index.js changed
 remote: effect-ci: × lint: failed (exit 1), app/index.js changed
 remote: effect-ci: × build: failed (exit 1), app/index.js changed
 remote: effect-ci: ✗ gh/pr-64 cde23a8: checks failed: test, lint, build
+remote: effect-ci:   test: <its first error>
+remote: effect-ci:   lint: <its first error>
+remote: effect-ci:   build: <its first error>
 Error [CI_WORKFLOW_FAILED]: ✗ gh/pr-64 cde23a8: checks failed: test, lint, build
+  test: <its first error>
+  lint: <its first error>
+  build: <its first error>
 ```
 
 and GitHub refuses the merge:

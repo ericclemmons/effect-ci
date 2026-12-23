@@ -196,6 +196,10 @@ export const scriptOf = (root: string, cwd: string, command: string): { readonly
   } }
 }
 
+/** What a push runs of a project without a ci.ts. */
+export const usualScripts = (names: Readonly<Record<string, unknown>> = {}): ReadonlyArray<string> =>
+  ["check", "lint", "test", "build"].filter(name => Object.hasOwn(names, name))
+
 /** A script that starts with others: `npm run build && cf deploy` is the step `build`, then `cf deploy`. */
 export interface ScriptChain {
   /** The names it starts with, each once the one before it passed. */
