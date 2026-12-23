@@ -18,7 +18,9 @@ import * as Redacted from "effect/Redacted"
 import * as Schedule from "effect/Schedule"
 import type * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
-import { checkReads, checkUses, FolderTurns, firstTurns, inTurn, noteCommand, noteWrites, whileOthersWait } from "./folder-turns.ts"
+import { folderFiles, type FolderRecord } from "./folder-files.ts"
+import { askHelper, makeLook } from "./folder-look.ts"
+import { checkReads, checkUses, FolderTurns, firstTurns, inTurn, noteCommand, noteHostInstall, noteWrites, whileOthersWait } from "./folder-turns.ts"
 import * as Supersede from "./supersede.ts"
 import * as Trace from "./trace.ts"
 import { cameFrom, captured, giveObject, giveWorkspace, madeWorkspace, sameWorkspace } from "./workspace-holders.ts"
@@ -316,6 +318,8 @@ export interface WorkflowAttempt {
   readonly conclusion: "success" | "failure"
   readonly startedAt: string
   readonly completedAt: string
+  /** On a host, what its steps wrote, when it stopped to ask: the steps after the answer are held to it. */
+  readonly files?: FolderRecord
 }
 
 export interface WorkflowRerun {
@@ -1157,6 +1161,7 @@ export class Workspace {
       // The host's own install, asked for again: it can't be reused elsewhere, as if it ran here.
       if (runtime.mode === "execute" && workspace.kind === "local" && !always && !bindings && !declared && !options && installStands(workspace, command) && !(yield* forced)) {
         if (own?.replay) own.replay.uncached = true
+        yield* noteHostInstall
         return yield* runtime.execute(stepId, workspace, command, { [hostRan]: true })
       }
       const cacheable = !always && !options?.[uncached] && !options?.diagnostic && trace === undefined &&
@@ -2394,7 +2399,7 @@ const runStep = <A>(
     const needed = yield* Needed
     const waits = yield* Waiting, result = Cache.get(runtime.cache, id)
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
-    const asked = inTurn(id, { done: ran, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
+    const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
     const value = instead?.id === id ? instead.value as A : own
@@ -2843,7 +2848,7 @@ export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
 // not on the host: a nested `effect-ci run` in it (a test, a package script) runs as it
 // would on any machine, and must not demand the host's image or its check cache.
 const hostControl = ["EFFECT_CI_IMAGE", "EFFECT_CI_HOST_WORKSPACE", "EFFECT_CI_HOST_CHECK", "EFFECT_CI_UNTRACED_CHECK", "EFFECT_CI_ALWAYS_CHECK", "EFFECT_CI_HOSTED_APPROVALS",
-  "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON"] as const
+  "EFFECT_CI_INSTALL_TRACE", "EFFECT_CI_DEPENDENCY_KEY", "EFFECT_CI_DEPENDENCY_REASON", "EFFECT_CI_LOOK"] as const
 
 const inheritedEnvironment = (): NodeJS.ProcessEnv => {
   if (onHost()) return stepEnvironment(process.env)
@@ -4387,7 +4392,8 @@ const interpret = <A>(
     /** What ends the workflow from outside its code. */
     const ends = [...(needed ? [needed.failed] : []), ...(waits ? [waits.stopped] : [])]
     // Every step the CLI runs is in one folder. With an executor, each has its own.
-    const turns = mode === "execute" && !options.executor && typeof process !== "undefined" ? firstTurns(Trace.cacheRoot(process.cwd()), !onHost(), Number(givenVariable("EFFECT_CI_TURN_SILENCE_MS")) || undefined) : undefined
+    const turns = mode === "execute" && !options.executor && typeof process !== "undefined" ? firstTurns(Trace.cacheRoot(process.cwd()), onHost() ? hostFiles(Trace.cacheRoot(process.cwd()), previous) : undefined, Number(givenVariable("EFFECT_CI_TURN_SILENCE_MS")) || undefined) : undefined
+    const hosted = turns?.run.files
     const evaluate = <A, E, R>(effect: Effect.Effect<A, E, R>) => runtime.root(effect).pipe(
       Effect.provideService(Needed, needed),
       Effect.provideService(Waiting, waits),
@@ -4473,6 +4479,8 @@ const interpret = <A>(
     const plan: WorkflowPlan = { ...planned, ...(found ? { next: found } : {}), nodes: planned.nodes.map(node => timings.durations.has(node.id)
       ? { ...node, durationMs: timings.durations.get(node.id)! } : node) }
     const completedAt = new Date().toISOString()
+    // Without it, no step after the answer may use what these wrote.
+    const files = hosted && waits?.error() ? yield* Effect.promise(() => hosted.record().catch(() => undefined)) : undefined
     const attempt = Object.freeze({
       id: attemptId,
       number: attemptNumber,
@@ -4484,6 +4492,7 @@ const interpret = <A>(
       conclusion: Exit.isFailure(result) ? "failure" as const : "success" as const,
       startedAt,
       completedAt,
+      ...(files ? { files } : {}),
     }) satisfies WorkflowAttempt
     yield* emitEvent({
       type: "workflow.plan",
@@ -4572,6 +4581,19 @@ const installStands = (workspace: Workspace, command: string): boolean => {
   } catch { return false }
 }
 const lockfileManagers = ["npm", "pnpm", "yarn", "bun"] as const
+/** What a host's steps do to its checkout. `previous`: the attempt that stopped to ask. */
+const hostFiles = (root: string, previous: WorkflowAttempt | undefined) => {
+  const helper = givenVariable("EFFECT_CI_LOOK"), trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
+  return folderFiles({ root, look: helper && existsSync(join(helper, "ask")) ? askHelper(helper) : makeLook(),
+    installed: () => {
+      if (!trace || !existsSync(trace)) return []
+      try {
+        const { untraced, scripts } = JSON.parse(readFileSync(trace, "utf8")) as { readonly untraced?: string; readonly scripts: ReadonlyArray<{ readonly writes: ReadonlyArray<string> }> }
+        return untraced ? undefined : [...new Set(scripts.flatMap(({ writes }) => writes).filter(path => path.startsWith(`${root}/`)).map(path => path.slice(root.length + 1)))]
+      } catch { return undefined }
+    },
+    ...(previous ? { earlier: { record: previous.files, ran: new Set(previous.plan.nodes.filter(({ commands }) => commands.length > 0).map(({ id }) => id)) } } : {}) })
+}
 const hostInstalled = () => { const trace = givenVariable("EFFECT_CI_INSTALL_TRACE"); return trace && join(dirname(trace), hostInstallName) }
 
 /** Only `npm ci` starts over each time, so only that one is skipped when nothing changed (trace.ts `startsOver`). */
@@ -4589,7 +4611,7 @@ const installCommand = (workspace: Workspace): Effect.Effect<string | undefined,
   Effect.gen(function* () {
     if (!(yield* workspace.exists("package.json"))) return undefined
     const manager = yield* packageManagerOf(workspace).pipe(Effect.orElseSucceed(() => "npm" as const))
-    if (installedByHost(workspace, manager)) return undefined
+    if (installedByHost(workspace, manager)) return yield* Effect.as(noteHostInstall, undefined)
     for (const file of lockfileNames[manager]) {
       if (yield* workspace.exists(file)) return lockedInstall[manager]
     }

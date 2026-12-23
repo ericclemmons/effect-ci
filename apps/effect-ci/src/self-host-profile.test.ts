@@ -1777,3 +1777,29 @@ test("a run that goes on after the host was updated doesn't use the older versio
   assert.match(String(failure), /can't read the workflow's plan/);
   assert.deepEqual(commands, []);
 });
+test("a deploy after a question ships its own build, or the run fails: who wrote which file is kept while it waits", async () => {
+  for (const [name, body, right] of [
+    ["both built, then a question in the deploy", "yield* CI.all([A, B]); yield* deploy(A, true)", ["ran-app", "ran-web", "asked"]],
+    ["the question in the release", "yield* CI.all([A, B]); yield* CI.approval({ title: 'Ship?' }); yield* deploy(A, false)", ["ran-app", "ran-web", "asked"]],
+    ["the last build is the one it ships", "yield* CI.all([A, B]); yield* deploy(B, true)", ["ran-app", "ran-web", "asked", "ship:", "web"]],
+    ["the record is gone", "yield* A; yield* deploy(A, true)", ["ran-app", "asked"], true],
+  ] as const) {
+    const project = twoChecks(), log = join(project, "..", `effect-ci-question-${randomUUID()}`);
+    writeFileSync(log, "");
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const build = (n: string) => CI.step("build-" + n, function* () { const w = yield* CI.workspace; return yield* w.exec("mkdir -p dist; echo " + n + " > dist/index.html; echo ran-" + n + " >> LOG") })
+const A = build("app"), B = build("web")
+const deploy = (of: any, asks: boolean) => CI.step("deploy", function* () { const w: any = yield* of; if (asks) yield* CI.approval({ title: "Ship?" }); yield* w.exec("echo ship: >> LOG; cat dist/index.html >> LOG") })
+export default CI.workflow("ci", function* () { yield* CI.step("release", function* () { ${body} }) })\n`.replaceAll("LOG", log));
+    try {
+      const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }), undefined, undefined, undefined, {}, undefined, undefined, () => {
+        appendFileSync(log, "asked\n");
+        if (name !== "the record is gone") return;
+        const kept = join(project, ".effect-ci/cache/passed-steps.json"), { files: _, ...rest } = JSON.parse(readFileSync(kept, "utf8"));
+        writeFileSync(kept, JSON.stringify(rest));
+      });
+      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), right, `${name}: ${String(failure)}`);
+      assert.equal(failure === undefined, right.at(-1) !== "asked", name);
+    } finally { rmSync(project, { recursive: true, force: true }); rmSync(log, { force: true }); }
+  }
+});

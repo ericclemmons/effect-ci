@@ -181,6 +181,9 @@ export const keptReads = (root: string, cwd: string, trace: RawTrace | undefined
 export const readsFile = (trace: string) => `${trace}.reads`
 /** The CLI's own file that writes it, as a shell word. Without that file (an older CLI), nothing does. */
 export const summarizer = `"$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/check-reads-main.js"`
+/** Starts the helper that looks at the checkout for the CLI beside its trace, once the CLI asks (@effect-ci/ci's folder-look.ts), and ends it. An older CLI has none. */
+export const startLook = `look=; m="$(dirname "$(readlink -f "$(command -v effect-ci)")" 2>/dev/null)/folder-look-main.js"; if [ -f "$m" ] && l=$(mktemp -d) && mkfifo "$l/ask" "$l/answer"; then (read -r _ < "$l/ask" && exec node "$m" "$l") </dev/null >/dev/null 2>&1 & look=$!; export EFFECT_CI_LOOK="$l"; fi; `
+export const endLook = `[ -z "$look" ] || { kill "$look" 2>/dev/null; rm -rf "$EFFECT_CI_LOOK"; unset EFFECT_CI_LOOK; }; `
 export const summaryText = ({ reads, ...summary }: ReadsSummary): string =>
   JSON.stringify({ version: 1, ...summary, ...(reads ? { reads: Buffer.from(reads).toString("base64") } : {}) })
 /** Undefined for anything else than a whole summary. */
