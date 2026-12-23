@@ -18,7 +18,7 @@ const dues: ReadonlyArray<Due> = ["queue", "schedule"];
 
 export class Branch extends BranchCoordinator implements ScheduleAlarm {
   /** standalone-worker.ts `answered`, which sets it. */
-  static answered: ((environment: never, exports: unknown, calls: Calls) => Answered) | undefined;
+  static answered: ((environment: never, exports: unknown, calls: Calls, later: (work: Promise<unknown>) => void) => Answered) | undefined;
   /** The queue's calls since the last time they were written down. */
   readonly #calls = new SpanLog();
   #queue: BranchQueue | undefined;
@@ -56,7 +56,7 @@ export class Branch extends BranchCoordinator implements ScheduleAlarm {
       environment: { ...environment, ARTIFACTS: timedCalls(this.#calls, "artifacts", environment.ARTIFACTS, { get: "artifacts" }) },
       workflow: timedCalls(this.#calls, "workflow", this.#exports.EffectCIWorkflow, { get: "workflow" }), repo, branch,
       index: timedCalls(this.#calls, "host", this.#exports.Host.getByName("host")) as unknown as RunIndex,
-      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls) } : {}),
+      ...(Branch.answered ? { answered: Branch.answered(this.env as never, this.ctx.exports, this.#calls, work => this.ctx.waitUntil(work)) } : {}),
       runUrl: id => this.#origin ? `${this.#origin}/runs/${id}` : id,
       later: work => this.ctx.waitUntil(work),
       // A pusher's poll reads lines; the alarm and run-end nudges move the queue.

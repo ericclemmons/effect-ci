@@ -51,13 +51,15 @@ interface Example {
   /** What a user runs in a copy, when `ci run` alone needs names. */
   readonly names?: ReadonlyArray<string>
   readonly then?: ReadonlyArray<Then>
+  /** Why a rerun where nothing changed is only a note for it: a changed file must still run the check. */
+  readonly reruns?: string
 }
 
 const examples: Readonly<Record<string, Example>> = {
   "zero-config": { names: ["lint", "test", "build"] },
   "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true }] },
   "turborepo-cache": {},
-  "turbo-ci": { then: [{ what: "one source change reruns the check", edit: ["app/packages/core/src/index.ts", "", "export const changed = true\n"], checks: ["Turbo CI"] }] },
+  "turbo-ci": { reruns: "Turborepo reads Git's own files, so a new commit looks like a change to it", then: [{ what: "one source change reruns the check", edit: ["app/packages/core/src/index.ts", "", "export const changed = true\n"], checks: ["Turbo CI"] }] },
   "node-npm": {},
   "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"], settles: true }] },
@@ -66,7 +68,9 @@ const examples: Readonly<Record<string, Example>> = {
   "secure-secrets": { secrets: { GITHUB_TOKEN: "made-up-for-this-run" } },
 }
 
-interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly containers: number; readonly wrong: ReadonlyArray<string> }
+interface Round { readonly name: string; readonly seconds: number; readonly ran: ReadonlyArray<string>; readonly reused: ReadonlyArray<string>; readonly asked: number; readonly containers: number; readonly wrong: ReadonlyArray<string>; readonly notes?: ReadonlyArray<string> }
+/** On a Mac, a step that ran a program whose reads macOS hides isn't reused: best effort there, so a rerun is a note. */
+const rerunsBecause = (example: Example) => example.reruns ?? (process.platform === "darwin" ? "macOS hides what some programs read, so the step runs again" : undefined)
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { out: { type: "string" }, against: { type: "string" }, release: { type: "string" }, verbose: { type: "boolean", short: "v" } } })
 if (!values.verbose) console.info = () => {}
@@ -227,18 +231,20 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       const checks = plan?.checks.flatMap((id) => asks.get(id) ?? [])
       kept = !failure && plan && checks?.length === plan.checks.length ? { run: `main ${revision}`, commit: revision, root: ".", plan, checks } : undefined
     }
+    const notReused = reuses && names.some((step) => !approved.has(step)) ? [`not reused: ${names.filter((step) => !approved.has(step)).join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []
+    const notes = rerunsBecause(example) ? notReused : []
     const wrong = [
       ...(failure && !fails ? [`failed: ${(failure instanceof Error ? failure.message : String(failure)).split("\n")[0]!.slice(0, 160)}`] : []),
       ...(!failure && fails ? ["passed, and should have failed"] : []),
       ...(!failure && !ran.size && !always.size && !reused.length ? ["ran nothing"] : []),
-      ...(reuses && names.some((step) => !approved.has(step)) ? [`not reused: ${names.filter((step) => !approved.has(step)).join(", ")}${asked ? `; asked again ${asked} times` : ""}`] : []),
+      ...(notes.length ? [] : notReused),
       ...(checks && names.join() !== [...checks].sort().join() ? [`ran ${names.join(", ") || "nothing"}, not ${checks.join(", ")}`] : []),
       ...(!any && !reuses && on === "main" && !no && !checks && !fails && asked !== (example.asks ?? 0) ? [`asked ${asked} times, not ${example.asks ?? 0}`] : []),
       ...(prints && !output.includes(prints) ? [`never printed ${prints}`] : []),
       ...(neverPrints && output.includes(neverPrints) ? [`printed ${neverPrints}`] : []),
       ...(Object.values(secrets).some((secret) => output.includes(secret)) ? ["printed a secret"] : []),
     ]
-    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, containers: containers.size, wrong }
+    return { name: round, seconds, ran: [...names, ...always], reused: reused.sort(), asked, containers: containers.size, wrong, ...(notes.length ? { notes } : {}) }
   }
 
   const rounds: Array<Round> = []
@@ -319,7 +325,11 @@ const names = positionals.length ? positionals : Object.keys(examples)
 // A run saved before Containers were counted has no number.
 const secondsOf = (round: Round | undefined) => round ? `${round.seconds.toFixed(1)} s${round.containers === undefined ? "" : `, ${round.containers}`}` : "—"
 const wrongOf = ({ rounds }: Result) => rounds.flatMap(({ name, wrong }) => wrong.map((text) => `${name}: ${text}`))
-const resultOf = (result: Result) => result.passed ? ["passed", ...result.rounds.filter(({ name }) => !columns.includes(name)).map(({ name }) => name)].join("; ") : `FAILED: ${wrongOf(result).join("; ")}`
+const notesOf = ({ name, rounds }: Result) => {
+  const notes = rounds.flatMap((round) => (round.notes ?? []).map((text) => `${round.name}: ${text}`))
+  return notes.length ? `; note: ${notes.join("; ")} (${rerunsBecause(examples[name] ?? {})})` : ""
+}
+const resultOf = (result: Result) => (result.passed ? ["passed", ...result.rounds.filter(({ name }) => !columns.includes(name)).map(({ name }) => name)].join("; ") : `FAILED: ${wrongOf(result).join("; ")}`) + notesOf(result)
 
 const copyOf = ({ copied }: Result) => copied === undefined ? "—" : copied ? `BROKEN: ${copied}` : "works"
 

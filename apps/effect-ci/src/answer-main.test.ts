@@ -27,11 +27,11 @@ const storage = () => {
 };
 const url = "https://0db135ec469e2f216fcea26426f29755.artifacts.cloudflare.net/git/acme/app.git", main = "refs/heads/main";
 type Started = { readonly id: string; readonly params: { readonly revision: string } };
-type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean };
+type Options = { readonly always?: boolean; readonly names?: ReadonlyArray<string>; readonly asks?: boolean; readonly shared?: boolean; readonly first?: object };
 
 /** One host. `test` reads app.txt; `ship`, granted a secret, only runs on main and makes the commit's app.txt live;
- * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. */
-const host = ({ always = false, names = [], asks = false, shared = false }: Options = {}) => {
+ * `smoke` runs after it, reads smoke.txt, and fails on "red", which undoes what shipped. `shared`: only `test`, which the queue runs too. `first`: what else `test` is planned with. */
+const host = ({ always = false, names = [], asks = false, shared = false, first = {} }: Options = {}) => {
   const commits = new Map<string, Files>(), trees = new Map<string, ReadonlyArray<object>>(), store = new Host({ storage: storage() }, {});
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: url }), log: async () => [],
     readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: [] }; },
@@ -50,7 +50,7 @@ const host = ({ always = false, names = [], asks = false, shared = false }: Opti
   const index = Object.fromEntries(["runFor", "setRunFor", "landed", "setLanded", "landings", "keptPlan", "keepPlan", "startPlan", "endPlan", "plansGoing", "answeredBy", "setAnswered", "setPendingMerge", "takePendingMerge"]
     .map(name => [name, store[name].bind(store)])) as unknown as Required<RunIndex> & { endPlan(repo: string, ref: string, run: string): Promise<void>; keptPlan(repo: string, ref: string): Promise<{ readonly commit: string } | undefined>; keepPlan(repo: string, ref: string, plan: object): Promise<void> };
   const environment = { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, EFFECT_CI_SECRET_TOKEN: "one" };
-  const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}) }, ...(shared ? [] : [
+  const planned = (skipped: object) => JSON.stringify({ plan: plannedSteps([{ id: "test", target: "test", dependencies: [], after: [], ...(always ? { always } : {}), ...first }, ...(shared ? [] : [
     { id: "ship", target: "ship", dependencies: [], after: ["test"], secrets: ["TOKEN"], ...skipped }, { id: "smoke", target: "smoke", dependencies: [], after: ["ship"], ...skipped }])]) });
   const live: string[] = [], name = crypto.randomUUID();
   /** What `ship` of a commit waits for before it ends. */
@@ -358,4 +358,73 @@ test("a run asks no check again that its push just asked, and runs what the push
   const again = await asks("2", () => undefined);
   assert.equal(await asks("3", at => at), again - 1);
   assert.equal(await asks("4", at => at - 60_000), again, "a check that waited a minute asks again");
+});
+
+/** Pushes a commit to `feature`: its run, and what the push called before that run started. */
+const pushAhead = async ({ platform, environment, workflow, index, created }: ReturnType<typeof host>, revision: string, free = true) => {
+  const calls: unknown[][] = [], work: Promise<unknown>[] = [], base = platform();
+  const object = (name: string, id: string) => name === "WorkspaceContainer" ? { startAhead: async (...args: unknown[]) => { calls.push(["start", id, ...args]); } }
+    : name === "Host" ? { ...base.store, acquireAhead: async (...args: unknown[]) => { calls.push(["slot", ...args]); return free; } } : base.object?.(name, id);
+  assert.ok(await startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision,
+    pushed => answer(pushed, { ...base, object, later: made => { assert.equal(created.at(-1)?.params.revision, revision, "its run exists"); work.push(made); } })));
+  await Promise.all(work);
+  return { made: created.at(-1)! as Started & { readonly params: { readonly mustRun?: { readonly at: number; readonly checks: ReadonlyArray<string>; readonly ahead?: ReadonlyArray<string> } } }, calls };
+};
+/** That run: what it did with the Container of `test`. */
+const runAhead = async ({ platform }: ReturnType<typeof host>, { id, params }: Started, more: Platform = {}) => {
+  const calls: unknown[][] = [], ran: string[] = [], freed: string[] = [], base = platform(ran);
+  const { released } = await run(params, { ...base, store: { ...base.store, release: async (_: string, stepId: string) => { freed.push(stepId); } }, ...more,
+    onContainer: (name, method, args) => { if (name === `${id}:step=test`) calls.push([method, ...args]); } }, id);
+  return { ran, calls, freed, released };
+};
+
+test("a push starts the Container of a check that must run, its slot first, and its run finds that very one", async () => {
+  const at = host(), { commit, push, branch } = at;
+  await push(commit());
+  for (const [app, why] of [["v2", "a branch's first push, by what main planned"], ["v3", "its next, by its own"]] as const) {
+    const { made, calls } = await pushAhead(at, commit({ "app.txt": app })), name = `${made.id}:step=test`;
+    assert.deepEqual(made.params.mustRun?.ahead, ["test"], `${why}: not what waits for it`);
+    assert.deepEqual(calls.map(([call, on]) => [call, on]), [["slot", made.id], ["start", name]], why);
+    const { ran, calls: own, freed } = await runAhead(at, made);
+    assert.deepEqual(ran, ["test", "ship"]);
+    // The same image, size, setup and commit, or the run would throw it away. No token or secret in it.
+    const asked = own.find(([method]) => method === "startFork")!;
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[1]!.slice(2, -1))), JSON.parse(JSON.stringify(asked.slice(1))));
+    assert.ok(!/TOKEN|"one"|"read"/.test(JSON.stringify(calls)));
+    assert.equal(own.filter(([method]) => method === "release").length, 1);
+    assert.equal(freed.filter(step => step === "test").length, 1);
+    assert.notEqual(await branch(commit({ "app.txt": app })), undefined);
+  }
+});
+
+test("a push starts nothing for a check that may ask or wait, that main's event decides, or that finds no free slot", async t => {
+  for (const [what, first, ahead] of [["neither", {}, ["test"]], ["asks for an approval", { approvals: [{}] }], ["runs on some events only", { condition: { _tag: "event", oneOf: ["Push"] } }]] as const) await t.test(what, async () => {
+    const at = host({ first, shared: true }), { commit, push } = at;
+    await push(commit());
+    const { made, calls } = await pushAhead(at, commit({ "app.txt": "v2" }));
+    assert.deepEqual([made.params.mustRun?.ahead, calls.length], [ahead, ahead ? 2 : 0]);
+  });
+  await t.test("no free slot", async () => {
+    const at = host(), { commit, push } = at;
+    await push(commit());
+    const { made, calls } = await pushAhead(at, commit({ "app.txt": "v2" }), false);
+    assert.deepEqual(calls.map(([call]) => call), ["slot"]);
+    assert.deepEqual((await runAhead(at, made)).ran, ["test", "ship"]);
+  });
+});
+
+test("a Container the push started is released, with its slot, when its run reuses the check, fails first or is planned otherwise", async () => {
+  const at = host(), { commit, push } = at;
+  await push(commit());
+  const { made } = await pushAhead(at, commit({ "app.txt": "v2" }));
+  const plan = () => JSON.stringify({ plan: plannedSteps([{ id: "other", target: "other", dependencies: [], after: [] }]) });
+  for (const [what, params, more] of [
+    ["reused", { ...made.params, revision: commit(), mustRun: { ...made.params.mustRun!, checks: [] } } as Started["params"], {}],
+    ["fails first", made.params, { onStep: (name: string) => { if (name === "identify the image") throw Error("no"); } }],
+    ["planned otherwise", { ...made.params, ref: undefined } as Started["params"], { plan }],
+  ] as const) {
+    const { calls, freed, released } = await runAhead(at, { id: `${made.id}-${what}`, params }, more);
+    assert.deepEqual(calls.map(([method]) => method), ["release"], what);
+    assert.ok(released.includes(`${made.id}-${what}:step=test`) && freed.includes("test"), what);
+  }
 });
