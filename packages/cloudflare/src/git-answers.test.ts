@@ -219,7 +219,8 @@ test("a check that asks Git runs again when a file it read changed", { skip: lin
   assert.equal(await reuses(t, `${origin}; ${branch}; cat README.md`), false))
 
 // Real Docker, as GitHub's machines have it: its daemon was there before the check, so nothing traces it or its containers.
-const docker = linux || !process.env.GITHUB_ACTIONS && !existsSync("/var/run/docker.sock") && "no Docker here"
+// Only where nothing else is checked meanwhile (tracer.yml).
+const docker = linux || !process.env.EFFECT_CI_REAL_DOCKER && "needs Docker for itself"
 const mounted = 'docker run --rm -v "$PWD":/app busybox cat /app/README.md'
 const built = 'mkdir -p .effect-ci/app; printf "FROM scratch\\nCOPY Dockerfile /\\n" > .effect-ci/app/Dockerfile; docker build --tag effect-ci-answers .effect-ci/app'
 const withDocker: Record<string, readonly [string, Host, string | undefined]> = {
