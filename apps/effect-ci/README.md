@@ -98,7 +98,7 @@ ci push
 
 The host is the Git remote: `/git/<repo>.git` serves Git's smart HTTP behind
 Cloudflare Access and forwards it to the repository in the host's Artifacts
-namespace (the Worker name) with tokens the host mints and revokes; the first push
+namespace (the Worker name) with tokens that expire within 10 minutes; the first push
 creates the repository. After a push the host starts each pushed commit's run
 (`artifacts-<repo>-<commit>-<hash>`) and streams it on Git's progress channel, so `git push`
 and `effect-ci push` are the same thing. The default branch is protected: its push
@@ -114,7 +114,7 @@ events for the whole namespace (Workflow `events` in [`cloudflare.config.ts`](./
 so a push made straight to Artifacts with an account token starts its run too.
 Such a push to the default branch is taken back: the branch returns to where it
 was within about five seconds, and the commit's run lands it when it passes.
-The host mints a 10-minute read token for each run's checkout and revokes it afterwards.
+The host mints a 10-minute read token for each run's checkout; it simply expires.
 
 Without an authored workflow, the run uses the package's `check`,
 `lint`, `test` and `build` scripts, each in its own Container.

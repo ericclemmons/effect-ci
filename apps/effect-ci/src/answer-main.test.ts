@@ -37,7 +37,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   const artifacts = { get: async () => ({ info: async () => ({ defaultBranch: "main", remote: url }), log: async () => [],
     readCommit: async (id: string) => { const files = commits.get(id); if (!files) return null; const entries = Object.entries(files).map(([name, text]) => ({ name, type: "blob", mode: "100644", hash: sha(text) })), treeHash = sha(JSON.stringify(entries)); trees.set(treeHash, entries); return { treeHash, parents: parentsOf.get(id) ?? [] }; },
     readTree: async (hash: string) => trees.get(hash) ?? null,
-    createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts;
+    createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } as unknown as Artifacts;
   const branches = new Map<string, object>(), asked: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, (() => {
     const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state);

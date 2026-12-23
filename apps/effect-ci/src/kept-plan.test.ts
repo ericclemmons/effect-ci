@@ -35,7 +35,7 @@ const repository = (t: TestContext) => {
       readCommit: async (id: string) => ({ treeHash: git("rev-parse", `${id}^{tree}`), parents: [] }),
       readTree: async (hash: string) => git("ls-tree", hash).split("\n").filter(Boolean).map(line => { const [mode, type, hash, name] = line.split(/\s/); return { mode, type, hash, name }; }),
       readBlob: async (hash: string) => new Blob([execFileSync("git", ["cat-file", "blob", hash], { cwd: origin })]),
-      createToken: async () => ({ plaintext: "read" }), revokeToken: async () => true, [Symbol.dispose]() {} }) } as unknown as Artifacts,
+      createToken: async () => ({ plaintext: "read" }), [Symbol.dispose]() {} }) } as unknown as Artifacts,
   };
 };
 const storage = () => {

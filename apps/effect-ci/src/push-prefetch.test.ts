@@ -1,6 +1,6 @@
 // What a push changed is fetched for its checks when its run starts (`prefetchRunCheckout`). Real Git pushes through the
 // host's Git endpoint and merge queue, a check really checks its commit out through the host's Git proxy, and storage is
-// Git's own server. Whatever becomes of that fetch, the check has its own commit's files, and no token stays.
+// Git's own server. Whatever becomes of that fetch, the check has its own commit's files.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -30,7 +30,7 @@ type Fault = "an error" | "cut off" | "no token";
 interface Checked { readonly revision: string; readonly head: string; readonly tree: string; readonly baseline: string | undefined }
 
 const start = async (options: { readonly answered?: Answered; readonly checkTakes?: number } = {}) => {
-  const checked: Checked[] = [], asks: { who: string; want: string; have: string | undefined }[] = [], tokens = new Map<string, "live" | "revoked">();
+  const checked: Checked[] = [], asks: { who: string; want: string; have: string | undefined }[] = [], tokens = new Set<string>();
   const state: { fault?: Fault | undefined; beforeCheckout?: ((revision: string) => Promise<void>) | undefined } = {};
   // GitPackStore, in memory.
   const store = () => {
@@ -96,17 +96,16 @@ const start = async (options: { readonly answered?: Answered; readonly checkTake
         await pause(away.token);
         if (scope === "read" && state.fault === "no token") throw Error("no token today");
         const token = `${scope}-${tokens.size}`;
-        tokens.set(token, "live");
+        tokens.add(token);
         return { plaintext: token };
-      },
-      revokeToken: async (token: string) => { tokens.set(token, "revoked"); return true; } };
+      } };
   }) as unknown as typeof ARTIFACTS.get;
   Object.assign(workers.env, host.environment);
   globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
     const request = new Request(input as string, { ...init, ...(init?.body ? { duplex: "half" } : {}) } as RequestInit);
     if (!request.url.startsWith(remote)) return real(request);
     const body = request.method === "POST" ? new Uint8Array(await request.arrayBuffer()) : undefined, who = request.headers.get("authorization")?.replace("Bearer ", "") ?? "";
-    assert.ok(who === "check" || tokens.get(who) === "live", `asked with ${who}, ${tokens.get(who)}`);
+    assert.ok(who === "check" || tokens.has(who), `asked with ${who}`);
     const pack = request.url.endsWith("/git-upload-pack");
     if (pack) {
       const text = new TextDecoder().decode(body);
@@ -120,7 +119,7 @@ const start = async (options: { readonly answered?: Answered; readonly checkTake
   }) as typeof fetch;
   const treeOf = (revision: string) => host.storageGit("rev-parse", `${revision}^{tree}`);
   return { ...host, state, checked, asks, tokens, packs, cache, treeOf,
-    unrevoked: () => [...tokens].filter(([, state]) => state === "live").map(([token]) => token), reads: () => [...tokens.keys()].filter(token => token.startsWith("read")).length,
+    reads: () => [...tokens].filter(token => token.startsWith("read")).length,
     /** Pushes, and waits for what goes on after its answer. */
     send: async (...refspecs: string[]) => { const pushed = await host.push(...refspecs); await pause(300); return pushed; },
     /** Each check of `revision` so far had that commit, with its files. */
@@ -154,7 +153,6 @@ test("a check that asks while the push's fetch still runs gets it: one request f
       assert.equal(host.reads() - before, 1, "one token for all of it");
       assert.equal(await host.packs(await checkoutPackKey(remote, pushed)).has(), false, "never the whole pack");
     }
-    assert.deepEqual(host.unrevoked(), []);
   } finally { await host.close(); }
 });
 
@@ -176,7 +174,6 @@ for (const fault of ["an error", "cut off", "no token"] as const) test(`the push
       await prefetchCheckout(remote, pushed, "check", host.cache, fetch, (await host.packs(`${remote}:main-base`).base())?.commit);
       assert.deepEqual(host.asks, [], "the next check reads it from the store");
     }
-    assert.deepEqual(host.unrevoked(), []);
   } finally { await host.close(); }
 });
 
@@ -208,7 +205,6 @@ for (const [when, name] of [["run", "before its run"], ["check", "while its chec
     }
     await host.send("HEAD:feature");
     host.right(pushed);
-    assert.deepEqual(host.unrevoked(), []);
   } finally { await host.close(); }
 });
 
@@ -236,7 +232,6 @@ test("a push the queue rebases: its checks have the rebased commit, not the push
     host.right(landed);
     assert.deepEqual(host.storageGit("ls-tree", "--name-only", landed).split("\n"), ["file.txt", "first.txt", "second.txt"]);
     assert.deepEqual(host.checked.filter(({ revision }) => revision === second), [], "no check ran on the pushed commit");
-    assert.deepEqual(host.unrevoked(), []);
   } finally { await host.close(); }
 });
 
@@ -256,6 +251,5 @@ test("a push with nothing changed asks for no pack and makes no token to read wi
       assert.equal(host.checked.length, checks);
       assert.deepEqual([host.asks.length, host.reads() - before], [0, 0], to);
     }
-    assert.deepEqual(host.unrevoked(), []);
   } finally { await host.close(); }
 });
