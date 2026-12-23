@@ -223,6 +223,7 @@ const approvalHandler = (
   instanceId: string,
   step: WorkflowStep,
   notify: (requestId: string, url: string) => Promise<void>,
+  workflowName: string,
   details?: string,
 ): CI.ApprovalHandler => ({
   request: (request) => Effect.tryPromise({
@@ -230,6 +231,8 @@ const approvalHandler = (
       const url = await approvalUrl(environment, instanceId, request.requestId)
       // Unique per approval, even when one step asks the same question twice.
       const name = request.requestId.slice(request.workflowId.length + 1)
+
+      const type = await approvalEventType(request.requestId)
 
       // The pending request, on the run's event stream: whoever follows the run
       // (effect-ci push) can show it and answer it.
@@ -244,14 +247,13 @@ const approvalHandler = (
           ...(request.rejectLabel ? { rejectLabel: request.rejectLabel } : {}),
           path: `runs/${encodeURIComponent(instanceId)}/approvals/${encodeURIComponent(request.requestId)}`,
           ...(details ? { detailsUrl: details } : {}),
+          event: { type, workflow: workflowName, instance: instanceId },
         },
       }))
 
       if (hasNotificationChannels(environment) && url) {
         await notify(request.requestId, url)
       }
-
-      const type = await approvalEventType(request.requestId)
 
       // 7 days in all, however often something unclear arrives.
       for (let wait = 1, timeout = approvalLimit; ; wait++) {
@@ -584,7 +586,7 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), workflowDetailsUrl),
+          }, undefined, false, card.snapshot().checks.find(check => check.status === "waiting")?.id), event.workflowName, workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,

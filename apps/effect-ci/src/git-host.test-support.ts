@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import { basename, join } from "node:path";
 import { runWithDeadline } from "./deadline.test-support.ts";
+import type { Answered } from "./artifacts-push.ts";
 import { gitEndpoint } from "./git-endpoint.ts";
 import { gitReader } from "./git-reader.test-support.ts";
 import { memoryQueues } from "./merge-queue.ts";
@@ -62,6 +63,8 @@ export interface StorageOptions {
   readonly calls?: boolean;
   /** What a run's Workflow says it did, before how it ended. */
   readonly told?: (id: string) => ReadonlyArray<object>;
+  /** Whether an earlier run answers a commit, so that it needs none. */
+  readonly answered?: Answered;
   /** The password a Git request needs. Default: none is asked. */
   readonly signIn?: string;
   /** Runs a run's checks for real: whether they passed. Default: red when a text file says "broken". */
@@ -176,7 +179,7 @@ export const setup = async (options: StorageOptions = {}) => {
   const environment = { ARTIFACTS, EFFECT_CI_ARTIFACTS_NAMESPACE: "acme-ci" };
   /** What the queue does after its answer. */
   const left: Array<Promise<unknown>> = [];
-  const queue = memoryQueues({ environment, workflow, later: work => { left.push(work); } });
+  const queue = memoryQueues({ environment, workflow, ...(options.answered ? { answered: options.answered } : {}), later: work => { left.push(work); } });
   // The host's approval route (github-cloudflare's resolveApproval): the decision ends the wait.
   const decisions: Array<{ path: string; authorization?: string; body: unknown }> = [];
   // The run's event stream: a waiting run published its request (github-cloudflare's approval handler).
@@ -185,7 +188,7 @@ export const setup = async (options: StorageOptions = {}) => {
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
     if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed",
       stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
-        path: `runs/${id}/approvals/deploy-request` } } })}\n`));
+        path: `runs/${id}/approvals/deploy-request`, event: { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: id } } } })}\n`));
   } }));
   const host = createServer(async (request, response) => {
     // Stream the request through, as workerd does: Git's large pushes arrive chunked.
@@ -214,7 +217,7 @@ export const setup = async (options: StorageOptions = {}) => {
     } } : {};
     const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
-      ...calls, environment, workflow, queue, pollMs: 20,
+      ...calls, environment, workflow, queue, pollMs: 20, ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".
       setupImage: async repo => {
         const main = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/heads/main"], { cwd: repoPath(repo), encoding: "utf8" }).stdout.trim();

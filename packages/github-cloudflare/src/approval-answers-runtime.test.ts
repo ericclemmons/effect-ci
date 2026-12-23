@@ -75,6 +75,7 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const [first] = waits(asked)
   assert.match(first!, /^approve-deploy-web-[0-9a-f]{8}$/, "a person can read what it approves")
   assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/dash\.cloudflare\.com\/\?to=\/:account\/workers\/workflows\/my-host\/instance\/yes"/)
+  assert.ok(JSON.stringify(asked.events).includes(JSON.stringify({ type: first, workflow: "approval-answers-run", instance: "yes" })), "who follows the run learns the event that answers it")
 
   // Unclear: still the same question, and the run says so.
   await call({ op: "send", id: "yes", type: first, payload: { decision: "maybe" } })

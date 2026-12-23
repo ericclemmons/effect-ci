@@ -244,6 +244,8 @@ export interface PushApproval extends PromptableApproval {
   readonly runUrl: string
   /** The run's page in Cloudflare's dashboard, where a person can answer too. */
   readonly detailsUrl?: string
+  /** What answers it with the person's own `cf`. */
+  readonly event?: CIInternal.ApprovalEvent
 }
 
 const optional = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined
@@ -259,7 +261,8 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
   if (!requestId || !stepId || !title || !url || !runUrl) return undefined
   try { new URL(url); new URL(runUrl) } catch { return undefined }
   const [approveLabel, rejectLabel, detailsUrl] = [value.approveLabel, value.rejectLabel, value.detailsUrl].map(optional)
-  return { requestId, stepId, title, summary, url, runUrl, ...(detailsUrl ? { detailsUrl } : {}), ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}) }
+  return { requestId, stepId, title, summary, url, runUrl, ...(detailsUrl ? { detailsUrl } : {}), ...(approveLabel ? { approveLabel } : {}), ...(rejectLabel ? { rejectLabel } : {}),
+    ...(value.event ? { event: value.event as CIInternal.ApprovalEvent } : {}) }
 }
 
 /** A pushed run's request and the one link that answers it, as the host's Git output shows them. */
@@ -268,8 +271,8 @@ export const pushApprovalText = (approval: PushApproval): string =>
   (approval.detailsUrl ? `  Answer: ${approval.detailsUrl}\n` : `  Run: ${approval.runUrl}\n`)
 
 /** The pushed run waits on the host, not on this process. An interactive terminal
- * may answer it with the push's own host sign-in; Enter, no terminal or JSON output
- * leave it waiting (Git's output, or stderr for JSON, says where to answer). */
+ * may answer it with the push's own host sign-in; Enter leaves it waiting. Without a
+ * terminal, or with JSON output, stderr says that a person decides and how to pass on their yes. */
 export const answerPushApproval = async (approval: PushApproval, options: {
   readonly format: "text" | "json"
   readonly interactive: boolean
@@ -282,12 +285,12 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch
 }): Promise<CI.ApprovalDecision | undefined> => {
-  if (options.format !== "text") {
-    // JSON output is for scripts and agents: they get the host's route too.
-    process.stderr.write(`${pushApprovalText(approval)}  POST {"decision":"approved"} or {"decision":"rejected"} to ${approval.url}\n`)
+  if (options.format !== "text" || !options.interactive) {
+    // Text output shows Git's own lines already, with the request in them.
+    process.stderr.write((options.format === "text" && !options.waited ? "" : pushApprovalText(approval)) +
+      CIInternal.approvalEventLines(approval.event).map(line => `  ${line}\n`).join(""))
     return undefined
   }
-  if (!options.interactive) return undefined
   const route = new URL(approval.url)
   if (route.origin !== options.origin) return undefined
   if (options.waited) process.stderr.write(pushApprovalText(approval))
