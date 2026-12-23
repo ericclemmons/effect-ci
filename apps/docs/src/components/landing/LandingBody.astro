@@ -24,7 +24,7 @@ import LandingPrice from "./LandingPrice.astro"
 import OnGitHub from "./OnGitHub.astro"
 import { preview, unconfirmed } from "./race"
 import { green, red } from "./keep-github"
-import { agentChat, agentPassesOn, agentTerminal } from "./agent-demo"
+import { agentChat, agentTerminal } from "./agent-demo"
 import * as queue from "./merge-queue"
 import * as supersede from "./supersede"
 import { ci, steps } from "./ship"
@@ -224,9 +224,8 @@ const eventLights = [
 <Section id="push-errors" wide title="`git push` has CI built in."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
   <p slot="pitch">The push says what failed and why, so your agent fixes it and pushes again.</p>
-  {preview && <Draft waits="an agent's new run of the approval, with the released lines" />}
-  <AgentLoop title="your agent, from the first check to main" short="your agent, to main" chat={agentChat} lines={agentTerminal} beside={agentPassesOn}
-    source={{ kind: "illustration", note: "Real output of effect-ci 0.1.303 (2026-12-22), put together into one story and shortened" }} />
+  <AgentLoop title="your agent, from the first check to main" short="your agent, to main" chat={agentChat} lines={agentTerminal}
+    source={{ kind: "illustration", note: "Real output and a real agent's words (effect-ci 0.1.303, 2026-12-22, and 0.1.320, 2026-12-23), put together into one story and shortened" }} />
 </Section>
 
 <Section id="profile" wide title="Profiling for every run, on your laptop or your host."

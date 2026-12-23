@@ -122,8 +122,8 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.doesNotMatch(landing, /✎|>\s*illustration/, "drawings carry no label; recordings do")
   assert.match(landing, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →/, "the agent demo")
-  // How an agent passes on a person's yes isn't confirmed yet: a build that could be published leaves it out.
-  if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /You approved|A person decides: ask them|instances events send/, "no approval by an agent until it is proven")
+  // The agent asks its person and answers only after their yes, with the released lines.
+  assert.match(landing.slice(landing.indexOf('id="push-errors"')), /CI is waiting for your approval\.[^]*?>Yes<[^]*?events send[^]*?I sent your approval[^]*?ask them (?:"|&quot;|&#34;)Approve CI run\?(?:"|&quot;|&#34;), and don(?:'|&#39;)t answer for them/, "the agent asks first")
   // H1, then a heading per theme, then its features: nothing else is an h2 between the table and the end.
   assert.deepEqual([...landing.slice(landing.indexOf('id="agents"') - 40, landing.search(/id="(projects|try-it)"/)).matchAll(/<h2[^>]* id="([^"]+)"/g)].map(([, id]) => id), chapters, "one h2 per chapter")
   const counts = /A check that passed on your branch counts on <code[^>]*>main<\/code>, as long as nothing it read has changed there\./g
