@@ -51,24 +51,25 @@ wait "$err"
 printf '{"version":1,"exitCode":%s}\\n' "$status" >"$d/result.tmp"
 mv "$d/result.tmp" "$d/result"
 exit "$status"`
-const record = `set -eu
-d=$1; boot=$2
-test -f "$d/boot" || exit 2
-test "$(cat "$boot")" = "$(cat "$d/boot")"
-test -f "$d/result" || exit 2
-cat "$d/result"
-[ ! -s "$d/calls" ] || { date +%s%3N; head -c 65536 "$d/calls"; }`
-/** Where a command that is told so writes the time of each call it makes (internal.ts `recordCall`). */
-export const callsFile = (directory: string) => `${directory}/calls`
 /** The most of each stream a readback brings into the Durable Object: its last bytes. A run keeps
  * only each stream's last 256 KiB (check-launch.ts), and a step can print far more than an Object's
  * 128 MB (the unsharded test suite's spec output): reading it whole blocked the Object and lost the
  * result (`[check-launch] no result`). */
 export const readbackLimit = 1024 * 1024
-const read = `set -eu
+/** The record, then an empty line, then what the command printed: one command in the Container reads it all back. */
+const record = `set -eu
+d=$1; boot=$2
+test -f "$d/boot" || exit 2
+test "$(cat "$boot")" = "$(cat "$d/boot")"
+test -f "$d/result" || exit 2
+head -n 1 "$d/result"
+[ ! -s "$d/calls" ] || { date +%s%3N; head -c 65536 "$d/calls" | grep . || true; }
+echo
 part() { s=$(wc -c <"$1"); if [ "$s" -gt ${readbackLimit} ]; then printf '… (%s bytes cut)\\n' $((s - ${readbackLimit})); tail -c ${readbackLimit} "$1"; else cat "$1"; fi; }
-part "$1/stdout"
-part "$1/stderr" >&2`
+part "$d/stdout"
+part "$d/stderr" >&2`
+/** Where a command that is told so writes the time of each call it makes (internal.ts `recordCall`). */
+export const callsFile = (directory: string) => `${directory}/calls`
 const Result = Schema.Struct({ version: Schema.Literal(1),
   exitCode: Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 255 })) })
 
@@ -111,12 +112,13 @@ done`
 export async function readCapturedCommand(input: Pick<Capture, "exec" | "running" | "directory" | "bootIdentity">): Promise<Output | undefined> {
   if (!input.running()) throw Error("Command container stopped before result readback")
   const boot = input.bootIdentity ?? "/proc/sys/kernel/random/boot_id"
-  const metadata = await (await input.exec(["/bin/sh", "-c", record, "sh", input.directory, boot])).output()
-  if (metadata.exitCode === 2) return undefined
-  if (metadata.exitCode !== 0) throw Error("Command completion record is unavailable or belongs to another VM boot")
-  const [line = "", ...calls] = new TextDecoder().decode(metadata.stdout).split("\n"), now = Date.now()
+  const output = await (await input.exec(["/bin/sh", "-c", record, "sh", input.directory, boot])).output(), now = Date.now()
+  if (output.exitCode === 2) return undefined
+  if (output.exitCode !== 0) throw Error("Command completion record is unavailable or belongs to another VM boot")
+  // The record's lines end at the first empty one: the rest is what the command printed, byte for byte.
+  const bytes = new Uint8Array(output.stdout), end = bytes.findIndex((byte, at) => byte === 10 && bytes[at + 1] === 10)
+  if (end < 0) throw Error("Command completion record is incomplete")
+  const [line = "", ...calls] = new TextDecoder().decode(bytes.subarray(0, end)).split("\n")
   const result = Schema.decodeSync(Schema.fromJsonString(Result))(line)
-  const output = await (await input.exec(["/bin/sh", "-c", read, "sh", input.directory])).output()
-  if (output.exitCode !== 0) throw Error("Command output readback failed")
-  return { exitCode: result.exitCode, stdout: output.stdout, stderr: output.stderr, calls: insideSpans(calls, now) }
+  return { exitCode: result.exitCode, stdout: output.stdout.slice(end + 2), stderr: output.stderr, calls: insideSpans(calls, now) }
 }

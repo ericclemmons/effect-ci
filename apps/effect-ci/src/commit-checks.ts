@@ -2,6 +2,7 @@
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
 import { supersededBy } from "./superseded.ts";
 import { artifactsRunId, queueRunId, queueRunKey, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
+import type { CheckEnd } from "./standalone-program.ts";
 
 export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced" | "superseded";
 
@@ -18,6 +19,8 @@ export interface CommitChecks {
   readonly supersededBy?: string;
   /** It has no run: nothing its checks read changed since this commit, whose run is `run`. */
   readonly sameAs?: string;
+  /** Why nothing had to run, when it is more than that. */
+  readonly why?: string;
 }
 
 interface RunNode { readonly replacedBy?: ReplacedBy; readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
@@ -35,6 +38,12 @@ export const markReplaced = <A>(output: A, by: Readonly<Record<string, string>>,
     const id = String(node.id), commit = Object.hasOwn(by, id) ? by[id] : undefined;
     return commit ? { ...node, status: "skipped", replacedBy: { commit, run: runOf(commit) } } : node;
   }) };
+};
+/** `output` with where each reused check's pass comes from, and why it counts. */
+export const markReused = <A>(output: A, ends: ReadonlyArray<CheckEnd>): A => {
+  const nodes = (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes;
+  const reused = new Map(ends.flatMap(({ check, result, commit, why }) => result === "reused" && commit ? [[check, { commit, why }]] : []));
+  return nodes && reused.size ? { ...output, nodes: nodes.map(node => reused.has(String(node.id)) ? { ...node, reused: reused.get(String(node.id)) } : node) } : output;
 };
 /** The commit a finished run left a check to. */
 export const replacedBy = (output: unknown): ReplacedBy | undefined =>
@@ -63,7 +72,7 @@ export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: s
       try { return [commit, await of((await index.runFor(repo, key).catch(() => undefined)) ?? own)]; } catch { /* no run */ }
       const by: AnsweredBy | undefined = await index.answeredBy?.(own).catch(() => undefined);
       // Only a green run answers, also once its record is gone.
-      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), status: "passed", sameAs: by.commit }];
+      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), status: "passed", sameAs: by.commit, ...(by.why ? { why: by.why } : {}) }];
     }
     return undefined;
   }));

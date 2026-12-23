@@ -15,7 +15,7 @@ Planning records the request without asking a reviewer.
 The host owns request delivery, reviewer identity, and response handling. An
 approval does not independently authorize credentials or deployment targets.
 
-[GitHub](../../examples/hitl-deploy) · [Slack](../../examples/cloudflare-hitl-release)
+[GitHub](../../examples/hitl-deploy) · [Slack](../../examples/notifications)
 
 ## approval
 
@@ -115,7 +115,7 @@ title without letters or digits uses the step's name.
 Without one, a local `effect-ci run` in a terminal asks there
 ([CLI approvals](../cli/README.md#approvals)). A run with notifiers also gets
 signed one-tap links, so a phone, Slack or Google Chat can answer
-([Approve from your phone](../../examples/approve-from-phone)).
+([CI.Notifier](./NOTIFIER.md)).
 
 A host that mints links implements `links` on its `ApprovalHandler`: it returns
 `{ approve, reject }` for a request before the run announces it. Each link is

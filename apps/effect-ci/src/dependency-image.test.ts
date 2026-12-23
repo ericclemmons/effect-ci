@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { chooseDependencies, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, imageFoundation, setupDependencies, type Dependencies, type DependencyImage,
+import { chooseDependencies, commitDependencyKey, dependencyDockerfile, dependencyImageName, dependencyKey, dependencySlot, imageFoundation, setupDependencies, type Dependencies, type DependencyImage,
   type DependencySource } from "./dependency-image.ts";
 import { buildCommand, buildProcessesGone, writtenBuildCommand, type IdentifiedImage } from "./host-images.ts";
 import { lockedInstall } from "@effect-ci/ci";
@@ -75,6 +75,25 @@ test("the key is the root's lockfile and tool files, read with the commit and it
   const once: DependencySource = { readCommit: async () => { reads++; return { treeHash: "a".repeat(40) }; }, readTree: async () => { reads++; return [{ name: "package.json", type: "blob", hash: "1" }, { name: "yarn.lock", type: "blob", hash: "2" }]; } };
   reads = 0; await dependencyKey(once, "HEAD", "1.0.0");
   assert.equal(reads, 2);
+});
+
+test("a commit's key is read once on a host: for another commit, repository, release or base image it is read again, and so is one that wasn't readable", async () => {
+  let opened = 0, closed = 0, readable = false;
+  const open = async () => { opened++; return { readCommit: async (revision: string) => readable ? { treeHash: revision } : null,
+    readTree: async (hash: string) => [{ name: "package.json", type: "blob", hash: "1" }, { name: "yarn.lock", type: "blob", hash }], [Symbol.dispose]() { closed++; } }; };
+  const ask = async (repo = "app", revision = "a", version = "1.0.0", base?: IdentifiedImage) => await commitDependencyKey(repo, open, revision, version, base);
+  assert.deepEqual(await ask(), { reason: "the commit isn't readable yet" });
+  readable = true;
+  const first = await ask();
+  assert.ok("key" in first);
+  assert.deepEqual(await ask(), first);
+  assert.deepEqual([opened, closed], [2, 2], "not read again");
+  const other = await ask("app", "b");
+  assert.ok("key" in other && other.key !== first.key);
+  await ask("other"); await ask("app", "a", "1.0.1");
+  const based = await ask("app", "a", "1.0.0", { image: "image-1", path: "ci/Dockerfile", name: "one", inputs: [] } as IdentifiedImage);
+  assert.ok("base" in based);
+  assert.deepEqual([opened, closed], [6, 6]);
 });
 
 test("only a landed commit builds an image, and every run of its repository starts from it", async () => {

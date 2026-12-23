@@ -554,7 +554,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
         } } satisfies SupersedeRun
         const result = checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
-          readFile: path => around.time("exec", "read back what it read", () => this.readFile(path, cwd, stepId, revision, options)),
+          readFile: path => this.readFile(path, cwd, stepId, revision, options),
+          readFiles: paths => around.time("exec", "read back what it read", () => this.readFiles(paths, cwd, stepId, revision, options)),
           interrupt: reason => this.interrupt(reason),
           because: why => { because = why },
         }) : await execute(command))
@@ -1669,6 +1670,21 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }
 
     return response.stdout
+  }
+
+  /** `readFile` for several, in one command of the Container. */
+  private async readFiles(paths: ReadonlyArray<string>, cwd: string, stepId: string, revision?: ContainerSnapshotValue,
+    options: WorkspaceContainerOptions = {}): Promise<ReadonlyArray<string | undefined>> {
+    const wrong = paths.find(path => path.startsWith("/") || path.split("/").includes(".."))
+    if (wrong !== undefined) throw new Error(`Workspace path must be relative: ${wrong}`)
+    await this.materialize(stepId, revision, options)
+    // No file knows the mark, so none can pass for two.
+    const mark = crypto.randomUUID()
+    const { exitCode, stdout, stderr } = await this.run(["/bin/sh", "-euc",
+      'm=$1; shift; for p; do if [ -e "$p" ]; then printf "%s+" "$m"; cat -- "$p"; else printf "%s-" "$m"; fi; done', "sh", mark, ...paths], cwd)
+    const read = stdout.split(mark).slice(1)
+    if (exitCode !== 0 || read.length !== paths.length) throw new Error(stderr || `Could not read ${paths.join(", ")}`)
+    return read.map(text => text.startsWith("+") ? text.slice(1) : undefined)
   }
 
   async exists(

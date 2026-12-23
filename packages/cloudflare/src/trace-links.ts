@@ -1,4 +1,4 @@
-import { gitQuestions, namesCommit } from "@effect-ci/ci/supersede"
+import { answeredByHost, gitPhrases, gitQuestions, harmlessVariables, namesCommit, nothingMore } from "@effect-ci/ci/supersede"
 import { linkFollower } from "@effect-ci/ci/trace"
 
 /** `linkFollower` as a program in a Container has it. A bundler may name functions through `__name`. */
@@ -83,13 +83,23 @@ const answersOf = () => {
   const usual = [HOME + "/.gitconfig", (XDG_CONFIG_HOME || HOME + "/.config") + "/git/config"]
   if (trace.reads.some(name => isSettings.test(name) && !usual.includes(name)) || wrote.some(name => isSettings.test(name) || name === "/etc/gitconfig")) return putBack(byGit)
   try { if (/^include/im.test(execFileSync(git, ["config", "--list", "--name-only"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))) return putBack(byGit) } catch { return putBack(byGit) }
-  const answers = {}
-  putBack(byGit.filter(({ asked: [program, ...args], variables, path: name }) => {
-    const question = Object.keys(questions).find(question => JSON.stringify(questions[question]) === JSON.stringify(args))
-    if (!question || program !== git || variables.length) return true
-    try { answers[question] ??= execFileSync(git, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
-    const read = data(path.resolve(name))
-    return !read || !(read === ".git/HEAD" || namesCommit(read))
+  // No tracked file differs from the commit's, nor did this command write one and put it back.
+  let clean
+  const said = (...args) => execFileSync(git, args, { cwd: root, encoding: "utf8", maxBuffer: 1e9, stdio: ["ignore", "pipe", "ignore"] })
+  const unchanged = () => { try { return clean ??= said("diff", "HEAD", "--no-ext-diff", "--name-only") === "" && !said("ls-files", "-z").split("\0").some(name => name && wroteHere.has(name)) } catch { return clean = false } }
+  const wroteHere = new Set(wrote.flatMap(name => own.filter(at => name.startsWith(at)).map(at => name.slice(at.length))))
+  // What it asked: one of the questions, or a phrase that asks one or more of them.
+  const answers = {}, asks = ({ asked: [program, ...args], variables }) => program !== git || variables.some(name => !harmlessVariables.includes(name)) ? undefined
+    : phrases.find(phrase => JSON.stringify(phrase.arguments) === JSON.stringify(args) && (!phrase.empty || unchanged()))?.asks
+  // With the commit's name, anything else that reads Git's history finds its message, its author and what came before it.
+  const history = byGit.some(read => !asks(read)) || [...trace.reads, ...trace.readDirs].some(name => follow(path.resolve(name)).paths.some(at => /^\.git\/objects(\/|$)/.test(data(at) ?? "")))
+  if (!history) answers[${JSON.stringify(nothingMore)}] = ""
+  putBack(byGit.filter(read => {
+    const asked = asks(read), { path: name } = read
+    if (!asked || asked.includes("its commit") && history) return true
+    try { for (const question of asked) answers[question] ??= answeredByHost.includes(question) ? "" : execFileSync(git, questions[question], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trimEnd() } catch { return true }
+    const at = data(path.resolve(name))
+    return !at || !(at === ".git/HEAD" || namesCommit(at))
   }))
   if (Object.keys(answers).length) trace.answers = answers
 }
@@ -119,7 +129,7 @@ else try {
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
 fs.writeFileSync(file, JSON.stringify(trace))
 if (next && fs.existsSync(next)) await import(pathToFileURL(next))`.replace("${follower}", () => `${linkFollowerSource}
-const questions = ${JSON.stringify(gitQuestions)}, namesCommit = ${String(namesCommit)}`)
+const questions = ${JSON.stringify(gitQuestions)}, phrases = [...Object.keys(questions).map(question => ({ asks: [question], arguments: questions[question] })), ...${JSON.stringify(gitPhrases)}], answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}`)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
 /** Follows the links in `trace`, whatever the check's own result was. `commit` and `next` are shell words: what was checked out when

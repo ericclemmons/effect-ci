@@ -511,7 +511,7 @@ the very commit it tests passed it when its branch was pushed: that run ran the 
 The branch's pass doesn't count for a check that uses the event, is granted a secret, asks
 for an approval or waits for one. Nor does it count for a rebased or squashed commit, which
 is a new one.
-The Vite+ remote task cache is one run's own: its checks share what they build.
+A check never gets another check's Vite+ results: it runs those tasks itself.
 
 Neither crosses commits, so a rollback deploys. Land A, land B, then revert to A's
 files: an older receipt or cached result would match again, skip the deploy and
@@ -871,7 +871,7 @@ deploy built are the deploy's. Locally, `CI.image` only checks the Dockerfile ex
 | Durable Object `RepositorySchedule` | One per repository with `export const schedule`: an alarm that runs the default branch's head as a `Schedule` event |
 | Container application attached to `WorkspaceContainer` | `cloudflare/debian-trixie`. Checks out the commit and runs the project as `node`, without host credentials |
 | Artifacts namespace `<worker>` | Your pushed repositories. The host mints a 10-minute read token per checkout |
-| R2 bucket `<worker>-cache` | Vite+ task results, served to runs at `http://cache.ci`. Each run reads and writes only its own. Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
+| R2 bucket `<worker>-cache` | Vite+ task results. No run uses it now: Vite+ would bring back files a build deleted (its source maps, say). Objects expire a day after upload. A CI deploy whose token predates the task cache grants the token R2 access, and the next deploy adds the bucket |
 
 ## Remove the host
 
