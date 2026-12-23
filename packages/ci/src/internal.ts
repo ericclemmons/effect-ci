@@ -352,8 +352,14 @@ export type Why =
 const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void; why?: (stepId: string, why: Why) => void; notKept?: (stepId: string, reason: string) => void }
 /** Beside a file the host already reads them from. */
 export const recordCalls = (write: (line: string) => void) => { const before = calls.write; calls.write = before ? line => { before(line); write(line) } : write }
-/** One call's name, time and step, never its output. `name` holds no secret: the caller has redacted it. */
-export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId])])}\n`) }
+/** One command of a script, as it is written there. Without a time: too short to be seen, never started, or not told apart. */
+export interface ScriptPart { readonly name: string; readonly start?: number; readonly end?: number }
+/** What a call's command runs: the script's text, the file it is in (none: the command itself is the script), and its commands, if there are several. */
+export interface CallScript { readonly text: string; readonly file?: string; readonly parts?: ReadonlyArray<ScriptPart> }
+/** Whether anyone reads the calls: following a command's processes is only for them. */
+export const callsRead = () => calls.write !== undefined
+/** One call's name, time and step, never its output. `name` and `script` hold no secret: the caller has redacted them. */
+export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string, script?: CallScript) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId]), ...(script && stepId !== undefined ? [script] : [])])}\n`) }
 export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.why = why }
 export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
 /** A step passed and its pass can't be reused: why, for the next run that asks. */
