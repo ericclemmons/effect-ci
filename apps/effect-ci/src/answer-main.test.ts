@@ -325,7 +325,8 @@ test("a landed branch names the commit each check ran on, and says it once", asy
   const { commit, push, branch, index, workflow, environment, answered } = host({ shared: true, two: "smoke.txt" }), base = commit();
   await push(base);
   const both = commit({ "app.txt": "v2", "smoke.txt": "2" }, base), files = { "app.txt": "v3", "smoke.txt": "2" }, tested = commit(files, both), readme = commit({ ...files, "README.md": "2" }, tested);
-  assert.deepEqual([await branch(both), await branch(tested), await branch(readme)], [["test", "lint"], ["test"], "answered"]);
+  // These two start side by side, in either order.
+  assert.deepEqual([[...await branch(both)].sort(), await branch(tested), await branch(readme)], [["lint", "test"], ["test"], "answered"]);
   const landing = commit({ ...files, "README.md": "2" }, base), by = async (start: Promise<object | undefined>) => (await start as { answered: AnsweredBy }).answered;
   const queued = await by(startQueueRun(environment, workflow, index, "app", "main", landing, answered));
   await index.setLanded("app", "main", landing);
