@@ -110,6 +110,8 @@ export class RunSteps {
     // Answered: it goes on.
     if (kind === "start" || kind === "command") step.approval = false;
     if (kind === "start" && type === "step_started") this.#containers.add(`${run} ${name}`);
+    // No slot was free: it starts once it has one, in a step of its own.
+    if (kind === "start" && type === "step_completed" && outputOf(output) === false) this.#containers.delete(`${run} ${name}`);
     // The last command is the check's own (standalone-program.ts).
     if (kind === "command" && type === "wait_started") step.own = timestamp;
     if (kind === "slot" && name.includes(":granted")) {

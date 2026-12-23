@@ -2208,16 +2208,23 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     if (!input?.checkout || await routes.get(stepId) === primaryName || await container.hasForkCheckout(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId))) return
     await checkoutToken(token => container.checkoutFork(input.id, options.repository, options.revision, targetDirectory, stepContainer(stepId), token))
   }
-  /** A host-wide Container cap: the step waits for a slot before its Container first starts. */
-  const slot = async (stepId: string) => {
-    if (!options.containerSlots || slotted.has(stepId)) return
+  /** A host-wide Container cap: the step waits for a slot before its Container first starts. `start`: what starts it, in the
+   * step that got the slot (one step of the run takes ~80 ms). Says whether it did. */
+  const slot = async (stepId: string, start?: { readonly name: string; readonly run: () => Promise<unknown> }): Promise<boolean> => {
+    if (!options.containerSlots || slotted.has(stepId)) return false
     slotted.add(stepId)
     const slots = options.containerSlots
     const turn = (slotTurns.get(stepId) ?? 0) + 1
     slotTurns.set(stepId, turn)
     const at = `slot:${JSON.stringify(stepId)}${turn > 1 ? `#${turn}` : ""}`
-    if (!await options.step.do(at, () => slots.acquire(stepId, turn)))
-      await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId, turn), timeout: "24 hours" })
+    const got = await options.step.do(start?.name ?? at, async () => {
+      const free = await slots.acquire(stepId, turn)
+      if (free) await start?.run()
+      return free
+    })
+    // A run from before an update of the host has a start step that said nothing: it did start.
+    if (got === false) await options.step.waitForEvent(`${at}:granted`, { type: slots.eventType(stepId, turn), timeout: "24 hours" })
+    return got !== false && start !== undefined
   }
   /** A step saved its workspace to wait for an answer, which may take days: its Container stops, and only
    * then is its slot another check's. `restore` asks for a slot again. Journaled: a replay after the
@@ -2238,9 +2245,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
   const startFork = async (stepId: string, container: WorkspaceContainerStub, input?: ContainerSnapshotValue) => {
     if (!options.checkEvents || !input?.checkout || activeBodies.has(stepId) || forkStarts.has(stepId) || await routes.get(stepId) === primaryName) return
     forkStarts.add(stepId)
-    await slot(stepId)
-    await options.step.do(`start:${JSON.stringify(stepId)}`, () =>
-      container.startFork(input.id, options.repository, options.revision, stepContainer(stepId)))
+    const start = { name: `start:${JSON.stringify(stepId)}`, run: () => container.startFork(input.id, options.repository, options.revision, stepContainer(stepId)) }
+    if (!await slot(stepId, start)) await options.step.do(start.name, start.run)
   }
   // Whether this run's prepared environment differs from the cached one.
   let saveEnvironment = true
@@ -2482,8 +2488,8 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 throw new CIInternal.CommandExecutionError(stepId, command, workspace.cwd)
               }
             }
-            await slot(stepId)
             await startFork(stepId, container, input)
+            await slot(stepId)
             // A platform fault (a deploy or reset restarts the Object, its Container is gone) loses a
             // launch's result, never the check's: it launches again in a fresh Container, the step's
             // earlier commands first. Only a command's own exit fails it (models/events.tla.ts).
