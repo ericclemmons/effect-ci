@@ -639,11 +639,12 @@ test("a branch idle past the snapshot sweep still reuses its pass, before any Co
 
 /** One host's merge queue: a coordinator per candidate, and the commits that landed, newest first. */
 const mergeQueue = () => {
-  const objects = new Map<string, EventedState>(), landed: Array<string> = [], executed: Array<string> = []
+  const objects = new Map<string, EventedState>(), landed: Array<string> = [], executed: Array<string> = [], asked: Array<string> = []
   const namespace = { getByName: (name: string) => objects.get(name) ?? objects.set(name, newState()).get(name)! } as unknown as DurableObjectNamespace
   const options = (commit: string, queue: boolean, environment: string, forced: boolean): SupersedeRun => {
     const found = branchSupersede({ namespace, repository: "repo", ref: queue ? undefined : "refs/heads/main", revision: commit,
-      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => landed, defaultBranch: "main", environment, changes, ...(forced ? { forced } : {}) })!
+      ...(queue ? { queue: { base: "main" } } : {}), landings: async () => { asked.push("landings"); return landed },
+      pushed: async () => { asked.push("pushed"); return { branch: "feature", runs: [] } }, defaultBranch: "main", environment, changes, ...(forced ? { forced } : {}) })!
     return { ...branch(found.coordinator as EventedState, found.branch), ...found }
   }
   /** Runs check-a (it reads a/) as the host does: asks for a pass first, then in its Container. */
@@ -659,8 +660,17 @@ const mergeQueue = () => {
       interrupt: async () => {} })
     return executed.length > before ? "ran" : "reused"
   }
-  return { run, land: (commit: string) => { landed.unshift(commit) } }
+  return { run, asked, land: (commit: string) => { landed.unshift(commit) } }
 }
+
+test("a check that must run looks up its branch's runs and what landed once, for the pass and for the reason both", async () => {
+  const { run, land, asked } = mergeQueue()
+  await run("c0")
+  land("c0")
+  asked.length = 0
+  assert.equal(await run("c1", { container: true }), "ran", "c1 changed a/")
+  assert.deepEqual(asked.sort(), ["landings", "pushed"])
+})
 
 test("a merge queue run reuses the pass that landed an earlier commit when the check's inputs are unchanged", async () => {
   for (const container of [false, true]) {

@@ -1034,6 +1034,14 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)
 }
 
+/** For one check's first look: why it runs again (`whyAnew`) reads the same lists that were just looked through for a pass. */
+const lookedUpOnce = <O extends SupersedeOptions>(options: O): O => {
+  const once = <A>(look: () => Promise<A>) => { let found: Promise<A> | undefined; return () => found ??= look() }
+  const { landings, mainLandings, pushed } = options, own = pushed && once(() => pushed())
+  return { ...options, ...(landings ? { landings: once(landings) } : {}), ...(mainLandings ? { mainLandings: once(mainLandings) } : {}),
+    ...(pushed ? { pushed: (commit?: string) => commit === undefined ? own!() : pushed(commit) } : {}) }
+}
+
 export const runSuperseded = async (options: SupersedeRun, check: SupersededCommand): Promise<CheckResult> => {
   const { coordinator } = options
   const key = checkKey(options, check)
@@ -1049,15 +1057,15 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   // An earlier run's attempt that counts for this commit.
   const latest = await coordinator.latest(key, check.run)
   if (fresh && latest?.state === "running") (await endIfDead(options, latest, say))()
-  const earlier = fresh ? undefined : latest
-  const pushed = options.pushed && !earlier && !fresh ? await pushedResult(options, check) : undefined
+  const earlier = fresh ? undefined : latest, first = lookedUpOnce(options)
+  const pushed = options.pushed && !earlier && !fresh ? await pushedResult(first, check) : undefined
   if (pushed) return pushed
-  const queued = options.landings && !earlier && !fresh ? await queuedResult(options, check) : undefined
+  const queued = options.landings && !earlier && !fresh ? await queuedResult(first, check) : undefined
   if (queued) return queued
-  const main = options.mainRun && !earlier && !fresh ? await mainResult(options, check) : undefined
+  const main = options.mainRun && !earlier && !fresh ? await mainResult(first, check) : undefined
   if (main) return main
   let because: Because | undefined = options.forced ? { reason: "forced" } : runsAlways(check) ? { reason: "always" } : justApproved(check) ? asksFirst
-    : fresh || earlier ? undefined : await whyAnew(options, check).catch(() => undefined)
+    : fresh || earlier ? undefined : await whyAnew(first, check).catch(() => undefined)
   // What this run writes on its branch before its command goes together: `coordinator` gets it in order, and all of it is there before that starts.
   const wrote: Array<Promise<unknown>> = []
   if (because && !fresh && because.reason !== "first-run") wrote.push(say(`${becauseText(because)}: running on ${short(check.commit)}`))
