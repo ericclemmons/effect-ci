@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { imageName } from "@effect-ci/ci/internal"
+import { imageName } from "effect-ci/internal"
 import { cloudflareLogin } from "../../../apps/effect-ci/cloudflare-login.ts"
 import { prepareImage, pushedImage, registry, type RegistryCredential } from "../../../apps/effect-ci/src/host-images.ts"
 

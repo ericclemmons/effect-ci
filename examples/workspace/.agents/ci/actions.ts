@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
 
 export const checkout = CI.step("workspace checkout", function* () {

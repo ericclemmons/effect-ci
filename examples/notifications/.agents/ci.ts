@@ -1,6 +1,6 @@
-import * as CI from "@effect-ci/ci"
-import * as Discord from "@effect-ci/ci/discord"
-import * as Slack from "@effect-ci/ci/slack"
+import * as CI from "effect-ci"
+import * as Discord from "effect-ci/discord"
+import * as Slack from "effect-ci/slack"
 
 export const lint = CI.step("lint", function* () {
   const source = yield* CI.Source

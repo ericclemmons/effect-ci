@@ -45,7 +45,7 @@ rerunning `test` also reruns `build`:
 
 ## Plan a rerun
 
-The runtime's `planRerun` (from `@effect-ci/ci/internal`, which hosts use)
+The runtime's `planRerun` (from `effect-ci/internal`, which hosts use)
 takes a workflow plan and the actions to rerun. It returns the actions to
 execute again and the actions to reuse. The example's test checks each case
 above:

@@ -1,4 +1,4 @@
-import * as CI from "@effect-ci/ci"
+import * as CI from "effect-ci"
 import { inputEvidenceCheckCache } from "@effect-ci/github"
 
 import * as actions from "./actions.ts"

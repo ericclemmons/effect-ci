@@ -8,7 +8,7 @@
     "test": "node --test .agents/ci/tests/*.test.ts"
   },
   "dependencies": {
-    "@effect-ci/ci": "workspace:*",
+    "effect-ci": "latest",
     "@effect-ci/github": "workspace:*",
     "effect": "4.2.1"
   },

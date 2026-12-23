@@ -1,5 +1,8 @@
 # Run one test suite across several jobs
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 > How do I split one test suite across jobs without running any test twice?
 
 ```mermaid

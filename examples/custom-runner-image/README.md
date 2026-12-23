@@ -1,5 +1,8 @@
 # Preinstall tools for every CI run
 
+> [!NOTE]
+> Runs inside this repository only: `@effect-ci/cloudflare` is not on npm.
+
 Bake tools into the runner image instead of installing them on every run.
 
 This changes the image every run starts in. To give one workflow its own image
