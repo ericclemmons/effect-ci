@@ -1213,7 +1213,10 @@ export const changedInput = (root: string, record: Pick<TraceRecord, "files" | "
   const own = new Set([...Object.keys(record.outputs), ...record.folders ?? []])
   for (const [path, names] of Object.entries(record.dirs)) {
     const others = (list: ReadonlyArray<string> | null) => list?.filter(name => !own.has(path ? `${path}/${name}` : name)).join("\0")
-    if (others(listing(root, path)) !== others(names)) return `${path}/`
+    if (others(listing(root, path)) === others(names)) continue
+    // The checkout itself has no name to show: what came or went in it.
+    const now = path === "" ? listing(root, path) ?? [] : [], before = path === "" ? names ?? [] : []
+    return [...now.filter(name => !before.includes(name)), ...before.filter(name => !now.includes(name))].find(name => !own.has(name)) ?? `${path}/`
   }
   return record.installed && changedInstall(root, record.installed)
 }

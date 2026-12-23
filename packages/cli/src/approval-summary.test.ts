@@ -63,6 +63,13 @@ test("the agent hint, a pushed run's prompt and its answer line need no summary"
   assert.equal(pushApprovalText({ ...approval, detailsUrl }), `⏸ Approval requested: Ship it?\n  Answer: ${detailsUrl}\n`)
 })
 
+test("the command that answers a run is only made of plain names", () => {
+  const event = { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: "run-1" }
+  assert.equal(CIInternal.approvalEventLines(event)[1], "   cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name my-host --instance-id run-1")
+  for (const forged of ["", "x; rm -rf .", "$(id)", "a b", "--body", "x\n", undefined, 1])
+    for (const name of Object.keys(event)) assert.deepEqual(CIInternal.approvalEventLines({ ...event, [name]: forged as string }), [], `${name}: ${forged}`)
+})
+
 test("an answered approval says so in the run's output: approved, or rejected without a failure footer", () => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-approval-line-"))
   try {

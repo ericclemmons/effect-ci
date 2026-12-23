@@ -4,7 +4,7 @@ import test from "node:test"
 import * as CI from "@effect-ci/ci"
 import { machineFacts, machineScript } from "./machine-facts.ts"
 import { projectInstall } from "../../../apps/effect-ci/src/standalone-program.ts"
-import { execLine, setupSpans, shownLine, timedSetup } from "./setup-times.ts"
+import { execLine, insideSpans, setupSpans, shownLine, shownScript, timedSetup } from "./setup-times.ts"
 
 // GNU `date`, for a Mac: each call is a second after the last.
 const date = `echo 1700000000 > "$CLOCK"; date() { now=$(( $(cat "$CLOCK") + 1 )); echo "$now" > "$CLOCK"; echo "\${1#+}" | sed "s/%s%3N/\${now}000/"; }`
@@ -46,4 +46,10 @@ test("a project's own command is the line the run's output shows, without a secr
   assert.equal(shownLine("pnpm run build", redact), "$ pnpm run build")
   assert.equal(shownLine("curl -H 'authorization: SECRET-VALUE' https://example.invalid\necho two", redact), "$ curl -H 'authorization: [redacted]' https://example.invalid …")
   assert.ok(!shownLine(`${"x".repeat(195)}SECRET-VALUE`, redact).includes("SECRET"), "cut only after it is redacted")
+})
+
+test("a command's script comes with its times on the host's clock, and without secrets", () => {
+  const line = JSON.stringify(["$ pnpm build", 1_700_000_000_100, 1_700_000_000_900, "build", { text: "a hunter2 && cd x", file: "package.json", parts: [{ name: "a hunter2", start: 1_700_000_000_200, end: 1_700_000_000_300 }, { name: "cd x" }] }])
+  const [span] = insideSpans(["1700000001000", line], 1_700_000_002_000), hide = (text: string) => text.replaceAll("hunter2", "[REDACTED]")
+  assert.deepEqual(shownScript(span!.script!, hide), { text: "a [REDACTED] && cd x", file: "package.json", parts: [{ name: "a [REDACTED]", start: 1_700_000_001_200, end: 1_700_000_001_300 }, { name: "cd x" }] })
 })

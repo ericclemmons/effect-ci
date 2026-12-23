@@ -201,6 +201,17 @@ export const undoVariable = "EFFECT_CI_UNDO"
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
 
+/** The Workflow event that answers a waiting run: what `cf`, with a person's own Cloudflare sign-in, sends for them. */
+export interface ApprovalEvent { readonly type: string; readonly workflow: string; readonly instance: string }
+/** What a push that can't ask says to who reads it, mostly an agent: a person decides, and how to pass on their yes.
+ * Nothing for a value that isn't a plain name: the command is there to be copied into a shell. */
+export const approvalEventLines = (event: ApprovalEvent | undefined): ReadonlyArray<string> =>
+  !event || ![event.type, event.workflow, event.instance].every(name => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) ? [] : [
+    "🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:",
+    `   cf workflows instances events send ${event.type} --workflow-name ${event.workflow} --instance-id ${event.instance}`,
+    "   Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.",
+  ]
+
 /** The names of the host images a run builds, each cut from a SHA-256: a project's `CI.image`, and its
  * dependency image. Who makes a name and who recognizes one (`isHostImageName`) both read them here. */
 const hostImageDigits = { image: 12, dependencies: 40 } as const
@@ -352,8 +363,14 @@ export type Why =
 const calls = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/calls")] ??= {}) as { write?: (line: string) => void; why?: (stepId: string, why: Why) => void; notKept?: (stepId: string, reason: string) => void }
 /** Beside a file the host already reads them from. */
 export const recordCalls = (write: (line: string) => void) => { const before = calls.write; calls.write = before ? line => { before(line); write(line) } : write }
-/** One call's name, time and step, never its output. `name` holds no secret: the caller has redacted it. */
-export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId])])}\n`) }
+/** One command of a script, as it is written there. Without a time: too short to be seen, never started, or not told apart. */
+export interface ScriptPart { readonly name: string; readonly start?: number; readonly end?: number }
+/** What a call's command runs: the script's text, the file it is in (none: the command itself is the script), and its commands, if there are several. */
+export interface CallScript { readonly text: string; readonly file?: string; readonly parts?: ReadonlyArray<ScriptPart> }
+/** Whether anyone reads the calls: following a command's processes is only for them. */
+export const callsRead = () => calls.write !== undefined
+/** One call's name, time and step, never its output. `name` and `script` hold no secret: the caller has redacted them. */
+export const recordCall = (name: string, start: number, end = Date.now(), stepId?: string, script?: CallScript) => { calls.write?.(`${JSON.stringify([name, Math.round(start), Math.round(end), ...(stepId === undefined ? [] : [stepId]), ...(script && stepId !== undefined ? [script] : [])])}\n`) }
 export const recordWhys = (why: (stepId: string, why: Why) => void) => { calls.why = why }
 export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why) }
 /** A step passed and its pass can't be reused: why, for the next run that asks. */

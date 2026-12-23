@@ -166,6 +166,34 @@ export const gitPackKey = async (repository: string, { wants, haves = [], shallo
   return `${repository}:${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
+/** A whole answer's lines as bytes, in order (`""` for a flush, a delimiter and the like); undefined unless it ends with a flush. */
+const wholeAnswer = (bytes: Uint8Array): ReadonlyArray<Uint8Array> | undefined => {
+  const lines: Uint8Array[] = []
+  for (let at = 0, last = -1; ; ) {
+    if (at === bytes.length) return last === 0 ? lines : undefined
+    const head = new TextDecoder().decode(bytes.subarray(at, at + 4))
+    if (!/^[0-9a-f]{4}$/.test(head)) return undefined
+    const length = last = Number.parseInt(head, 16)
+    if (length === 3 || at + Math.max(length, 4) > bytes.length) return undefined
+    lines.push(bytes.subarray(at + 4, at + Math.max(length, 4)))
+    at += Math.max(length, 4)
+  }
+}
+const says = (line: Uint8Array) => line.length > 64 ? "" : new TextDecoder().decode(line).replace(/\n$/, "")
+
+/** Whether every check may read this answer from the store: a fetch's holds a whole pack and no error (Git sends its errors as a
+ * 200 too), the capabilities are v2's. Anything else goes to the Git that asked, and the next one asks again. */
+const worthKeeping = (answer: Uint8Array, kind: "pack" | "capabilities"): boolean => {
+  const lines = wholeAnswer(answer)
+  if (!lines) return false
+  if (kind === "capabilities") return lines.some(line => says(line) === "version 2")
+  // With `sideband-all` every line has its band in front; without, only the pack's.
+  const packfile = lines.findIndex(line => /^\x01?packfile$/.test(says(line)))
+  if (packfile < 0 || lines.some(line => line[0] === 3)) return false
+  const data = lines.slice(packfile + 1).find(line => line[0] === 1)
+  return data !== undefined && new TextDecoder().decode(data.subarray(1, 5)) === "PACK"
+}
+
 /** Protocol v2's advertisement is the server's capabilities, not refs: one per repository. */
 export const gitCapabilitiesKey = (repository: string): string => `${repository}:capabilities-v2`
 
@@ -214,7 +242,7 @@ export async function gitCheckoutRequest(
     }
     if (key) {
       const pack = await response.arrayBuffer().then(bytes => new Uint8Array(bytes), async error => { await release(); throw error })
-      await cache!.put(key, pack).catch(release)
+      await (worthKeeping(pack, wants ? "pack" : "capabilities") ? cache!.put(key, pack).catch(release) : release())
       return new Response(pack, { headers: { "content-type": type, "cache-control": "no-store" } })
     }
     return new Response(response.body, { headers: { "content-type": type, "cache-control": "no-store" } })
@@ -245,13 +273,15 @@ export async function prefetchCheckout(
   if (!missing.length) return
   const root = `http://${gitCheckoutHost}/${checkoutRepositoryPath(repository)}`
   const drain = (request: Request) => gitCheckoutRequest(request, repository, token, upstream, cache).then(response => response.arrayBuffer())
-  await Promise.all([
+  // Until the last one ended, also when another failed: the caller's token goes after this.
+  const ended = await Promise.allSettled([
     drain(new Request(`${root}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } })),
     ...missing.map(fetch => drain(new Request(`${root}/git-upload-pack`, {
       method: "POST", headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
       body: canonicalFetch(fetch),
     }))),
   ])
+  for (const each of ended) if (each.status === "rejected") throw each.reason
 }
 
 /** What a checkout's Git asks for: the host's images run a Git that sends `sideband-all` to
@@ -262,6 +292,10 @@ const checkoutFetch = (revision: string): ExactFetch => ({ wants: [revision], si
  * after it, in one round (git 2.47, 2.54). Both framings: a delta is small (32-636 KiB). */
 const checkoutDelta = (revision: string, baseline: string, sidebandAll: boolean): ExactFetch =>
   ({ wants: [revision], haves: [baseline], shallows: [baseline], deepen: false, done: false, sidebandAll })
+
+/** Where what came after `baseline` is stored, in both framings. */
+export const checkoutDeltaKeys = (repository: string, revision: string, baseline: string) =>
+  Promise.all([true, false].map(sidebandAll => gitPackKey(repository, checkoutDelta(revision, baseline, sidebandAll))))
 
 /** The depth-1 pack key a checkout of `revision` reads (the form `prefetchCheckout` fills). */
 export const checkoutPackKey = (repository: string, revision: string) => gitPackKey(repository, checkoutFetch(revision))

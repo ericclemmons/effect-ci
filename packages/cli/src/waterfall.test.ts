@@ -41,10 +41,13 @@ export default CI.on(["Push"], ship)\n`)
   const profile = ci("profile").stdout
   assert.match(profile, /^ci run · /); assert.match(profile, /^lint ran: src\/a\.txt changed$/m); assert.match(profile, /build +exec +\$ sleep 1; cat src\/a\.txt/); assert.match(profile, /^CI total: \d+\.\d\d s, not covered: /m)
 
+  // What is in a command, each with its own time.
+  assert.match(profile, /^ +\d+\.\d\d +(0\.[89]\d|1\.[0-2]\d) +sleep 1 +█+$/m)
+
   // One step: its calls and those of the steps it needed. Reused, it is the run that did the work. It has a commit's name too.
   git("branch", "test")
   const build = ci("profile", "build").stdout
-  assert.match(build, /^build · ci run · /); assert.match(build, / install +(mac|exec) /); assert.ok(!/ (ci|ship) +(mac|exec) /.test(build), build); assert.match(build, /^Total: \d+\.\d\d s/m)
+  assert.match(build, /^build · ci run · /); assert.match(build, / install +(effect-ci|exec) /); assert.ok(!/ (ci|ship) +(effect-ci|exec) /.test(build), build); assert.match(build, /^Total: \d+\.\d\d s/m)
   assert.match(ci("profile", "test").stdout, /^test reused from (r-\w+) · \d\.\d s then\ntest · ci run · .* · \1\n/)
   assert.equal(ci("profile", "tell").stdout, "tell hasn't run here yet: ci run tell\n")
 

@@ -81,10 +81,10 @@ failed one `× <step>  <time>  failed`.
   "steps": [
     { "id": "test", "status": "ran", "durationMs": 963,
       "why": { "reason": "inputs-changed", "files": ["src/b.ts"], "fileCount": 1 },
-      "timeMs": { "exec": 951, "notCovered": 12 } },
+      "timeMs": { "exec": 951, "effectCi": 9, "notCovered": 3 } },
     { "id": "build", "status": "ran", "durationMs": 1448,
       "why": { "reason": "dependency-ran", "step": "test" },
-      "timeMs": { "exec": 1426, "notCovered": 22 } }
+      "timeMs": { "exec": 1426, "effectCi": 15, "notCovered": 7 } }
   ],
   "more": "ci profile r-89147173 --format=json"
 }
@@ -99,11 +99,13 @@ failed one `× <step>  <time>  failed`.
   `not-reusable` (`name`: why its last pass doesn't count), `always` (`name`: what for, where effect-ci runs it itself), `forced`, `waits-for` (it didn't run),
   `asks-approval` (a host starts a step with an approval each time, to ask), `no-earlier-pass` (a host knows of no pass this check may reuse),
   or `replaced` (a newer commit's run cancelled it). Without a `why`, nothing recorded one.
-- `timeMs` is where a step's time went: its commands (`exec`), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
+- `timeMs` is where a step's time went: its commands (`exec`), effect-ci's own work for it (`effectCi`: comparing and recording what it read), and what no call covers (`notCovered`). On a host: `waiting` for a free Container, `machine` (its start, checkout and install), `exec`.
 - `ci push` and `ci merge` give the same, with `branch`, `revision`, the run's `url`, `containers`, and two totals that are never one
   sum: `pushMs` until the host had the code, `ciMs` from then. `run.earlier`: nothing ran, that run answered (`run.why`, such as `already passed on feature`, or `only the commit id changed` since `run.commit`). `run.superseded`: its checks were left to a newer commit. `notes`: what the host said about the push.
 - A failed run has `error`, with the command, its exit code and the end of its output.
-- `more` prints the same with every call and its time.
+- `more` prints the same with every call and its time. A command has its `script`: the `text` and `file` of the `package.json` script it runs, and `parts`,
+  the commands in it joined by `&&`, `||` or `;`, as they are written there. A part has `startMs` and `endMs` when its process was seen: not one the shell runs itself (`cd`),
+  that took a few milliseconds, or that never started. A script with a pipe, a subshell or a loop has no `parts`.
 
 </details>
 
@@ -467,11 +469,18 @@ a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
-Scripts send the same event, or `POST {"decision":"approved"}` or
-`{"decision":"rejected"}` to the host's address that `ci push --format=json` prints:
+Without a terminal, as when an agent pushes, the push says how to pass on a person's yes.
+`cf` needs their Cloudflare sign-in:
 
-```sh
-cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+```console
+$ git push
+…
+remote: effect-ci: ⏸ Approval requested: Ship it?
+remote: effect-ci:   Lint and build passed.
+remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
+remote: effect-ci:   🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:
+remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run>
+remote: effect-ci:      Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,
@@ -593,7 +602,7 @@ the account and the most a project can get.
 | `ci login [url]` | Sign in to your host and make `ci git-credential` Git's helper for it. Given a URL in a project without a host, it adds that host as the `cloudflare` remote. |
 | `ci push [--to <remote>]` | Push `HEAD` to your host and follow its run. |
 | `ci merge [-m <message>] [--into <branch>] [--to <remote>]` | Squash this branch onto the default branch, pushing the branch with it. Main moves only if its checks pass. |
-| `ci profile [<run or commit>]` | Show where CI's time went: every call, and the time none of them covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
+| `ci profile [<run or commit>]` | Show where CI's time went: every call, the commands inside a script with their times, and the time no call covers. Without a run, the last `ci run` or push from this checkout, whichever was later. It runs nothing. A run is its id or the URL `ci push` prints; the last 20 local runs are kept in `.effect-ci`, their names and times only. |
 | `ci profile [<run or commit>] <step>` | The same for one step, by the name `ci run` gives it: the last run or `ci push` here that had it, with its calls and, for a local run, those of the steps it needed. It never runs anything. A reused step shows the run that did the work. A step comes before a commit of the same name. |
 | `ci profile <run> <after run>` | Compare two runs' phases before → after. |
 | `ci profile <run>... --budgets` | Fail when the runs' median time in a phase is over its budget in `.agents/budgets.json`, or when a plan that should need no Container used one. Give three runs, so one cold Container fails nothing. `ci push` prints the same lines after a push without failing it. |

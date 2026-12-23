@@ -5,7 +5,7 @@ import type { HostStep } from "@effect-ci/app/run-steps"
 import { randomUUID } from "node:crypto"
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { Timeline, TimelineRow, Where } from "./profile.ts"
+import type { Timeline, TimelineRow, TimelineScript, Where } from "./profile.ts"
 
 /** Why a step ran. Undefined where nothing knows for certain. */
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
@@ -70,7 +70,9 @@ export interface EndedRun {
   /** Each call's step; none for what `ci` did for the whole run. */
   readonly calls: ReadonlyArray<{ readonly step?: string; readonly name: string; readonly startMs: number; readonly endMs: number
     /** On a host: where the time is spent. */
-    readonly where?: Where }>
+    readonly where?: Where
+    /** What a command of the project runs. */
+    readonly script?: TimelineScript }>
 }
 
 /** One local run, kept for `ci profile`. */
@@ -133,8 +135,9 @@ export const followRun = (command: string, forced: boolean) => {
   const statuses = new Map<string, { status: CI.PlanNode["status"]; queued?: number; started?: number; ended?: number }>()
   const calls: Array<RunRecord["calls"][number]> = [], whys = new Map<string, CIInternal.Why>(), notKept = new Map<string, string>()
   CIInternal.recordCalls(line => {
-    const [name, start, end, step] = JSON.parse(line) as [string, number, number, string?]
-    calls.push({ ...(step === undefined ? {} : { step }), name, startMs: since(start), endMs: since(end) })
+    const [name, start, end, step, script] = JSON.parse(line) as [string, number, number, string?, CIInternal.CallScript?]
+    calls.push({ ...(step === undefined ? {} : { step }), name, startMs: since(start), endMs: since(end), ...(script ? { script: { ...script,
+      ...(script.parts ? { parts: script.parts.map(part => ({ name: part.name, ...(part.start === undefined ? {} : { startMs: since(part.start), endMs: since(part.end!) }) })) } : {}) } } : {}) })
   })
   // What decided first: a later part of the same step may differ in something else. Its count comes when it has passed.
   CIInternal.recordWhys((step, why) => { const known = whys.get(step); if (!known || known.reason === "no-earlier-pass" || known.reason === "inputs-changed" && why.reason === known.reason && why.files[0] === known.files[0]) whys.set(step, why) })
@@ -207,7 +210,7 @@ const reaches = (plan: CI.WorkflowPlan, from: string, to: string, seen = new Set
 
 /** A kept run as `ci profile` draws it: every call, and what none of them covers. */
 export const localTimeline = (run: Pick<RunRecord, "id" | "totalMs" | "calls">): Timeline => {
-  const rows: TimelineRow[] = run.calls.map(({ step, name, startMs, endMs }) => ({ runId: run.id, lane: step ?? "ci", where: name.startsWith("$ ") ? "exec" : "mac", name, startMs, endMs }))
+  const rows: TimelineRow[] = run.calls.map(({ step, name, startMs, endMs, script }) => ({ runId: run.id, ...(script ? { script } : {}), lane: step ?? "ci", where: name.startsWith("$ ") ? "exec" : "mac", name, startMs, endMs }))
   const gaps: TimelineRow[] = []
   let at = 0
   for (const { startMs, endMs } of [...rows].sort((a, b) => a.startMs - b.startMs)) {
@@ -242,7 +245,8 @@ const timeOf = (run: EndedRun, step: StepTime) => {
     const { waitMs, machineMs } = step
     return { ...(waitMs === undefined ? {} : { waiting: waitMs }), ...(machineMs === undefined ? {} : { machine: machineMs }), exec: Math.max(0, step.durationMs! - (waitMs ?? 0) - (machineMs ?? 0)) }
   }
-  const own = localTimeline({ id: "", totalMs: step.startMs! + step.durationMs!, calls: [{ name: "", startMs: 0, endMs: step.startMs! }, ...run.calls.filter(call => call.step === step.id && call.name.startsWith("$ "))] })
-  const exec = step.durationMs! - Math.min(step.durationMs!, own.uncoveredMs)
-  return { exec, notCovered: step.durationMs! - exec }
+  // Its own commands, then those and what effect-ci itself did for it.
+  const covered = (calls: EndedRun["calls"]) => step.durationMs! - Math.min(step.durationMs!, localTimeline({ id: "", totalMs: step.startMs! + step.durationMs!, calls: [{ name: "", startMs: 0, endMs: step.startMs! }, ...calls] }).uncoveredMs)
+  const calls = run.calls.filter(call => call.step === step.id), exec = covered(calls.filter(call => call.name.startsWith("$ "))), all = covered(calls)
+  return { exec, effectCi: all - exec, notCovered: step.durationMs! - all }
 }
