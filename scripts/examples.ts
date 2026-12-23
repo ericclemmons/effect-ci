@@ -33,6 +33,8 @@ interface Then {
   readonly what: string
   /** A commit that changes this file, or the first in this folder with that text. */
   readonly edit?: readonly [file: string, from: string, to: string]
+  /** Files it adds in the same commit. */
+  readonly adds?: Readonly<Record<string, string>>
   /** The answer to its approvals. */
   readonly no?: true
   readonly fails?: true
@@ -55,9 +57,27 @@ interface Example {
   readonly reruns?: string
 }
 
+/** The build, then a deploy that fails when the app isn't there, or a source map is. */
+const shipsWithoutMaps = `import * as CI from "effect-ci"
+
+export const build = CI.step("build", function* () {
+  return yield* (yield* CI.workspace).exec("pnpm run build")
+})
+
+export const deploy = CI.step("deploy", function* () {
+  const app = yield* build
+  yield* app.exec("test -f .cloudflare/output/v1/workers/default/bundle/index.js")
+  yield* app.exec("test -z \\"$(find .cloudflare/output -name '*.map')\\"")
+})
+
+export default CI.on({ Push: () => deploy, MergeQueue: () => deploy })
+`
+
 const examples: Readonly<Record<string, Example>> = {
   "zero-config": { names: ["lint", "test", "build"] },
-  "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true }] },
+  "vite-react-cloudflare": { names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true },
+    { what: "the deploy never sees the source maps the build deleted", edit: ["package.json", "vp build", "vp build --sourcemap && find .cloudflare/output -name '*.map' -print -delete"], adds: { ".agents/ci.ts": shipsWithoutMaps }, prints: "index.js.map" },
+    { what: "nor when only the deploy changed", edit: [".agents", "bundle/index.js", "bundle/index.js -a -d .cloudflare/output"] }] },
   "turborepo-cache": {},
   "turbo-ci": { reruns: "Turborepo reads Git's own files, so a new commit looks like a change to it", then: [{ what: "one source change reruns the check", edit: ["app/packages/core/src/index.ts", "", "export const changed = true\n"], checks: ["Turbo CI"] }] },
   "node-npm": {},
@@ -264,7 +284,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
   writeFileSync(join(origin, "README.md"), "\nOne more line.\n", { flag: "a" })
   git("add", "README.md"); git("commit", "-qm", "readme")
   for (const on of ["branch", "queue", "main"] as const) await add(`readme, ${on}`, on, { any: true })
-  for (const { what, edit, settles, ...expected } of example.then ?? []) {
+  for (const { what, edit, adds = {}, settles, ...expected } of example.then ?? []) {
     const change = (again = "") => {
       if (!edit) return
       const [path, from, to] = edit
@@ -272,6 +292,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
       if (file === undefined) throw new Error(`${path} has no ${JSON.stringify(from)}`)
       const text = readFileSync(join(origin, file), "utf8")
       writeFileSync(join(origin, file), from ? text.replace(from, () => to) : `${text}${to}${again}`)
+      for (const [added, contents] of Object.entries(adds)) { mkdirSync(dirname(join(origin, added)), { recursive: true }); writeFileSync(join(origin, added), contents); git("add", added) }
       git("commit", "-qam", what)
     }
     change()
