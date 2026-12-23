@@ -39,6 +39,12 @@ const project = (body: Body, options: Parameters<typeof CI.step>[2] = {}) => {
 
 test("the earlier yes counts: nothing starts", async () => assert.deepEqual(await started(project(() => asks())), []));
 
+test("a variable it declares gives its code nothing, so nothing starts", async () => assert.deepEqual(await started(project(function* () {
+  yield* CI.env("CLOUDFLARE_API_TOKEN");
+  yield* CI.optional(CI.env("SENTRY_TOKEN"));
+  yield* asks();
+})), []));
+
 const hosts: Readonly<Record<string, Host>> = { "a kept plan, whose text may hold another day": { kept: true }, "a run that is forced": { force: true }, "a yes that no longer counts": { no: true } };
 for (const [what, host] of Object.entries(hosts)) test(`${what} asks`, async () => assert.deepEqual(await started(project(() => asks()), host), ["deploy"]));
 
