@@ -14,7 +14,7 @@
 // sucrase and es-module-lexer, bundled into one ESM module by scripts/plan-sdk.mjs.
 import { parse, transform } from "./ts-strip.generated.js";
 import { planSdkModules, planSdkSpecifiers } from "./plan-sdk.generated.ts";
-import { contextSources, type FailedCheck } from "@effect-ci/ci/internal";
+import { contextSources, scriptChains, setsShell, type FailedCheck } from "@effect-ci/ci/internal";
 import type { CommitEntry } from "./plan-files.ts";
 import type { EventSpec } from "./plan-runtime.ts";
 
@@ -199,14 +199,17 @@ const evaluate = async (options: Parameters<typeof planInIsolate>[0]): Promise<I
     for (const other of ["mts", "js", "mjs"]) if (!("absent" in await read(`.agents/ci.${other}`))) throw new Refused(`its workflow is .agents/ci.${other}`);
     const manifest = JSON.parse(await text("package.json")) as { scripts?: Record<string, string>; dependencies?: object; devDependencies?: object };
     sdkRoots.add("sdk/ci/index.js");
-    project = `const { fromPackageJson } = await import("./sdk/ci/index.js");
-      const inferred = fromPackageJson(${JSON.stringify({ name: (manifest as { name?: string }).name, scripts: manifest.scripts })});
-      const project = { ...inferred.steps, default: inferred.workflow };`;
     if (!goals.length) goals = usualScripts.filter(name => typeof manifest.scripts?.[name] === "string");
     // A script's step is the same whatever vite.config.ts says; only a Vite+ task needs the config loaded.
     // A check whose command loads it fails there when it crashes, with that command's own error.
     if ("vite-plus" in { ...manifest.dependencies, ...manifest.devDependencies } && !(goals.length && goals.every(name => typeof manifest.scripts?.[name] === "string")))
       throw new Refused("it asks for a Vite+ task, and vite.config.ts says which exist once its dependencies are installed");
+    const settings = await Promise.all([".npmrc", "pnpm-workspace.yaml"].map(read));
+    const chains = settings.some(found => !("absent" in found) && (!("file" in found) || setsShell(new TextDecoder().decode(found.file)))) ? undefined
+      : scriptChains(manifest.scripts ?? {}, {}, goals.length ? goals : Object.keys(manifest.scripts ?? {}));
+    project = `const { fromPackageJson } = await import("./sdk/ci/index.js");
+      const inferred = fromPackageJson(${JSON.stringify({ name: (manifest as { name?: string }).name, scripts: manifest.scripts })}, ${JSON.stringify({ chains })});
+      const project = { ...inferred.steps, default: inferred.workflow };`;
   } else {
     let bytes = 0;
     let pending: Array<readonly [string, string | undefined]> = [[entry, undefined]];

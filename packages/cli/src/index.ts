@@ -978,7 +978,7 @@ const projectName = (root: string): string => {
 /** Whether the project's scripts may run in another shell than `sh`. */
 const customShell = (root: string): boolean =>
   Object.keys(process.env).some(name => /^p?npm_config_(script_shell|shell_emulator)$/i.test(name)) ||
-  [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && /script-?shell|shell-?emulator/i.test(readFileSync(file, "utf8")))
+  [join(root, ".npmrc"), join(root, "pnpm-workspace.yaml"), join(homedir(), ".npmrc")].some(file => existsSync(file) && CIInternal.setsShell(readFileSync(file, "utf8")))
 
 /** `asked`: the names a run or a plan was asked for. */
 const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [], runs = false): Program => {
@@ -1020,13 +1020,12 @@ const inferJavaScriptProgram = (root: string, asked: ReadonlyArray<string> = [],
     )
   }
 
-  // A host plans a commit in a sandbox that doesn't know these (plan-isolate.ts): there each one stays one step.
-  const split = !CIInternal.onHost()
   return CI.fromPackageJson(manifest, {
     tasks: tasks.names,
     taskDependencies: tasks.dependencies,
-    ...(split ? { dependencySteps: tasks.known } : {}),
-    ...(split && !customShell(root) ? { chains: CIInternal.scriptChains(manifest.scripts ?? {}, tasks.dependencies, asked.length ? asked : names) } : {}),
+    dependencySteps: tasks.known,
+    // A host's sandbox asks the same of the pushed commit (plan-isolate.ts).
+    ...(!customShell(root) ? { chains: CIInternal.scriptChains(manifest.scripts ?? {}, tasks.dependencies, asked.length ? asked : names) } : {}),
   })
 }
 

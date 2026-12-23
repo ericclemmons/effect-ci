@@ -130,6 +130,21 @@ for (const clean of ["rm -rf out", "node clean.mjs"]) test(`a script that cleans
   }
 })
 
+test("a host's check runs the same graph, inside the host's own trace", { skip: !traceBinary() && "no effect-ci-trace for this platform" }, () => {
+  using at = project(npm)
+  const trace = join(at.root, "../", `${at.root.split("/").at(-1)}.json`)
+  try {
+    const { status, stdout, stderr } = spawnSync(traceBinary()!, [trace, process.execPath, fileURLToPath(new URL("./hosted.ts", import.meta.url)), "run", "deploy", "--format=text"], { cwd: at.root, encoding: "utf8", timeout: 120_000,
+      env: { ...env, AI_AGENT: "", CLAUDECODE: "", EFFECT_CI_REMOTE_URL: "", NO_COLOR: "1", EFFECT_CI_TRACED: "1", EFFECT_CI_NO_LOCAL: "1", EFFECT_CI_HOST_WORKSPACE: "1" } })
+    assert.equal(status, 0, stdout + stderr)
+    assert.equal(stdout.match(/^.*\bbuilt$/gm)?.length, 1, stdout)
+    assert.match(stdout, /deployed 4/)
+    // The host compares what both read.
+    const read = readFileSync(trace, "utf8")
+    for (const file of ["src.txt", "out/length.txt"]) assert.ok(read.includes(join(at.root, file)), file)
+  } finally { rmSync(trace, { force: true }) }
+})
+
 test("a failed first script stops the rest; the rest's exit code is the script's", () => {
   using at = project({ scripts: { bad: "exit 3", stopped: "npm run bad && node deploy.mjs", code: "npm run build && exit 7" } })
   const stopped = at.ci("run", "stopped")

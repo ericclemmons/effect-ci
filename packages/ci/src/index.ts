@@ -4624,8 +4624,9 @@ export const fromPackageJson = <M extends PackageManifest, Task extends string =
         yield* gateReplay
         for (const first of chain.first) yield* steps[first]!
         if (!chain.rest) return workspace
+        if ((yield* currentMode) === "plan") return yield* workspace.exec(chain.rest)
         const root = Trace.cacheRoot(workspace.cwd), { command, file, text } = restCommand(Trace.recordsDirectory(root), name, chain)
-        if ((yield* currentMode) === "execute" && !existsSync(file)) {
+        if (!existsSync(file)) {
           Trace.ensureStateDirectory(root)
           writeFileSync(`${file}.${process.pid}`, text, { mode: 0o755 })
           renameSync(`${file}.${process.pid}`, file)

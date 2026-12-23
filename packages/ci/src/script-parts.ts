@@ -247,6 +247,9 @@ export const scriptChains = (scripts: Readonly<Record<string, string>>, tasks: R
   return chains
 }
 
+/** Whether a package manager's settings (`.npmrc`, `pnpm-workspace.yaml`) may give scripts another shell than `sh`. */
+export const setsShell = (settings: string): boolean => /script-?shell|shell-?emulator/i.test(settings)
+
 const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
 
 /**
