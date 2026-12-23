@@ -66,22 +66,19 @@ const profiled: Record<"failed" | "slow", Lane[]> = {
     { name: "build", steps: [{ label: "gets ready", start: 2.64, end: 3.44, phase: "setup" }, { label: "$ pnpm build", start: 3.44, end: 6.98, phase: "checks" }, { label: "saves what it read", start: 6.98, end: 7.59, phase: "wrapup" }] },
   ],
 }
-// One app, one line changed, then `ci run lint build`. The ⚡ line per step is in main (#1264) and comes with
-// the release after 0.1.316; until then only a preview shows it.
+// One app, one line changed, then `ci run lint build`: real local output of effect-ci 0.1.317, lines left out,
+// bars narrower, as the CLI draws them in a narrow terminal.
+const at = (ms: number, ...lines: (string | { text: string; mark: boolean })[]) => lines.map(line => ({ ...(typeof line === "string" ? { text: line } : line), at: ms }))
+const why = (text: string) => ({ text, mark: true })
 const readmeRun = [
-  { text: '$ echo "one more line" >> README.md', at: 0 }, { text: "$ ci run lint build", at: 700 },
-  ...(preview ? [{ text: "⚡ lint  reused", at: 1500 }, { text: "⚡ build  reused", at: 1600 }] : []),
-  { text: "", at: 1800 }, { text: "✓ passed in 1.1 s                          ran 1 · reused 2", at: 1800 }, { text: "", at: 1800 },
-  { text: "  ⚡ 2 reused  build, lint", at: 1800, mark: true },
-  { text: "  install  0.1 s   █  always runs: checks installed packages", at: 1800 },
+  ...at(0, '$ echo "one more line" >> README.md'), ...at(700, "$ ci run lint build"), ...at(1500, "⚡ lint  reused"), ...at(1600, "⚡ build  reused"),
+  ...at(1800, "", "✓ passed in 1.0 s                          ran 1 · reused 2", "", why("  ⚡ build  reused: inputs unchanged"), why("  ⚡ lint   reused: inputs unchanged"),
+    "  install  0.1 s   █  always runs: checks installed packages"),
 ]
 const sourceRun = [
-  { text: '$ echo "// more" >> src/main.tsx', at: 2600 }, { text: "$ ci run lint build", at: 3300 },
-  { text: "✓ lint  1.2s", at: 5500 }, { text: "✓ build  1.6s", at: 6000 },
-  { text: "", at: 6200 }, { text: "✓ passed in 3.5 s                                     ran 3", at: 6200 }, { text: "", at: 6200 },
-  { text: "  install  0.1 s   █  always runs: checks installed packages", at: 6200 },
-  { text: "  lint     1.2 s        ██████████  src/main.tsx changed", at: 6200, mark: true },
-  { text: "  build    1.6 s          █████████████  ← longest  src/main.tsx changed", at: 6200, mark: true },
+  ...at(2600, '$ echo "// more" >> src/main.tsx'), ...at(3300, "$ ci run lint build"), ...at(5400, "✓ lint  1.1s"), ...at(6000, "✓ build  1.7s"),
+  ...at(6200, "", "✓ passed in 3.1 s                                     ran 3", "", "  install  0.1 s   █  always runs: checks installed packages", why("  lint     1.1 s     ██████  src/main.tsx changed"),
+    why("  build    1.7 s       █████████  ← longest  src/main.tsx changed")),
 ]
 // `ci run build` and its `ci profile`, as an agent reads them (effect-ci 0.1.307, 2026-12-22, fields left out).
 const marked = (word: string, lines: string[]) => lines.map(text => ({ text, mark: text.includes(word) }))
@@ -267,7 +264,7 @@ const eventLights = [
 
 <Section id="automatic-caching" wide title="Change what a check reads, and only that check runs."
   docs={{ label: "Walkthrough: automatic caching", href: "/walkthrough/#4-automatic-caching" }}>
-  <Terminal title="one line each" labels="always" source={{ kind: "recorded", note: "Real local output, effect-ci 0.1.316, commit 3a97468, 2026-12-23, dependencies unchanged; lines left out" }} panes={[
+  <Terminal title="one line each" labels="always" source={{ kind: "recorded", note: "Real local output, effect-ci 0.1.317, commit 95d2873, 2026-12-23, dependencies unchanged; lines left out" }} panes={[
     { label: "A file no check reads", tone: "effect", lines: readmeRun },
     { label: "A file both read", tone: "effect", lines: sourceRun },
   ]} />
