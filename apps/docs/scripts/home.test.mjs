@@ -78,6 +78,8 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   const places = story.map(part => landing.indexOf(part))
   for (const [i, place] of places.entries()) assert.ok(place > (places[i - 1] ?? -1), `${story[i]} comes after ${story[i - 1]}`)
   assert.match(landing, /id="push-errors"[^]*?class="window[^"]*agent-loop[^]*?✗ main was not updated[^]*?✓ main →/, "the agent demo")
+  // How an agent passes on a person's yes isn't confirmed yet: a build that could be published leaves it out.
+  if (process.env.DOCS_PREVIEW !== "1") assert.doesNotMatch(landing, /Approve deploy\?|You approved|the command that passes on/, "no approval by an agent until it is proven")
   assert.match(landing, /id="try-it"[^]*?no server[^]*?npm i -g cf effect-ci[^]*?ci list[^]*?ci run build/i, "try it locally")
   // The feature matrix lists what typical CI leaves to you; every row links to its proof.
   const matrix = landing.slice(landing.indexOf('id="feature-matrix"'), landing.indexOf('id="agents"'))
@@ -102,7 +104,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   assert.doesNotMatch(landing, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
   // One window: the code, the plan with its question, the terminal that waits. Every place that asks answers it.
-  const asks = landing.slice(landing.indexOf('id="ask"'), landing.indexOf('id="agent-output"'))
+  const asks = landing.slice(landing.indexOf('id="ask"'), landing.indexOf('id="waterfall"'))
   assert.match(asks, /class="window[^"]*\bide\b[^>]*data-gate="\d+"/, "the run waits")
   for (const tab of ["file-terminal:ci.ts", "file-terminal:ci.steps.ts", "file-slack:ci.ts", "view:terminal", "view:dashboard", "view:slack", "view:phone"]) assert.ok(asks.includes(`data-tab-for="${tab}"`), tab)
   assert.ok(asks.match(/data-answer="yes"/g).length >= 4, "the terminal, dashboard, Slack and phone each say yes")

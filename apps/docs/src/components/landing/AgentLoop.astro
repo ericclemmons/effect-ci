@@ -1,43 +1,63 @@
 ---
-// The agent experience of a verified push: a chat transcript (it edits, pushes, reads the
-// rejection, fixes, pushes again) beside the real terminal behind it, on one clock. The
-// terminal lines are the walkthrough's real host output (examples/walkthrough/README.md §8).
+// The agent's whole loop in one window, on one clock: the coding app on the left (it edits,
+// checks, pushes, reads the refusal, fixes, asks its person), the terminal behind it on the
+// right. Both sides follow their newest line, so the window keeps its size.
 import Window from "./Window.astro"
 import Term from "./Term.astro"
 import type { Line } from "./lines"
-type Turn = { at: number; who: "you" | "agent" | "tool" | "edit" | "think"; text: string; diff?: string[]; tone?: "err" | "ok" }
+import type { Turn } from "./agent-demo"
 interface Props { title: string; chat: Turn[]; lines: Line[]; source?: import("./Window.astro").Source }
 const { title, chat, lines } = Astro.props
 ---
 <Window title={title} class="agent-loop" light source={Astro.props.source}>
   <div class="pair">
-    <ol class="chat">
-      {chat.map(turn => <li class:list={["turn", turn.who, turn.tone]} data-at={turn.at}>
-        {turn.who === "you" && <b class="by">You</b>}
-        {turn.who === "agent" && <b class="by">Agent</b>}
-        {turn.who === "think" && <span class="dim">{turn.text}</span>}
-        {turn.who === "edit" && <><span class="dim">Edited</span> <code>{turn.text}</code>
-          <pre class="diff">{turn.diff!.map(line => <span class:list={["d", line[0] === "+" ? "add" : "del"]}>{line}</span>)}</pre></>}
-        {turn.who === "tool" && <code class="tool">{turn.text}</code>}
-        {(turn.who === "you" || turn.who === "agent") && <p>{turn.text}</p>}
-      </li>)}
-    </ol>
-    <div class="term"><Term lines={lines} maxHeight="none" /></div>
+    <div class="app" data-pane data-done={chat.at(-1)!.at}>
+      <ol class="chat body">
+        {chat.map(turn => <li class:list={["l", "turn", turn.who, turn.tone]} data-at={turn.at}>
+          {turn.who === "you" && <p>{turn.text}</p>}
+          {turn.who === "agent" && <p>{turn.text}</p>}
+          {turn.who === "edit" && <><span class="dim">Edited</span> <code>{turn.text}</code>
+            <pre class="diff">{turn.diff!.map(line => <span class:list={["d", line[0] === "+" ? "add" : "del"]}>{line}</span>)}</pre></>}
+          {turn.who === "tool" && <code class="tool">{turn.text}</code>}
+          {turn.who === "card" && <div class="ask">
+            <b>{turn.text}</b>
+            <span class="to">my-app, to production</span>
+            <div class="choices">
+              <span class="choice yes">Approve<i class="pointer" data-at={turn.pressed! - 900} data-until={turn.pressed! + 500} aria-hidden="true"><svg viewBox="0 0 20 24" width="20" height="24"><path d="M2 1v18l5-4.6 3.2 7.4 3.4-1.5-3.2-7.3H17z" /></svg></i></span>
+              <span class="choice">Not now</span>
+              <span class="said" data-at={turn.pressed}>✓ You approved</span>
+            </div>
+          </div>}
+        </li>)}
+      </ol>
+    </div>
+    <Term lines={lines} class="behind" />
   </div>
 </Window>
 
 <style>
-  .pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
-  .pair > * { min-width: 0; }
-  .chat { list-style: none; margin: 0; padding: .9rem 1rem; display: grid; align-content: start; gap: .55rem; font: .84rem/1.45 system-ui, -apple-system, sans-serif; color: var(--nb-foreground); background: var(--nb-background); }
+  .pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: 31rem; }
+  .pair > * { min-width: 0; min-height: 0; }
+  .pair :global(.behind .body) { max-height: none; min-height: 0; }
+  .app { display: grid; background: var(--nb-background); }
+  .chat { position: relative; list-style: none; margin: 0; padding: 1rem 1.1rem; display: grid; align-content: start; gap: .65rem; overflow-y: auto; scrollbar-width: thin; font: .88rem/1.45 system-ui, -apple-system, sans-serif; color: var(--nb-foreground); }
   .turn { transition: opacity .25s ease, transform .25s ease; }
   .turn[data-pending] { opacity: 0; transform: translateY(4px); }
-  .by { display: block; font-size: .72rem; color: var(--nb-muted-foreground); }
-  .you p { display: inline-block; padding: .4rem .7rem; border-radius: 12px; background: color-mix(in oklab, var(--nb-foreground) 7%, transparent); }
-  .agent p { margin: 0; }
   .turn p { margin: 0; }
-  .dim { color: var(--nb-muted-foreground); font-style: italic; }
-  .edit .dim { font-style: normal; }
+  .you { justify-self: end; max-width: 85%; }
+  .you p { padding: .5rem .8rem; border-radius: 14px 14px 4px 14px; background: color-mix(in oklab, var(--nb-foreground) 8%, transparent); }
+  .ask { display: grid; gap: .2rem; padding: .9rem 1rem 1rem; border: 1.5px solid #f38020; border-radius: 12px; background: color-mix(in oklab, #f38020 7%, var(--nb-background)); }
+  .ask b { font-size: 1.02rem; }
+  .to { font-size: .82rem; color: var(--nb-muted-foreground); }
+  .choices { position: relative; display: flex; gap: .5rem; margin-top: .6rem; }
+  .choice { position: relative; padding: .4rem .95rem; border-radius: 8px; border: 1px solid var(--nb-border-strong, var(--nb-border)); font-weight: 600; font-size: .85rem; }
+  .yes { border-color: #f38020; background: #f38020; color: #1a0e02; }
+  .said { position: absolute; inset: 0; display: flex; align-items: center; font-weight: 650; background: color-mix(in oklab, #f38020 7%, var(--nb-background)); transition: opacity .2s; }
+  .said[data-pending] { opacity: 0; }
+  .pointer { position: absolute; z-index: 1; right: .1rem; bottom: -.9rem; transition: opacity .2s, transform .5s ease; }
+  .pointer[data-pending] { opacity: 0; transform: translate(3rem, 2rem); }
+  .pointer path { fill: var(--nb-foreground); stroke: var(--nb-background); stroke-width: 1.5; }
+  .dim { color: var(--nb-muted-foreground); }
   code { font: .76rem var(--nb-font-mono, ui-monospace, monospace); }
   code.tool { display: inline-block; padding: .25rem .55rem; border-radius: 6px; border: 1px solid var(--nb-border); background: var(--nb-card, var(--nb-background)); }
   .err code.tool { border-color: color-mix(in oklab, var(--nb-foreground) 30%, transparent); }
@@ -46,7 +66,6 @@ const { title, chat, lines } = Astro.props
   .d { display: block; }
   .add { background: color-mix(in oklab, #f38020 12%, transparent); }
   .del { color: var(--nb-muted-foreground); text-decoration: line-through; }
-  .term { display: grid; background: #0d1015; }
-  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } }
-  @media (prefers-reduced-motion: reduce) { .turn { transition: none; } }
+  @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); grid-template-rows: 24rem 20rem; } }
+  @media (prefers-reduced-motion: reduce) { .turn, .pointer, .said { transition: none; } }
 </style>

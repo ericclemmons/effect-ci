@@ -17,7 +17,7 @@ import AgentLoop from "./AgentLoop.astro"
 import Race from "./Race.astro"
 import { preview } from "./race"
 import OnGitHub from "./OnGitHub.astro"
-import { agentChat, agentPush } from "./agent-demo"
+import { agentChat, agentTerminal } from "./agent-demo"
 import EventLoop from "./EventLoop.astro"
 import Lanes from "./Lanes.astro"
 import { ci, steps } from "./ship"
@@ -268,10 +268,11 @@ const eventRuns = [
 
 <h2 class="chapter" id="agents">Agents first <em>The push is the feedback loop.</em></h2>
 
-<Section id="push-errors" wide title="The push answers. Your agent reads it, fixes it and lands it."
+<Section id="push-errors" wide title="`git push` has CI built in."
   docs={{ label: "Walkthrough: run CI on push", href: "/walkthrough/#7-run-ci-on-push" }}>
-  <AgentLoop title="your agent pushes a type error" chat={agentChat as never} lines={agentPush}
-    source={{ kind: "recorded", note: "One real agent run on a trial host, effect-ci 0.1.303, 2026-12-22; lines left out, waiting shortened" }} />
+  <p slot="pitch">The push says what failed and why, so your agent fixes it and pushes again. Nothing to poll.</p>
+  <AgentLoop title="your agent, from the first check to main" chat={agentChat} lines={agentTerminal}
+    source={{ kind: "illustration", note: "Real output of effect-ci 0.1.303 (2026-12-22), put together into one story and shortened" }} />
 </Section>
 
 <OnGitHub />
@@ -474,7 +475,8 @@ const eventRuns = [
   <p slot="pitch">This run waits for you. Answer it in the terminal, in Cloudflare's dashboard, <a href="/examples/notifications/">in Slack</a> or on your phone.</p>
   <Approvals />
 
-  <div id="agent-output">
+  {/* Until the agent flow's second half is proven and shown to everyone. */}
+  {!preview && <div id="agent-output">
   <Terminal title="the same question, asked two ways" labels="always" source={{ kind: "recorded", note: "Real ci run output, human and agent; lines and fields left out" }} panes={[
     { label: "Human in the loop: a prompt", lines: [
       { text: "$ ci run", at: 0 },
@@ -500,7 +502,7 @@ const eventRuns = [
       { text: "{ \"ok\": true }", at: 3000 },
     ] },
   ]} />
-  </div>
+  </div>}
 </Section>
 
 <Section id="waterfall" wide title="See why it took that long, or why it failed."
