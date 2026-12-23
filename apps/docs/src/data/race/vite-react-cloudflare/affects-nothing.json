@@ -227,7 +227,9 @@
           "kind": "work",
           "detail": "nothing it read changed: the pass of f35a280 (affects-something) counts"
         }
-      ]
+      ],
+      "machineSeconds": 0,
+      "machineHow": "No Container ran: the pass before counted"
     }
   }
 }

@@ -6,7 +6,8 @@ import CloudflareHub from "./CloudflareHub.astro"
 import { less, preview } from "./race"
 const { time, machine, examples } = less()
 const words = ["no", "one", "two", "three", "four", "five"][examples] ?? examples
-const on = `Every step of one pull request on ${words} small example apps, one run each, dependencies unchanged, project image and GitHub's caches ready.${machine === undefined ? "" : " Machine time: how long the machines ran, idle time included for ours. Both have 4 vCPUs; ours 4 GB of memory, GitHub's 16 GB."}`
+const Words = words.toString().replace(/^./, letter => letter.toUpperCase())
+const machines = machine !== undefined || preview
 ---
 <header class="hero">
   <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
@@ -19,11 +20,12 @@ const on = `Every step of one pull request on ${words} small example apps, one r
     <div class="copy">
       <h1>CI for agentic scale</h1>
       <p class="lead">Agents increased <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">CI jobs 25× at Anthropic</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">over 40% of pull requests on GitHub</a>.
-        On {words} small apps, <a href="#race" title={on}>one pull request</a> took Effect CI {time}% less time{machine !== undefined ? ` and ${machine}% less machine time` : preview && <> and <mark>▒▒%</mark> less machine time</>} than GitHub Actions.</p>
+        On {words} small apps, <a href="#race">one pull request</a> took Effect CI {time}% less time{machine !== undefined ? ` and ${machine}% less machine time` : preview && <> and <mark>▒▒%</mark> less machine time</>} than GitHub Actions.</p>
       <div class="cta">
         <a class="primary" href="/walkthrough/">Start the walkthrough</a>
         <a href="/install/">Install Effect CI</a>
       </div>
+      <p class="note">{Words} small examples, one run per step, our project image already built.{machines && " Machine time: how long the machines that ran the checks existed, idle time included. Both have 4 vCPU."}</p>
     </div>
     <div class="host" id="self-host">
       <CloudflareHub />
@@ -33,6 +35,7 @@ const on = `Every step of one pull request on ${words} small example apps, one r
 </header>
 
 <style>
+  .note { margin: 1.1rem 0 0; max-width: 34rem; font-size: .8rem; line-height: 1.5; color: var(--nb-muted-foreground); }
   .hero { padding-top: 1.5rem; }
   .banner { display: flex; align-items: center; gap: .75rem; padding: .7rem 1rem; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: color-mix(in oklab, #f38020 9%, var(--nb-background)); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; font-size: .92rem; line-height: 1.45; }
   .banner:hover { border-color: #f38020; }

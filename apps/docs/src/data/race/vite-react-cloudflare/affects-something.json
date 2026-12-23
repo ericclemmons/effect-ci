@@ -283,7 +283,9 @@
           "how": "ran",
           "kind": "other"
         }
-      ]
+      ],
+      "machineSeconds": 14.2,
+      "machineHow": "Billed Container seconds of this step, start to stop, idle included (Cloudflare's instance list); 4 vCPU, 4 GB; project image already built"
     }
   }
 }

@@ -62,7 +62,7 @@ function names(step: string) { return ({ "open": "open", "affects-something": "s
       <ul>
         <li>{first.source}, {sample ? "" : `effect-ci ${first.versions.effectCi}, `}{first.date.slice(0, 10)}, {sample ? "" : "one real run each, "}dependencies unchanged. GitHub Actions reports whole seconds.</li>
         {results.some(({ runs }) => runs.skipped?.some(({ reason }) => cold.test(reason))) && <li>ci.ts: a new project's first runs, before its image was ready, aren't shown.</li>}
-        {machine && <li>Machine time: GitHub's jobs from start to completion, {machine.github} s together; our billed Container seconds, idle time included, {machine.effectCi} s. Both have 4 vCPUs; ours 4 GB of memory, GitHub's 16 GB.</li>}
+        {machine && <li>Machine time, how long the machines that ran the checks existed, idle time included: GitHub {machine.github} s, ours {machine.effectCi} s. Both have 4 vCPU; ours 4 GB of memory, GitHub's 16 GB. Our project image was already built.</li>}
         {setup.map(text => <li>GitHub Actions: {text}.</li>)}
         {left.map(text => <li>{text}.</li>)}
         <li>GitHub's runs: {results.filter(({ sides }) => sides.github.link).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={sides.github.link}>{names(step)}</a></>)}. Every event of ours: {results.filter(({ sides, step }) => sides.effectCi.link?.includes(step)).map(({ step, sides }, i) => <>{i > 0 && ", "}<a href={`/${sides.effectCi.link}`}>{names(step)}</a></>)}.</li>
