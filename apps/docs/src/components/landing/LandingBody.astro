@@ -190,7 +190,7 @@ const eventNodes = [
   { id: "queue", label: "merge queue", col: 4, row: 0, at: 3200, note: "the checks" },
   { id: "main", label: "deploy", col: 5, row: 0, at: 6200, mark: "▸", note: "main only" },
   { id: "alert", label: "alert", col: 0, row: 1, at: 9200, mark: "!", note: "from your Worker" },
-  { id: "flag", label: preview ? "flag is on" : "flag changed", col: 0, row: 2, at: 13200, mark: "⚑", note: "for everyone" },
+  { id: "flag", label: preview ? "flag is on" : "flag", col: 0, row: 2, at: 13200, mark: "⚑", note: preview ? "for everyone" : "changed" },
   ...(preview ? [{ id: "agent", label: "agent", col: 1, row: 1.5, at: 10200, mark: "▸", note: "changes the code" }]
     : [{ id: "page", label: "page", col: 1, row: 1, at: 10200, mark: "▸" }, { id: "announce", label: "announce", col: 1, row: 2, at: 14200, mark: "▸" }]),
 ]
