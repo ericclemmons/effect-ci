@@ -56,6 +56,23 @@ test("completion waits for inherited descendant output and retains binary bytes"
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test("one command reads back the exit code, the calls and the output, whatever the output starts with", async () => {
+  const root = await mkdtemp(join(tmpdir(), "effect-ci-capture-test-"))
+  const bootIdentity = join(root, "boot"), directory = join(root, "capture")
+  await writeFile(bootIdentity, "fixture-boot")
+  let started = 0
+  try {
+    const result = await capturedCommand({ running: () => true, directory, bootIdentity, retain: true,
+      exec: async argv => (started++, { output: () => shell(argv) }),
+      // A blank line among its calls doesn't end them early.
+      argv: ["sh", "-c", `printf '["one",1,2]\\n\\n["two",2,3]' >"$1/calls"; printf '\\n\\n{"version":1,"exitCode":0}\\n\\n\\377'; exit 4`, "sh", directory] })
+    assert.equal(started, 2, "the command, and what reads it back")
+    assert.equal(result.exitCode, 4)
+    assert.deepEqual(result.calls?.map(({ name }) => name), ["one", "two"])
+    assert.deepEqual(Buffer.from(result.stdout), Buffer.concat([Buffer.from('\n\n{"version":1,"exitCode":0}\n\n'), Buffer.from([255])]))
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test("lost launch acknowledgement reads the original completion without launching again", async () => {
   const root = await mkdtemp(join(tmpdir(), "effect-ci-launch-ack-"))
   const bootIdentity = join(root, "boot"), effects = join(root, "effects")

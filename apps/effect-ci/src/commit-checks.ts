@@ -1,8 +1,10 @@
 // What Effect CI says about each commit the repository browser shows: the run
 // that answers a pushed commit (artifacts-push.ts) and how its checks went.
+import { supersededBy } from "./superseded.ts";
 import { artifactsRunId, queueRunId, queueRunKey, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
+import type { CheckEnd } from "./standalone-program.ts";
 
-export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced";
+export type CheckStatus = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced" | "superseded";
 
 /** A commit that landed later and passed a check first, and its run. */
 export interface ReplacedBy { readonly commit: string; readonly run: string }
@@ -13,8 +15,12 @@ export interface CommitChecks {
   readonly checks: ReadonlyArray<{ readonly name: string; readonly status: CheckStatus }>;
   /** The newest commit that took over one of its checks. */
   readonly replacedBy?: ReplacedBy;
+  /** The newer commit whose run has the checks this one's run was cancelled for. None failed. */
+  readonly supersededBy?: string;
   /** It has no run: nothing its checks read changed since this commit, whose run is `run`. */
   readonly sameAs?: string;
+  /** Why nothing had to run, when it is more than that. */
+  readonly why?: string;
 }
 
 interface RunNode { readonly replacedBy?: ReplacedBy; readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown }
@@ -33,21 +39,28 @@ export const markReplaced = <A>(output: A, by: Readonly<Record<string, string>>,
     return commit ? { ...node, status: "skipped", replacedBy: { commit, run: runOf(commit) } } : node;
   }) };
 };
+/** `output` with where each reused check's pass comes from, and why it counts. */
+export const markReused = <A>(output: A, ends: ReadonlyArray<CheckEnd>): A => {
+  const nodes = (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes;
+  const reused = new Map(ends.flatMap(({ check, result, commit, why }) => result === "reused" && commit ? [[check, { commit, why }]] : []));
+  return nodes && reused.size ? { ...output, nodes: nodes.map(node => reused.has(String(node.id)) ? { ...node, reused: reused.get(String(node.id)) } : node) } : output;
+};
 /** The commit a finished run left a check to. */
 export const replacedBy = (output: unknown): ReplacedBy | undefined =>
   (output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes?.find(node => node.replacedBy)?.replacedBy;
 
 /** A finished run passes only when every required check passed or was skipped (as hosted.mjs reads it). */
-export const commitChecks = (run: string, instance: { readonly status: string; readonly output?: unknown }): CommitChecks => {
+export const commitChecks = (run: string, instance: { readonly status: string; readonly output?: unknown; readonly error?: { readonly message?: unknown } | null }): CommitChecks => {
   const nodes = ((instance.output as { readonly nodes?: ReadonlyArray<RunNode> } | undefined)?.nodes ?? [])
     .filter((node): node is RunNode & { readonly id: string } => typeof node.id === "string" && node.id !== "checkout");
   const checks = nodes.map(node => ({ name: node.id, status: node.replacedBy ? "replaced" as const : nodeStatus(node.status) }));
-  const replaced = replacedBy(instance.output);
+  const replaced = replacedBy(instance.output), superseded = instance.status === "errored" ? supersededBy(instance.error?.message) : undefined;
   const failed = nodes.some((node, index) => node.optional !== true && checks[index]!.status === "failed");
   const status: CheckStatus = instance.status === "complete" ? (failed ? "failed" : replaced ? "replaced" : "passed")
+    : superseded ? "superseded"
     : instance.status === "errored" || instance.status === "terminated" ? "failed"
     : instance.status === "waiting" ? "waiting" : "running";
-  return { run, status, checks, ...(replaced ? { replacedBy: replaced } : {}) };
+  return { run, status, checks, ...(replaced ? { replacedBy: replaced } : {}), ...(superseded ? { supersededBy: superseded } : {}) };
 };
 
 /** Each commit's run, read together; commits without a run are left out. */
@@ -59,7 +72,7 @@ export const commitsChecks = async (workflow: Workflow, index: RunIndex, repo: s
       try { return [commit, await of((await index.runFor(repo, key).catch(() => undefined)) ?? own)]; } catch { /* no run */ }
       const by: AnsweredBy | undefined = await index.answeredBy?.(own).catch(() => undefined);
       // Only a green run answers, also once its record is gone.
-      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), status: "passed", sameAs: by.commit }];
+      if (by) return [commit, { ...await of(by.run).catch(() => ({ run: by.run, checks: [] })), status: "passed", sameAs: by.commit, ...(by.why ? { why: by.why } : {}) }];
     }
     return undefined;
   }));

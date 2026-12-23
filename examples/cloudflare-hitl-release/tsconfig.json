@@ -1,8 +1,0 @@
-{
-  "extends": "../../tsconfig.json",
-  "compilerOptions": {
-    "allowImportingTsExtensions": true,
-    "types": ["@cloudflare/workers-types", "node"]
-  },
-  "include": [".agents/**/*.ts", "src/worker.ts", "cloudflare.config.ts"]
-}

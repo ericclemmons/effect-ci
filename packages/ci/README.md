@@ -18,15 +18,7 @@ decisions and recovery. Sequential `yield*` runs in order;
 ```console
 $ effect-ci run
 …
-CI execution summary: my-worker
-Environment: development
-
-✓ install
-✓ build depends on install
-✓ deploy depends on build
-✓ lint depends on install
-✓ test depends on install
-✓ smoke depends on deploy after lint, test
+✓ passed in <…> s                                               ran 5 · reused 1
 ```
 
 Shared prerequisites run once: `npm ci` runs once for `lint`, `test` and `build`.
@@ -151,7 +143,8 @@ need them.
 | `effect-ci/input-evidence` | `traceRun`, `inputEvidenceCheckCache`: reuse checks by traced inputs |
 | `effect-ci/paths` | `pathPatterns`, `pathFilter`, `pathsMatch`, `pathPrefixes` |
 | `effect-ci/slack` | `Slack.layer({ channel })`: post each run to a Slack channel ([CI.Notifier](./NOTIFIER.md)) |
-| `effect-ci/source-changes` | `SourceComparison`, `SourceChanges`, `makeSourceQueries` |
+| `effect-ci/source-changes` | `isSourceComparison`, `isSourceChanges`, `makeSourceQueries` |
+| `effect-ci/source-schemas` | `SourceComparison`, `SourceChanges`: their Effect Schemas |
 | `effect-ci/task-cache` | `taskCacheProgram`, `taskCachePaths`: discover task-runner cache paths |
 | `effect-ci/vite-plus` | `parseRunPlan`, `cacheLog`: read `vp run` plans |
 

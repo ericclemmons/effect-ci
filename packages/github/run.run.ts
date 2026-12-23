@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
-import type { RuntimeEvent } from "@effect-ci/ci"
+import type { RuntimeEvent, WorkflowPlan } from "@effect-ci/ci"
 import { Reporter } from "@effect-ci/github"
 
 const required = (name: string): string => {
@@ -11,6 +11,31 @@ const required = (name: string): string => {
 
   return value
 }
+
+const runtime = fileURLToPath(new URL("../cli/src/effect-ci.ts", import.meta.url))
+const actions: unknown = JSON.parse(process.env.EFFECT_CI_ACTIONS ?? "[]")
+if (!Array.isArray(actions) || actions.some(name => typeof name !== "string" || !name || name.startsWith("-"))) {
+  throw new Error("EFFECT_CI_ACTIONS must be a JSON array of action names")
+}
+// One of several jobs (EFFECT_CI_GROUP) runs only its actions, but names their checks as the whole workflow
+// does, so a pull request shows the same checks however many jobs ran them.
+const groupName = process.env.EFFECT_CI_GROUP
+const group = groupName && !process.env.DRY_RUN ? await (async () => {
+  const child = spawn(process.execPath, [runtime, "--workflow", required("EFFECT_CI_WORKFLOW"), "plan"], {
+    env: { ...process.env, EFFECT_CI_EVENT_FD: "3" },
+    stdio: ["inherit", "ignore", "inherit", "pipe"],
+  })
+  const exit = new Promise<number | null>((resolve, reject) => child.once("error", reject).once("exit", resolve))
+  let whole: { workflowId: string; plan: WorkflowPlan } | undefined
+  for await (const line of createInterface({ input: child.stdio[3] as Readable })) {
+    const event = JSON.parse(line) as RuntimeEvent
+    if (event.type === "workflow.plan") whole = { workflowId: event.workflowId, plan: event.plan }
+  }
+  const code = await exit
+  if (code !== 0 || !whole) throw new Error(`Effect CI couldn't plan the whole workflow (exit ${code})`)
+  const own = new Set(whole.plan.nodes.filter(node => node.target && actions.includes(node.target)).map(node => node.id))
+  return { name: groupName, workflowId: whole.workflowId, plan: whole.plan, own }
+})() : undefined
 
 const reporter = new Reporter({
   executionEnvironment: process.env.GITHUB_ACTIONS === "true" ? "GitHub Actions" : "Local",
@@ -24,12 +49,8 @@ const reporter = new Reporter({
   ...(process.env.EFFECT_CI_EXTERNAL_ID
     ? { externalId: process.env.EFFECT_CI_EXTERNAL_ID }
     : {}),
+  ...(group ? { group } : {}),
 })
-const runtime = fileURLToPath(new URL("../cli/src/effect-ci.ts", import.meta.url))
-const actions: unknown = JSON.parse(process.env.EFFECT_CI_ACTIONS ?? "[]")
-if (!Array.isArray(actions) || actions.some(name => typeof name !== "string" || !name || name.startsWith("-"))) {
-  throw new Error("EFFECT_CI_ACTIONS must be a JSON array of action names")
-}
 const child = spawn(process.execPath, [
   runtime,
   "--workflow",

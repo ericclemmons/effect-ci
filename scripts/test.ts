@@ -114,6 +114,8 @@ const spawnUnit = (unit: Unit) => new Promise<boolean>(resolve => {
     const seconds = ((Date.now() - started) / 1000).toFixed(1)
     const name = `${unit.file}${unit.part ? ` (part ${unit.part})` : ""}`
     process.stdout.write(status === 0 ? `✔ ${name} ${seconds} s\n` : `✖ ${name} failed (${status}) in ${seconds} s\n`)
+    // A skipped test proved nothing: a green shard names it, and why.
+    if (status === 0) for (const line of output.split("\n")) if (/^\s*﹣ /.test(line) && !line.includes("(TEST_PART ")) process.stdout.write(`  ${line.trim()}\n`)
     if (Number(seconds) > 60 && !recorded.has(unit.file)) notes.push(`${unit.file} took ${seconds} s and has no recorded time, so it counted as ${unknownSeconds} s and ran whole: add it to ${weightsFile} (scripts/test-weigh.ts)`)
     if (status !== 0) failures.push(`── ${name}\n${output.slice(-6000)}`)
     resolve(status === 0)

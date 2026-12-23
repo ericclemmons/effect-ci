@@ -96,6 +96,11 @@ test("CI.env gives a command the commit, and a new one runs it again", { timeout
   assert.match(run("main", { sha: "b" }).output, /sha=\[b{40}\]/)
 })
 
+test("a step with an optional name runs again when somebody sets it, or takes it away", { timeout: 60_000 }, t => {
+  const run = project(t, step('yield* CI.optional(CI.env("MY_TOKEN")); yield* w.exec("cat app.txt")')), set = { extra: { EFFECT_CI_ENV: "MY_TOKEN", MY_TOKEN: "made-up-token" } }
+  assert.deepEqual([{}, {}, set, set, {}].map(options => run("main", options).reused), [false, true, false, true, false])
+})
+
 test("ci.ts can't read them unseen, and is told how to ask", { timeout: 60_000 }, t => {
   const run = project(t, `const main = process.env.GITHUB_REF === "refs/heads/main"\n${step('yield* w.exec(main || process.env["GITHUB_REF"] ? "cat app.txt; echo quick" : "cat app.txt; echo full")')}`)
   for (const branch of ["main", "feature"]) {

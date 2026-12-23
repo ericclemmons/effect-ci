@@ -107,6 +107,12 @@ const firstParentChain = async (reader: ObjectReader, tip: string, base: string,
   return chain.reverse();
 };
 
+/** Whether `commit` is one of `before..after`. */
+export const contains = async (reader: ObjectReader, commit: string, before: string, after: string) => {
+  try { return (await firstParentChain(reader, after, before) ?? []).some(({ hash }) => hash === commit); }
+  catch (error) { if (error instanceof MissingObject) return false; throw error; }
+};
+
 const who = (name: string, email: string, at: number) => `${name.replace(/[<>\n]/g, "")} <${email.replace(/[<>\n]/g, "")}> ${at} +0000`;
 
 const commitBody = (tree: string, parent: string, commit: CommitInfo) => {

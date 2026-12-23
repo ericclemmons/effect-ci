@@ -144,6 +144,8 @@ test("missing, failed or incomplete comparisons run work; cancellation is not a 
     () => { throw Error("provider callback throws") },
     () => Effect.succeed({ status: "known", base: "", head: "", paths: [] } as CI.SourceChanges),
     () => Effect.succeed({ status: "known", base: "a".repeat(40), head: "b".repeat(40), paths: ["../site"] } as CI.SourceChanges),
+    // An empty slot, which `every` would skip.
+    () => Effect.succeed({ status: "known", base: "a".repeat(40), head: "b".repeat(40), paths: Object.assign(Array(2), { 1: "docs/x" }) } as CI.SourceChanges),
   ]) {
     const result = await CI.runPromise(workflow, { output: "silent", source: {
       checkout: Effect.die("provider handles changes"), changes,

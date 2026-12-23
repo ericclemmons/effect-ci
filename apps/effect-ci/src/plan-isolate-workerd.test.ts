@@ -296,6 +296,7 @@ for (const [name, top] of Object.entries({
   "node:os": `import { existsSync } from "node:fs"\nimport { EOL, tmpdir } from "node:os"\nconst more = EOL === "\\n" && tmpdir() === "/tmp" && existsSync("flag" + ".txt")`,
   "an unset variable": `const more = process.env.DEPLOY_ENV === undefined`,
   "GitHub's variables": `const more = process.env.GITHUB_ACTIONS === undefined && process.env.GITHUB_REF === undefined && process.env.EFFECT_CI_EVENT === undefined`,
+  "the constant variables": `const more = process.env.CI === "true" && process.env.TZ === "UTC" && process.env.EFFECT_CI_IMAGE === undefined && process.env.CLOUDFLARE_REGION === undefined`,
   globSync: `import { globSync } from "node:fs"\nconst more = globSync("**/fl?g" + ".txt").includes("flag" + ".txt") && globSync("*").join() === "flag" + ".txt"`,
   "a folder's order": `import { readdirSync } from "node:fs"\nconst more = readdirSync(".").join() === ".agents,.git,flag" + ".txt"`,
   "performance": `const more = performance.timeOrigin > 1.7e12 && performance.now() < 60_000`,
@@ -356,11 +357,11 @@ for (const [name, body, reason] of [
   assert.match(result.refused ?? `planned ${ids(result)}`, reason);
 });
 
-test("a CI.image may set any variable, so reading one there is refused", async () => {
+test("in a CI.image too, a variable nobody passes on isn't set", async () => {
   const { commit, dispose, repo } = history();
   try {
     commit(withTop(`const more = process.env.DEPLOY_ENV === undefined`));
-    assert.match((await plan(repo, { event: push, image: "image-0123456789ab" })).refused ?? "planned", /reads the environment variable DEPLOY_ENV/);
+    assert.equal((await plan(repo, { event: push, image: "image-0123456789ab" })).refused, undefined);
   } finally { dispose(); }
 });
 

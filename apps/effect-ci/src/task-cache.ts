@@ -14,7 +14,8 @@ export interface TaskCacheStore {
 }
 
 /** The one namespace a run of `repo` reads and writes: its own (`run`, its instance). A task's result
- * never counts in another run: an older one would replay a deploy that a revert must run again. */
+ * never counts in another run: an older one would replay a deploy that a revert must run again. The queue takes
+ * passes from other branches' runs because of this (`pushedRunsLike`): sharing results between runs would reopen that. */
 export const taskCacheNamespace = (repo: string, run: string): string => sharedDigest("task-cache", repo, run);
 
 /** A task cache store seen through namespaces: reads from the first of `reads` that has the

@@ -43,11 +43,7 @@ $ effect-ci run
 Version: ImageMagick 7.1.1-43 Q16 x86_64 22550 https://imagemagick.org
 Copyright: (C) 1999 ImageMagick Studio LLC
 
-CI execution summary: effect-ci-system-package-fixture
-Environment: local-container
-
-✓ checkout
-✓ verify imagemagick depends on checkout
+✓ passed in <…> s
 ```
 
 The first run builds `effect-ci/image-<hash>`, named after the Dockerfile's

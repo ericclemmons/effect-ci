@@ -1,8 +1,10 @@
-import type { GitPackCache } from "@effect-ci/cloudflare/git-checkout-proxy";
+import type { GitPackCache, MainBase } from "@effect-ci/cloudflare/git-checkout-proxy";
 import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
 export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
 import { runEventName } from "./deploy-credentials.ts";
+import { answering } from "./answering.ts";
 import { MissingObject, readObject } from "./read-object.ts";
+import type { Calls } from "./timed-calls.ts";
 import type { RemoteWorkflowParameters, WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { artifactsCheckoutRepository } from "../../../packages/cloudflare/src/git-checkout-proxy.ts";
 
@@ -19,7 +21,7 @@ export interface ArtifactsEnvironment {
  * Another commit never borrows its run, even with the same files: a workflow's steps can depend on anything
  * (the ref, the event, the date). A branch's commit starts none when every check would be reused (kept-plan.ts). */
 export interface RunIndex {
-  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run) or `pushedBranchKey(commit)`. */
+  /** `key` is a commit (its push run), `queueRunKey(commit)` (its MergeQueue run), `pushedBranchKey(commit)` or `pushedTreeKey(tree)`. */
   runFor(repo: string, key: string): Promise<string | undefined>;
   setRunFor(repo: string, key: string, instanceId: string): Promise<void>;
   /** Gated branches: each move the host itself made (`before` → `after`), so that move's own pushed
@@ -48,7 +50,9 @@ export interface RunIndex {
   budgetNotice?(): Promise<BudgetNotice>;
 }
 /** A green run, and its commit. */
-export interface AnsweredBy { readonly run: string; readonly commit: string }
+export interface AnsweredBy { readonly run: string; readonly commit: string; /** Why the push started no run, unless it is `nothingChanged`. */ readonly why?: string;
+  /** Only the commit id changed since `commit`: `why` says so. */ readonly sameFiles?: true }
+export const nothingChanged = "checks passed, nothing they read changed", passedInQueue = "already passed in the queue";
 export interface BudgetNotice { readonly refused?: string; readonly lines: ReadonlyArray<string> }
 /** Why no run may start now. A host that can't tell doesn't stop work. */
 export const refusedByBudget = async (index: Pick<RunIndex, "budgetNotice"> | undefined): Promise<BudgetNotice> =>
@@ -109,17 +113,38 @@ export const pushedRuns = async (index: RunIndex, repo: string, revision: string
   return branch ? { branch, runs: [artifactsRunId(repo, revision), ...(again ? [again] : [])] } : undefined;
 };
 
+/** The run index key of the last commit with these files whose branch push the host ran. */
+const pushedTreeKey = (tree: string) => `tree/${tree}`;
+/** `revision`'s files, as Artifacts names them: never as a push, the CLI or a Container says. */
+const treeOf = async (environment: ArtifactsEnvironment, repo: string, revision: string) => {
+  using artifacts = await environment.ARTIFACTS!.get(repo);
+  return (await artifacts.readCommit(revision))?.treeHash;
+};
+/** The host started a run for a push of `revision` to a branch, not the default one. Best effort: without it the queue runs a squash of it again. */
+const pushedTree = async (index: RunIndex | undefined, repo: string, revision: string, asked: Promise<string | undefined>) => {
+  const tree = await asked;
+  if (tree) await index?.setRunFor(repo, pushedTreeKey(tree), revision).catch(() => undefined);
+};
+/** `pushedRuns` of a commit in the queue, or, when it was never pushed to a branch (`ci merge` squashes one into a new commit), of the last one
+ * with the very same files that was. This only finds a commit: its passes are held to the same rules (`pushedResult`). */
+export const pushedRunsLike = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string) => {
+  const own = await pushedRuns(index, repo, revision);
+  if (own) return own;
+  const tree = await treeOf(environment, repo, revision), like = tree && await index.runFor(repo, pushedTreeKey(tree));
+  return like ? await pushedRuns(index, repo, like) : undefined;
+};
+
 /** Keeps the Worker alive for work that nobody waits for (`ctx.waitUntil`). */
 export type Later = (work: Promise<unknown>) => void;
 
 /** The repository's remote and the commit at `ref`, read through the binding.
  * `log` is asked for the full ref and the branch name: the full ref's answer counts first. */
-export const repositoryAt = async (binding: Artifacts, repo: string, ref: string) => {
+export const repositoryAt = (binding: Artifacts, repo: string, ref: string) => answering("repository", async () => {
   using artifacts = await binding.get(repo);
   const [{ remote, defaultBranch }, ...heads] = await Promise.all([artifacts.info(), ...[...new Set([ref, ref.replace(/^refs\/heads\//, "")])].map(ref =>
     artifacts.log({ ref, limit: 1 }).then(commits => commits[0]?.hash, () => undefined))]);
   return { remote, head: heads.find(Boolean), defaultBranch };
-};
+});
 
 /** The commit `branch` is at in Artifacts, or all zeros when it does not exist yet. */
 export const branchHead = async (environment: ArtifactsEnvironment, repo: string, branch: string) =>
@@ -150,13 +175,21 @@ const existingRun = async (workflow: Workflow<WorkflowParameters>, repo: string,
 };
 type ExistingRun = Awaited<ReturnType<typeof existingRun>>;
 
+/** Creates a run, and starts the Containers its push knows it needs beside it, not after it. */
+const createRun = async (workflow: Workflow<WorkflowParameters>, run: { readonly id: string; readonly params: RemoteWorkflowParameters }, earlier: Asked | undefined, based?: Promise<unknown>) => {
+  const created = workflow.create(run);
+  // It may have failed because another start won: only a run that isn't there has no use for them.
+  earlier?.startAhead?.(run.id, { comes: created.then(() => true, () => runState(workflow, run.id).then(Boolean, () => true)), based });
+  await created;
+};
+
 /** The run for one pushed commit: the commit's run unless it failed, or a new run.
  * A failed or stopped run is never reused. */
 const startRun = async (
   workflow: Workflow<WorkflowParameters>, repository: string, ref: string, revision: string,
-  existing: ExistingRun, repo: string, index?: RunIndex, extra: Pick<RemoteWorkflowParameters, "queue"> = {},
+  existing: ExistingRun, repo: string, index: RunIndex | undefined, earlier: Asked | undefined, extra: Pick<RemoteWorkflowParameters, "queue"> = {},
 ): Promise<RunStart> => {
-  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision, ...extra };
+  const params: RemoteWorkflowParameters = { trigger: "remote", repository, ref, revision, ...extra, ...mustRun(earlier) };
   const { own, current, state, finished } = existing;
   const failed = state === "errored" || state === "terminated";
   if (state && !(failed && index)) return { instanceId: current, started: false, ...finished };
@@ -166,9 +199,8 @@ const startRun = async (
   // Best effort: without it, the merge queue runs the commit's checks again.
   if (!extra.queue && ref.startsWith("refs/heads/")) await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
   try {
-    await workflow.create({ id, params });
+    await createRun(workflow, { id, params }, earlier, prefetchRunCheckout(repository, repo, revision));
     console.info("[artifacts-run]", { id, ref });
-    prefetchRunCheckout(repository, repo, revision);
     return { instanceId: id, started: true };
   } catch (error) {
     // An existing instance means another start won.
@@ -187,7 +219,8 @@ interface PackStub {
   pin(): Promise<void>;
   unpin(after: number): Promise<void>;
   swapBase(commit: string): Promise<string | undefined>;
-  base(): Promise<string | undefined>;
+  base(): Promise<MainBase | undefined>;
+  after(kind: "landed" | "pushed", base: string, commit: string, distance: number): Promise<void>;
 }
 
 /** `cloudflare:workers`, as an untyped module: its full types make `.then` infinitely circular (TS5115). */
@@ -197,7 +230,7 @@ const workersModule = (): Promise<unknown> => import("cloudflare:workers");
 const unpinnedBase = 10 * 60_000;
 
 /** With a read token on `repo` and the GitPackStore: `work`, best effort, past the response. */
-const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>) => {
+const withPacks = (label: string, repo: string, work: (packs: (name: string) => PackStub, artifacts: ArtifactsRepo, token: string) => Promise<void>): Promise<void> => {
   const started = Date.now();
   const running = (async () => {
     const workers = await (workersModule() as Promise<{ readonly exports?: unknown; readonly env?: unknown }>).catch(() => undefined);
@@ -212,40 +245,46 @@ const withPacks = (label: string, repo: string, work: (packs: (name: string) => 
     console.info(label, { ms: Date.now() - started });
   })().catch(error => console.warn(label, "failed", String(error)));
   (workersModule() as Promise<{ waitUntil(promise: Promise<unknown>): void }>).then(workers => workers.waitUntil(running), () => undefined);
+  return running;
 };
 
 type ArtifactsRepo = Awaited<ReturnType<Artifacts["get"]>>;
+
+/** The Object that remembers which commit's pack is `repository`'s base, and what is known to come after it. */
+const mainBase = (packs: (name: string) => PackStub, repository: string) => packs(`${repository}:main-base`);
 
 const packCache = (packs: (name: string) => PackStub): GitPackCache => ({
   take: key => packs(key).take(),
   put: async (key, pack) => { await packs(key).put(pack); },
   release: async key => { await packs(key).release(); },
   has: key => packs(key).has(),
+  base: repository => mainBase(packs, repository).base(),
+  pushed: (repository, base, commit, distance) => mainBase(packs, repository).after("pushed", base, commit, distance),
 });
 
-/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline). */
-const firstParents = async (artifacts: ArtifactsRepo, revision: string): Promise<string[]> => {
-  const ancestors: string[] = [];
-  for (let hash = revision; ancestors.length < 20;) {
+/** Up to 20 first parents of `revision`, nearest first (a checkout's baseline), each read only when it is asked for. */
+export async function* firstParents(artifacts: Pick<ArtifactsRepo, "readCommit">, revision: string): AsyncGenerator<string> {
+  for (let hash = revision, back = 0; back < 20; back++) {
     const parent = (await artifacts.readCommit(hash).catch(() => null))?.parents[0];
-    if (!parent) break;
-    ancestors.push(hash = parent);
+    if (!parent) return;
+    yield hash = parent;
   }
-  return ancestors;
-};
+}
 
 /** A started run's commit, filled into the GitPackStore now, before its Workflow even starts its
  * plan's Container: the checks' checkouts read it (~0.5 s) instead of Artifacts (3.2-4.5 s cold).
  * From main's pinned base (or another stored ancestor): only the commits after it, so a push
- * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself. */
-const prefetchRunCheckout = (repository: string, repo: string, revision: string) =>
-  withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
+ * pulls 32-636 KiB, not the 16 MB pack. Best effort: a checkout that misses fetches for itself.
+ * Done once that ancestor is known, and remembered for the checks (GitPackStore): they needn't look for it too. */
+const prefetchRunCheckout = (repository: string, repo: string, revision: string): Promise<void> => new Promise(based =>
+  void withPacks(`[push-prefetch] ${revision.slice(0, 12)}`, repo, async (packs, artifacts, token) => {
     const { prefetchCheckout, checkoutBaseline } = await import("@effect-ci/cloudflare/git-checkout-proxy");
     const cache = packCache(packs);
-    const baseline = await checkoutBaseline(repository, revision, await firstParents(artifacts, revision), cache);
+    const baseline = await checkoutBaseline(repository, revision, firstParents(artifacts, revision), cache);
     console.info("[push-prefetch] baseline", { revision: revision.slice(0, 12), baseline: baseline?.slice(0, 12) });
+    based();
     await prefetchCheckout(repository, revision, token, cache, fetch, baseline);
-  });
+  }).then(based));
 
 /** Main moved to `revision`: its pack becomes the repository's pinned base, the old one goes. */
 const pinBase = (repository: string, repo: string, revision: string) =>
@@ -254,9 +293,10 @@ const pinBase = (repository: string, repo: string, revision: string) =>
     const outcome = await pinMainBase(repository, revision, token, packCache(packs), {
       pin: key => packs(key).pin(),
       unpin: key => packs(key).unpin(unpinnedBase),
-      swap: (base, commit) => packs(`${base}:main-base`).swapBase(commit),
-      current: base => packs(`${base}:main-base`).base(),
-    }, fetch, await firstParents(artifacts, revision));
+      swap: (from, commit) => mainBase(packs, from).swapBase(commit),
+      current: from => mainBase(packs, from).base(),
+      landed: (from, base, commit, distance) => mainBase(packs, from).after("landed", base, commit, distance),
+    }, fetch, firstParents(artifacts, revision));
     console.info("[main-base]", { revision: revision.slice(0, 12), outcome });
   });
 
@@ -294,11 +334,14 @@ export async function dispatchArtifactsPush(
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
   const earlier = existing.state ? undefined : await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
-  if (earlier) return { skipped: `no check would run: ${earlier} answers it` };
+  if (earlier && "run" in earlier) return { skipped: `no check would run: ${earlier.run} answers it` };
   const { refused } = existing.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
-  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index);
+  // Asked while the run starts: the push waits for nothing more.
+  const tree = treeOf(environment, event.source.repoName, event.payload.after).catch(() => undefined);
+  const result = await startRun(workflow, repository, event.payload.ref, event.payload.after, existing, event.source.repoName, index, earlier);
   if ("retry" in result) throw Error(`Could not start the run for ${event.payload.after}`);
+  if (result.started && event.payload.ref !== `refs/heads/${defaultBranch}`) await pushedTree(index, event.source.repoName, event.payload.after, tree);
   return { instanceId: result.instanceId, started: result.started };
 }
 
@@ -387,15 +430,22 @@ export const descends = async (artifacts: ArtifactsRepo, revision: string, ances
     if (hash === ancestor) return true;
     if (seen.has(hash)) continue;
     seen.add(hash);
-    try { queue.push(...(await readObject(`commit ${hash.slice(0, 7)}`, () => artifacts.readCommit(hash).catch(() => null))).parents); }
+    try { queue.push(...(await readObject(`commit ${hash.slice(0, 7)}`, () => answering("commit", () => artifacts.readCommit(hash).catch(() => null)))).parents); }
     catch (error) { if (!(error instanceof MissingObject)) throw error; missing ??= error; }
   }
   if (missing) throw missing;
   return false;
 };
 
+/** The checks a push already asked about, that no earlier pass answers: the run it starts asks about the others only. */
+export type MustRun = Pick<RemoteWorkflowParameters, "mustRun">;
+/** What a push learned that no earlier run answers. `startAhead`: starts the Containers of `mustRun.ahead` for the run `id`
+ * that is being made. They stop if it never `comes`, and check nothing out before `based`. */
+export type Asked = MustRun & { readonly startAhead?: (id: string, run: AheadOf) => void };
+export type AheadOf = { readonly comes: Promise<boolean>; readonly based?: Promise<unknown> | undefined };
+const mustRun = (earlier: Asked | undefined): MustRun => earlier?.mustRun?.checks.length ? { mustRun: earlier.mustRun } : {};
 /** The green run that answers a commit, when no check would run for it (kept-plan.ts): on a branch, in the merge queue (`queue`), or landed. */
-export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | undefined>;
+export type Answered = (parameters: { readonly repository: string; readonly ref: string; readonly revision: string; readonly queue?: { readonly base: string } }) => Promise<AnsweredBy | Asked | undefined>;
 
 /** A pushed branch commit's run, or the earlier one that answers it. */
 export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment, workflow: Workflow<WorkflowParameters>,
@@ -403,11 +453,13 @@ export const startArtifactsBranchRun = async (environment: ArtifactsEnvironment,
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([repositoryAt(binding, repo, ref), existingRun(workflow, repo, revision, index)]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref, revision });
-  if (earlier) {
+  if (earlier && "run" in earlier) {
     await index?.setRunFor(repo, pushedBranchKey(revision), ref.slice("refs/heads/".length)).catch(() => undefined);
-    return { instanceId: earlier.run, started: false, answered: true };
+    return { instanceId: earlier.run, started: false, answered: earlier };
   }
-  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index);
+  const tree = treeOf(environment, repo, revision).catch(() => undefined);
+  const result = await startRun(workflow, at.remote, ref, revision, existing, repo, index, earlier);
+  if ("started" in result && result.started && ref !== `refs/heads/${at.defaultBranch}`) await pushedTree(index, repo, revision, tree);
   return "retry" in result ? undefined : result;
 };
 
@@ -418,8 +470,8 @@ export const startQueueRun = async (environment: ArtifactsEnvironment, workflow:
   const binding = environment.ARTIFACTS!;
   const [at, existing] = await Promise.all([known ?? repositoryAt(binding, repo, `refs/heads/${branch}`), existingRun(workflow, repo, revision, index, "queue")]);
   const earlier = existing.state ? undefined : await answered?.({ repository: at.remote, ref: queueRef(branch, revision), revision, queue: { base: branch } });
-  if (earlier) return { instanceId: earlier.run, started: false, answered: true };
-  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, { queue: { base: branch } });
+  if (earlier && "run" in earlier) return { instanceId: earlier.run, started: false, answered: earlier };
+  const result = await startRun(workflow, at.remote, queueRef(branch, revision), revision, existing, repo, index, earlier, { queue: { base: branch } });
   return "retry" in result ? undefined : result;
 };
 
@@ -430,15 +482,15 @@ export const startLandedRun = async (environment: ArtifactsEnvironment, workflow
   repo: string, branch: string, revision: string, answered?: Answered, known?: { readonly remote: string }) => {
   const id = landedRunId(repo, branch, revision), ref = `refs/heads/${branch}`;
   const { remote } = known ?? await repositoryAt(environment.ARTIFACTS!, repo, ref);
-  const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision };
   const earlier = await answered?.({ repository: remote, ref, revision });
-  if (earlier) {
+  if (earlier && "run" in earlier) {
     pinBase(remote, repo, revision);
     return { instanceId: earlier.run, started: false, answered: earlier };
   }
   try {
+    const params: RemoteWorkflowParameters = { trigger: "remote", repository: remote, ref, revision, ...mustRun(earlier) };
     await index?.startPlan?.(repo, ref, id);
-    await workflow.create({ id, params });
+    await createRun(workflow, { id, params }, earlier);
     console.info("[artifacts-run] landed", { id, branch, revision });
     pinBase(remote, repo, revision);
     retireInstalledSnapshots();
@@ -480,8 +532,8 @@ export const runPhase = async (workflow: Workflow<WorkflowParameters>, instanceI
 /** After a passing run: move `branch` from `base` to `revision` (compare-and-swap). The caller drops the
  * candidate ref (`dropCandidate`) once the branch's own run has started: nothing waits on that. */
 export const landGated = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string,
-  branch: string, base: string, revision: string, later?: Later): Promise<"ok" | "moved" | string> => {
-  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, later);
+  branch: string, base: string, revision: string, later?: Later, calls?: Calls): Promise<"ok" | "moved" | string> => {
+  const moved = await hostUpdateRef(environment, index, repo, branch, base, revision, later, calls);
   // Any refusal while the branch is no longer at `base` means another push landed first.
   if (moved !== "ok" && (await repositoryAt(environment.ARTIFACTS!, repo, `refs/heads/${branch}`).catch(() => undefined))?.head !== base) return "moved";
   // Recorded before anything else: the branch's own run of it asks.
@@ -510,7 +562,7 @@ export const dropRef = async (environment: ArtifactsEnvironment, repo: string, r
 /** Move `branch` as the host, remembering the move so its own pushed event passes through.
  * `later`: the token is revoked after the answer, on a handle that closes only then. */
 const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex | undefined, repo: string, branch: string,
-  before: string, after: string, later?: Later): Promise<"ok" | string> => {
+  before: string, after: string, later?: Later, calls?: Calls): Promise<"ok" | string> => {
   const artifacts = await environment.ARTIFACTS!.get(repo);
   const minted = artifacts.createToken("write", 120);
   // Recorded before the branch can move.
@@ -519,7 +571,8 @@ const hostUpdateRef = async (environment: ArtifactsEnvironment, index: RunIndex 
   try {
     const [{ remote }, write] = await Promise.all([artifacts.info(), minted, recorded])
       .catch(async (error: unknown) => { await recorded.catch(() => undefined); await forget(); throw error; });
-    const moved = await updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+    const move = () => updateRef(remote, write.plaintext, `refs/heads/${branch}`, before, after);
+    const moved = await (calls ? calls.time("worker", "push the landing", move) : move());
     if (moved !== "ok") await forget();
     return moved;
   } finally {
@@ -585,7 +638,7 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
   // Taken back all the same: an unchecked commit never stays on the branch. Pushed again, it runs.
   const { refused } = queued.state ? {} : await refusedByBudget(index);
   if (refused) return { skipped: refused };
-  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, queued, repo, index, { queue: { base: defaultBranch } });
+  const started = await startRun(workflow, repository, queueRef(defaultBranch, after), after, queued, repo, index, undefined, { queue: { base: defaultBranch } });
   if ("retry" in started) throw Error(`Could not start the run for ${after}`);
   console.info("[artifacts-gate] took back a push to an unchecked commit", { repo, branch: defaultBranch, before, base, after, instanceId: started.instanceId });
   return { instanceId: started.instanceId, started: started.started, gated: true };
@@ -597,17 +650,22 @@ const gateRawPush = async (environment: ArtifactsEnvironment, workflow: Workflow
 export const landPendingMerge = async (environment: ArtifactsEnvironment, index: RunIndex, repo: string, revision: string,
   workflow: Workflow<WorkflowParameters> | undefined, run: { readonly queue?: unknown }, answered?: Answered) => {
   if (!run.queue || !environment.ARTIFACTS) return null;
+  // Read before anything moves: once the branch did, its own run (the deploy) starts without asking storage again.
+  const known = await (async () => { using artifacts = await environment.ARTIFACTS!.get(repo); return artifacts.info(); })();
   const pending = await index.takePendingMerge?.(repo, revision);
   if (!pending) return null;
-  let moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
-  if (moved === "moved") {
+  const land = async () => {
+    const moved = await landGated(environment, index, repo, pending.branch, pending.base, revision);
+    if (moved !== "moved") return moved;
     const head = await branchHead(environment, repo, pending.branch);
-    using artifacts = await environment.ARTIFACTS.get(repo);
-    if (head !== zero && head !== revision && await descends(artifacts, revision, head).catch(error => { console.warn("[artifacts-gate] not landed", { repo, revision, error: String(error) }); return false; }))
-      moved = await landGated(environment, index, repo, pending.branch, head, revision);
-  }
+    using artifacts = await environment.ARTIFACTS!.get(repo);
+    if (head === zero || head === revision || !await descends(artifacts, revision, head).catch(error => { console.warn("[artifacts-gate] not landed", { repo, revision, error: String(error) }); return false; })) return moved;
+    return landGated(environment, index, repo, pending.branch, head, revision);
+  };
+  // It still waits to land then: the step's next try finds it.
+  const moved = await land().catch(async (error: unknown) => { await index.setPendingMerge?.(repo, revision, pending); throw error; });
   // It ran as a MergeQueue event; on the branch now, the branch's own run.
-  if (moved === "ok" && workflow) await startLandedRun(environment, workflow, index, repo, pending.branch, revision, answered);
+  if (moved === "ok" && workflow) await startLandedRun(environment, workflow, index, repo, pending.branch, revision, answered, known);
   if (moved === "ok") await dropCandidate(environment, repo, pending.branch, revision);
   console.info("[artifacts-gate] pending merge", { repo, revision, ...pending, moved });
   return { ...pending, revision, moved };

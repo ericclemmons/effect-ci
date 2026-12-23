@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import { traceBinary } from "@effect-ci/ci/trace";
 import * as CIInternal from "@effect-ci/ci/internal";
+import { nameDownloadableRelease } from "../../../scripts/downloadable-release.ts";
 import { plannedSteps } from "./plan.test-support.ts";
 import { answer, run, type Platform } from "./standalone-run.test-support.ts";
 
@@ -60,8 +61,9 @@ const hostOf = (artifacts: Artifacts, more: object, platform: (revision: string)
       object: (name, id) => name === "Branch" ? branch(id) : undefined, tracesPlan: true, ...platform(revision),
     };
     const pushed = { repository: url, ref: "refs/heads/feature", revision };
-    if (await answer(pushed, host)) return "answered";
-    const { started, failure } = await run(pushed, host, `run-${++runs}`);
+    const earlier = await answer(pushed, host);
+    if (earlier && "run" in earlier) return "answered";
+    const { started, failure } = await run({ ...pushed, ...earlier }, host, `run-${++runs}`);
     assert.equal(!!failure, red, String(failure));
     return started.map(name => name.match(/:step=(.*)$/)?.[1] ?? "plan").sort();
   };
@@ -91,10 +93,11 @@ const host = (t: TestContext, { names = [], always = false, secret = false, cont
 };
 const cli = fileURLToPath(new URL("../../../packages/cli/src/effect-ci.ts", import.meta.url));
 /** One of our examples, with no CI file: pushed to a host whose Containers run its real install and checks, traced. */
-const pushes = (t: TestContext, example: string, lock: string) => {
+const pushes = async (t: TestContext, example: string, lock: string) => {
   const { origin, commit, artifacts } = repository(t), machines = new Map<string, string>(), { EFFECT_CI_TRACED: _, ...env } = process.env;
   cpSync(new URL(`../../../examples/${example}`, import.meta.url), origin, { recursive: true, filter: path => !/\/(node_modules|dist|\.agents|\.github)$/.test(path) });
   if (!existsSync(join(origin, ".gitignore"))) writeFileSync(join(origin, ".gitignore"), "node_modules\n.effect-ci\n");
+  await nameDownloadableRelease(origin);
   execFileSync("sh", ["-c", lock], { cwd: origin, stdio: "ignore" });
   /** Container `name`: a folder with `revision` checked out, and the host's CLI. */
   const machine = (revision: string, name: string) => {
@@ -104,6 +107,8 @@ const pushes = (t: TestContext, example: string, lock: string) => {
       machines.set(`${revision} ${name}`, workspace); t.after(() => rmSync(workspace, { recursive: true, force: true }));
       execFileSync("git", ["clone", "-q", origin, directory]); execFileSync("git", ["checkout", "-q", revision], { cwd: directory });
       mkdirSync(join(workspace, "bin")); writeFileSync(join(workspace, "bin/effect-ci"), `#!/bin/sh\nexec node ${cli} "$@"\n`, { mode: 0o755 });
+      // The CLI's own program that sums up what a check read, as each Container has it: a pnpm install reads thousands of files.
+      writeFileSync(join(workspace, "bin/check-reads-main.js"), `import ${JSON.stringify(new URL("../../../packages/cloudflare/src/check-reads-main.ts", import.meta.url).href)}\n`);
     }
     return {
       // The Container's paths and Linux's tools, in this folder.
@@ -120,6 +125,8 @@ const pushes = (t: TestContext, example: string, lock: string) => {
     files: (name, path) => machine(revision, name).readFile(path),
     onLaunch: async (launch, options, name) => {
       const at = machine(revision, name);
+      const installed = launch.before && await at.execute(launch.before.command);
+      if (installed?.exitCode) return installed;
       return launch.supersede ? superseded(options, launch, at) : await at.execute(launch.command);
     } }));
   const change = (path: string, text: string) => commit({ [path]: readFileSync(join(origin, path), "utf8") + text });
@@ -132,7 +139,7 @@ const pushes = (t: TestContext, example: string, lock: string) => {
 const e2e = { skip: !traceBinary() && "no tracer here", timeout: 600_000 };
 
 test("npm scripts and no CI file: an empty commit and a README change start no run", e2e, async t => {
-  const { commit, change, push } = pushes(t, "zero-config", "true");
+  const { commit, change, push } = await pushes(t, "zero-config", "true");
   assert.deepEqual(await push(commit()), ["build", "lint", "plan", "test"]);
   assert.equal(await push(commit()), "answered");
   assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
@@ -144,12 +151,27 @@ test("npm scripts and no CI file: an empty commit and a README change start no r
   assert.notEqual(await push(commit({ ".agents/ci.ts": null })), "answered", "and is gone again");
 });
 
-test("a Vite+ project and no CI file: an empty commit and a README change start no run", e2e, async t => {
-  const { commit, change, push } = pushes(t, "vite-react-cloudflare", "pnpm install --lockfile-only --prefer-offline");
+// Its build runs /bin/ps, whose reads macOS hides, so there the build rightly runs each time. A host's checks run on Linux.
+test("a Vite+ project and no CI file: an empty commit and a README change start no run", { ...e2e, skip: e2e.skip || process.platform === "darwin" && "macOS hides what its build reads" }, async t => {
+  const { commit, change, push } = await pushes(t, "vite-react-cloudflare", "pnpm install --lockfile-only --prefer-offline");
   assert.deepEqual(await push(commit()), ["build", "lint", "plan"]);
   assert.equal(await push(commit()), "answered");
   assert.equal(await push(change("README.md", "\nOne more line.\n")), "answered");
   assert.deepEqual(await push(change("vite.config.ts", "// changed\n")), ["build", "lint", "plan"]);
+});
+
+test("a run plans beside its own first steps, and once", async t => {
+  const { commit, artifacts } = repository(t), { plan } = plannedSteps([{ id: "check-a", target: "check-a", dependencies: [], after: [] }]), revision = commit(files);
+  for (const ref of ["refs/heads/feature", "refs/heads/main"]) {
+    let asked = () => {}, plans = 0;
+    const planning = new Promise<void>(resolve => { asked = resolve; }), late: string[] = [];
+    const LOADER = { load: () => ({ getEntrypoint: () => ({ plan: async () => { plans++; asked(); return { needed: [], refusals: [], planned: JSON.stringify({ plan: { plan } }) }; } }) }) };
+    // Each step waits for the plan: one that must end before the run plans never gets it.
+    const onStep = async (name: string) => { if (await Promise.race([planning, new Promise(resolve => setTimeout(resolve, 2_000, "late"))]) === "late") late.push(name); };
+    const { started, failure } = await run({ repository: url, ref, revision }, { environment: { EFFECT_CI_ARTIFACTS_NAMESPACE: "acme", ARTIFACTS: artifacts, LOADER }, onStep });
+    assert.equal(failure, undefined, String(failure));
+    assert.deepEqual([late, plans, started], [[], 1, ["run-1:step=check-a"]], ref);
+  }
 });
 
 const files: Files = { ".agents/ci.ts": "export default 1", "README.md": "1", "a/input.txt": "1", "b/input.txt": "1" };

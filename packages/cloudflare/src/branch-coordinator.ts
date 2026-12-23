@@ -36,6 +36,7 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
   ahead(id: string) { return this.#state.ahead(id) }
   ran(step: string) { return this.#state.ran(step) }
   passedFor(step: string, commits: ReadonlyArray<string>) { return this.#state.passedFor(step, commits) }
+  previous(step: string, run: string) { return this.#state.previous(step, run) }
   start(attempt: CheckAttempt) { return this.#state.start(attempt) }
   async update(id: string, patch: Parameters<BranchCoordinatorApi["update"]>[1]) {
     await this.#state.update(id, patch)

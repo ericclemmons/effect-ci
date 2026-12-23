@@ -47,4 +47,4 @@ For hosted execution, configure the GitHub App and service using the
 configured program against a pushed commit; it does not upload local edits.
 
 To pause for a human before release, see
-[Add Slack approval](../cloudflare-hitl-release).
+[Post each run to Slack and Discord](../notifications).

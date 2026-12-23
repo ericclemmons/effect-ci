@@ -5,13 +5,14 @@ import type { ArtifactsSlots } from "./components/kumo/artifacts/artifacts-slots
 // Effect CI on top of the block: each commit's run and checks, from the host's
 // GET /api/checks (src/commit-checks.ts). Rows on screen ask together, in one request.
 
-type Status = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced";
+type Status = "passed" | "failed" | "running" | "waiting" | "skipped" | "replaced" | "superseded";
 interface CommitChecks {
   readonly run: string;
   readonly status: Status;
   readonly checks: ReadonlyArray<{ readonly name: string; readonly status: Status }>;
   /** It has no run: `run` is this commit's. */
   readonly sameAs?: string;
+  readonly why?: string;
 }
 
 const known = new Map<string, CommitChecks | null>();
@@ -72,6 +73,7 @@ const badges = {
   waiting: { variant: "warning", label: "Waiting" },
   skipped: { variant: "neutral", label: "Skipped" },
   replaced: { variant: "neutral", label: "Replaced" },
+  superseded: { variant: "neutral", label: "Superseded" },
 } as const;
 
 function StatusBadge({ status }: { status: Status }) {
@@ -79,7 +81,7 @@ function StatusBadge({ status }: { status: Status }) {
   return <Badge variant={variant}>{label}</Badge>;
 }
 
-const nothingToRun = ({ sameAs }: CommitChecks) => sameAs && `nothing to run, same as ${sameAs.slice(0, 7)}`;
+const nothingToRun = ({ sameAs, why }: CommitChecks) => sameAs && (why ?? `nothing to run, same as ${sameAs.slice(0, 7)}`);
 
 /** The run's status, linking to the run. */
 function CommitStatus({ repo, hash }: { repo: string; hash: string }) {

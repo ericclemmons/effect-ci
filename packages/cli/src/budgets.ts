@@ -1,6 +1,6 @@
 /** Time budgets: where a host run's wait went before its checks started, from its Workflow's own
  * step timings (`/runs/<id>/events`), against the project's `.agents/budgets.json`. */
-import type { RunEvent } from "./profile.ts"
+import { installEnds, type RunEvent } from "./profile.ts"
 
 /** In order. The first five are the wait before the slowest check's own command starts, end to
  * end with no gap, so they add up to it. */
@@ -75,8 +75,11 @@ export const phasesOf = (runId: string, events: ReadonlyArray<RunEvent>): RunPha
     }
     jobs.set(match[2]!, job)
   }
-  const checks = [...jobs].filter(([, job]) => job.commands.size).map(([name, { first, commands }]) =>
-    ({ name, first, prepare: commands.get(Math.min(...commands.keys()))!.start, own: commands.get(Math.max(...commands.keys()))! }))
+  const installed = installEnds(events)
+  const checks = [...jobs].filter(([, job]) => job.commands.size).map(([name, { first, commands }]) => {
+    const own = commands.get(Math.max(...commands.keys()))!
+    return { name, first, prepare: commands.get(Math.min(...commands.keys()))!.start, own: { start: Math.min(own.end, Math.max(own.start, installed.get(name) ?? 0)), end: own.end } }
+  })
   const seconds = (ms: number) => Math.round(Math.max(0, ms) / 100) / 10
   // Nothing to run (a landing that reused every check): the whole run is what landing costs.
   if (!checks.length) return { runId, planContainer, seconds: { land: seconds(t1 - t0) } }

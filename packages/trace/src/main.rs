@@ -16,7 +16,7 @@
 //! `effect-ci-trace --untraced <program> [args...]` (Linux) runs the program without a trace, and ends
 //! what it leaves behind.
 
-use std::{collections::BTreeSet, env::args_os, path::PathBuf, process::{ExitCode, Stdio}};
+use std::{collections::{BTreeMap, BTreeSet}, env::args_os, path::PathBuf, process::{ExitCode, Stdio}};
 
 use fspy::PathAccess;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -218,6 +218,8 @@ async fn main() -> ExitCode {
     let (mut links, mut moves) = (BTreeSet::new(), BTreeSet::new());
     // What each short `git` command read of a `.git` folder: the command, the path, and whether it listed it.
     let mut git = BTreeSet::new();
+    // macOS: how often each program started, less the starts that failed, and the programs the tracer got into.
+    let (mut started, mut loaded) = (BTreeMap::<String, i64>::new(), BTreeSet::new());
     let incomplete = match &tracker.finish() {
         Ok(accesses) => {
             for access in accesses.iter() {
@@ -228,6 +230,18 @@ async fn main() -> ExitCode {
                     }
                     PathAccess::Rename { from, to } => {
                         moves.insert((format!("{from:?}"), format!("{to:?}")));
+                        continue;
+                    }
+                    PathAccess::Started(path) => {
+                        *started.entry(format!("{path:?}")).or_default() += 1;
+                        continue;
+                    }
+                    PathAccess::Failed(path) => {
+                        *started.entry(format!("{path:?}")).or_default() -= 1;
+                        continue;
+                    }
+                    PathAccess::Loaded(path) => {
+                        loaded.insert(format!("{path:?}"));
                         continue;
                     }
                     PathAccess::GitRead { path, asked, listed } if git_apart => {
@@ -255,7 +269,11 @@ async fn main() -> ExitCode {
                 // IpcPath's Debug is a quoted string; parse it back to keep escapes right.
                 set.insert(format!("{path:?}"));
             }
-            None
+            // Neither what such a program read nor what it started is in the record.
+            started.iter().find(|(path, times)| **times > 0 && !loaded.contains(*path)).map(|(unseen, _)| {
+                let program: String = serde_json::from_str(unseen).unwrap_or_else(|_| unseen.clone());
+                format!("it ran {program}, whose reads macOS hides")
+            })
         }
         Err(error) => Some(error.to_string()),
     };
