@@ -1,11 +1,12 @@
 ---
-// A plan drawn as a pipeline: each node is a step, each edge a `depends on` from
+// The page's one graph: every plan, workspace and approval is drawn with it, at one size, so
+// they read as the same picture. A plan drawn as a pipeline: each node is a step, each edge a `depends on` from
 // `ci plan`. Rendered finished; play.client.ts lights nodes in order on scroll.
 type Node = { id: string; label: string; col: number; row: number; at: number; state?: "ran" | "cached" | "wait" | "reused" | "no" | "skipped"; note?: string; mark?: string; on?: "open" | "yes" | "no" }
 // `bare`: only the drawing, for a pane of a window that has its own frame and replay.
-interface Props { bare?: boolean; w?: number; gx?: number; title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
-const { title, nodes, edges, bare = false, w: W = 150, gx: GX = 46 } = Astro.props
-const H = 40, GY = 22, PAD = 14
+interface Props { bare?: boolean; title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
+const { title, nodes, edges, bare = false } = Astro.props
+const W = 124, H = 40, GX = 32, GY = 22, PAD = 14
 const cols = Math.max(...nodes.map(n => n.col)) + 1
 const rows = Astro.props.rows ?? Math.max(...nodes.map(n => n.row)) + 1
 const width = PAD * 2 + cols * W + (cols - 1) * GX
@@ -19,7 +20,7 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗",
     <span class="title">{title}</span>
     <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>
   </figcaption>}
-  <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}: ${nodes.map(n => n.label).join(", ")}`}>
+  <svg viewBox={`0 0 ${width} ${height}`} style={`max-width:${width}px`} role="img" aria-label={`${title}: ${nodes.map(n => n.label).join(", ")}`}>
     {edges.map(([from, to]) => {
       const a = pos(byId.get(from)!), b = pos(byId.get(to)!)
       const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2
@@ -42,7 +43,7 @@ const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺", no: "✗",
   .title { flex: 1; }
   .replay { all: unset; cursor: pointer; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
   .replay:hover, .replay:focus-visible { color: var(--nb-foreground); background: var(--nb-border); }
-  svg { display: block; width: 100%; height: auto; padding: .5rem; font-family: var(--nb-font-mono, ui-monospace, monospace); }
+  svg { display: block; width: 100%; height: auto; margin-inline: auto; padding: .5rem; font-family: var(--nb-font-mono, ui-monospace, monospace); }
   .edge { fill: none; stroke: var(--nb-muted-foreground); stroke-width: 1.5; opacity: .55; transition: opacity .25s; }
   .node rect { fill: var(--nb-background); stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.5; transition: fill .25s, stroke .25s, opacity .25s; }
   .node .label { font-size: 13px; font-weight: 600; fill: var(--nb-foreground); }

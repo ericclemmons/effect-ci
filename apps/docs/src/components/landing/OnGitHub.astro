@@ -1,34 +1,62 @@
 ---
-// Adding, not moving: one line and one picture. The picture is a real pull request on GitHub
-// with this check on it (no email, account id or private notes in it); until there is one,
-// the frame is an open gap.
-import type { ImageMetadata } from "astro"
-import { preview } from "./race"
-interface Props { picture?: { image: ImageMetadata; alt: string; href: string } }
-const { picture } = Astro.props
+// Adding Effect CI without leaving GitHub, as a side-by-side diff: a typical workflow (the
+// jobs the zero-config race ran on GitHub Actions, with a pull request's usual triggers) and the
+// real workflow of our GitHub guide, read from the example. Comments are left out. The triggers
+// are compared line by line; the jobs are not: all of the old ones go, one comes.
+import Window from "./Window.astro"
+import before from "../../data/typical-github.yml?raw"
+import after from "../../../../../examples/github-actions-bridge/.github/workflows/ci.yml?raw"
+const lines = (text: string) => text.trimEnd().split("\n").filter(line => line.trim() && !/^\s*#/.test(line)).map(line => line.replace(/ #.*$/, ""))
+const a = lines(before), b = lines(after)
+const jobs = [a.indexOf("jobs:"), b.indexOf("jobs:")] as const
+const same = (i: number, j: number) => a[i] === b[j] && i <= jobs[0] && j <= jobs[1]
+// The longest common lines, then what is only on one side next to each other.
+const common = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) common[i]![j] = same(i, j) ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!)
+type Cell = { n: number; text: string; kind: "same" | "gone" | "new" }
+const rows: { left?: Cell; right?: Cell }[] = []
+let gone: Cell[] = [], added: Cell[] = []
+const flush = () => { for (let k = 0; k < Math.max(gone.length, added.length); k++) rows.push({ left: gone[k], right: added[k] }); gone = []; added = [] }
+for (let i = 0, j = 0; i < a.length || j < b.length;) {
+  if (i < a.length && j < b.length && same(i, j)) { flush(); rows.push({ left: { n: i + 1, text: a[i++]!, kind: "same" }, right: { n: j + 1, text: b[j++]!, kind: "same" } }) }
+  else if (j >= b.length || (i < a.length && common[i + 1]![j]! >= common[i]![j + 1]!)) { gone.push({ n: i + 1, text: a[i++]!, kind: "gone" }) }
+  else { added.push({ n: j + 1, text: b[j++]!, kind: "new" }) }
+}
+flush()
+const cell = (side: "left" | "right", value?: Cell) => ({ side, ...(value ?? { n: 0, text: "", kind: "none" as const }) })
 ---
-<section class="on-github" id="github" aria-labelledby="github-title">
-  <div>
-    <h2 id="github-title">Stay on GitHub.</h2>
-    <p>Your code, pull requests, Actions and the merge button stay there. Effect CI decides whether its check passes.</p>
-    {preview && <p class="soon">Goes live with the release: “A check that passed on your branch counts on <code>main</code>, as long as nothing it read has changed there.”</p>}
-    <a href="/examples/github/">Add it →</a>
+<Window title=".github/workflows/ci.yml" light play={false} source={{ kind: "illustration", note: "Before: a typical workflow, with the jobs our zero-config example ran on GitHub Actions. After: the real workflow of our GitHub guide, comments left out" }}>
+  <div class="heads"><b>Before: every check on GitHub's runners</b><b>After: one job asks your Effect CI</b></div>
+  <div class="diff" role="table" aria-label="The workflow before and after">
+    {rows.map(({ left, right }) => <div class="row" role="row">{[cell("left", left), cell("right", right)].map(({ side, n, text, kind }) =>
+      <div class:list={["cell", side, kind]} role="cell"><i aria-hidden="true">{n || ""}</i><i class="sign">{kind === "gone" ? "−" : kind === "new" ? "+" : ""}</i><code>{text}</code></div>)}</div>)}
   </div>
-  {picture
-    ? <a class="shot" href={picture.href}><img src={picture.image.src} width={picture.image.width} height={picture.image.height} alt={picture.alt} loading="lazy" /></a>
-    : <div class="shot gap"><b>▒▒▒</b> <span>Picture to come: a real pull request on GitHub, with our check on it</span></div>}
-</section>
+</Window>
 
 <style>
-  .on-github { display: grid; grid-template-columns: minmax(14rem, 2fr) minmax(0, 3fr); gap: 1.5rem 2rem; align-items: center; margin: 0 0 2.5rem; }
-  h2 { margin: 0 0 .35rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 700; color: var(--nb-foreground); }
-  p code { font-size: .9em; }
-  p { margin: 0 0 .7rem; font-size: 1rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; }
-  .soon { padding: .7rem 1rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); font-size: .84rem; line-height: 1.5; }
-  a { font-size: .9rem; font-weight: 500; color: var(--nb-foreground); }
-  .shot { display: block; border: 1px solid var(--nb-border); border-radius: 10px; overflow: hidden; }
-  .shot img { display: block; width: 100%; height: auto; }
-  .gap { display: grid; place-content: center; justify-items: center; gap: .4rem; min-height: 11rem; padding: 1rem; border: 2px dashed color-mix(in oklab, #f38020 55%, var(--nb-border)); color: var(--nb-muted-foreground); font: .82rem/1.5 var(--nb-font-mono, ui-monospace, monospace); text-align: center; }
-  .gap b { color: #f38020; }
-  @media (max-width: 760px) { .on-github { grid-template-columns: minmax(0, 1fr); } }
+  .heads { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); font-size: .82rem; color: var(--nb-foreground); border-bottom: 1px solid var(--nb-border); }
+  .heads b { padding: .6rem 1rem; font-weight: 600; }
+  .diff { padding-block: .4rem; font: .74rem/1.55 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cell { display: grid; grid-template-columns: 2rem 1rem minmax(0, 1fr); padding-right: .8rem; min-height: 1.55em; }
+  .right, .heads b + b { border-left: 1px solid var(--nb-border); }
+  i { font-style: normal; text-align: right; padding-right: .45rem; color: var(--nb-muted-foreground); opacity: .7; user-select: none; }
+  .sign { padding: 0; text-align: center; opacity: 1; }
+  code { padding: 0; background: none; font: inherit; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .same { color: var(--nb-muted-foreground); }
+  .gone { background: color-mix(in oklab, #e5484d 13%, transparent); }
+  .gone code { text-decoration: line-through; text-decoration-color: color-mix(in oklab, #e5484d 75%, transparent); color: var(--nb-muted-foreground); }
+  .gone .sign { color: #e5484d; }
+  .new { background: color-mix(in oklab, #3b82f6 15%, transparent); }
+  .new .sign { color: #3b82f6; }
+  .none { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--nb-foreground) 5%, transparent) 0 3px, transparent 3px 8px); }
+  @media (max-width: 760px) {
+    /* One under the other: what goes, then what comes. */
+    .diff { display: grid; grid-template-columns: minmax(0, 1fr); font-size: .66rem; }
+    .heads, .row { display: contents; }
+    .left { order: 1; } .right { order: 3; border-left: 0; } .none { display: none; }
+    .heads { display: none; }
+    .diff::before { content: "Before"; order: 0; } .diff::after { content: "After"; order: 2; }
+    .diff::before, .diff::after { padding: .5rem 1rem; font-weight: 700; }
+  }
 </style>

@@ -18,7 +18,7 @@ const { lanes, max, ms = 1000, tick } = Astro.props
 const markers = Astro.props.marker ? [Astro.props.marker].flat() : []
 const pct = (n: number) => `${Math.min(100, (n / max) * 100)}%`
 const at = (n: number) => Math.round(n * ms)
-const clear = (t: number) => markers.every(marker => !marker.label || Math.abs(t - marker.at) > max * 0.03)
+const clear = (t: number) => markers.every(marker => t < marker.at - max * 0.03 || t > marker.at + max * (marker.label ? 0.1 : 0.03))
 const ticks = tick ? Array.from({ length: Math.floor(max / tick.every) + 1 }, (_, i) => Number((i * tick.every).toFixed(4))) : []
 const style = [Astro.props.label && `--lane-label:${Astro.props.label}`, Astro.props.tail && `--lane-tail:${Astro.props.tail}`].filter(Boolean).join(";") || undefined
 ---

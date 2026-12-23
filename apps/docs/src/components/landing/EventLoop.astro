@@ -1,38 +1,59 @@
 ---
-// A loop, not a line: a push goes round (commit, checks, main), then other events join it.
-// Each stop is a key of the example's `CI.on({ ... })`, and shows when the terminal below
-// reaches it. Everything here reaches a host today (examples/event-routing).
-interface Props { stops: ReadonlyArray<{ label: string; key?: string; at: number }>; joins: ReadonlyArray<{ label: string; key: string; at: number; none?: boolean }> }
-const { stops, joins } = Astro.props
-const r = 30
-const place = (turn: number, radius: number) => {
-  const a = turn * 2 * Math.PI - Math.PI / 2
-  return `left:${(50 + radius * Math.cos(a)).toFixed(1)}%;top:${(50 + radius * Math.sin(a)).toFixed(1)}%`
-}
+// ci.ts closes the loop: what goes out comes back in as an event. One lap: a push goes live,
+// its health is watched, something breaks, the alert comes back to ci.ts, the fix goes out.
+// A bubble with a key is a real event of the window's ci.ts (examples/event-routing), and pops
+// when the terminal reaches it; the others are the world around it.
+export type Stop = { icon: string; label: string; key?: string; at: number; color: string; oops?: boolean }
+interface Props { stops: ReadonlyArray<Stop>; end: number }
+const { stops, end } = Astro.props
+const r = 37
+const angle = (i: number) => i / stops.length * 2 * Math.PI - Math.PI / 2
+const at = (i: number, radius: number) => ({ x: 50 + radius * Math.cos(angle(i)), y: 50 + radius * Math.sin(angle(i)) })
 ---
-<div class="loop" role="list" aria-label="What each event starts">
+<div class="loop" role="list" aria-label="What goes round">
   <svg viewBox="0 0 100 100" aria-hidden="true">
     <circle class="rail" cx="50" cy="50" r={r} />
-    <circle class="run" cx="50" cy="50" r={r} pathLength="1" data-start="0" data-end={joins.at(-1)!.at} />
+    <circle class="run" cx="50" cy="50" r={r} pathLength="1" data-start="0" data-end={end} />
+    {stops.map((stop, i) => { if (!stop.key) return; const from = at(i, r - 7), to = at(i, 13)
+      return <path class="in" data-at={stop.at} style={`stroke:${stop.color}`} d={`M${from.x},${from.y} L${to.x},${to.y}`} /> })}
   </svg>
-  <b class="core">ci.ts</b>
-  {stops.map((stop, i) => <div class="stop" role="listitem" data-at={stop.at} style={place(i / stops.length, r)}><span>{stop.label}</span>{stop.key && <code>{stop.key}</code>}</div>)}
-  {joins.map((join, i) => <div class:list={["join", { none: join.none }]} role="listitem" data-at={join.at} style={place((i + .5) / joins.length, 43)}><span>{join.label}</span><code>{join.key}</code></div>)}
+  <span class="comet" data-start="0" data-end={end} aria-hidden="true"><i></i></span>
+  <b class="core">ci.ts{stops.map(stop => stop.key && <i data-at={stop.at} style={`--c:${stop.color}`} aria-hidden="true"></i>)}</b>
+  {stops.map((stop, i) => { const { x, y } = at(i, r)
+    return <div class:list={["bubble", { oops: stop.oops }]} role="listitem" data-at={stop.at} style={`left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--c:${stop.color};--i:${i}`}>
+      <span class="ball"><span aria-hidden="true">{stop.icon}</span></span>
+      <span class="say"><b>{stop.label}</b>{stop.key && <code>{stop.key}</code>}</span>
+    </div> })}
 </div>
 
 <style>
-  .loop { position: relative; align-self: center; justify-self: center; width: min(100%, 30rem); aspect-ratio: 1; font-size: .8rem; line-height: 1.25; }
-  svg { position: absolute; inset: 0; transform: rotate(-90deg); }
-  circle { fill: none; stroke-width: .8; }
-  .rail { stroke: var(--nb-border-strong, var(--nb-border)); }
-  .run { stroke: #f38020; stroke-dasharray: var(--p, 1) 1; }
-  .core { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 700 1.3rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
-  .stop, .join { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; padding: .4rem .65rem; text-align: center; white-space: nowrap; color: var(--nb-foreground); background: var(--nb-background); transition: opacity .25s ease, scale .3s cubic-bezier(.2, .9, .3, 1.3); }
-  .stop { border-radius: 6px; box-shadow: 0 0 0 1.5px #f38020; }
-  .join { border-radius: 999px; padding-inline: 1rem; background: #f38020; color: #1a0e02; }
-  .join.none { background: var(--nb-background); color: var(--nb-muted-foreground); box-shadow: 0 0 0 1px var(--nb-border-strong, var(--nb-border)); }
-  code { padding: 0; background: none; font-size: .68rem; color: inherit; opacity: .75; }
-  [data-pending] { opacity: 0; scale: .7; }
-  @media (max-width: 480px) { .loop { font-size: .68rem; } .join { padding-inline: .6rem; } code { font-size: .6rem; } }
-  @media (prefers-reduced-motion: reduce) { .stop, .join { transition: none; } }
+  .loop { position: relative; align-self: center; justify-self: center; width: min(100%, 31rem); aspect-ratio: 1; margin-block: .5rem 1.5rem; font-size: .78rem; line-height: 1.2; }
+  svg { position: absolute; inset: 0; }
+  circle { fill: none; transform: rotate(-90deg); transform-origin: center; }
+  .rail { stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: .6; stroke-dasharray: .1 2.2; stroke-linecap: round; }
+  .run { stroke: #f38020; stroke-width: .9; stroke-dasharray: var(--p, 1) 1; }
+  .in { stroke-width: .7; stroke-dasharray: 1.4 1.4; fill: none; animation: flow 1s linear infinite; transition: opacity .3s; }
+  .comet { position: absolute; inset: 13%; transform: rotate(calc(var(--p, 1) * 1turn)); }
+  .comet i { position: absolute; left: 50%; top: 0; width: 1rem; height: 1rem; margin: -.5rem; border-radius: 50%; background: #fff; border: 4px solid #f38020; }
+  .core { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: grid; place-items: center; width: 5.6rem; height: 5.6rem; border-radius: 26%; background: #f38020; color: #1a0e02; font: 800 1.25rem/1 var(--nb-font-mono, ui-monospace, monospace); }
+  /* Every event that comes back in makes ci.ts ring in its colour. */
+  .core i { position: absolute; inset: 0; border-radius: inherit; border: 3px solid var(--c); opacity: 0; }
+  .core i:not([data-pending]) { animation: ring .9s ease-out; }
+  .bubble { position: absolute; translate: -50% -50%; display: grid; justify-items: center; color: var(--nb-foreground); }
+  .ball { display: grid; place-items: center; width: 3.7rem; height: 3.7rem; border-radius: 50%; background: var(--c); font-size: 1.55rem; line-height: 1; color: #fff; box-shadow: inset 0 -.35rem .6rem rgb(0 0 0 / .18), inset .3rem .35rem .5rem rgb(255 255 255 / .35), 0 0 0 4px var(--nb-background); animation: bob 3.2s ease-in-out calc(var(--i) * -.45s) infinite; }
+  .say { position: absolute; top: calc(100% + .3rem); display: grid; justify-items: center; gap: .1rem; padding: .1rem .35rem; border-radius: 6px; white-space: nowrap; background: color-mix(in oklab, var(--nb-background) 85%, transparent); }
+  .say code { padding: 0; background: none; font-size: .68rem; color: var(--nb-muted-foreground); }
+  .bubble { transition: opacity .12s, scale .45s cubic-bezier(.2, 1.7, .4, 1); }
+  .bubble[data-pending] { opacity: 0; scale: .1; transition: none; }
+  .in[data-pending] { opacity: 0; }
+  .oops .ball { width: 4.9rem; height: 4.9rem; border-radius: 0; box-shadow: none; font-size: 2.1rem; font-weight: 900;
+    clip-path: polygon(50% 0, 61% 18%, 80% 7%, 80% 28%, 100% 34%, 85% 50%, 100% 66%, 80% 72%, 80% 93%, 61% 82%, 50% 100%, 39% 82%, 20% 93%, 20% 72%, 0 66%, 15% 50%, 0 34%, 20% 28%, 20% 7%, 39% 18%); }
+  .oops:not([data-pending]) .ball { animation: oops .55s ease-in-out 2; }
+  .oops .say b { font-size: 1rem; }
+  @keyframes bob { 50% { transform: translateY(-.28rem); } }
+  @keyframes oops { 20% { transform: rotate(-14deg) scale(1.15); } 50% { transform: rotate(12deg) scale(1.2); } 80% { transform: rotate(-6deg); } }
+  @keyframes ring { from { opacity: 1; scale: 1; } to { opacity: 0; scale: 1.7; } }
+  @keyframes flow { to { stroke-dashoffset: -2.8; } }
+  @media (max-width: 480px) { .loop { font-size: .66rem; } .ball { width: 2.7rem; height: 2.7rem; font-size: 1.1rem; } .oops .ball { width: 3.5rem; height: 3.5rem; font-size: 1.5rem; } .core { width: 4rem; height: 4rem; font-size: .95rem; } .say code { font-size: .58rem; } .oops .say b { font-size: .8rem; } }
+  @media (prefers-reduced-motion: reduce) { .ball, .oops:not([data-pending]) .ball, .in, .core i:not([data-pending]) { animation: none; } .bubble { transition: none; } }
 </style>

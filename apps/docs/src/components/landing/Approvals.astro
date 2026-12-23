@@ -48,7 +48,16 @@ const lines = (view: string): Line[] => {
     says("✗ 54d58de on main: checks failed: deploy", gate + 1300, { on: "no" }),
   ]
 }
-const thread = ["1. ✅ lint", "2. ✅ build"]
+// The step list of packages/ci/src/slack.ts: every step from the start, the current one bold.
+const thread = [
+  { at: 200, until: 900, lines: ["1. ○ build", "2. ▶️ *lint* — running", "3. ○ Ship it?", "4. ○ deploy"] },
+  { at: 900, until: 1700, lines: ["1. ▶️ *build* — running", "2. ✅ lint", "3. ○ Ship it?", "4. ○ deploy"] },
+  { at: 1700, until: 3000, lines: ["1. ✅ build", "2. ✅ lint", "3. ○ Ship it?", "4. ○ deploy"] },
+  { at: 3000, on: "open", lines: ["1. ✅ build", "2. ✅ lint", "3. ⏳ *Ship it?* — waiting", "4. ○ deploy"] },
+  { at: gate, until: gate + 1700, on: "yes", lines: ["1. ✅ build", "2. ✅ lint", "3. ✅ Ship it? — approved", "4. ▶️ *deploy* — running"] },
+  { at: gate + 1700, on: "yes", lines: ["1. ✅ build", "2. ✅ lint", "3. ✅ Ship it? — approved", "4. ✅ deploy"] },
+  { at: gate, on: "no", lines: ["1. ✅ build", "2. ✅ lint", "3. ❌ Ship it? — rejected", "4. ➖ deploy — skipped"] },
+]
 ---
 <Ide title="ship to production, after a yes" gate={gate} views={views} viewsLabel="Where it asks" files={files}
   terminals={views.map(view => ({ view: view.id, lines: lines(view.id) }))}
@@ -61,6 +70,7 @@ const thread = ["1. ✅ lint", "2. ✅ build"]
     </div>
     <p class="hint">Send approves. The payload <code>{`{"decision": "no"}`}</code> <button type="button" data-answer="no">rejects</button>.</p>
   </div>
+  {/* The step list needs the release with IDIOM-1's change (t3/slack-planned). */}
   <div slot="slack" class="place"><ShipPlan gate={gate} />
     <div class="slack">
       <p class="channel"><span aria-hidden="true">#</span> deploys</p>
@@ -68,14 +78,9 @@ const thread = ["1. ✅ lint", "2. ✅ build"]
         <img class="avatar" src={logo} alt="" width="32" height="32" />
         <div>
           <p class="who"><b>Effect CI</b><span class="app">APP</span></p>
-          {thread.map((line, i) => <p data-at={900 + i * 800}>{line}</p>)}
-          <div data-at="3000">
-            <p data-on="open" hidden>3. ⏳ Ship it? — waiting</p>
-            <p data-on="yes">3. ✅ Ship it? — approved</p>
-            <p data-on="no" hidden>3. ❌ Ship it? — rejected</p>
-            <p data-on="yes" data-at={gate + 1700}>4. ✅ deploy</p>
-            <p data-on="open" hidden class="buttons"><button type="button" class="primary" data-answer="yes">Approve</button><button type="button" data-answer="no">Reject</button></p>
-          </div>
+          <div class="steps">{thread.map(({ at, until, on, lines }) => <ol data-at={at} data-until={until} data-on={on} hidden={on !== undefined && on !== "yes" ? true : undefined}>
+            {lines.map(line => <li>{line.split("*").map((part, i) => i % 2 ? <b>{part}</b> : part)}</li>)}</ol>)}</div>
+          <p data-on="open" data-at="3000" hidden class="buttons"><button type="button" class="primary" data-answer="yes">Approve</button><button type="button" data-answer="no">Reject</button></p>
         </div>
       </div>
     </div>
@@ -117,6 +122,9 @@ const thread = ["1. ✅ lint", "2. ✅ build"]
   .avatar { flex: none; width: 32px; height: 32px; border-radius: 6px; }
   .who { display: flex; align-items: baseline; gap: .35rem; }
   .app { padding: 0 .2rem; border-radius: 3px; background: #e8e8e8; color: #616061; font-size: .6rem; font-weight: 700; }
+  .steps { display: grid; }
+  .steps ol { grid-area: 1 / 1; margin: 0; padding: 0; list-style: none; background: #fff; }
+  .slack .steps [data-at] { transition: none; }
   .buttons { display: flex; gap: .5rem; margin-top: .55rem; }
   .buttons button { padding: .35rem .9rem; border-radius: 6px; border: 1px solid #c8c8c8; background: #fff; color: #1d1c1d; font: 700 .82rem/1.2 inherit; font-family: inherit; cursor: pointer; }
   .buttons .primary { background: #f38020; border-color: #f38020; color: #1a0e02; }

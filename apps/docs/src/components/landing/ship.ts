@@ -16,19 +16,20 @@ export const build = CI.step("build", function* () {
 export const ci = (importLine = "", layer = "") => `import * as CI from "effect-ci"
 ${importLine}import { build, lint } from "./ci.steps.ts"
 
+const checks = CI.all([lint, build])
+
 const deploy = CI.step("deploy", function* () {
   const approval = yield* CI.Approval
-  const [, workspace] = yield* CI.all([lint, build])
+  const [, workspace] = yield* checks
 
   yield* approval.request({ title: "Ship it?" })
   yield* CI.env("CLOUDFLARE_API_TOKEN")
   yield* workspace.exec("pnpm exec cf deploy --prebuilt")
 })
 
+const onMain = CI.Condition.ref("refs/heads/main")
+
 export default CI.on({
-  Push: function* () {
-    yield* CI.all([lint, build])
-    yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
-  },
-  MergeQueue: CI.all([lint, build]),
+  MergeQueue: checks,
+  Push: CI.all([checks, deploy.pipe(CI.when(onMain))]),
 })${layer}`

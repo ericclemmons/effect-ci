@@ -4,7 +4,7 @@ import Graph from "./Graph.astro"
 interface Props { gate: number }
 const { gate } = Astro.props
 ---
-<Graph bare title="ci plan" rows={2} w={112} gx={26}
+<Graph bare title="ci plan" rows={2}
   nodes={[
     { id: "install", label: "install", col: 0, row: 0, at: 200 },
     { id: "lint", label: "lint", col: 1, row: 0, at: 900 },

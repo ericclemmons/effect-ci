@@ -34,7 +34,7 @@ const wide = Astro.props.wide || compare
 </section>
 
 <style>
-  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; padding-block: 3rem; border-top: 1px solid var(--nb-border); }
+  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; padding-block: 1.9rem; }
   .feature.wide { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
   .feature.wide h3 { max-width: 46rem; }
   .compare .copy { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -46,7 +46,7 @@ const wide = Astro.props.wide || compare
   .side.effect .side-label i { background: #f38020; }
   .side :global(.note) { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
   .kicker { margin: 0 0 .4rem; font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--nb-muted-foreground); }
-  h3 { margin: 0 0 .75rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
+  h3 { margin: 0 0 .5rem; font-size: 1.4rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
   h3 code { font-size: .9em; padding: .02em .25em; border-radius: 6px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
   .pitch { color: var(--nb-muted-foreground); font-size: 1rem; line-height: 1.65; text-wrap: pretty; }
   .pitch :global(p) { margin: 0 0 .6rem; }
@@ -62,5 +62,5 @@ const wide = Astro.props.wide || compare
   .docs:hover, .docs:focus-visible { color: var(--nb-foreground); }
   .proof { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
   @media (max-width: 760px) { .vs { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2.25rem; } }
+  @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 1.6rem; } }
 </style>

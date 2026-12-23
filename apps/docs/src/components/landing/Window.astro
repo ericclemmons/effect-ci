@@ -5,7 +5,8 @@
 // mode), for editors and chat; terminals inside stay dark.
 // `gate`: the replay waits there (ms) until the reader answers (play.client.ts).
 // `source`: where the panel comes from, as an icon in the title bar. "recorded": a real run
-// or real CLI output, linked to where it was measured; "illustration": hand-written.
+// or real CLI output, linked to where it was measured; "illustration": hand-written,
+// and not labelled: that an animation is drawn is obvious (Eric, 2026-12-23).
 export type Source = { kind: "recorded" | "illustration"; href?: string; note?: string }
 interface Props { title: string; split?: boolean; play?: boolean; light?: boolean; class?: string; source?: Source; gate?: number }
 const { title, split = false, play = true, light = false, source, gate } = Astro.props
@@ -15,7 +16,7 @@ const Src = source?.href ? "a" : "span"
   <figcaption>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="title">{title}</span>
-    {source && <Src class:list={["src", source.kind]} href={source.href} title={source.note ?? (source.kind === "recorded" ? "Recorded: a real run or real CLI output" : "Illustration: hand-written")}>{source.kind === "recorded" ? "● recorded" : "✎ illustration"}{source.href && " ↗"}</Src>}
+    {source?.kind === "recorded" && <Src class="src" href={source.href} title={source.note ?? "Recorded: a real run or real CLI output"}>● recorded{source.href && " ↗"}</Src>}
     {play && <button type="button" class="replay" data-replay-btn aria-label={title ? `Replay ${title}` : "Replay"}>↻ replay</button>}
   </figcaption>
   <div class="content"><slot /></div>
@@ -27,11 +28,9 @@ const Src = source?.href ? "a" : "span"
   .dots { display: inline-flex; gap: 5px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: #2b3340; }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .replay { all: unset; cursor: pointer; color: #8a94a3; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
-  .src { flex: none; font-size: .68rem; padding: .12rem .45rem; border-radius: 999px; border: 1px solid #2b3340; color: #8a94a3; text-decoration: none; white-space: nowrap; }
-  .src.recorded { color: #ffa552; border-color: rgb(243 128 32 / .45); }
+  .src { flex: none; font-size: .68rem; padding: .12rem .45rem; border-radius: 999px; border: 1px solid rgb(243 128 32 / .45); color: #ffa552; text-decoration: none; white-space: nowrap; }
   a.src:hover { color: #fff; }
-  .light .src { border-color: var(--nb-border); color: var(--nb-muted-foreground); }
-  .light .src.recorded { color: #c2620c; border-color: color-mix(in oklab, #f38020 45%, var(--nb-border)); }
+  .light .src { color: #c2620c; border-color: color-mix(in oklab, #f38020 45%, var(--nb-border)); }
   .light a.src:hover { color: var(--nb-foreground); }
   .replay:hover, .replay:focus-visible { color: #fff; background: #1f2630; }
   .light { background: var(--nb-background); border-color: var(--nb-border); color: var(--nb-foreground); }

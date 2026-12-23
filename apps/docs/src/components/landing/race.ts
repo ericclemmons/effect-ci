@@ -28,6 +28,9 @@ for (const [path, result] of Object.entries(files)) {
   if (result.sample && !preview) throw new Error(`${name} is a sample, not a measured run: it can't be published. DOCS_PREVIEW=1 builds a draft with it`)
 }
 
+/** Every example with a race. */
+export const examples = [...new Set(Object.values(files).map(({ example }) => example))].sort()
+
 /** An example's races, by step. In a preview a step without a file says so; else it is left out. */
 export const races = (example: string) => steps.map(step => ({ ...step,
   result: files[`../../data/race/${example}/${step.id}.json`] }))
