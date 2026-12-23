@@ -209,20 +209,25 @@ Error [CI_WORKFLOW_FAILED]: 2 steps failed:
   Command failed (1): PATH="$PWD/node_modules/.bin:$PATH" vp run -v --cache 'test'
 ```
 
-On a host, independent actions each get their own Container. Actions that one
-action uses share its folder, and so do actions made while the workflow runs. There
-they take turns, each with the actions it uses: a build, then its deploy. Start a
-server in the command that needs it (`node server.js & npm test`): as an action of
-its own it never ends, so the run fails after ten silent minutes.
+To deploy more than one build, give each deploy its own build and list the deploys
+in the workflow. On a host each then gets its own Container:
+[Deploy two environments](../../examples/workers-deploy/README.md#deploy-two-environments).
+
+Actions that one action uses share its folder, and so do actions made while the
+workflow runs. On a host they take turns, each with the actions it uses. If an
+unrelated action changed a file that the next one needs, the run fails and names
+both. Three things it doesn't notice:
+
+- Leftovers: `dist` may still hold files of an earlier build. Let each build empty it.
+- Files a build generates into `node_modules`.
+- Files outside the project, like `/tmp`, and commands started together inside one
+  action, like `a & b`.
+
+Start a server in the command that needs it (`node server.js & npm test`): as an
+action of its own it never ends, so the run fails after ten silent minutes.
 
 On your own machine every action shares one folder, and they run at the same time.
 Deploy one at a time there.
-
-If two actions write the same file and a later one uses it, the run fails and names
-both. Let each write to its own folder, yield one after the other, or give each build
-its own deploy:
-[Deploy two environments](../../examples/workers-deploy/README.md#deploy-two-environments).
-Commands you start together inside one action aren't checked, like `a & b` in a shell.
 
 Two options change this:
 

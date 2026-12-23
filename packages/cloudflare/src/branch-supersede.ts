@@ -104,7 +104,8 @@ export interface CheckAttempt {
 
 /** The coordinator's RPC surface, as a runner calls it. */
 export interface BranchCoordinatorApi {
-  push(commit: string): Promise<string | undefined>
+  /** `replaced`: the branch's commit before it. Told of that one later, the branch doesn't go back to it. */
+  push(commit: string, replaced?: string): Promise<string | undefined>
   head(): Promise<string | undefined>
   last(key: string): Promise<PackedReads | undefined>
   latest(key: string, run: string): Promise<CheckAttempt | undefined>
@@ -195,7 +196,8 @@ export class BranchState implements Omit<BranchCoordinatorApi, "watch" | "unwatc
   }
 
   /** Moves the branch head to `commit`, unless the head was already there before (a late start). */
-  async push(commit: string): Promise<string | undefined> {
+  async push(commit: string, replaced?: string): Promise<string | undefined> {
+    if (replaced && !await this.storage.get(`seen:${replaced}`)) await this.storage.put(`seen:${replaced}`, Date.now())
     const previous = await this.storage.get<string>("head")
     // Every run in order, an older commit's rerun too.
     const { count, commits } = await this.#runs()
