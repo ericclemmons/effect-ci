@@ -80,8 +80,7 @@ fails when one is missing:
 
 `links` is `{ approve, reject }`: signed one-tap answer links, when the run
 serves them. A GET shows the question; a POST answers it. ntfy, Google Chat and
-Slack render them as buttons
-([Approve from your phone, Slack or Google Chat](../../examples/approve-from-phone)).
+Slack render them as buttons.
 
 For an Effect-based notifier, build a layer of `CI.Notifier` yourself:
 `Layer.succeed(CI.Notifier, { id, notify: (event) => … })`.
