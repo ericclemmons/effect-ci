@@ -11,6 +11,7 @@ import type { WorkflowParameters } from "@effect-ci/github-cloudflare";
 import { nothingChanged, passedInQueue, branchHead, repositoryAt, type Later, dropCandidate, landGated, queueRef, runPhase, startLandedRun, startQueueRun, updateRef,
   type Answered, type AnsweredBy, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 import { contains, rebase, writePack } from "./rebase.ts";
+import type { Calls } from "./timed-calls.ts";
 
 const zero = "0".repeat(40);
 const short = (value: string) => value.slice(0, 7);
@@ -76,6 +77,8 @@ export interface QueueDependencies {
   readonly runUrl?: (instanceId: string) => string;
   /** Keeps the queue's Object alive for what a landed push doesn't wait for. */
   readonly later?: Later | undefined;
+  /** Names the landing's own push in the queue's calls. */
+  readonly calls?: Calls;
   /** How often a pusher's poll may also move the queue. Default 1 s (local hosts have nothing else). */
   readonly pollTickMs?: number;
 }
@@ -203,7 +206,7 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, later);
+      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, later, this.#dependencies.calls);
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
