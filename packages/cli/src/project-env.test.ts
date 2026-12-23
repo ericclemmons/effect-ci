@@ -135,6 +135,17 @@ export default CI.workflow("x", function* () { yield* CI.step("deploys", functio
     const deploys = run({ EFFECT_CI_ENV: "CLOUDFLARE_API_TOKEN", CLOUDFLARE_API_TOKEN: "made-up-token", CLOUDFLARE_ACCOUNT_ID: "0123" })
     assert.match(deploys.stdout + deploys.stderr, /account: 0123/)
     assert.deepEqual(JSON.parse(await readFile(read, "utf8")), ["CLOUDFLARE_ACCOUNT_ID"])
+    // Stored as a secret, next to a token of one's own: a secret like any other, that the plan shows the host.
+    await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
+export default CI.workflow("x", function* () { yield* CI.step("deploys", function* () { yield* CI.env("CLOUDFLARE_API_TOKEN"); yield* CI.env("CLOUDFLARE_ACCOUNT_ID"); yield* CI.Workspace.local(".").exec('[ "$CLOUDFLARE_ACCOUNT_ID" = 0123456789 ] && echo "account: right"') }) })`)
+    const account = { CLOUDFLARE_API_TOKEN: "made-up-token", CLOUDFLARE_ACCOUNT_ID: "0123456789" }
+    for (const names of ["CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN"]) {
+      const asked = run({ EFFECT_CI_ENV: names, ...(names.includes(",") ? {} : { EFFECT_CI_ENV_UNSET: "CLOUDFLARE_ACCOUNT_ID" }), ...account })
+      assert.match(asked.stdout + asked.stderr, /account: right/)
+      assert.deepEqual(JSON.parse(await readFile(read, "utf8")), names.includes(",") ? [] : ["CLOUDFLARE_ACCOUNT_ID"])
+    }
+    const planned = spawnSync(process.execPath, [bin, "plan", "--format=json"], { cwd: root, encoding: "utf8", env: { ...inherited, AI_AGENT: "", EFFECT_CI_HOST_WORKSPACE: "1" } })
+    assert.match(planned.stdout, /"secrets":\s*\[\s*"CLOUDFLARE_ACCOUNT_ID",\s*"CLOUDFLARE_API_TOKEN"\s*\]/)
     await writeFile(join(root, ".agents/ci.ts"), named)
     const unset = run({ EFFECT_CI_HOST_NAME: undefined })
     assert.notEqual(unset.status, 0)
@@ -188,7 +199,7 @@ test("on a host, ci.ts itself sees only what its commands get, and is told how t
     await mkdir(join(root, ".agents"), { recursive: true })
     const sdk = fileURLToPath(new URL("../../ci/src/index.ts", import.meta.url)), bin = fileURLToPath(new URL("effect-ci.ts", import.meta.url))
     await writeFile(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(sdk)}
-const seen = [process.env.API_URL, process.env.MY_TOKEN, process.env.EFFECT_CI_HOST_NAME, process.env.TZ, Object.keys(process.env).filter(name => /^(API_URL|MY_TOKEN|EFFECT_CI_)/.test(name)).length].join()
+const seen = [process.env.API_URL, process.env.MY_TOKEN, process.env.EFFECT_CI_HOST_NAME, process.env.TZ, Object.keys(process.env).filter(name => /^(API_URL|MY_TOKEN|EFFECT_CI_)/.test(name) && name !== "EFFECT_CI_TRACED").length].join()
 export default CI.workflow("x", function* () { yield* CI.step("a", function* () { yield* CI.env("MY_TOKEN"); yield* CI.Workspace.local(".").exec('echo "seen: ' + seen + ' [$(test -n "$MY_TOKEN" && echo given)]"') }) })`)
     const run = (env: Readonly<Record<string, string>>) => {
       const { status, stdout, stderr } = spawnSync(process.execPath, [bin, "run", "--force", "--format=text"], { cwd: root, encoding: "utf8",

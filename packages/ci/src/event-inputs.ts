@@ -22,10 +22,13 @@ export const eventVariables: ReadonlySet<string> = new Set([
 ])
 
 /** What a host says about itself, no secret: a step that names one is compared by it, like by the event's. */
-export const hostNames: ReadonlySet<string> = new Set(["EFFECT_CI_HOST_NAME", "EFFECT_CI_HOST_REPOSITORY", "EFFECT_CI_DEPLOY_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"])
+export const hostNames: ReadonlySet<string> = new Set(["EFFECT_CI_HOST_NAME", "EFFECT_CI_HOST_REPOSITORY", "EFFECT_CI_DEPLOY_ACCOUNT_ID"])
 
 /** Whether `CI.env(name)` is a value the host compares, and no secret. */
 export const isInput = (name: string): boolean => eventVariables.has(name) || hostNames.has(name)
+
+/** The deploy token's account is compared too. `CI.env` doesn't take it for the host's: somebody may have stored it as a secret. */
+const isCompared = (name: string): boolean => isInput(name) || name === "CLOUDFLARE_ACCOUNT_ID"
 
 /** Before a name in a step's record: whether it was set, never its value. */
 export const whetherSet = "set:"
@@ -111,7 +114,7 @@ export const conditionFields = (condition: Condition): ReadonlyArray<string> =>
 export const reportField = (field: string): void => {
   // The host knows whether it set a secret.
   if (field.startsWith(whetherSet)) return
-  const from = isInput(field) ? [field] : field === "_tag" ? ["EFFECT_CI_EVENT"] : field === "ref" ? ["GITHUB_REF"]
+  const from = isCompared(field) ? [field] : field === "_tag" ? ["EFFECT_CI_EVENT"] : field === "ref" ? ["GITHUB_REF"]
     : ["EFFECT_CI_EVENT", "GITHUB_REF", "EFFECT_CI_EVENT_PAYLOAD", "EFFECT_CI_REVISION"]
   for (const name of from) readVariables.add(name)
 }
@@ -121,7 +124,7 @@ const open = /^(_tag|ref|sha|EFFECT_CI_EVENT|EFFECT_CI_REVISION|EFFECT_CI_BASE_R
 
 /** What `event` has in `field` (or a variable's value), as a hash. */
 const digest = (event: Event, field: string): string => {
-  const value = field.startsWith(whetherSet) ? givenVariable(field.slice(whetherSet.length)) !== undefined : isInput(field) ? givenVariable(field)
+  const value = field.startsWith(whetherSet) ? givenVariable(field.slice(whetherSet.length)) !== undefined : isCompared(field) ? givenVariable(field)
     : field === "*" ? event : (event as unknown as Record<string, unknown>)[field]
   const text = JSON.stringify(value) ?? ""
   return open.test(field) ? createHash("sha256").update(text).digest("hex") : Trace.keyed(text)

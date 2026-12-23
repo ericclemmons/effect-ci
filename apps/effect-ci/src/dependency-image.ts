@@ -75,14 +75,20 @@ export const commitDependencyKey = async (repo: string, open: () => Promise<Depe
   return key;
 };
 
-/** What an image is built on, such as a release of Debian, and how it holds its install: one built on another isn't used. */
-export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage}`;
+/** What a run's steps execute in, by content. Another Container size is another one: a tool may choose what it does by the
+ * CPUs and memory it finds. */
+export const contentsOf = (parts: ReadonlyArray<string | null>, instance: unknown): Promise<string> =>
+  hex(JSON.stringify(["image-contents", "v1", ...parts, instance, constantEnvironment]));
+
+/** What an image is built on, such as a release of Debian, how it holds its install, and the variables that install had: one
+ * built on another isn't used. */
+export const imageFoundation = (base?: IdentifiedImage) => `v2 ${base ? base.name : managedImage} ${JSON.stringify(constantEnvironment)}`;
 
 /** The image's name and registry tag, one per repository, key, base image, setup and set of CLI dependencies: repositories never share an image.
  * A release that changes only the CLI's own files builds none: a check swaps those in (standaloneSetup).
  * Never `image-…`: those are CI.image names. Long enough that no one can search for a commit whose image takes another repository's name. */
 export const dependencyImageName = async (repo: string, { key, base }: Pick<Dependencies, "key" | "base">, cliDependencies: object = cli.dependencies) =>
-  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, imageFoundation(base), dependencyBase, standaloneSetup("any"), constantEnvironment, cliDependencies, ...(base ? [base.path] : [])])));
+  hostImageName("dependencies", await hex(JSON.stringify(["dependencies", repo, key, imageFoundation(base), dependencyBase, standaloneSetup("any"), cliDependencies, ...(base ? [base.path] : [])])));
 
 /** Where a repository's image is recorded: one for its default Containers, one for each CI.image
  * Dockerfile. A changed Dockerfile's image replaces the one before it. */

@@ -899,6 +899,8 @@ export const env = (name: string) => {
   envNames.set(bound, name)
   return bound
 }
+/** Whether the account id here came with the host's deploy token, not as a secret the operator stored. */
+const ownAccount = (store: SecretResolver): boolean => onHost() && !store.allowEnv?.includes("CLOUDFLARE_ACCOUNT_ID") && !!givenVariable("CLOUDFLARE_ACCOUNT_ID")
 const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
   yield* gateReplay
   const scope = yield* StepEnvironment
@@ -910,6 +912,8 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
   const runtime = yield* Runtime
   if (runtime.mode === "execute") {
     const store = yield* SecretStore, absent = store.absent?.(name)
+    // The host's own, beside its deploy token: no secret, so compared like the host's other names.
+    if (name === "CLOUDFLARE_ACCOUNT_ID" && ownAccount(store)) return yield* bindInput(scope, name)
     if (absent === "withheld") return yield* Effect.fail(new SecretError(name, `${name} is withheld from this run: a host gives it only to what landed on the branch it deploys.`))
     if (mayBeUnset) runtime.readEvent(scope.stepId, `${EventInputs.whetherSet}${name}`)
     if (absent === "unset") return mayBeUnset ? undefined
@@ -918,7 +922,7 @@ const bindEnv = (name: string, mayBeUnset: boolean) => Effect.gen(function* () {
   }
   scope.bindings.set(name, yield* secret(name))
   // A host gives its deploy token together with the account it is for: `cf deploy` needs both. The account is compared.
-  if (name === "CLOUDFLARE_API_TOKEN" && runtime.mode === "execute" && onHost() && givenVariable("CLOUDFLARE_ACCOUNT_ID")) yield* bindInput(scope, "CLOUDFLARE_ACCOUNT_ID")
+  if (name === "CLOUDFLARE_API_TOKEN" && runtime.mode === "execute" && ownAccount(yield* SecretStore)) yield* bindInput(scope, "CLOUDFLARE_ACCOUNT_ID")
 })
 
 export class RollbackError extends Error {
@@ -4348,8 +4352,11 @@ export const packageManagerOf = (
 }).pipe(Effect.provideService(OwnLookup, true))
 
 /** On a host, the dependencies are installed before the check starts. `npm ci` would remove them all and install again. */
-const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInstall): boolean =>
-  manager === "npm" ? existsSync(givenVariable("EFFECT_CI_INSTALL_TRACE") ?? "") : installStands(workspace, lockedInstall[manager])
+const installedByHost = (workspace: Workspace, manager: keyof typeof lockedInstall): boolean => {
+  if (manager !== "npm") return installStands(workspace, lockedInstall[manager])
+  const trace = givenVariable("EFFECT_CI_INSTALL_TRACE")
+  return !!trace && existsSync(trace) // in a Worker, existsSync("") is true
+}
 
 /** This very install is the one the host ran, or kept from the image, in this folder: no command ran since, and no code
  * of a step wrote to its files. So it isn't started. */
