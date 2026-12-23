@@ -131,30 +131,29 @@ const zeroTerminals = [
     [3033, "  check   │  Tasks:    4 successful, 4 total"], [3049, "✓ check"],
   ]) },
 ]
-// The same suite in one step, then one step per shard; each step gets its own Container on the host,
-// with its own install: a step that several checks need runs once per check there, so never draw one.
-const shardCode = `import * as CI from "effect-ci"
+// A simplified version of the file both runs had, without its options and its own install step (on the host each check has its
+// own: never draw a shared one). Only the list of parts differs; scripts/test.ts makes the parts.
+const splitCode = (parts: string) => `import * as CI from "effect-ci"
 
-const shards = [1, 2, 3, 4].map(n =>
-  CI.step(\`test \${n}/4\`, function* () {
+const parts = [${parts}]
+
+const tests = parts.map(n =>
+  CI.step(\`test \${n} of \${parts.length}\`, function* () {
     const workspace = yield* CI.workspace
-    yield* workspace.exec(\`pnpm vitest run --shard=\${n}/4\`)
+    yield* workspace.exec(
+      \`node scripts/test.ts rest \${n}/\${parts.length}\`
+    )
   })
 )
 
-export default CI.on(["Push", "MergeQueue"], CI.all(shards))`
-const wholeCode = `import * as CI from "effect-ci"
-
-const test = CI.step("test", function* () {
-  const workspace = yield* CI.workspace
-  yield* workspace.exec("pnpm vitest run")
-})
-
-export default CI.on(["Push", "MergeQueue"], test)`
+export default CI.on({
+  Push: CI.all(tests),
+  MergeQueue: CI.all(tests)
+})`
 // Each machine's own time; the last one's end is the run's. All start within half a second.
 const splitLanes = ({ seconds, machines }: { seconds: number; machines: number[] }): Lane[] => {
   const start = seconds - Math.max(...machines)
-  return machines.map((time, i) => ({ name: machines.length > 1 ? `test ${i + 1}/${machines.length}` : "test", steps: [
+  return machines.map((time, i) => ({ name: `test ${i + 1} of ${machines.length}`, steps: [
     { label: `starts, ${start}s`, start: 0, end: start, phase: "wait" }, { label: `tests, ${minutes(time)}`, start, end: start + time, phase: "checks" }] }))
 }
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)} min ${seconds % 60} s`
@@ -292,12 +291,12 @@ const eventLights = [
 
 <Section id="parallel-tests" wide title="Split a slow suite over machines."
   docs={{ label: "Split a test suite", href: "/examples/test-splitting/" }}>
-  <Compare label="one suite, whole and split" max={split.oneMachine.seconds} ms={12} source="Trial host, effect-ci 0.1.320, commits 16ada9b and a58db8c, 2026-12-23, one run each. The code is the shortest form of what ran"
+  <Compare label="one suite, whole and split" max={split.oneMachine.seconds} ms={12} source="Trial host, effect-ci 0.1.320, commits 16ada9b and a58db8c, 2026-12-23, one run each. The code is a simplified version of the file that ran"
     sides={[
-      { name: "One machine", total: minutes(split.oneMachine.seconds), code: wholeCode, lanes: splitLanes(split.oneMachine) },
-      { name: "Four machines", total: `${minutes(split.fourMachines.seconds)} · ${split.timesFaster}× faster`, code: shardCode, lanes: splitLanes(split.fourMachines) },
+      { name: "One machine", total: minutes(split.oneMachine.seconds), code: splitCode("1"), lanes: splitLanes(split.oneMachine) },
+      { name: "Four machines", total: `${minutes(split.fourMachines.seconds)} · ${split.timesFaster}× faster`, code: splitCode("1, 2, 3, 4"), lanes: splitLanes(split.fourMachines) },
     ]} />
-  <p class="under">Timed with {split.sameTests.files} of our own test files, the same on both sides, split by our own script. Four machines took {split.moreMachineTimePercent}% more machine time. Dependencies unchanged.</p>
+  <p class="under">{split.sameTests.files} test files of effect-ci's own, the same on both sides. <code>scripts/test.ts</code> makes the parts, Effect CI starts the machines: {split.timesFaster}× faster, for {split.moreMachineTimePercent}% more machine time. Dependencies unchanged.</p>
 </Section>
 
 <h2 class="chapter" id="zero-config">Zero config <em>Your <code>package.json</code> is the CI config.</em></h2>

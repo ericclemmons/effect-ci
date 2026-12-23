@@ -157,7 +157,7 @@ test("the homepage is a landing page: prototype banner, then each value proposit
   // Real names and real output: no placeholder checks, no `# …` or `// …` standing in for code or actions.
   // The examples table names checks as the examples do.
   const told = landing.replace(/<section class="projects"[^]*?How the two sides compare/, "")
-  assert.doesNotMatch(told, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2|4 of 4/, "no placeholders")
+  assert.doesNotMatch(told, /check-a|check-b|🔏|# …|\/\/ …|# edit |push 2/, "no placeholders")
   for (const [html, id] of sections) if (/class="docs"/.test(html)) assert.match(html, /<a class="docs"[^>]*>Docs →<\/a>/, `${id}: a muted Docs → link on the headline row`)
   // One window: the code, the plan with its question, the terminal that waits. Every place that asks answers it.
   const asks = landing.slice(landing.indexOf('id="ask"'), landing.search(/id="(secrets|github)"/))
