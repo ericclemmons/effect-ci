@@ -8,7 +8,8 @@ import { readFileSync } from "node:fs"
 import { dirname, relative } from "node:path"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { NotifierLayer } from "./notify.ts"
+import type { NotifierLayer, StepAhead } from "./notify.ts"
+export type { StepAhead }
 import type { ApprovalRequest, Condition, Event, PlanApproval, PlanNode, PlannedCommand, Workflow, WorkflowPlan, WorkflowRerunPlan, Workspace } from "./index.ts"
 export { eventFromName } from "./event.ts"
 /** The event tags a `CI.on` workflow handles: the host starts a run only for these. Empty for `CI.workflow` (every event). */
@@ -300,6 +301,9 @@ export const WorkflowModule = Context.Reference<() => string | undefined>(
   "@effect-ci/WorkflowModule",
   { defaultValue: () => () => undefined },
 )
+
+/** What a run will do and ask, as far as it is known without running any of its code, for its notifiers. The CLI, which can parse the workflow's files, provides it. */
+export const ReadStepsAhead = Context.Reference<(event: Event) => ReadonlyArray<StepAhead> | undefined>("@effect-ci/ReadStepsAhead", { defaultValue: () => () => undefined })
 
 /**
  * Why a step can't be reused for a variable: its source uses one the workflow's code changes while it runs,

@@ -12,6 +12,16 @@ import * as Semaphore from "effect/Semaphore"
 import type { ApprovalLinks } from "./approval-links.ts"
 import type { RuntimeEvent } from "./index.ts"
 
+/** What a run will do or ask, known from its workflow's text before anything runs. */
+export type StepAhead =
+  | { readonly step: string; /** This event skips it. */ readonly skipped?: true }
+  /** An approval's title. It comes before the step that asks it. */
+  | { readonly question: string }
+
+/** Whether a step is only a question that the workflow itself asks. */
+export const isOwnQuestion = (workflow: string, step: string): boolean =>
+  step.startsWith(`${workflow} approval`) && /^( \d+)?$/.test(step.slice(workflow.length + 9))
+
 /** What a notifier sees during a run. Read it with `RunEvent.$match` or `RunEvent.$is`. */
 export type RunEvent = Data.TaggedEnum<{
   Started: {
@@ -22,7 +32,10 @@ export type RunEvent = Data.TaggedEnum<{
     readonly revision?: string
     /** The run's page. */
     readonly url?: string
+    /** What the run will do and ask, in order, as far as the workflow's text says. More may come, such as a step in a loop. */
+    readonly steps?: ReadonlyArray<StepAhead>
   }
+  StepStarted: { readonly workflow: string; readonly step: string }
   StepFinished: {
     readonly workflow: string
     readonly step: string
@@ -31,6 +44,8 @@ export type RunEvent = Data.TaggedEnum<{
   ApprovalRequested: {
     readonly workflow: string
     readonly step: string
+    /** Names the question: a step may ask several. */
+    readonly request: string
     readonly title: string
     /** What approving does; "" when the request has no summary. */
     readonly summary: string
@@ -42,6 +57,8 @@ export type RunEvent = Data.TaggedEnum<{
   ApprovalResolved: {
     readonly workflow: string
     readonly step: string
+    readonly request: string
+    readonly title: string
     readonly decision: "approved" | "rejected"
     readonly actor?: string
   }
@@ -85,6 +102,7 @@ export interface RunSource {
   readonly repository?: string
   readonly revision?: string
   readonly url?: string
+  readonly steps?: ReadonlyArray<StepAhead>
 }
 
 export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): RunEvent | undefined => {
@@ -92,6 +110,7 @@ export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): R
     case "workflow.started":
       return RunEvent.Started({ workflow: event.workflowId, ...source })
     case "step.status": {
+      if (event.status === "running") return RunEvent.StepStarted({ workflow: event.workflowId, step: event.stepId })
       const status = event.status === "complete" ? "passed"
         : event.status === "reused" || event.status === "verified" ? "replayed"
         : event.status === "failed" || event.status === "warning" ? "failed"
@@ -103,6 +122,7 @@ export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): R
       return RunEvent.ApprovalRequested({
         workflow: event.workflowId,
         step: event.stepId,
+        request: event.requestId,
         title: event.approval.title,
         summary: event.approval.summary ?? "",
         ...(event.approval.approveLabel ? { approveLabel: event.approval.approveLabel } : {}),
@@ -113,6 +133,8 @@ export const fromRuntimeEvent = (event: RuntimeEvent, source: RunSource = {}): R
       return RunEvent.ApprovalResolved({
         workflow: event.workflowId,
         step: event.stepId,
+        request: event.requestId,
+        title: event.title ?? event.stepId,
         decision: event.decision,
         ...(event.actor ? { actor: event.actor } : {}),
       })
@@ -138,6 +160,8 @@ export const makeNotifiers = (
   secrets: NotifierSecrets["Service"],
   scope: Scope.Scope,
   source: RunSource = {},
+  /** Asked only when a notifier was built. It runs none of the workflow's code. */
+  ahead: Effect.Effect<ReadonlyArray<StepAhead> | undefined> = Effect.undefined,
 ): Effect.Effect<Notifiers> => Effect.gen(function* () {
   const built = yield* Effect.forEach(layers, (layer) => Layer.buildWithScope(layer, scope).pipe(
     Effect.provideService(NotifierSecrets, secrets),
@@ -152,9 +176,11 @@ export const makeNotifiers = (
       yield* Console.error(`⚠ ${messageOf(exit.cause)}`)
     }
   }
+  const known = notifiers.length ? yield* ahead : undefined
+  const started = known ? { ...source, steps: known } : source
   return {
     publish: (runtimeEvent) => {
-      const event = fromRuntimeEvent(runtimeEvent, source)
+      const event = fromRuntimeEvent(runtimeEvent, started)
       if (!event || notifiers.length === 0) return Effect.void
       return Effect.forEach(notifiers, (entry) => entry.lock.withPermits(1)(Effect.suspend(() => {
         if (entry.blocked) return Effect.void
@@ -186,14 +212,14 @@ export const runSummary = () => {
     add: (event: RunEvent): string => {
       RunEvent.$match(event, {
         Started: ({ workflow }) => { title = workflow },
+        StepStarted: () => {},
         StepFinished: ({ step, status }) => {
           lines.set(step, status === "passed" ? `✓ ${step}` : status === "replayed" ? `⚡ ${step} cached`
             : status === "failed" ? `✗ ${step}` : `○ ${step} skipped`)
         },
-        ApprovalRequested: ({ step, title: question }) => { lines.set(`approval:${step}`, `⏸ ${question}`) },
-        ApprovalResolved: ({ step, decision, actor }) => {
-          const question = lines.get(`approval:${step}`)?.slice(2) ?? step
-          lines.set(`approval:${step}`, `${decision === "approved" ? "✓" : "✗"} ${question} ${decision}${actor ? ` by ${actor}` : ""}`)
+        ApprovalRequested: ({ request, title: question }) => { lines.set(`approval:${request}`, `⏸ ${question}`) },
+        ApprovalResolved: ({ request, title: question, decision, actor }) => {
+          lines.set(`approval:${request}`, `${decision === "approved" ? "✓" : "✗"} ${question} ${decision}${actor ? ` by ${actor}` : ""}`)
         },
         Finished: ({ workflow, conclusion: result }) => {
           title = workflow

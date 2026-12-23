@@ -37,6 +37,7 @@ import { cliVersion } from "./version.ts"
 import { followWorkflowCode } from "./sdk-loader.ts"
 import { reportCode } from "./workflow-code.ts"
 import { changedVariables } from "./changed-variables.ts"
+import { stepsAhead } from "./steps-ahead.ts"
 
 export type OutputFormat = "json" | "mermaid" | "dot" | "text"
 
@@ -1345,7 +1346,7 @@ export const main = async (
             : configured.output
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       } catch (error) {
         if (ended && error instanceof CI.ApprovalError && hostedApprovals.has(error)) {
           keepPassedSteps(root, ended)
