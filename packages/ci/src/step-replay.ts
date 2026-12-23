@@ -63,14 +63,15 @@ export type StoredValue =
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
 
 /**
- * A step's key: its id and source, the workflow's module graph and the keyed variables, and for an
+ * A step's key: its id and source, the folder it runs in below the cache's root (without a ci.ts, two packages may
+ * have the same script), the workflow's module graph and the keyed variables, and for an
  * event that is not about Git (a flag, an alert, a reaction, a webhook) the event itself: its payload
  * is an input, so each delivery runs once and only a retry of the same delivery replays. Undefined
  * when a credential is set without the account it acts for, so no step replays or records.
  */
-export const stepKey = (stepId: string, source: string, modules: string, env: NodeJS.ProcessEnv, event?: string): string | undefined =>
+export const stepKey = (stepId: string, folder: string, source: string, modules: string, env: NodeJS.ProcessEnv, event?: string): string | undefined =>
   Trace.accountKnown(env)
-    ? sha256(JSON.stringify({ stepId, source, modules, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}`,
+    ? sha256(JSON.stringify({ stepId, folder, source, modules, env: Trace.keyedVariables(env), platform: `${process.platform}-${process.arch}`,
       ...(event === undefined ? {} : { event }) }))
     : undefined
 
