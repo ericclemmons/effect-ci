@@ -13,9 +13,9 @@ const movedFolders = (trace, follow) => (trace.moves ?? []).flatMap(([from]) => 
  * What stays unknown leaves the trace `incomplete`.
  */
 const program = String.raw`
-import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"
+import fs from "node:fs"; import path from "node:path"; import { createHash } from "node:crypto"; import { execFileSync } from "node:child_process"; import { pathToFileURL } from "node:url"
 ${"${follower}"}
-const [file, root, installFile, commit] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
+const [file, root, installFile, commit, next] = process.argv.slice(2), trace = JSON.parse(fs.readFileSync(file, "utf8"))
 const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 2 ** 30, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean)
 const lstat = at => { try { return fs.lstatSync(at, { throwIfNoEntry: false }) } catch (error) { if (error.code !== "ENOTDIR") throw error } }
 let follow, removed
@@ -127,10 +127,12 @@ else try {
     Object.assign(trace, { reads: [...new Set([...reads, ...links, ...removed.map(name => path.join(root, name))])], readDirs: [...new Set([...readDirs, ...[...emptied].map(name => path.join(root, name))])], writes, followed: true })
   }
 } catch (error) { trace.incomplete = "where its links lead isn't known: " + String(error.message).split("\n")[0].slice(0, 200) }
-fs.writeFileSync(file, JSON.stringify(trace))`.replace("${follower}", () => `${linkFollowerSource}
+fs.writeFileSync(file, JSON.stringify(trace))
+if (next && fs.existsSync(next)) await import(pathToFileURL(next))`.replace("${follower}", () => `${linkFollowerSource}
 const questions = ${JSON.stringify(gitQuestions)}, phrases = [...Object.keys(questions).map(question => ({ asks: [question], arguments: questions[question] })), ...${JSON.stringify(gitPhrases)}], answeredByHost = ${JSON.stringify(answeredByHost)}, harmlessVariables = ${JSON.stringify(harmlessVariables)}, namesCommit = ${String(namesCommit)}`)
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
-/** Follows the links in `trace`, whatever the check's own result was. `commit` is a shell word: what was checked out when it started. */
-export const followTrace = (trace: string, root: string, install: string, commit: string): string =>
-  `[ ! -f ${quote(trace)} ] || node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} ${commit} >&2 <<'FOLLOW_LINKS_END'\n${program}\nFOLLOW_LINKS_END\n`
+/** Follows the links in `trace`, whatever the check's own result was. `commit` and `next` are shell words: what was checked out when
+ * it started, and a program that reads the rewritten trace (check-reads-main.js), run in the same process: Node starts once. */
+export const followTrace = (trace: string, root: string, install: string, commit: string, next: string): string =>
+  `[ ! -f ${quote(trace)} ] || node --input-type=module - ${quote(trace)} ${quote(root)} ${quote(install)} ${commit} ${next} >&2 <<'FOLLOW_LINKS_END'\n${program}\nFOLLOW_LINKS_END\n`
