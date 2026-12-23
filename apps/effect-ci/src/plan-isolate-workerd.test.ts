@@ -227,7 +227,7 @@ const runChecks = async (root: string, goals: ReadonlyArray<string> = []) => {
       cpSync(root, cwd, { recursive: true, verbatimSymlinks: true });
       const command = goalsCommand([check.target], true, false, [], check);
       const { status, stdout, stderr } = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", env: { PATH: `${dirname(cli)}:${process.env.PATH}`, HOME: work, EFFECT_CI_EVENT: push.name, GITHUB_REF: push.ref } });
-      return { command: /\$r run (.*?) --format/.exec(command)![1], status, output: stdout + stderr, ran: [...stdout.matchAll(/\bran-([a-z]+)/g)].map(([, name]) => name) };
+      return { command: /\$r run (.*?)(?: --loaded)? --format/.exec(command)![1], status, output: stdout + stderr, ran: [...stdout.matchAll(/\bran-([a-z]+)/g)].map(([, name]) => name) };
     });
   } finally { rmSync(work, { recursive: true, force: true }); }
 };
@@ -258,6 +258,8 @@ test("no ci.ts, Vite+ tasks that depend on others: every check a push starts run
   try {
     writeFileSync(join(root, "say.mjs"), "console.log(`ran-${process.argv[2]}`)\n");
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "app", private: true, type: "module", devDependencies: { "vite-plus": "*" }, scripts: { build: say("build"), test: `pnpm run build && ${say("test")}` } }));
+    // This package.json isn't the lockfile's: in CI, `pnpm run` would look, and install.
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "verifyDepsBeforeRun: false\n");
     writeFileSync(join(root, "vite.config.ts"), `export default { run: { tasks: { codegen: { command: "${say("codegen")}", cache: false }, bundle: { command: "${say("bundle")}", dependsOn: ["codegen"], cache: false } } } };`);
     for (const [goals, checks] of [[[], { "--step='test' --needs='build'": ["build", "test"] }], [["bundle"], { bundle: ["codegen", "bundle"] }],
       [["codegen", "bundle"], { "codegen bundle --step='bundle' --needs='codegen'": ["codegen", "bundle"] }]] as const) {
