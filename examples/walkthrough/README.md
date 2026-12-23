@@ -475,6 +475,8 @@ remote: effect-ci: × build: failed (exit 2), src/ changed
 remote: effect-ci:   src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
 …
 remote: effect-ci: ✗ main 191728c: checks failed: build, lint
+remote: effect-ci:   build: src/bad.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.
+…
 remote: effect-ci: ✗ main was not updated: b47af9d did not pass
  ! [remote rejected] bad -> main (checks failed (https://effect-ci-walkthrough.<subdomain>.workers.dev/runs/artifacts-queue-walkthrough-b47af9d…))
 ```
