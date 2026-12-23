@@ -575,6 +575,11 @@ export const landGated = async (environment: ArtifactsEnvironment, index: RunInd
 
 /** `ci setup` pushes an empty commit to a ref under this one: the host builds the project's image from the commit it landed. */
 export const setupRefs = "refs/effect-ci/setup/";
+/** A push to `refs/effect-ci/follow/<branch>/<commit>` follows the run of a commit on that branch, and stores nothing. */
+export const followRefs = "refs/effect-ci/follow/";
+/** That run, always one of this repository's own. */
+export const followedRun = async (workflow: Workflow<WorkflowParameters>, index: RunIndex | undefined, repo: string, defaultBranch: string, branch: string, commit: string) =>
+  branch === defaultBranch ? landedRunId(repo, branch, commit) : (await existingRun(workflow, repo, commit, index)).current;
 
 /** A queue ref has done its job, landed or not. */
 export const dropCandidate = (environment: ArtifactsEnvironment, repo: string, branch: string, revision: string) =>

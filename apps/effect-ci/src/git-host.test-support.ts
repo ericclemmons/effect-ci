@@ -185,7 +185,7 @@ export const setup = async (options: StorageOptions = {}) => {
   // Like live Workflows' subscribe(), the stream never ends by itself, not even once the run ended.
   const events = async (id: string, cursor?: number) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
     if (cursor === undefined) for (const event of options.told?.(id) ?? []) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
-    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed",
+    if (states.get(id) === "waiting" && cursor === undefined) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: Date.now(),
       stepName: "approval:request:deploy-1", output: { approval: { requestId: "deploy-request", stepId: "deploy", title: "Ship it?", summary: "Lint and build passed.",
         path: `runs/${id}/approvals/deploy-request`, event: { type: "approve-deploy-1f3a9c02", workflow: "my-host", instance: id } } } })}\n`));
   } }));
@@ -214,7 +214,7 @@ export const setup = async (options: StorageOptions = {}) => {
       time: async <A>(where: string, name: string, work: () => Promise<A>) => { const start = Date.now(); try { return await work(); } finally { spans.push({ name, where: where as "worker", start, end: Date.now() }); } },
       log: () => ({ received, answered: Date.now(), calls: spans.splice(0) }),
     } } : {};
-    const answer = await gitEndpoint(new Request(`http://host${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
+    const answer = await gitEndpoint(new Request(`http://${request.headers.host}${request.url}`, { method: request.method!, ...(body ? { body, duplex: "half" } : {}),
       headers: Object.entries(request.headers).filter(([, value]) => typeof value === "string") as [string, string][] }), {
       ...calls, environment, workflow, queue, pollMs: 20, ...(options.answered ? { answered: options.answered } : {}),
       // The build of a project's image is a run of main's commit, red when it says "broken".

@@ -108,7 +108,7 @@ export class RunSteps {
     step.start = Math.min(step.start ?? timestamp, timestamp);
     const name = stepName as string;
     // Answered: it goes on.
-    if (kind === "start" || kind === "command") step.approval = false;
+    if (kind === "slot" || kind === "start" || kind === "command") step.approval = false;
     if (kind === "start" && type === "step_started") this.#containers.add(`${run} ${name}`);
     // No slot was free: it starts once it has one, in a step of its own.
     if (kind === "start" && type === "step_completed" && outputOf(output) === false) this.#containers.delete(`${run} ${name}`);
@@ -118,6 +118,12 @@ export class RunSteps {
       if (type === "wait_started") step.asked = timestamp;
       else if (type === "wait_completed" && step.asked !== undefined) step.waitMs = (step.waitMs ?? 0) + timestamp - step.asked;
     }
+  }
+
+  /** The checks of a run that wait for a person, once nothing else in it is going on. */
+  waiting(run: string): ReadonlyArray<string> {
+    const going = this.#ended.has(run) ? [] : [...this.#steps.values()].filter(step => step.run === run && !step.status && step.start !== undefined && !hostSteps.has(step.id!));
+    return going.every(({ approval }) => approval) ? going.map(({ id }) => id!) : [];
   }
 
   /** In the order they started. A check that ran in one of the runs isn't one that another run reused. */

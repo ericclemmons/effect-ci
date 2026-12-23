@@ -469,8 +469,9 @@ a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting. The push
 keeps following it; main already moved, so Ctrl-C undoes nothing.
 
-Without a terminal, as when an agent pushes, the push says how to pass on a person's yes.
-`cf` needs their Cloudflare sign-in:
+Without a terminal, as when an agent pushes, the push ends once the run only waits for a person.
+Its last lines say how to pass on their answer (`cf` needs their Cloudflare sign-in), and
+the one command that follows the run to its end. It fails if the run does:
 
 ```console
 $ git push
@@ -478,10 +479,9 @@ $ git push
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
 remote: effect-ci:   Answer: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
-remote: effect-ci:   🤖 A person decides: ask them, and don't answer for them. Only after their yes, run:
-remote: effect-ci:      cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
-remote: effect-ci:      After their no, the same with "no".
-remote: effect-ci:      Keep this push running in the background: it shows how the run goes on. If it stops, the run still waits, up to 7 days.
+remote: effect-ci: 🤖 99e6ae4 is on main. Its run waits up to 7 days for a person: ask them "Ship it?", and don't answer for them.
+remote: effect-ci:    Only after their yes (for their no, write "no"): cf workflows instances events send approve-deploy-1f3a9c02 --workflow-name <host> --instance-id <run> --body '{"decision":"yes"}'
+remote: effect-ci:    Then see how it ends: git push https://<host>/git/app.git HEAD:refs/effect-ci/follow/main/<commit>
 ```
 
 Main doesn't ask again while nothing changed: the same question, already approved,

@@ -177,3 +177,17 @@ test("a deploy that got a no is rejected, in the push's waterfall and its JSON, 
   assert.match(shown, /^× deploy rejected · /); assert.match(shown, /× rejected {2}asks for approval$/m)
   assert.deepEqual(runJson(run).steps?.[1], { id: "deploy", status: "failed", rejected: true, durationMs: 52_700, why: { reason: "asks-approval" }, timeMs: { exec: 52_700 } })
 })
+
+test("a run only waits for a person while nothing else in it goes on, and no longer once the answer arrived", () => {
+  const steps = new RunSteps(), saw = (type: string, stepName: string, output?: unknown) => steps.saw("run", { type, timestamp: 1, stepName, output })
+  saw("step_completed", `slot:"ship"-1`); saw("step_started", `start:"lint"-1`)
+  saw("step_completed", "approval:request:ship:ship-1", { approval: { stepId: "ship", title: "Ship it?" } })
+  assert.deepEqual(steps.waiting("run"), [], "lint still runs")
+  saw("step_completed", `check:"lint"-1`, { result: "failed" })
+  assert.deepEqual(steps.waiting("run"), ["ship"])
+  // Its machine is let go while it waits; the answer asks for one again.
+  saw("step_completed", `pause:"ship"#1-1`)
+  assert.deepEqual(steps.waiting("run"), ["ship"]); assert.deepEqual(steps.waiting("other"), [])
+  saw("step_started", `slot:"ship"#2-1`)
+  assert.deepEqual(steps.waiting("run"), [])
+})
