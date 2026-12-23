@@ -4,6 +4,9 @@ export const uncached: unique symbol = Symbol("effect-ci/uncached")
 /** The operator secrets a host grants one command (names only): a host gives a command no other. */
 export const grantedSecrets: unique symbol = Symbol("effect-ci/grantedSecrets")
 
+/** What the run's questions answered (`CI.always` steps, by id), for the one command that is given it: an input of it, as a variable is. */
+export const givenAnswers: unique symbol = Symbol("effect-ci/givenAnswers")
+
 /** The command a host program runs right before this one, in the same launch where the executor can: a check's install. */
 export const before: unique symbol = Symbol("effect-ci/before")
 

@@ -21,7 +21,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { before, commandPrinted, grantedSecrets, heldApproval, uncached, type HeldApproval } from "./uncached.ts"
+export { before, commandPrinted, givenAnswers, grantedSecrets, heldApproval, uncached, type HeldApproval } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics, namesFailure, ownExitCode, plainText, unprefixed } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -41,7 +41,7 @@ export { contextSources, imageInputs } from "./image-inputs.ts"
 export { turboGoals, turboProject, type TurboGoals, type TurboManifest } from "./turbo-graph.ts"
 export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
-export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
+export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
@@ -475,6 +475,15 @@ export const planCheckMarker = "EFFECT_CI_PLAN_CHECK=1"
 /** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
 export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"
 
+/** In a host check's command, after `alwaysCheckMarker`: which step makes it run every time, for people. */
+export const alwaysCheckWhy = "EFFECT_CI_ALWAYS_WHY="
+
+/** In a host check's command: the file its host wrote what the run's questions answered to, by step id. Those steps
+ * don't run again there: they return it. */
+export const answersVariable = "EFFECT_CI_ANSWERS"
+/** In a question's own command: the file its host reads the step's answer from (`Answer`). */
+export const answerVariable = "EFFECT_CI_ANSWER"
+
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */
 export const approvalCheckMarker = "EFFECT_CI_APPROVAL_CHECK=1"
@@ -624,9 +633,13 @@ const statusSymbol = (status: PlanNode["status"]) => status === "complete" || st
   ? "–"
   : "○"
 
+/** It ran nothing but Vite+ tasks, and Vite+ took all of them from its cache. */
+export const toolReused = (status: PlanNode["status"], tasks: PlanNode["tasks"]): boolean =>
+  status === "complete" && !!tasks && tasks.reused === tasks.total && !tasks.otherCommands
+
 /** What a step's summary line says it reused: the whole step, or some of the Vite+ tasks it ran. */
 const reusedWork = ({ status, tasks }: PlanNode): string =>
-  status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
+  status === "reused" || toolReused(status, tasks) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
 
 /** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */
