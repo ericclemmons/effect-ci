@@ -67,6 +67,8 @@ export const hideVariables = (root: string, warn: (line: string) => void): (() =
       }
       return target[name as string]
     },
+    // Without it, Node.js refuses a new value for a variable that is there.
+    set: (target, name, value) => Reflect.set(target, name, value),
   })
   return () => {
     process.env = env

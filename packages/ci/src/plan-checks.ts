@@ -23,6 +23,8 @@ export interface PlanCheck {
   readonly asks?: ReadonlyArray<string>
   /** It is one of those. */
   readonly answers?: true
+  /** The step it asks for before it does anything else but install: a host may bring what that step's last pass wrote. */
+  readonly opens?: string
 }
 /** A check that failed: itself, or because something it needs did. `stuck`: it crashed, or never ended (cancelled, its
  * machine lost). No code goes on from that as from a failure, so to the code it stays open. */

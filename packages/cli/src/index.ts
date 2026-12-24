@@ -30,7 +30,7 @@ import { ProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/project-serv
 import { LocalIsolateUnavailable, makeLocalProjectChecks } from "@effect-ci/cloudflare-dynamic-worker/local"
 import { startApprovalLinks, type LocalApprovalLinks } from "./approval-links.ts"
 import { answerPushApproval, sendDecision, approvalEnvironmentNames, approvalId, environmentApprovalHandler, hostedApprovals, terminalApprovalPrompt } from "./approvals.ts"
-import { keepPassedSteps, passedSteps, rollbacksOf } from "./passed-steps.ts"
+import { broughtStep, keepPassedSteps, keepReturned, passedSteps, rollbacksOf } from "./passed-steps.ts"
 import { cachedAccessToken, readRemoteProfile } from "./remote-auth.ts"
 import { runLogin } from "./login.ts"
 import { hostRepoName, projectHost } from "./project-host.ts"
@@ -1500,6 +1500,8 @@ export const main = async (
     const configured: CI.RunConfiguration = { ...defaultLocalOptions(root, format, CIInternal.notifiersOf(selected).length > 0, overrides.source), ...overrides }
     if (invocation.command === "run" && CIInternal.onHost())
       only = invocation.step ?? (invocation.targets.length === 1 ? CIInternal.stepIdOf(program.steps?.[invocation.targets[0]!] ?? {}) : undefined)
+    // Before any step's code runs, also to find the step by its id.
+    const brought = invocation.command === "run" && CIInternal.onHost() ? broughtStep(cacheRoot(root), CIInternal.startedWith()) : undefined
     const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, invocation.loaded, workflowPath, configured)
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && !CIInternal.onHost()) {
@@ -1555,9 +1557,13 @@ export const main = async (
             : configured.output && !event
             ? { output: configured.output }
             : {}),
-        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
+        }).pipe(Effect.tapCause((cause) => Effect.sync(() => { crashed = Cause.hasDies(cause) || !Cause.hasFails(cause) })), Effect.provideService(CIInternal.ReadStepsAhead, stepsAhead(workflowPath, invocation.targets)), Effect.provideService(CIInternal.PrintsPlan, !followed || onHost), Effect.provideService(CIInternal.ChecksAsked, failedChecks()), Effect.provideService(CIInternal.Brought, brought), Effect.provideService(CIInternal.StepsNeeded, { ids: invocation.needs, failed: () => { neededFailure = true } })))
       try {
-        if (!every.length) return await once()
+        if (!every.length) {
+          const done = await once()
+          if (invocation.command === "run" && onHost && ended) keepReturned(root, ended)
+          return done
+        }
         const errors: Array<unknown> = []
         for (const each of every) plans.push({ ...each, ...await once(each.event).then(({ plan }) => ({ plan: runsFor(plan, each.event) }), (error: unknown) => {
           errors.push(error)

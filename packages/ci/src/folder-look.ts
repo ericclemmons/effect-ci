@@ -12,7 +12,9 @@ import { join, relative } from "node:path"
 /** What a file holds, by its hash, whether it may be run, or where a link leads. Null: it is gone. */
 export type Content = string | null
 /** `files`: what these hold. `made`: every file no commit has. `changed`: what was written since the last look; the first one, since `since`. */
-export type Ask = { readonly root: string } & ({ readonly files: ReadonlyArray<string> } | { readonly made: true } | { readonly changed: true; readonly since: number })
+export type Ask = { readonly root: string } & ({ readonly files: ReadonlyArray<string> } | { readonly made: true } | { readonly changed: true; readonly since: number }
+  /** What was written since then, or isn't as the commit has it. The next look at what changed still tells it. */
+  | { readonly touched: true; readonly since: number })
 export type Look = (ask: Ask) => Promise<ReadonlyArray<readonly [file: string, content: Content]>>
 
 /** Dependencies, Git's own and Effect CI's own. Files generated into node_modules aren't looked at (WORKFLOW.md). */
@@ -37,7 +39,7 @@ export const makeLook = (): Look => {
     if ("files" in ask) return of(ask.files)
     if ("made" in ask) return of(execFileSync("git", ["-C", ask.root, "ls-files", "--others", "--exclude=node_modules", "--exclude=.effect-ci", "-z"], { encoding: "utf8", maxBuffer: 2 ** 28 })
       .split("\0").filter(file => file && !unseen(file)))
-    const now = new Map<string, string>(), changed: Array<string> = []
+    const now = new Map<string, string>(), changed: Array<string> = [], before = "touched" in ask ? undefined : last
     const visit = (folder: string): void => {
       let entries
       try { entries = readdirSync(folder, { withFileTypes: true }) } catch { return }
@@ -50,11 +52,12 @@ export const makeLook = (): Look => {
           const { ctimeMs, size, ino } = lstatSync(path), file = relative(ask.root, path), stamp = `${ctimeMs} ${size} ${ino}`
           now.set(file, stamp)
           // The file system's clock is a little behind.
-          if (last ? last.get(file) !== stamp : ctimeMs >= ask.since - 50) changed.push(file)
+          if (before ? before.get(file) !== stamp : ctimeMs >= ask.since - 50) changed.push(file)
         } catch { /* It is gone. */ }
       }
     }
     visit(ask.root)
+    if ("touched" in ask) return of([...changed, ...execFileSync("git", ["-C", ask.root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "HEAD"], { encoding: "utf8", maxBuffer: 2 ** 28 }).split("\0").filter(Boolean)])
     const gone = last ? [...last.keys()].filter(file => !now.has(file)) : []
     last = now
     return of([...changed, ...gone])
