@@ -334,13 +334,16 @@ const withoutResult = (record: LaunchRecord | undefined, reason: string) => reco
 const keepsFiles = (bucket: R2Bucket, container: () => Container, cwd: string, ready: () => Promise<unknown>, keeping: (stored: Promise<void>) => void): KeepsFiles => {
   const hashed = () => {
     const hash = createHash("sha256")
-    return { hash, through: new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, out) => { hash.update(bytes); out.enqueue(bytes) } }) }
+    let size = 0
+    return { hash, seen: () => size, through: new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, out) => { size += bytes.length; hash.update(bytes); out.enqueue(bytes) } }) }
   }
   return {
     keep: (path, size, record) => keeping((async () => {
-      const key = `builds/${crypto.randomUUID()}`, { hash, through } = hashed(), { readable, writable } = new FixedLengthStream(size)
-      const { stdout } = await container().exec(["cat", "--", path], { cwd })
-      await Promise.all([bucket.put(key, readable), stdout!.pipeThrough(through).pipeTo(writable)])
+      const key = `builds/${crypto.randomUUID()}`, { hash, through, seen } = hashed(), { readable, writable } = new FixedLengthStream(size)
+      const cat = await container().exec(["cat", "--", path], { cwd })
+      await Promise.all([bucket.put(key, readable), cat.stdout!.pipeThrough(through).pipeTo(writable)]).catch(async (error: unknown) => {
+        throw new Error(`${seen()} of ${size} bytes came, exit ${await within(cat.exitCode, 1_000).catch(String)}: ${String(error)}`)
+      })
       await record({ key, size, hash: hash.digest("hex") })
     })().catch(error => console.warn("[kept-build] not kept", String(error)))),
     bring: async ({ key, hash }) => {
