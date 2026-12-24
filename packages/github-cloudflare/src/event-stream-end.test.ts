@@ -45,3 +45,9 @@ test("a stream that has sent nothing makes up no end: it doesn't know when the r
   assert.equal(asked(), 0);
   await reader.cancel();
 });
+
+test("a step that ended just before the run still comes before the end", async () => {
+  const { response, send, asked } = await stream(() => { setTimeout(() => send(step(2)), 100); return { status: "complete", output: 1 }; });
+  assert.deepEqual((await response.text()).trim().split("\n").map(line => JSON.parse(line)), [step(1), step(2), { type: "workflow_completed", instanceId: "run-1", timestamp: 1002, output: 1 }]);
+  assert.equal(asked(), 1);
+});

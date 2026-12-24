@@ -404,43 +404,41 @@ const streamEvents = async (
   const encoder = new TextEncoder()
   // Cloudflare can hand out a run's last event minutes after its end. So once after its last news, the run's status is asked:
   // when it's over, the stream says so itself, at the time of that news. A stream with no news yet has no such time, and says nothing.
-  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined
-  const ended = async (): Promise<string | undefined> => {
+  let next: ReturnType<typeof subscription.next> | undefined, last: WorkflowInstanceEvent | undefined, quiet: number | undefined, end: object | undefined
+  const ended = async (): Promise<object | undefined> => {
     const { status, output, error } = await instance.status()
     const type = ({ complete: "workflow_completed", errored: "workflow_errored", terminated: "workflow_terminated" } as Record<string, string>)[status]
-    return type && JSON.stringify({ type, instanceId, timestamp: last!.timestamp, ...(status === "complete" ? { output } : {}), ...(error ? { error } : {}) })
+    return type ? { type, instanceId, ...(status === "complete" ? { output } : {}), ...(error ? { error } : {}) } : undefined
   }
 
   const body = new ReadableStream({
     async pull(controller) {
       try {
-        next ??= subscription.next()
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const ms = quiet
-        const event = ms === undefined ? await next : await Promise.race([next, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms) })])
-        clearTimeout(timer)
-        if (!event) {
-          quiet = undefined
-          const end = await ended().catch(() => undefined)
-          if (end) {
-            controller.enqueue(encoder.encode(`${end}\n`))
-            controller.close()
-            subscription[Symbol.dispose]()
-            return
+        const send = (event: object) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`))
+        for (;;) {
+          next ??= subscription.next()
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const ms = quiet
+          const event = ms === undefined ? await next : await Promise.race([next, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms) })])
+          clearTimeout(timer)
+          if (!event && !end) {
+            end = await ended().catch(() => undefined)
+            // What the run said just before its end may still be on its way.
+            quiet = end && 1000
+            continue
           }
-        }
-        const { done, value } = event ?? await next
-        next = undefined
-
-        if (done) {
+          next = undefined
+          if (event && !event.done) {
+            last = event.value
+            if (/^workflow_(completed|errored|terminated)$/.test(last.type)) end = undefined
+            quiet = end ? 1000 : 2000
+            return send(last)
+          }
+          if (end) send({ ...end, timestamp: last!.timestamp })
           controller.close()
           subscription[Symbol.dispose]()
           return
         }
-
-        last = value
-        quiet = 2000
-        controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
       } catch (error) {
         controller.error(error)
         subscription[Symbol.dispose]()
