@@ -44,6 +44,7 @@ export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
 export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
+export { givenSteps, startsBody } from "./given-services.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()

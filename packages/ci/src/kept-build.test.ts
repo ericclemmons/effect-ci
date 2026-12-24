@@ -53,7 +53,7 @@ test("not kept: files that were there before, and what can't be brought along", 
   await refused(t, /which is no file/, { build: root => { build(root); execFileSync("mkfifo", [join(root, "dist/pipe")]) } })
   await refused(t, /bigger than 64 MB/, { build: root => { build(root); truncateSync(join(root, "dist/app.txt"), 64 * 1024 * 1024) } })
   await refused(t, /ran Docker/, { build, trace: { docker: true } })
-  await refused(t, /returned can't be kept/, { build, returned: "" })
+  await refused(t, /^what the build returned/, { build, returned: "" })
   await refused(t, /changed Git's data \(\.git\/refs\/tags\/v1\)/, { build, trace: { writes: [".git/refs/tags/v1"] } })
   await refused(t, /wrote node_modules\/a\/built\.js/, { build: root => { build(root); write(root, { "node_modules/a/built.js": "1" }) }, trace: { writes: ["node_modules/a/built.js"] } })
   for (const cache of ["node_modules/.vite/task-cache/a", "node_modules/.cache/a", "node_modules/.tmp/tsconfig.tsbuildinfo", "node_modules/.mf/a", ".git/index", "../home/.npmrc"])

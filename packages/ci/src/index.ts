@@ -34,6 +34,7 @@ import { pipeArguments, type Pipeable } from "effect/Pipeable"
 import { makeNotifiers, type NotifierLayer } from "./notify.ts"
 import { isOwnQuestion } from "./slack-card.ts"
 import type { ApprovalLinks } from "./approval-links.ts"
+import { given as ownService, Given, givenSteps, startsBody } from "./given-services.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
@@ -2431,7 +2432,9 @@ const runStep = <A>(
     if (replay?.touched && !installs) replay.later.add(id)
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
-    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = given ? withServices(alone, given, runtime.provided.before) : alone
+    const service = (yield* ownService) ?? given?.keys().next().value
+    if (service !== undefined && runtime.mode === "execute" && parent === "$workflow") givenSteps.add(id)
+    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = (given ? withServices(alone, given, runtime.provided.before) : alone).pipe(Effect.provideService(Given, service))
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
     const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition) && !ownInstalls.has(definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
@@ -3238,7 +3241,8 @@ const makeRuntime = (
       if (id === brings.id) {
         const files = (yield* FolderTurns)?.run.files
         // What this step did first, the step's own run on the branch didn't have.
-        const touched = !brings.open ? undefined : !files ? "the checkout can't be looked at" : !brings.sameVariables?.() ? "a variable was set before it"
+        const service = yield* Given
+        const touched = !brings.open ? undefined : service !== undefined ? `it is given its own ${service}` : !files ? "the checkout can't be looked at" : !brings.sameVariables?.() ? "a variable was set before it"
           : yield* Effect.promise(() => files.touched().then((file) => file && `${file} was changed before it`, () => "the checkout can't be looked at"))
         yield* say(`${touched ? `ran, ${touched}` : brings.said}\n`)
         if (!brings.open || touched) return undefined
@@ -3457,7 +3461,7 @@ const makeRuntime = (
             stepReads.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
             const looked = (key: string) => { runtime.provided.looked.set(id, (runtime.provided.looked.get(id) ?? new Set()).add(key)) }
-            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(effect, () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(startsBody(effect), () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(runtime, id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,

@@ -42,7 +42,7 @@ const madeAgain = (path: string) => notInstalledFile(path) || /(^|\/)node_module
 
 export const packBuild = ({ root, commit, trace, returned, before, to }: { readonly root: string; readonly commit: string; readonly trace: RawTrace; readonly returned: string | undefined;
   /** What was there when it started and no commit has: files, and folders that end in a slash. */ readonly before: { readonly paths: ReadonlyArray<string>; readonly at: number }; readonly to: string }): { readonly size: number } | { readonly no: string } => {
-  if (!returned) return { no: "what the build returned can't be kept" }
+  if (!returned) return { no: "what the build returned, or was given by the workflow, can't be kept" }
   if (trace.docker) return { no: "the build ran Docker" }
   const isFolder = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true
   for (const path of trace.writes) {

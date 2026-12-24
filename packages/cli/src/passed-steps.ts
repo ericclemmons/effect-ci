@@ -54,10 +54,12 @@ export const keepPassedSteps = (root: string, attempt: CI.WorkflowAttempt): void
   mkdirSync(dirname(file(root)), { recursive: true })
   writeFileSync(file(root), JSON.stringify({ ...attempt, plan: { ...attempt.plan, nodes: attempt.plan.nodes.filter(({ id }) => Object.hasOwn(outputs, id)) }, outputs, variables: [...CIInternal.readVariables] }), { mode: 0o600 })
 }
-/** Leaves what the steps of this run returned for the host's pack of what they wrote. One can't be kept: neither can the pack. */
+/** Leaves what the steps of this run returned for the host's pack of what they wrote. One can't be kept: neither can the pack. Nor when
+ * the workflow gave a step a service: the deploy's own may be another. */
 export const keepReturned = (root: string, attempt: CI.WorkflowAttempt): void => {
   const at = join(root, returnedPath)
   rmSync(at, { force: true })
+  if (CIInternal.givenSteps.size) return
   try {
     const text = JSON.stringify(Object.entries(attempt.outputs).map(([id, value]) => [id, pack(value)]))
     if (CI.scrubSecrets(text) === text) writeFileSync(at, text)

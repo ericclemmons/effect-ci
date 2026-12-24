@@ -1517,7 +1517,7 @@ export const main = async (
     if (followed) runEnded = (ok, waiting) => failedPlan && followed.end(cacheRoot(root), failedPlan, ok, waiting, !onHost,
       Object.fromEntries(Object.entries(program.steps ?? {}).flatMap(([name, step]) => { const id = CIInternal.stepIdOf(step ?? {}); return id ? [[name, id]] : [] })))
     const isolate = makeLocalProjectChecks()
-    const localWorkflow = CI.workflow(workflow.id, workflow.effect.pipe(
+    const localWorkflow = CI.workflow(workflow.id, CIInternal.startsBody(workflow.effect).pipe(
       Effect.provideService(ProjectChecks, isolate.service),
       // Vite+ caches every script; runner workspaces and machines without `vp` use the package manager.
       Effect.provideService(CIInternal.TraceBinary, traceBinary),
