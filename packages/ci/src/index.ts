@@ -38,8 +38,8 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { given as ownService, Given, givenSteps, startsBody } from "./given-services.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, LimitAroundStep, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
+  exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, LimitAroundStep, lockfileNames, matchesCondition, OwnLookup, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, containerMemoryName, undoVariable, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,

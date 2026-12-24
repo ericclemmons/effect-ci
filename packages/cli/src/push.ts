@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { parseEnv } from "node:util"
 import { dropTyped, pushAnsweredOf, pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { accessLogin, readUserConfig, runLogin, writeUserConfig } from "./login.ts"
-import { resolveRemote } from "./remote-config.ts"
 
 const scratch = () => mkdtempSync(join(tmpdir(), "effect-ci-login-"))
 const withEnv = async (env: Record<string, string | undefined>, body: () => Promise<void>) => {

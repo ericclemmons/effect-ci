@@ -23,7 +23,6 @@ let executed: S = "none";
 let localRuns = 0;
 let remembered: S = "none"; // the approved request key
 let localExecuted: S = "none";
-let localAsked: S = "none";
 let localReplayedWithoutAsking = false;
 let lastUpstreamReplayed = false;
 
@@ -58,7 +57,6 @@ export const localRun = (rerunSummary: "s1" | "s2", approve: boolean) => {
     localExecuted = summary;
     return;
   }
-  localAsked = summary;
   if (!approve) { localExecuted = summary; return; } // a refusal fails the run and is never remembered
   remembered = summary;
   localExecuted = summary;

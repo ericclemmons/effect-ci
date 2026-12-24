@@ -17,8 +17,6 @@ export const eventTags = {
 } as const;
 export type EventName = keyof typeof eventTags;
 
-const allTags = ["Push", "PullRequest", "MergeQueue", "Dispatch", "Schedule", ...Object.values(eventTags)] as const;
-
 /**
  * Which event tags the repository's workflows handle at `revision`: each exported workflow's
  * `CI.on({ … })` keys (plan-manifest.ts, from evaluating the landed ci.ts in a sandbox), or "all"

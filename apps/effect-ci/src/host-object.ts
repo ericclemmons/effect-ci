@@ -7,7 +7,7 @@ import type { ContainerUsage } from "@effect-ci/cloudflare/container-meter";
 import type { CheckReceipt } from "@effect-ci/ci/input-evidence-match";
 import type { KeptPlan } from "./kept-plan.ts";
 import type { AnsweredBy } from "./artifacts-push.ts";
-import type { DependencyChoice, DependencyImage } from "./dependency-image.ts";
+import type { DependencyImage } from "./dependency-image.ts";
 
 // Keep the newest receipts per check: a check rarely has more live input sets than branches.
 const maximumReceipts = 5;

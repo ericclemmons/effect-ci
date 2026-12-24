@@ -45,10 +45,6 @@ const normalize = (path: string) => {
   }
   return parts.join("/");
 };
-const relative = (from: string, to: string) => {
-  const up = from.split("/").length - 1;
-  return `${up ? "../".repeat(up) : "./"}${to}`;
-};
 
 /** The SDK module a bare specifier names, the way sdk-loader.ts resolves it; undefined for anything else. */
 const sdkModule = (specifier: string): string | undefined => {

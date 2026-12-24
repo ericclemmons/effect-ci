@@ -3,7 +3,6 @@
 // commit 2 lands while it runs; run R2 for commit 2 then decides: reuse, wait, or run.
 // Model assumption: a check's result is a function of the files it really reads (the tracer is complete).
 
-type Who = "none" | "R1" | "R2";
 type State = "none" | "running" | "passed" | "cancelled";
 
 /** What the check really reads (on both commits), and the prediction (its last trace on the branch). */

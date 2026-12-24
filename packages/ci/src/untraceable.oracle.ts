@@ -94,19 +94,6 @@ interface Run {
 }
 interface UntraceableHistory { readonly runs: ReadonlyArray<Run> }
 type Kind = "tool" | "vp" | "vpr" | "script" | "nocache" | "path" | "declared" | "prefixed" | "local" | "deep3" | "deep4"
-const commands: Record<Kind, string> = {
-  tool: "tool in.txt",
-  vp: "vp run --cache lint",
-  vpr: "vpr lint",
-  script: "npm run check",
-  nocache: "vp run --no-cache lint",
-  path: "vendor/vite-plus/bin/vp run --cache lint",
-  declared: "tool in.txt, with { trace: false }",
-  prefixed: "TOOL_MODE=1 tool in.txt",
-  local: "bin/tool in.txt",
-  deep3: "npm run l1",
-  deep4: "npm run m1",
-}
 /**
  * Runs a program that may break under the tracer without showing it, found only after it breaks
  * once: the tool, or a cached `vp run` deeper than the 3 package scripts detection reads.

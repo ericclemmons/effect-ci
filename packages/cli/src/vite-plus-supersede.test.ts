@@ -1,7 +1,7 @@
 // Package scripts in a Vite+ project, end to end: supersede by inputs, and scripts that only
 // start other Vite+ tasks. A real `effect-ci run` on a Git checkout with Vite+ 1.8.
 import assert from "node:assert/strict"
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"

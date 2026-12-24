@@ -1,7 +1,6 @@
 import type { GitPackCache, MainBase } from "@effect-ci/cloudflare/git-checkout-proxy";
 import { artifactsRunId, landedRunId, queueRunId } from "./run-ids.ts";
 export { artifactsRunId, hostRunId, landedRunId, queueRunId } from "./run-ids.ts";
-import { runEventName } from "./deploy-credentials.ts";
 import { answering } from "./answering.ts";
 import { MissingObject, readObject } from "./read-object.ts";
 import type { Calls } from "./timed-calls.ts";

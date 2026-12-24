@@ -5,7 +5,7 @@
  */
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, writeSync } from "node:fs"
+import { closeSync, constants, lstatSync, openSync, readdirSync, readlinkSync, readSync, writeSync } from "node:fs"
 import { Socket } from "node:net"
 import { join, relative } from "node:path"
 

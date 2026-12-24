@@ -3,12 +3,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import * as CIInternal from "@effect-ci/ci/internal";
 import { broughtPath } from "@effect-ci/ci/kept-build";
 import { traceBinary } from "@effect-ci/ci/trace";
 import { BranchState, runSuperseded } from "../../../packages/cloudflare/src/branch-supersede.ts";

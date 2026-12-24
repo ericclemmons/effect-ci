@@ -5,7 +5,6 @@
 // checks against its own inputs. The host serves it to its runs at cache.ci (TaskCacheOutbound).
 
 import { sharedDigest } from "@effect-ci/cloudflare/shared-key";
-import type { ReuseNamespaces } from "./check-receipts.ts";
 
 /** The object store: R2's `get`/`put`, reduced to bytes. */
 export interface TaskCacheStore {

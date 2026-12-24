@@ -1,7 +1,6 @@
 // Least privilege for secrets, locally (`ci run`): a variable a workflow declares as a secret
 // (CI.secret or CI.env, in any step) never reaches another step's commands, whichever step runs
 // first. The host half is apps/effect-ci/src/host-least-privilege.test.ts.
-import assert from "node:assert/strict"
 import test from "node:test"
 import * as Effect from "effect/Effect"
 import * as CI from "./index.ts"
