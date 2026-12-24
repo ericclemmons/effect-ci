@@ -89,7 +89,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
         },
         readFile: async (path: string) => path.includes("variables-") ? JSON.stringify(stepId === "test" ? names : []) : path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : JSON.stringify({ exitCode, incomplete: null, followed: true, reads, readDirs: [], writes: [] }) });
     } });
-  const answered: Answered = Object.assign((pushed: Parameters<Answered>[0]) => answer(pushed, platform()), { started: answering(platform()).started! });
+  const answered: Answered = Object.assign((...asked: Parameters<Answered>) => answering(platform())(...asked), { started: answering(platform()).started! });
   /** The checks of a run the host started. */
   const execute = async ({ id, params }: Started) => {
     const ran: string[] = [];
@@ -332,7 +332,9 @@ test("a queued commit whose run is still going is followed: an answer that read 
   const made = await start();
   assert.equal(made?.started, true);
   const runs = created.length;
-  assert.deepEqual(await start(answered), { ...made, started: false }, "though an earlier run would answer it");
+  let ahead: ReturnType<Answered> | undefined;
+  assert.deepEqual(await start((...asked) => ahead = answered(...asked)), { ...made, started: false }, "though an earlier run would answer it");
+  assert.equal(await ahead, undefined);
   assert.deepEqual([created.length, await index.answeredBy(made!.instanceId)], [runs, undefined]);
 });
 test("a landed branch names the commit each check ran on, and says it once", async () => {
