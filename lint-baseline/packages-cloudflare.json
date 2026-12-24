@@ -264,8 +264,5 @@
  "packages/cloudflare/src/wobs-logger.ts": {
   "no-try": 2,
   "strict-effect-provide": 1
- },
- "packages/cloudflare/src/workflow-telemetry.ts": {
-  "no-throw": 1
  }
 }
