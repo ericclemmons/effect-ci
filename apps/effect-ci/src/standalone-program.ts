@@ -322,8 +322,8 @@ export interface PlannedCheck {
   /** The secrets its steps declare, prerequisites included: the host grants its `effect-ci run`
    * these and no others, and nothing else in its Container any. */
   readonly secrets: ReadonlyArray<string>;
-  /** The most `memory` any of its steps asks for, prerequisites included: its Container's size. */
-  readonly memory?: CI.StepOptions["memory"];
+  /** The largest size any of its steps is asked for with (`CI.container`), prerequisites included: its Container's. */
+  readonly container?: CI.ContainerSize;
   /** What it does, by hash, when a check that starts with it may use the files it wrote (`keptWork`). */
   readonly work?: string;
   /** The check it starts with, as a run that has it as a check of its own gives it. Its files may be brought instead of made again. */
@@ -356,18 +356,18 @@ interface PlanNodeShape {
   readonly artifacts?: ReadonlyArray<unknown>;
   /** The secrets its body declares (CI.secret, CI.env), by name. */
   readonly secrets?: ReadonlyArray<string>;
-  readonly options?: { readonly memory?: unknown };
+  readonly container?: { readonly memory?: unknown };
 }
 
-/** The most memory `ids` ask for: one Container runs them all. A malformed value asks for none. */
-const largestMemory = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): CI.StepOptions["memory"] | undefined => {
+/** The largest Container `ids` ask for: one runs them all. A malformed size asks for none. */
+const largestContainer = (nodes: ReadonlyMap<string, PlanNodeShape>, ids: Iterable<string>): CI.ContainerSize | undefined => {
   let largest: number | undefined;
   for (const id of ids) {
-    const memory = nodes.get(id)?.options?.memory;
-    const mib = (() => { try { return CIInternal.memoryMib(memory as CI.StepOptions["memory"]); } catch { return undefined; } })();
+    const memory = nodes.get(id)?.container?.memory;
+    const mib = (() => { try { return CIInternal.memoryMib(memory as CI.ContainerSize["memory"]); } catch { return undefined; } })();
     if (mib !== undefined && (largest === undefined || mib > largest)) largest = mib;
   }
-  return largest === undefined ? undefined : `${largest / 1024} GiB`;
+  return largest === undefined ? undefined : { memory: `${largest / 1024} GiB` };
 };
 
 const secretName = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -614,6 +614,8 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     for (const other of byId.get(id)?.dependencies ?? []) if (!all.has(other)) { all.add(other); used(other, all); }
     return [...all];
   };
+  /** `runs`, and what undoes them in the same Container when it fails. */
+  const withUndo = (runs: ReadonlyArray<string>) => [...runs, ...[...byId.values()].filter(({ rollbackFor }) => rollbackFor && runs.includes(rollbackFor)).flatMap(({ id }) => used(id))];
   const checkOf = ({ id, after, runs, recovers, looks, needs, answers, asks, opens }: CIInternal.PlanChecks["checks"][number]): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
     target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const, ...([id, ...needs ?? []].every(each => targetOf(each) || byId.get(each)?.loaded) ? { loaded: true as const } : {}) }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
@@ -622,7 +624,7 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
     ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
-    ...(largestMemory(byId, runs) ? { memory: largestMemory(byId, runs) } : {}),
+    ...(largestContainer(byId, withUndo(runs)) ? { container: largestContainer(byId, withUndo(runs))! } : {}),
     ...(!needs && !asks ? keptWork(id, runs) : {}), ...(opens && keptWork(opens, used(opens)).work ? { brings: checkOf({ id: opens, after: [], runs: used(opens) }) } : {}) });
   const checks = next.map(checkOf);
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
@@ -687,6 +689,14 @@ const quoted = (names: ReadonlyArray<string>) => names.map(name => `"${name}"`).
 /** Another version made the plan: running it whole would be a guess. */
 export const unreadablePlan = (planned: unknown, event?: CI.Event): PlanFailed | undefined => splitPlan(planned, event) ? undefined
   : new PlanFailed({ message: "no check ran: this host can't read the workflow's plan. Update the host: ci setup" });
+/** A workflow that runs whole does so in one Container, started before ci.ts was read: a size in it would be ignored. */
+export const sizeLost = (planned: unknown, event?: CI.Event, defaultMib = 4096): PlanFailed | undefined => {
+  const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes ?? [];
+  const byId = new Map(nodes.map(node => [node.id, node])), sizeOf = (id: string) => largestContainer(byId, [id])?.memory;
+  const lost = nodes.filter(node => !isSkipped(node, event) && !(node.rollbackFor && isSkipped(byId.get(node.rollbackFor), event))).map(({ id }) => id).find(id => { const size = sizeOf(id); return size !== undefined && CIInternal.memoryMib(size) > defaultMib; });
+  return lost === undefined ? undefined : new PlanFailed({ message: `no check ran: step ${lost} asks for ${sizeOf(lost)!}, but this workflow's steps can't run as checks of their own, so all of it would run in one Container with ${defaultMib / 1024} GiB. ` +
+    "That happens when ci.ts has code around a step that only a run can answer. Move that code into a step, or leave CI.container out" });
+};
 /** The project can't be planned: nothing of it ran, so nothing of it passed. */
 export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
 const planFailed = (why: string, versions?: CliVersions) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}${versions ? `\n${versionsText(versions)}` : ""}` });
@@ -751,6 +761,8 @@ export interface StandaloneOptions {
   readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** The memory of a Container no step asked a size for. */
+  readonly memoryMib?: number;
   /** The host signs no receipt for what this run proves, so nobody reads what its checks report. */
   readonly unsigned?: boolean;
   /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
@@ -819,9 +831,9 @@ export interface AskedCommand { readonly stepId: string; readonly command: strin
   /** What it is given of this run's own questions (`PlannedCheck.given`). Only this run compares it: nothing keeps it. */
   readonly answers?: Readonly<Record<string, string>> }
 /** A check the run starts with: it waits for no other, and asks for no approval. */
-export type FirstCheck = Pick<PlannedCheck, "stepId" | "memory" | "conditional">;
+export type FirstCheck = Pick<PlannedCheck, "stepId" | "container" | "conditional">;
 const planOf = (checks: ReadonlyArray<PlannedCheck>) => ({ checks: checks.map(check => check.stepId),
-  first: checks.filter(({ after, approval }) => !after.length && !approval).map(({ stepId, memory, conditional }): FirstCheck => ({ stepId, ...(memory ? { memory } : {}), ...(conditional ? { conditional } : {}) })) });
+  first: checks.filter(({ after, approval }) => !after.length && !approval).map(({ stepId, container, conditional }): FirstCheck => ({ stepId, ...(container ? { container } : {}), ...(conditional ? { conditional } : {}) })) });
 /** A run's plan: its checks, and what it depends on: files the sandbox read, or the command a Container ran, traced as a check is. */
 export type RunPlan = { readonly checks: ReadonlyArray<string>; readonly first: ReadonlyArray<FirstCheck> } & (
   | { readonly reads: ReadonlyArray<string>; readonly dirs: ReadonlyArray<string> }
@@ -1157,6 +1169,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (!next || !("checks" in next)) {
         const unreadable = unreadablePlan(isolated.planned, options.event);
         if (unreadable) return yield* unreadable;
+        const lost = sizeLost(isolated.planned, options.event, options.memoryMib);
+        if (lost) return yield* lost;
         // What comes next isn't known ahead, or there are no checks: it runs whole, with nothing left to plan. Each command
         // gets only the secrets its own step declares (packages/ci/SECRET.md).
         yield* Effect.logInfo("planned with no Container: no check runs by itself, so the whole workflow runs here");
@@ -1215,6 +1229,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       const unreadable = unreadablePlan(plan, options.event);
       if (unreadable) return yield* unreadable;
+      const lost = sizeLost(plan, options.event, options.memoryMib);
+      if (lost) return yield* lost;
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
     return skipped;
@@ -1295,8 +1311,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (no) saw(check, { rejected: no });
         else if (seen.get(check.stepId)?.result !== "cancelled") saw(check, { failure: { ...checkFailure(error), target: check.byId ? `--step ${shellQuote(check.target)}` : check.target } });
       }))), release);
-    }, check.memory ? { memory: check.memory } : {});
-    checks.set(check.stepId, action = step);
+    });
+    checks.set(check.stepId, action = check.container ? step.pipe(Effect.provide(CI.container(check.container))) : step);
     return action;
   };
   /** What the workflow asks for once these checks failed: its code runs again with them failed. */

@@ -85,7 +85,7 @@ test("event-driven checks: the Workflow waits on an event the Durable Object sen
         assert.equal(exitCode, { vitest: 1, killed: 137, gone: undefined }[mode], JSON.stringify(status))
         const said = lines.join("\n")
         if (mode === "vitest") for (const part of ["FAIL  src/cart.test.ts > adds the tax", "AssertionError: expected 2 to be 3", "Tests  1 failed | 540000 passed"]) assert.ok(said.includes(part), said)
-        else if (mode === "killed") assert.match(said, /The step's Container \(\d+ GiB\) ran out of memory\. Set .*memory: /)
+        else if (mode === "killed") assert.match(said, /The step's Container \(\d+ GiB\) ran out of memory\. Give step .*memory: /)
         else assert.ok(lines.length === 1 && lines[0]!.length > 20 && !said.includes("gone"), said)
         assert.ok(lines.length <= 60 && !said.includes("✓"), said)
       } else {

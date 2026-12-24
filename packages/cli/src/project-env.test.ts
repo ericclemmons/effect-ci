@@ -190,6 +190,11 @@ export default CI.workflow("x", function* () { yield* CI.step("publish", functio
       const unknown = await run(host)
       assert.deepEqual([unknown.status === 0, unknown.ran], [false, false], unknown.output)
     }
+    // The host posts to Slack with this one itself: landing would not give it to a step.
+    await write('CI.env("SLACK_BOT_TOKEN")')
+    const slack = await run({ ...host, EFFECT_CI_ENV_WITHHELD: "SLACK_BOT_TOKEN" })
+    assert.deepEqual([slack.status === 0, slack.ran], [false, false], slack.output)
+    assert.match(slack.output, /SLACK_BOT_TOKEN is the host's own/); assert.doesNotMatch(slack.output, /landed/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

@@ -141,6 +141,7 @@ const internalEnvironment = {
   EFFECT_CI_ALWAYS_WHY: "in the command of such a check: which step makes it run every time, for people",
   EFFECT_CI_ANSWER: "set by the host in a question's own command: the file it reads the CI.always step's answer from",
   EFFECT_CI_ANSWERS: "set by the host in a check's command: the file with what the run's CI.always questions answered",
+  EFFECT_CI_CONTAINER_MIB: "set by the host on a check's command: the memory its Container started with, so the CLI stops a step that asks for more (Container in packages/ci/src/index.ts)",
   EFFECT_CI_BROUGHT: "set by the host in a deploy's command: where the files of a build that passed earlier are, or why the build runs (kept-build.ts)",
   EFFECT_CI_APPROVAL_CHECK: "marks a host check that asks for an approval, or waits for one (internal.ts)",
   EFFECT_CI_TRUSTED_EVIDENCE: "set by the host for trusted check evidence",
