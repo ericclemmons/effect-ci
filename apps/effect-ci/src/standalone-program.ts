@@ -687,10 +687,10 @@ const quoted = (names: ReadonlyArray<string>) => names.map(name => `"${name}"`).
 export const unreadablePlan = (planned: unknown, event?: CI.Event): PlanFailed | undefined => splitPlan(planned, event) ? undefined
   : new PlanFailed({ message: "no check ran: this host can't read the workflow's plan. Update the host: ci setup" });
 /** A workflow that runs whole does so in one Container, started before ci.ts was read: a size in it would be ignored. */
-export const sizeLost = (planned: unknown, defaultMib = 4096): PlanFailed | undefined => {
+export const sizeLost = (planned: unknown, event?: CI.Event, defaultMib = 4096): PlanFailed | undefined => {
   const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes ?? [];
   const byId = new Map(nodes.map(node => [node.id, node])), sizeOf = (id: string) => largestContainer(byId, [id])?.memory;
-  const lost = nodes.map(({ id }) => id).find(id => { const size = sizeOf(id); return size !== undefined && CIInternal.memoryMib(size) > defaultMib; });
+  const lost = nodes.filter(node => !isSkipped(node, event) && !(node.rollbackFor && isSkipped(byId.get(node.rollbackFor), event))).map(({ id }) => id).find(id => { const size = sizeOf(id); return size !== undefined && CIInternal.memoryMib(size) > defaultMib; });
   return lost === undefined ? undefined : new PlanFailed({ message: `no check ran: step ${lost} asks for ${sizeOf(lost)!}, but this workflow's steps can't run as checks of their own, so all of it would run in one Container with ${defaultMib / 1024} GiB. ` +
     "That happens when ci.ts has code around a step that only a run can answer. Move that code into a step, or leave CI.container out" });
 };
@@ -1192,7 +1192,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (!next || !("checks" in next)) {
         const unreadable = unreadablePlan(isolated.planned, options.event);
         if (unreadable) return yield* unreadable;
-        const lost = sizeLost(isolated.planned, options.memoryMib);
+        const lost = sizeLost(isolated.planned, options.event, options.memoryMib);
         if (lost) return yield* lost;
         // What comes next isn't known ahead, or there are no checks: it runs whole, with nothing left to plan. Each command
         // gets only the secrets its own step declares (packages/ci/SECRET.md).
@@ -1252,7 +1252,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       const unreadable = unreadablePlan(plan, options.event);
       if (unreadable) return yield* unreadable;
-      const lost = sizeLost(plan, options.memoryMib);
+      const lost = sizeLost(plan, options.event, options.memoryMib);
       if (lost) return yield* lost;
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);

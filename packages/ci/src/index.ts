@@ -41,7 +41,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, containerMemoryName, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
+  memoryMib, containerMemoryName, undoVariable, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -2424,10 +2424,10 @@ const containerLayers = new WeakSet<object>()
 
 /** On a host, `size` counts only where the plan saw it: the Container of this check runs already. */
 const enough = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => {
-  const has = Number(EventInputs.startedWith()[containerMemoryName])
+  const started = EventInputs.startedWith(), has = Number(started[containerMemoryName])
   if (!size || !has || memoryMib(size.memory) <= has) return Effect.void
-  // Undone with too little memory is better than not undone.
-  if (runtime.sizes.undoing) return Effect.logWarning(`Step ${id} asks for ${size.memory} and undoes what failed in a Container with ${has / 1024} GiB`)
+  // Undone with too little memory is better than not undone. After a no, a host runs each undo by itself.
+  if (runtime.sizes.undoing || started[undoVariable] === "1") return Effect.logWarning(`Step ${id} asks for ${size.memory} and undoes what failed in a Container with ${has / 1024} GiB`)
   return Effect.fail(new WorkflowPlanError(`Step ${id} asks for ${size.memory}, but its Container started with ${has / 1024} GiB: ci.ts only came to that size after a command, or by what one said. Put CI.container around the step the workflow asks for`))
 }
 

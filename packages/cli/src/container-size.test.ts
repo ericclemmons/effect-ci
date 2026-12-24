@@ -28,10 +28,10 @@ const say = (what) => Effect.flatMap(CI.workspace, (workspace) => workspace.exec
 const a = CI.step("a", () => say("a")), b = CI.step("b", () => say("b")), undo = CI.step("undo", () => say("undo"))
 const push = CI.Condition.event("Push")
 ${code}`)
-  return (args: ReadonlyArray<string>, event = "push", host = true, mib?: number) => {
+  return (args: ReadonlyArray<string>, event = "push", host = true, mib?: number, undo = false) => {
     rmSync(join(root, "made"), { force: true })
     const { stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, HOME: root, CI: "true", NODE_NO_WARNINGS: "1", EFFECT_CI_NO_LOCAL: "1",
-      EFFECT_CI_EVENT: event, GITHUB_REF: "refs/heads/main", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_FAILED_CHECKS: "[]" } : {}), ...(mib ? { [CIInternal.containerMemoryName]: `${mib}` } : {}) } as unknown as NodeJS.ProcessEnv })
+      EFFECT_CI_EVENT: event, GITHUB_REF: "refs/heads/main", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_FAILED_CHECKS: "[]" } : {}), ...(mib ? { [CIInternal.containerMemoryName]: `${mib}` } : {}), ...(undo ? { [CIInternal.undoVariable]: "1" } : {}) } as unknown as NodeJS.ProcessEnv })
     return stdout + stderr
   }
 }
@@ -118,6 +118,8 @@ test("too little memory never keeps a step from being undone", (t) => {
   const ci = project(t, `const back = CI.step("back", function* () { yield* (yield* CI.workspace).exec("touch made"); if (fs.existsSync("made")) yield* say("back").pipe(big) })
 const dep = CI.step("dep", function* () { yield* a.pipe(CI.rollback(back)); yield* (yield* CI.workspace).exec("exit 1") })
 ${onPush("CI.all([dep, b])")}`)
+  // After a no to a question, the host runs the undo by itself.
+  assert.match(ci(["run", "--step=back", "--force", "--format=text"], "push", true, 4096, true), /│ said-back/)
   assert.match(hosted(ci), /said-back[^]*Step .* asks for 8 GiB and undoes what failed in a Container with 4 GiB|Step .* asks for 8 GiB and undoes what failed in a Container with 4 GiB[^]*said-back/)
 })
 
@@ -126,6 +128,14 @@ test("a workflow that runs whole, in one Container: nothing runs, and it says wh
   const whole = planned(onPush('CI.always(a.pipe(Effect.andThen(say("extra")), big))'))
   assert.equal(splitPlan(whole) !== undefined && "checks" in splitPlan(whole)!, false)
   assert.match(sizeLost(whole)!.message, /step a asks for 8 GiB, but .* one Container with 4 GiB/)
-  assert.equal(sizeLost(whole, 12288), undefined)
+  assert.equal(sizeLost(whole, undefined, 12288), undefined)
   assert.equal(sizeLost(planned(onPush('CI.always(a.pipe(Effect.andThen(say("extra")), small))'))), undefined)
+  // A step this event skips runs nowhere, nor does what undoes it, or what only it uses.
+  const event = CIInternal.eventFromName("push", { provider: "cloudflare", ref: "refs/heads/main" })!
+  const extra = 'CI.always(b.pipe(Effect.andThen(say("extra"))))', uses = 'const c = CI.step("c", function* () { yield* a.pipe(big); yield* say("c") }), back = CI.step("back", () => say("back").pipe(big))\n'
+  for (const step of ["a.pipe(big)", "c", "b.pipe(CI.rollback(back))"]) for (const [when, stops] of [["MergeQueue", false], ["Push", true]] as const) {
+    const plan = planned(`${uses}const made = CI.step("made", () => say("made"))\n${onPush(`${extra}.pipe(Effect.andThen(CI.when(${step.replace("b.", "made.")}, CI.Condition.event("${when}"))))`)}`)
+    assert.equal("checks" in splitPlan(plan, event)!, false, step)
+    assert.equal(sizeLost(plan, event) !== undefined, stops, `${step} ${when} ${sizeLost(plan, event)?.message}`)
+  }
 })
