@@ -23,6 +23,27 @@ export const withServices = <A, E, R>(effect: Effect.Effect<A, E, R>, services: 
   return Context.makeUnsafe<R>(all)
 })
 
+const lookedKey = "@effect-ci/Looked"
+/** Says which services are looked up in it, by key, also one that isn't there. */
+class Looked extends Map<string, unknown> {
+  readonly #looked: (key: string) => void
+  constructor(services: Services, looked: (key: string) => void) {
+    // Effect drops an empty one.
+    super([[lookedKey, true], ...services])
+    this.#looked = looked
+  }
+  override get(key: string): unknown {
+    this.#looked(key)
+    return super.get(key)
+  }
+}
+/** `effect`, which tells `looked` each service of the project it looks up. The rest is laid over those, so what is provided inside
+ * `effect` is added to them too, and never said. */
+export const notesLooked = <A, E, R>(effect: Effect.Effect<A, E, R>, before: () => Services, looked: (key: string) => void): Effect.Effect<A, E, R> => Effect.updateContext(effect, (now: Context.Context<R>) => {
+  const services = servicesIn(now as Context.Context<never>, before()), rest = new Map([...now.mapUnsafe].filter(([key]) => key !== lookedKey && !services.has(key)))
+  return Context.merge(Context.makeUnsafe<R>(new Looked(services, looked), { maxDepth: 256 }), Context.makeUnsafe<R>(rest))
+})
+
 /** Text, numbers and what is made of them: a setting. Not something that does things. */
 const isData = (value: unknown, seen = new Set<unknown>()): boolean => {
   if (typeof value === "function") return false
@@ -35,3 +56,26 @@ const isData = (value: unknown, seen = new Set<unknown>()): boolean => {
  * without it, so it is no setting with a default. */
 export const differ = (some: Services, others: Services): boolean => [...new Set([...some.keys(), ...others.keys()])].some((key) =>
   some.has(key) && others.has(key) ? !isDeepStrictEqual(some.get(key), others.get(key)) : isData(some.has(key) ? some.get(key) : others.get(key)))
+
+/** One place that asks for a step, and what it provides there. */
+export interface Provided { readonly parent: string; readonly services: Services }
+/** Step `id` looks up `key` as it was given it, itself or in a step it asks for. */
+const looksUp = (id: string, key: string, to: ReadonlyMap<string, ReadonlyArray<Provided>>, looked: ReadonlyMap<string, ReadonlySet<string>>, seen = new Set<string>()): boolean => {
+  if (looked.get(id)?.has(key)) return true
+  if (seen.has(id)) return false
+  seen.add(id)
+  const given = to.get(id)?.[0]?.services.get(key)
+  return [...to].some(([other, demands]) => demands.some(({ parent, services }) => parent === id && Object.is(services.get(key), given)) && looksUp(other, key, to, looked, seen))
+}
+/** Why step `id`, which runs once, can't be right for all that ask for it: it uses a service that does things, and only some provide it. */
+export const onlySome = (id: string, to: ReadonlyMap<string, ReadonlyArray<Provided>>, looked: ReadonlyMap<string, ReadonlySet<string>>): string | undefined => {
+  const demands = to.get(id) ?? []
+  if (demands.length < 2) return undefined
+  for (const key of new Set(demands.flatMap(({ services }) => [...services.keys()]))) {
+    const some = demands.filter(({ services }) => services.has(key)), others = demands.filter(({ services }) => !services.has(key))
+    if (!others.length || some.every(({ services }) => isData(services.get(key))) || !looksUp(id, key, to, looked)) continue
+    const names = (from: ReadonlyArray<Provided>) => [...new Set(from.map(({ parent }) => parent === "$workflow" ? "the workflow" : parent))].join(" and ")
+    return `Step ${id} runs once and uses the service ${key}: ${names(some)} provides it, ${names(others)} doesn't. Provide it in both places, or inside ${id}`
+  }
+  return undefined
+}

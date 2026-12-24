@@ -41,7 +41,7 @@ ${code}`)
     const whole = node([cli, "run", "--force", "--format=text"])
     const { text } = node(["--input-type=module", "-e", planScript], { ...host, R: `${process.execPath} ${cli}`, GOALS: "", FLAGS: "", EFFECT_CI_FAILED_CHECKS: "[]" })
     const planned: unknown = JSON.parse(/\{"plan".*\}/.exec(text)?.[0] ?? "{}")
-    assert.equal(planFailure(planned), undefined, text)
+    if (planFailure(planned) !== undefined) return { whole, plan: text, checks: undefined, hosted: undefined, after: undefined, said: [said(whole.text), undefined] as const }
     const split = splitPlan(planned, CIInternal.eventFromName(event, { provider: "cloudflare", ref }))!
     const checks = "checks" in split ? (split as NextChecks).checks : undefined, { askedCheck } = checkCommands({ root: ".", reports: false, trusted: false })
     const variables = join(root, ".git/variables.json")
@@ -54,7 +54,7 @@ ${code}`)
     })
     /** What the host runs once `bad` failed. */
     const after = () => node([cli, "run", "--step=deploy", "--force", "--format=text"], { ...host, EFFECT_CI_FAILED_CHECKS: '[{"id":"bad","own":true}]' })
-    return { whole, checks, hosted, after, said: [said(whole.text), hosted && [...new Set(hosted.flatMap(({ text }) => said(text)))].sort()] as const }
+    return { whole, plan: text, checks, hosted, after, said: [said(whole.text), hosted && [...new Set(hosted.flatMap(({ text }) => said(text)))].sort()] as const }
   }
 }
 /** Both ways say `lines`, and pass. */
@@ -95,12 +95,12 @@ test("provided by the event: each gets its own, and it is an input of the check"
 test("after a failure the workflow goes on from", { timeout: 120_000 }, (t) => {
   const run = project(t, `const bad = CI.step("bad", function* () { yield* (yield* CI.workspace).exec("exit 1") })\n${on("() => bad.pipe(Effect.catch(() => deploy.pipe(production)))")}`)("push")
   assert.deepEqual(run.said[0], ["said-deploy-production"])
-  assert.deepEqual(said(run.after().text), run.said[0])
+  assert.deepEqual(said(run.after!().text), run.said[0])
 })
 test("a service that holds an earlier step's folder: refused, with the form that works", { timeout: 120_000 }, (t) => {
-  assert.throws(() => project(t, `const made = CI.step("made", function* () { const workspace = yield* CI.workspace; return yield* workspace.exec("echo said-folder > made.txt") })
+  assert.match(project(t, `const made = CI.step("made", function* () { const workspace = yield* CI.workspace; return yield* workspace.exec("echo said-folder > made.txt") })
 const reads = CI.step("reads", function* () { yield* (yield* Name).folder.exec("cat made.txt") })
-${on("function* () { const folder = yield* made; yield* reads.pipe(Effect.provideService(Name, { folder })) }")}`)("push"), /reads uses a workspace it never asked for[^]*const workspace = yield\* made/)
+${on("function* () { const folder = yield* made; yield* reads.pipe(Effect.provideService(Name, { folder })) }")}`)("push").plan, /reads uses a workspace it never asked for[^]*const workspace = yield\* made/)
 })
 test("with nothing provided, each check's command is as before", { timeout: 120_000 }, (t) => {
   const command = (code: string) => project(t, code)("push").hosted!.map(({ args }) => args.join(" "))
@@ -108,4 +108,40 @@ test("with nothing provided, each check's command is as before", { timeout: 120_
   assert.deepEqual(command(`export { build, deploy }\n${on("() => CI.all([build, deploy.pipe(Effect.retry({ times: 1 }), Effect.timeout(\"1 hour\"))])")}`), ["build", "deploy"])
   // A layer inside a step's own work is there when the host runs the step.
   assert.deepEqual(command(`const inner = CI.step("inner", () => Effect.gen(function* () { yield* build; yield* say((yield* Name).name()) }).pipe(Effect.provideService(Name, { name: () => "in" })))\n${on("() => CI.all([build, inner])")}`), ["--step=inner --needs=build --loaded"])
+})
+
+const http = `const Http = Context.Reference("Http", { defaultValue: () => ({ name: () => "default" }) })
+const mine = { name: () => "mine" }, withHttp = Effect.provideService(Http, mine)
+const inner = CI.step("inner", function* () { yield* say("inner-" + (yield* Http).name()) })
+const a = CI.step("a", function* () { yield* inner.pipe(withHttp); yield* say("a") })
+`
+test("a shared step uses a service that only one of its users provides: refused, whoever asks first", { timeout: 120_000 }, (t) => {
+  const refused = (code: string, sentence: string) => {
+    const { whole, plan } = project(t, http + code)("push")
+    for (const text of [whole.text, plan]) assert.ok(text.includes(sentence), text)
+    assert.notEqual(whole.status, 0)
+  }
+  const sentence = "Step inner runs once and uses the service Http: a provides it, b doesn't. Provide it in both places, or inside inner"
+  const b = `const b = CI.step("b", function* () { yield* inner; yield* say("b") })\n`
+  refused(b + on("function* () { yield* a; yield* b }"), sentence)
+  refused(b + on("function* () { yield* b; yield* a }"), sentence)
+  refused(b + on("() => CI.all([a, b])"), sentence)
+  refused(on("function* () { yield* inner; yield* a }"), sentence.replace("b doesn't", "the workflow doesn't"))
+  // Used further in, and where something else is provided or opened around the use.
+  refused(`const mid = CI.step("mid", function* () { yield* inner })
+const c = CI.step("c", function* () { yield* mid.pipe(withHttp) }), d = CI.step("d", function* () { yield* mid })\n${on("function* () { yield* c; yield* d }")}`, "Step mid runs once and uses the service Http: c provides it, d doesn't.")
+  refused(`const deep = CI.step("deep", () => Effect.gen(function* () { yield* Effect.all([Effect.gen(function* () { yield* say("deep-" + (yield* Http).name()) })], { concurrency: 2 }) }).pipe(production, Effect.scoped, Effect.withSpan("x"), Effect.provide(Layer.succeed(Name, { name: "n" }))))
+const e = CI.step("e", function* () { yield* deep.pipe(withHttp) }), f = CI.step("f", function* () { yield* deep })\n${on("function* () { yield* f; yield* e }")}`, "Step deep runs once and uses the service Http: e provides it, f doesn't.")
+})
+
+test("a service only one user provides, and nobody shares: as before", { timeout: 120_000 }, (t) => {
+  // `build` doesn't use it.
+  same(t, `${http}const c = CI.step("c", () => Effect.gen(function* () { yield* build; yield* say("c-" + (yield* Http).name()) }).pipe(withHttp))\n${on("function* () { yield* build; yield* c }")}`, ["said-build-staging", "said-c-mine"])
+  // Every user provides it.
+  same(t, `${http}const b = CI.step("b", function* () { yield* inner.pipe(withHttp); yield* say("b") })\n${on("() => CI.all([a, b])")}`, ["said-a", "said-b", "said-inner-mine"])
+  // The step provides its own.
+  same(t, `${http}const own = CI.step("own", () => Effect.gen(function* () { yield* say("own-" + (yield* Http).name()) }).pipe(Effect.provideService(Http, { name: () => "own" })))
+const c = CI.step("c", function* () { yield* own.pipe(withHttp); yield* say("c") })\n${on("function* () { yield* own; yield* c }")}`, ["said-c", "said-own-own"])
+  // One user.
+  same(t, http + on("() => a"), ["said-a", "said-inner-mine"])
 })

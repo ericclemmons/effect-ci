@@ -38,6 +38,9 @@ Push: ({ branch }) =>
   deploy.pipe(Effect.provideService(Stage, branch === "main" ? "production" : "preview"))
 ```
 
+A step that several others use runs once. If it uses a service with functions, such as an
+API client, provide it in all of them or inside the step: a plan stops when only some do.
+
 [Exports](../../examples/exported-actions) · [Retries](../../examples/retry) ·
 [Rollback](../../examples/rollback-compensation) · [Timeouts](../../examples/execution-policy)
 

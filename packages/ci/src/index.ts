@@ -45,7 +45,7 @@ import {
 import * as StepReplay from "./step-replay.ts"
 import { makeSourceQueries, type SourceComparison, type SourceChanges, type SourceQueries } from "./source-changes.ts"
 import { makeDemandOrder } from "./demand-order.ts"
-import { differ, servicesIn, withServices, type Services } from "./provided.ts"
+import { differ, notesLooked, onlySome, servicesIn, withServices, type Provided, type Services } from "./provided.ts"
 import { CheckFailed, checkFailed, failedAsOne, planChecks, settled, type Gate, type PlanChecks, unlooked, withQuestions } from "./plan-checks.ts"
 import { makeWaits, Waiting } from "./waits.ts"
 import { Event, type EventTag } from "./event.ts"
@@ -479,7 +479,7 @@ export interface RuntimeShape {
     /** The steps that made a network call, which a plan answers itself (`emptyAnswer`). */
     readonly called: Set<string> }
   /** What is around the workflow's code, and what that provides to each step: where it is first asked for, and by which step each time. */
-  readonly provided: { before: Services; readonly to: Map<string, Array<{ readonly parent: string; readonly services: Services }>> }
+  readonly provided: { before: Services; readonly to: Map<string, Array<Provided>>; readonly looked: Map<string, Set<string>> }
   /** The fields of the event the workflow's own code used so far. */
   readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
@@ -2407,10 +2407,11 @@ const runStep = <A>(
     // Asked for again by another evaluation of the same workflow, which makes a step in its body anew.
     if (gate && runtime.nodes.has(id)) return (yield* gated(gate, id, Cache.get(runtime.cache, id))) as A
     registerDefinition(runtime, definition)
+    const to = runtime.provided.to, given = (yield* StepServices).get(id)
+    const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
+    to.set(id, [...to.get(id) ?? [], { parent, services }])
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
-      const to = runtime.provided.to, services = isInstall(definition) ? new Map<string, unknown>() : servicesIn(yield* Effect.context<never>(), runtime.provided.before)
-      to.set(id, [...to.get(id) ?? [], { parent, services }])
       if (!(yield* Instead)) {
         const steps = yield* StepsAsked, reached = yield* StepReached
         steps?.set(id, { step: effect, inline: madeInRun(definition), services: to.get(id)![0]!.services, provided: to.get(id)!.some((each) => each.services.size > 0), used: runtime.usedByWorkflow() })
@@ -2430,12 +2431,14 @@ const runStep = <A>(
     if (replay?.touched && !installs) replay.later.add(id)
     // The workflow needs it before this check (`--needs`): nothing here goes on without it.
     const needed = yield* Needed
-    const waits = yield* Waiting, given = (yield* StepServices).get(id), alone = Cache.get(runtime.cache, id), result = given ? withServices(alone, given, runtime.provided.before) : alone
+    const waits = yield* Waiting, alone = Cache.get(runtime.cache, id), result = given ? withServices(alone, given, runtime.provided.before) : alone
     const ran = () => ["complete", "reused", "verified"].includes(runtime.nodes.get(id)?.status ?? "")
     const asked = inTurn(id, { done: ran, wrote: () => !onlyChecksOut(runtime, definition) && !ownInstalls.has(definition), command: definition.command === true, ...(definition.uses ? { uses: definition.uses() } : {}) }, waits ? waits.demand(parent, id, result) : result).pipe(Effect.provideService(Asking, plainAsk),
       needed?.ids.has(id) ? Effect.catchCause((cause) => (needed.over = true, needed.fail(), Deferred.failCause(needed.failed, cause).pipe(Effect.andThen(Effect.interruptible(Effect.never))))) : (self) => self)
     if (runtime.mode === "plan" && (yield* Fails) === id) return yield* Effect.fail(new Error(`${id} failed`))
     const instead = parent === "$workflow" ? yield* Instead : undefined, own = (yield* gate ? gated(gate, id, asked) : asked) as A
+    const some = onlySome(id, to, runtime.provided.looked)
+    if (some !== undefined) return yield* Effect.fail(new WorkflowPlanError(some))
     const value = instead?.id === id ? instead.value as A : own
     // An install does what these files say; what the step's commands read of it is recorded as ever.
     if (replay?.touched && value instanceof Workspace && installs)
@@ -3426,7 +3429,8 @@ const makeRuntime = (
             work.delete(id)
             stepReads.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
-            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, effect), WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const looked = (key: string) => { runtime.provided.looked.set(id, (runtime.provided.looked.get(id) ?? new Set()).add(key)) }
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(effect, () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(runtime, id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
@@ -3700,7 +3704,7 @@ const makeRuntime = (
       root: order.root,
       settleApprovals: Effect.suspend(() => Effect.forEach(approvals, approval => approval.did?.(approval, workAfter(approval)) ?? Effect.void, { discard: true })),
       guess,
-      provided: { before: new Map(), to: new Map() },
+      provided: { before: new Map(), to: new Map(), looked: new Map() },
       usedByWorkflow: () => [...usedFields.get("$workflow") ?? []],
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
