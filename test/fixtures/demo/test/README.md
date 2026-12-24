@@ -167,4 +167,4 @@ node --test packages/cli/src/remote-cli.test.ts test/apps/example-runner/src/com
 
 Use the [proof-page contract](../../../../examples/PROOF-PAGES.md) for exact revision/environment,
 assertions, video/transcript, outcome and cold/warm timings. See the
-[coverage matrix](../../../../README.md#recipes-by-feature) for current backend support.
+[coverage matrix](../../../../examples/COVERAGE.md) for current backend support.
