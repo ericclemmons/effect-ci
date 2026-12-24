@@ -35,10 +35,13 @@ blue/green pairs.
 It states no times or costs: add one only from a host run a user would get today, linked to
 its run id and date. Durations are trimmed from recorded output.
 
-The race (`Race.astro`, `race.ts`) draws one pull request on GitHub Actions and on Effect
-CI, from measured files in `src/data/race/<example>/<step>.json`. A missing file is a missing
-race. A file with `sample: true` fails the build; `DOCS_PREVIEW=1 pnpm run build` builds a
-draft with it, marked as sample data.
+The race, "Typical PR Flow" (`PrFlow.astro`, `pr-flow.ts`), draws one pull request on GitHub
+Actions and on Effect CI from the recordings in `src/data/pr-flow/`. A part of the page that still
+waits for something (`Draft.astro`) fails the build; `DOCS_PREVIEW=1 pnpm run build` builds a draft
+with it, marked as one.
+
+The homepage's browser tests (`scripts/replay.test.mjs`, `scripts/still.test.mjs`) move the page's
+clock themselves (`scripts/browser.mjs`): they never wait for an animation in real time.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 
