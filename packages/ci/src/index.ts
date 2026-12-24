@@ -290,6 +290,8 @@ export interface PlanNode {
   readonly tasks?: { readonly reused: number; readonly total: number; readonly otherCommands: number }
   /** It has no command, so its code ran although it counts as `reused`: nothing it stands for changed. */
   readonly codeRan?: true
+  /** It ran, and did nothing but check out: whoever counts the steps that ran leaves it out. */
+  readonly onlyChecksOut?: true
   /** Another tool ran it, as one task of its own run. */
   readonly tool?: "turborepo"
   /** An executed step's wall time, from its first command to its result. Absent when it ran nothing. */
@@ -432,6 +434,7 @@ interface RuntimeNode {
   otherCommands: number
   tasks?: { readonly reused: number; readonly total: number }
   codeRan?: true
+  checkedOut?: true
   /** One command did the work of several steps, and says when this one ended and whether it was reused. */
   shared?: { readonly endedAt?: number; readonly reused?: boolean }
   status: PlanNode["status"]
@@ -3654,6 +3657,7 @@ const makeRuntime = (
           Effect.annotateLogs({ "ci.step": id, "ci.attempt": 1 }),
           Effect.tap((value) => Effect.sync(() => {
             outputs.set(id, value)
+            if (mode === "execute" && value instanceof Workspace && node.kind !== "approval" && !node.approvals.length && definition !== actionDefinitions.get(workspace as object) && onlyChecksOut(runtime, definition)) node.checkedOut = true
           })),
           Effect.tap(() => {
             if (!definition.rollback) return Effect.void
@@ -4409,6 +4413,7 @@ const toPlan = (
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),
       ...(node.codeRan ? { codeRan: true as const } : {}),
+      ...(node.checkedOut ? { onlyChecksOut: true as const } : {}),
       ...(node.shared ? { tool: "turborepo" as const } : {}),
       status: node.status,
     })),

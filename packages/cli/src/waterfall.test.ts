@@ -216,3 +216,46 @@ test("a run only waits for a person while nothing else in it goes on, and no lon
   saw("step_started", `slot:"ship"#2-1`)
   assert.deepEqual(steps.waiting("run"), [])
 })
+
+test("a checkout has a row when it took a while, and is never a step that ran, however long it took", () => {
+  const ended = (checkoutMs: number) => {
+    const steps: ReadonlyArray<StepTime> = [{ id: "checkout", status: "ran", startMs: 0, durationMs: checkoutMs, checkout: true, ...(checkoutMs < 250 ? { quiet: true } : {}) },
+      { id: "lint", status: "ran", startMs: checkoutMs, durationMs: 1000, needs: ["checkout"], why: { reason: "first-run" } }, { id: "test", status: "ran", startMs: checkoutMs, durationMs: 400, needs: ["checkout"], why: { reason: "first-run" } }]
+    return { ok: true, totalMs: checkoutMs + 1000, steps, calls: [] }
+  }
+  for (const took of [1, 300, 5000]) {
+    const run = ended(took), text = renderWaterfall(run), json = runJson(run)
+    assert.match(text, /^✓ passed in .* ran 2\n/, `${took} ms`)
+    assert.match(text, /^ {2}lint .*← longest$/m)
+    assert.doesNotMatch(text, /first run/)
+    assert.equal(/^ {2}checkout /m.test(text), took >= 250)
+    assert.equal(json.longest, "lint")
+    assert.deepEqual(json.run && json.steps?.filter(step => step.status === "ran" && !("checkout" in step)).map(step => step.id), ["lint", "test"])
+  }
+  // Nothing else ran.
+  assert.match(renderWaterfall({ ...ended(5000), steps: ended(5000).steps.slice(0, 1) }), /^✓ passed in 6\.0 s\s*\n\n {2}checkout /)
+})
+
+test("a real run says which step only checked out, forced or not", t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-checkout-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, ".agents"))
+  writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(new URL("../../ci/src/index.ts", import.meta.url).href)}
+import * as Effect from "effect/Effect"
+const code = CI.step("code", function* () { const w = yield* (yield* CI.Source).checkout(); yield* Effect.sleep(400); return w })
+export const asks = CI.step("asks", function* () { yield* Effect.sleep(400); return "an answer" })
+export const lint = CI.step("lint", function* () { yield* asks; yield* (yield* code).exec("echo ok") })
+export default CI.on(["Push"], lint)\n`)
+  for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]]) execFileSync("git", args, { cwd: root })
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|AI_AGENT|EFFECT_CI|FORCE_COLOR|NODE_)/.test(name)))
+  const ci = (...args: ReadonlyArray<string>) => { const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("effect-ci.ts", import.meta.url)), ...args], { cwd: root, encoding: "utf8", env }); assert.equal(status, 0, stdout + stderr); return stdout }
+  const text = ci("run", "--force", "--format=text")
+  // Both took 0.4 s and ran no command. One did something else than check out.
+  assert.match(text, /^✓ passed in .* ran 2$/m); assert.match(text, /^ {2}code +0\.[4-9] s/m)
+  const profile = ci("profile", "--format=text")
+  assert.match(profile, /^lint ran: --force/m); assert.doesNotMatch(profile, /^code ran/m)
+  for (const args of [["profile", "--format=json"], ["run", "--force", "--format=json"]]) {
+    const { steps, longest } = JSON.parse(ci(...args)) as { steps: ReadonlyArray<{ id: string; checkout?: true }>; longest: string }
+    assert.deepEqual(steps.filter(step => step.checkout).map(step => step.id), ["code"], args.join(" ")); assert.notEqual(longest, "code")
+  }
+})
