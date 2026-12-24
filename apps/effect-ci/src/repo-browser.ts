@@ -61,13 +61,19 @@ export const repoBrowser = async (request: Request, binding: Artifacts, namespac
   return repoBrowserPage(namespace);
 };
 
-/** The app's page. It also draws a run at /runs/<id> for a browser (run-page.tsx). `details`: a run's page in Cloudflare's dashboard, with `{id}`. */
-export const repoBrowserPage = (namespace: string, details = "") => {
+/** The app's page. It also draws a run at /runs/<id> for a browser (run-page.tsx). `details`: a run's page in Cloudflare's dashboard, with `{id}`.
+ * `person`: who signed in, when Access says; only they can answer a run's question. */
+export const repoBrowserPage = (namespace: string, details = "", person = "") => {
   page ??= JSON.parse(built) as NonNullable<typeof page>;
-  return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", () => escape(namespace)).replace("__EFFECT_CI_DETAILS_URL__", () => escape(details)), {
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  return new Response(page.html.replace("__EFFECT_CI_NAMESPACE__", () => escape(namespace)).replace("__EFFECT_CI_DETAILS_URL__", () => escape(details)).replace("__EFFECT_CI_PERSON__", () => escape(person)), {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+      // A run's page answers its questions: no other site may show it in a frame and have it clicked.
+      "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY" },
   });
 };
+
+/** An answer to a run's question. */
+export const isAnswerRequest = (request: Request, path: string) => request.method === "POST" && /^\/runs\/[^/]+\/approvals\/[^/]+$/.test(path);
 
 /** A browser opening a run (an HTML navigation), not a client reading its JSON. */
 export const isRunPageRequest = (request: Request, path: string) =>

@@ -575,7 +575,10 @@ The push prints the command: the commit, and the one question it answers. So a l
 answers another question. `ci approve` alone answers nothing, and lists the command of each question
 that `HEAD` waits on.
 
-The link opens the run's page: what it asks, what ran and why, with the `ci approve` line.
+The link opens the run's page: what it asks, with **Approve** and **Reject**, what ran and why, and then who answered. The
+buttons are for a person whose own sign-in Cloudflare Access verified. An agent that passes on a yes with the host's agent
+token uses `ci approve`, and the run says so: `Approved by an agent token`.
+
 Without the CLI, **Open in Cloudflare** on that page leads to the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting.
