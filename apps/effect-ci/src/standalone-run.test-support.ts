@@ -30,9 +30,9 @@ await build({
     ` });
   } }],
 });
-const { EffectCIWorkflow, WorkspaceContainer, Host, answered } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
+const { EffectCIWorkflow, WorkspaceContainer, Host, answered, default: worker } = await import(pathToFileURL(join(directory, "worker.mjs")).href);
 /** The host's own Object, as deployed. */
-export { Host, WorkspaceContainer };
+export { Host, WorkspaceContainer, worker };
 test.after(() => rm(directory, { recursive: true, force: true }));
 
 const example = new URL("../../../examples/supersede-by-inputs/", import.meta.url);
@@ -96,6 +96,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
     }
     if (method === "checkout" || method === "commitLive") return { id: "live:1", name: "checkout", size: 0, checkout: true };
     if (method === "claimLineage" || method === "exists") return true;
+    if (method === "openForSsh") return `id of ${name}`;
     if (method === "holds") return !lost?.();
     if (method === "checkpoint") return { id: crypto.randomUUID(), name: args[0], size: 0 };
     if (method === "execute") return { exitCode: 0, stdout: "", stderr: "" };
@@ -108,10 +109,13 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
   const ctx = { exports, waitUntil: (p: Promise<unknown>) => { background.push(p); } };
   /** How each check ended, by its step's name. */
   const ends: Record<string, unknown> = {};
+  /** What it told `ci ssh`, in order. */
+  const said: unknown[] = [];
   const step = { do: async (name: string, a: any, b?: any) => {
       await onStep?.(name);
       const value = await (b ?? a)({ attempt: 1 });
       if (/(?:^|:)check:"/.test(name)) ends[name] = value;
+      if (/(?:^|:)ssh:(refused|open|closed)$/.test(name)) said.push(value);
       return value;
     },
     waitForEvent: async (name: string, { type }: { type: string }) => name.startsWith("approval:") ? { payload: { decision: onApproval?.(name) } }
@@ -126,7 +130,7 @@ export const run = async (payload: object, { plan = () => checks, planFails = fa
         trigger: "remote", repository: "https://example.invalid/app.git", revision: "a".repeat(40), ...payload } }, step);
   } catch (error) { failure = error; }
   await Promise.all(background);
-  return { output, started: [...started].sort(), released: [...released].sort(), failure, calls, images, ends };
+  return { output, started: [...started].sort(), released: [...released].sort(), failure, calls, images, ends, said };
 };
 
 /** The green run the host answers `pushed` with, starting none. */

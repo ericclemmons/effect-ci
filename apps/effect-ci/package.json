@@ -65,7 +65,8 @@
     "./host-project": "./host-project.ts",
     "./host-source": "./host-source.ts",
     "./run-ids": "./src/run-ids.ts",
-    "./run-steps": "./src/run-steps.ts"
+    "./run-steps": "./src/run-steps.ts",
+    "./ssh": "./src/ssh.ts"
   },
   "files": [
     "infrastructure.ts",

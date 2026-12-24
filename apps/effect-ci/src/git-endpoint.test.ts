@@ -939,12 +939,15 @@ test("a failed check's output is shown once, and the end names its first error",
   // As a run ends: its own error is its first failed check's, as the Container printed it.
   const output = { stderr: `  typecheck │ npm warn Unknown env config "store-dir".\n${ended}\n`, stdout: `▸ typecheck  $ npm run typecheck\n  typecheck │ > tsc --noEmit\n  typecheck │ ${error}\n` };
   const run = { type: "workflow_errored", error: { message: `Command failed (105): ci run\n[effect-ci-command-error-v1]${JSON.stringify({ stepId: "typecheck", exitCode: 105, output })}` } };
-  const end = { type: "step_completed", stepName: `${checkEndStep("typecheck")}-1`, output: { check: "typecheck", result: "failed", failure: { exitCode: 2, lines: [ended, "> tsc --noEmit", error], target: "typecheck" } } };
+  const end = { type: "step_completed", stepName: `${checkEndStep("typecheck")}-1`, output: { check: "typecheck", result: "failed", failure: { exitCode: 2, lines: [ended, "> tsc --noEmit", error], target: "typecheck" }, debug: { command: "ci ssh typecheck" } } };
   const said = async (branch: string, ...events: object[]) => {
     setEvents(async (_id, cursor) => new Response(cursor === undefined ? events.map((event, n) => `${JSON.stringify({ eventId: n + 1, ...event })}\n`).join("") : ""));
-    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).filter(line => !/^CI /.test(line)).slice(1);
+    return (await push(`refs/heads/${branch}`, zero, broken)).progress.map(line => line.replace(/^effect-ci: /, "")).filter(line => !/^CI /.test(line));
   };
-  assert.deepEqual(await said("feature", end, run), ["× typecheck: failed (exit 2)", `  ${ended}`, "  > tsc --noEmit", `  ${error}`, "  Everything it prints: ci run typecheck",
+  const [started, ...rest] = await said("feature", end, run);
+  // Its page on the host first, then with the failure the commands for this computer and for that machine.
+  assert.match(started!, /^feature [0-9a-f]{7}: run https:\/\/\S+\/runs\/\S+$/);
+  assert.deepEqual(rest, ["× typecheck: failed (exit 2)", `  ${ended}`, "  > tsc --noEmit", `  ${error}`, "  Everything it prints: ci run typecheck", "  look inside: ci ssh typecheck",
     `✗ feature ${broken.slice(0, 7)}: checks failed: typecheck`, `  typecheck: ${error}`, "feature is stored all the same: failed checks only stop main"]);
   // No check said how it ended, such as a run that couldn't start any: the run's own error is all there is.
   const alone = await said("other", run);

@@ -751,12 +751,12 @@ test("the host hears how every check ended: passed, reused, failed, cancelled, a
     // Exit 130 with other words is the check's own failure.
     assert.deepEqual(await ends(words), {
       "check-a": { result: "cancelled", why: "superseded by 0a1b2c3: 'a/input.txt' changed" },
-      "check-b": { result: "failed", failure: { exitCode: 130, lines: ["Terminated"], target: "checkB" } } });
+      "check-b": { result: "failed", failure: { exitCode: 130, lines: ["Terminated"], target: "checkB" }, debug: { command: "ci ssh check-b" } } });
     // check-b comes after check-a.
     const ci = join(project, ".agents/ci.ts");
     writeFileSync(ci, readFileSync(ci, "utf8").replace("CI.all([checkA, checkB])", "function* () { yield* checkA; yield* checkB }"));
     assert.deepEqual(await ends({ "check-a": [1, "broken"] }), {
-      "check-a": { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkA" } }, "check-b": { result: "cancelled", why: "check-a failed" } });
+      "check-a": { result: "failed", failure: { exitCode: 1, lines: ["broken"], target: "checkA" }, debug: { command: "ci ssh check-a" } }, "check-b": { result: "cancelled", why: "check-a failed" } });
     assert.deepEqual(await ends({}), { "check-a": { result: "passed" }, "check-b": { result: "passed", after: ["check-a"] } });
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
