@@ -18,6 +18,7 @@ import {
   approvalEventType,
   approvalToken,
   detailsUrl,
+  runPageUrl,
   type GitHubWorkflowParameters,
   type WorkerEnvironment,
   type WorkflowParameters,
@@ -355,10 +356,7 @@ export const workflowEntrypoint = <A>(
       workspaceId,
     })
     let operation = 0
-    const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? detailsUrl(
-      this.env.EFFECT_CI_DETAILS_URL,
-      event.instanceId,
-    )
+    const workflowDetailsUrl = options.detailsUrl?.(this.env, event.instanceId) ?? github?.detailsUrl ?? runPageUrl(this.env, event.instanceId)
     const finalizationName = github && options.finalize ? options.finalizationCheck?.(event.payload) : undefined
     const reporter = github && token ? new GitHub.Reporter(
       {

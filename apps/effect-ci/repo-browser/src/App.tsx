@@ -1,5 +1,4 @@
 import { ArtifactsProvider, useArtifactsLoaders } from "@cloudflare/artifacts/react";
-import { Text } from "@cloudflare/kumo";
 import { useEffect, useState } from "react";
 // Installed with `kumo add Artifacts` from @cloudflare/kumo 2.22.0.
 import { Artifacts, formatLocation, parseLocation, type ArtifactsLocation } from "./components/kumo/artifacts/artifacts";
@@ -50,13 +49,7 @@ export function App() {
   if (run) return <RunPage id={run} namespace={namespace} />;
   return (
     <div className="flex min-h-dvh flex-col bg-kumo-canvas">
-      <header className="flex items-center gap-3 border-b border-kumo-hairline px-6 py-3">
-        <a href="/" className="text-kumo-default no-underline">
-          <Text bold>Effect CI</Text>
-        </a>
-        <Text variant="secondary">{window.location.host}</Text>
-        <a href="/repos" className="text-sm text-kumo-link hover:underline">Repositories</a>
-      </header>
+      <header className="top"><a href="/repos">Effect CI</a></header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
         <ArtifactsProvider baseUrl="/api/artifacts" namespace={namespace}>
           <ArtifactsSlotsContext.Provider value={effectCISlots}>
