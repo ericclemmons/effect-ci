@@ -10,15 +10,18 @@ import test, { type TestContext } from "node:test"
 
 const cli = fileURLToPath(new URL("./hosted.ts", import.meta.url))
 /** What `ci run` says of it, and a host's plan. */
-const both = (t: TestContext, push: string) => {
+const both = (t: TestContext, push: string, failed = "[]") => {
   const root = mkdtempSync(join(tmpdir(), "effect-ci-limits-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(join(root, ".agents"))
   writeFileSync(join(root, "package.json"), '{"name":"limits","private":true,"type":"module"}')
   writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
+import * as Schedule from "effect/Schedule"
+import * as fs from "node:fs"
 const say = (what) => Effect.flatMap(CI.workspace, (workspace) => workspace.exec("echo said-" + what))
 const build = CI.step("build", () => say("build")), test = CI.step("test", () => say("test"))
+const serve = CI.step("serve", () => Effect.flatMap(CI.workspace, (workspace) => workspace.exec("touch ready")))
 const limited = CI.step("limited", () => say("limited"), { timeout: "1 minute" }), tries = CI.step("tries", () => say("tries"), { retries: { limit: 1, delay: "1 second" } })
 const inside = CI.step("inside", () => Effect.gen(function* () { yield* build; yield* say("inside") }).pipe(Effect.retry({ times: 1 }), Effect.timeout("1 minute")))
 export default CI.on({ Push: () => ${push} })
@@ -28,7 +31,7 @@ export default CI.on({ Push: () => ${push} })
       EFFECT_CI_EVENT: "push", GITHUB_REF: "refs/heads/main", ...host } as unknown as NodeJS.ProcessEnv })
     return { status, text: stdout + stderr }
   }
-  return [run(["run", "--format=text"], {}), run(["plan", "--format=json"], { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_FAILED_CHECKS: "[]" })]
+  return [run(["run", "--format=text"], {}), run(["plan", "--format=json"], { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_FAILED_CHECKS: failed })]
 }
 const late = /ci\.ts stops waiting for step build after a time.*CI\.step\(\\?"build\\?", …, \{ timeout: /, again = /Step build runs once, so Effect\.retry or Effect\.repeat around it can't run it again.*retries: /
 for (const [name, push, sentence] of [
@@ -59,4 +62,18 @@ for (const [name, push] of [
   ["a loop beside it", "Effect.gen(function* () { yield* Effect.forkChild(Effect.forever(Effect.sleep('20 millis'))); yield* build })"],
 ] as const) test(`goes on: ${name}`, (t) => {
   for (const { status, text } of both(t, push)) assert.equal(status, 0, text)
+})
+
+// What fails interrupts the steps beside it. That is no time limit.
+test("goes on: a step beside a wait that only a real run can end", (t) => {
+  const [run, planned] = both(t, `Effect.all([build, Effect.gen(function* () { yield* serve
+    yield* Effect.suspend(() => fs.existsSync("ready") ? Effect.void : Effect.fail(new Error("not ready"))).pipe(Effect.retry({ times: 3, schedule: Schedule.spaced("100 millis") })) })], { concurrency: 2 })`)
+  assert.equal(run!.status, 0, run!.text)
+  assert.match(run!.text, /said-build/)
+  assert.doesNotMatch(planned!.text, late)
+})
+test("goes on: a step beside one that failed, which the workflow recovers from", (t) => {
+  const [, planned] = both(t, `Effect.all([Effect.sleep("10 millis").pipe(Effect.andThen(test)), build], { concurrency: 2 }).pipe(Effect.catch(() => limited))`, '[{"id":"test","own":true}]')
+  assert.equal(planned!.status, 0, planned!.text)
+  assert.match(planned!.text, /"limited"/)
 })

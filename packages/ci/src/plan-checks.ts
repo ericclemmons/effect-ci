@@ -187,7 +187,8 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   const ids = [...whole.reached].filter((id) => !failed.has(id) && !stuck.has(id)), after = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]))
   for (const id of ids) {
     const { reached, slept } = yield* evaluate((other) => other === id)
-    if (slept) yield* evaluate((other) => other === id, [], true)
+    // Only where the code passes by itself: one that fails interrupts what is beside it too, which is no time limit.
+    if (slept && whole.passed && !failed.size) yield* evaluate((other) => other === id, [], true)
     for (const other of ids) if (other !== id && !reached.has(other)) after.get(other)!.add(id)
   }
   // The proof: with only those passed, the code gets there. One it takes a race to reach waits for all it asked for before.
