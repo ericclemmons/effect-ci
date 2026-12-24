@@ -1,0 +1,16 @@
+---
+// The page's lead, right under the features: the whole way from a chat to production.
+import AgentStory from "./AgentStory.astro"
+import { titleOf } from "./sections"
+---
+<section class="lead-demo" id="agents" aria-labelledby="agents-title">
+  {/* "Passed Checks Are Reused on main" was its own window; this story shows it, and its links lead here. */}
+  <div id="trusted-checks"></div>
+  <h2 id="agents-title">{titleOf("agents")}</h2>
+  <AgentStory />
+</section>
+<style>
+  .lead-demo { padding-block: 3.5rem 4rem; }
+  h2 { margin: 0 0 1.4rem; font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
+  @media (max-width: 760px) { .lead-demo { padding-block: 2.5rem; } }
+</style>

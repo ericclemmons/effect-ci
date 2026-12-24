@@ -3,34 +3,46 @@
 // the IDE). Lines are classified (lines.ts), optionally
 // stamped with their time (`stamps`: only a sourced host run), and replayed by the shared clock (engine.ts): the newest line is
 // highlighted while the run goes on, then the last line once the pane is `done`. `mark`
-// highlights a line for good. Rendered finished: the last line already highlighted.
-import { timed, stamp, type Line } from "./lines"
+// highlights a line for good. The first line is there while the window waits for its start: no empty black box. Rendered finished: the last line already highlighted.
+import Pointer from "./Pointer.astro"
+import { elapsed, timed, stamp, type Line } from "./lines"
 interface Props {
   lines: ReadonlyArray<Line>; step?: number; stamps?: boolean; tone?: "effect" | "github"
-  label?: string; done?: number; height?: string; maxHeight?: string; class?: string
+  /** The replay's speed: stamps show the run's own time. */
+  speed?: number
+  label?: string; done?: number; height?: string; minHeight?: string; maxHeight?: string; class?: string
 }
-const { lines, step, stamps = false, tone = "effect", label, height, maxHeight } = Astro.props
-const rows = timed(lines, step)
+const { lines, step, stamps = false, speed = 1, tone = "effect", label, height, minHeight, maxHeight } = Astro.props
+// Lines with a recorded time (`t`) show it on the left; one without it keeps the column free.
+const rows = timed(lines, step), told = rows.some(row => row.t !== undefined)
 const done = Astro.props.done ?? rows.at(-1)?.at ?? 0
-const style = [height && `height:${height}`, maxHeight && `max-height:${maxHeight}`].filter(Boolean).join(";") || undefined
+const style = [height && `height:${height}`, minHeight && `min-height:${minHeight}`, maxHeight && `max-height:${maxHeight}`].filter(Boolean).join(";") || undefined
 ---
-<div class:list={["pane", tone, Astro.props.class, { stamps }]} data-pane data-done={done}>
+<div class:list={["pane", tone, Astro.props.class, { stamps, told }]} data-pane data-done={done}>
   {label && <div class="who">{label}</div>}
-  <pre class="body" style={style}>{rows.map((row, i) => <span class:list={["l", row.kind]} data-at={row.at} data-mark={row.mark || undefined}
-    data-final={i === rows.length - 1 || undefined}>{stamps && <span class="ts">{stamp(row.at)}</span>}<span class="tx">{row.text || " "}</span></span>)}</pre>
+  <pre class="body" style={style}>{rows.map((row, i) => <span class:list={["l", row.kind]} data-on={row.on} hidden={row.on !== undefined && row.on !== "yes"} data-at={i ? row.at : 0} data-mark={row.mark || undefined}
+    data-final={i === rows.length - 1 || undefined}>{stamps && <span class="ts">{stamp(row.at * speed)}</span>}{told && <span class="ts">{row.t === undefined ? "" : elapsed(row.t)}</span>}{row.short && <span class="tx short">{row.short}</span>}<span class="tx">{row.text || " "}{row.answers && <Fragment> <button type="button" data-answer="yes" aria-label="Answer y: approve">y{row.press && <Pointer from={row.at + 900} click={row.press} />}</button> <button type="button" data-answer="no" aria-label="Answer n: reject">n</button></Fragment>}</span></span>)}</pre>
 </div>
 
 <style>
   .pane { display: flex; flex-direction: column; min-width: 0; background: #0d1015; color: #d7dce4; }
   .who { padding: .5rem 1rem 0; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: #8a94a3; letter-spacing: .02em; }
-  .effect .who { color: #ffa552; }
+  .effect .who { color: var(--orange); }
   .body { position: relative; flex: 1; margin: 0; padding: .7rem 1rem .8rem; font: .76rem/1.6 var(--nb-font-mono, ui-monospace, monospace); color: inherit; min-height: 3.5rem; max-height: 19rem; overflow-y: auto; background: transparent; scrollbar-width: thin; }
   .l { display: block; margin-inline: -.4rem; padding-inline: .4rem; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; transition: opacity .18s ease, transform .18s ease, background .25s; }
+  .l[hidden] { display: none; }
+  button { all: unset; position: relative; cursor: pointer; padding: 0 .7em; margin-left: .15em; border-radius: 4px; background: var(--orange); color: var(--on-orange); font-weight: 700; }
+  button + button { background: #2b3340; color: #fff; }
+  button:hover { filter: brightness(1.15); }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   .stamps .l { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); gap: .7em; }
-  .ts { color: #5d6776; font-variant-numeric: tabular-nums; user-select: none; }
+  .told .l { display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: .8em; }
+  .ts { white-space: nowrap; color: #7d8796; font-variant-numeric: tabular-nums; user-select: none; }
+  .short { display: none; }
+  @media (max-width: 760px) { .short { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; } .short + .tx { display: none; } }
   .cmd .tx { color: #fff; font-weight: 600; }
   .ok .tx, .ask .tx { color: #9cc7ff; }
-  .skip .tx { color: #ffa552; }
+  .skip .tx { color: var(--orange); }
   .err .tx { color: #ff8b8b; }
   .dim .tx { color: #5d6776; }
   .meta .tx { color: #c9b27c; }
@@ -39,5 +51,7 @@ const style = [height && `height:${height}`, maxHeight && `max-height:${maxHeigh
   .effect .l[data-current] { background: rgb(243 128 32 / .1); }
   .l[data-final], .l[data-mark] { background: rgb(255 255 255 / .1); }
   .effect .l[data-final], .effect .l[data-mark] { background: rgb(243 128 32 / .2); }
+  /* A window that marks its own lines needs no mark on the last one. */
+  pre.body:has([data-mark]) .l[data-final]:not([data-mark]) { background: none; }
   .l[data-pending] { opacity: 0; transform: translateY(3px); background: transparent; }
 </style>

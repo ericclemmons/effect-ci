@@ -1,0 +1,558 @@
+{
+  "version": "0.1.353",
+  "commits": [
+    "7541f75 Sam Lee: feat: Add a /time route",
+    "5c6fefd Kim Park: docs: List /health",
+    "1535716 Sam Lee: feat: Create the worker"
+  ],
+  "ci": "import * as CI from \"effect-ci\"\n\nexport const lint = CI.step(\"lint\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm run lint\")\n})\n\nexport const typecheck = CI.step(\"typecheck\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm run typecheck\")\n})\n\nexport const test = CI.step(\"test\", function* () {\n  const workspace = yield* CI.workspace\n\n  yield* workspace.exec(\"npm test\")\n})\n\nexport const build = CI.step(\"build\", function* () {\n  const workspace = yield* CI.workspace\n\n  return yield* workspace.exec(\"npm run build\")\n})\n\nconst deploy = CI.step(\"deploy\", function* () {\n  const workspace = yield* build\n  yield* CI.approval({ title: \"Deploy to production?\" })\n  yield* CI.env(\"CLOUDFLARE_API_TOKEN\")\n\n  yield* workspace.exec(\"npm run deploy\")\n})\n\nconst checks = CI.all([lint, typecheck, test, build])\n\nexport default CI.on({\n  MergeQueue: checks,\n  Push: ({ branch }) => (branch === \"main\" ? deploy : checks),\n})\n",
+  "first": [
+    "remote: effect-ci: my-worker is new, and main is its protected branch: only commits that pass land there",
+    "remote: effect-ci: queued for main: first in line",
+    "remote: effect-ci: checking 1535716 on main (nothing yet)",
+    "remote: effect-ci: main 1535716: run https://my-ci.example.com/runs/artifacts-queue-my-worker-1535716023a72-7fa986967083c3b2537792d08ecae0c4fd6c8e61",
+    "remote: effect-ci: ✓ test: ran, its first run",
+    "remote: effect-ci: ✓ lint: ran, its first run",
+    "remote: effect-ci: ✓ typecheck: ran, its first run",
+    "remote: effect-ci: ✓ build: ran, its first run",
+    "remote: effect-ci: ✓ main 1535716: checks passed",
+    "remote: effect-ci: ✓ main → 1535716 (0.2 s)",
+    "remote: effect-ci: 1535716 on main: run https://my-ci.example.com/runs/artifacts-landed-my-worker-1535716023a72-0e2b4ad5d0c3cc3342e0ac1065895e435e924c49",
+    "remote: effect-ci: ⏸ Approval requested: Deploy to production?",
+    "remote: effect-ci:   Run: https://my-ci.example.com/runs/artifacts-landed-my-worker-1535716023a72-0e2b4ad5d0c3cc3342e0ac1065895e435e924c49",
+    "remote: effect-ci: 🤖 1535716 is on main. Its run waits up to 7 days for a person: ask them \"Deploy to production?\", and don't answer for them.",
+    "remote: effect-ci:    Only after their yes: ci approve 1535716.fac3e3   (their no: ci reject 1535716.fac3e3)"
+  ],
+  "scenes": [
+    {
+      "scene": "work",
+      "entries": [
+        {
+          "cwd": "~/my-worker",
+          "run": "git worktree add -b time-route ../my-worker-time",
+          "exit": 0,
+          "took": 0.05,
+          "output": [
+            "Preparing worktree (new branch 'time-route')",
+            "HEAD is now at 1535716 feat: Create the worker"
+          ],
+          "at": [
+            0.03,
+            0.05
+          ]
+        },
+        {
+          "cwd": "~/my-worker",
+          "run": "cd ../my-worker-time",
+          "exit": 0,
+          "took": 0,
+          "output": [],
+          "at": []
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "edit": "src/index.ts",
+          "diff": [
+            "diff --git a/src/index.ts b/src/index.ts",
+            "index 60fcee5..2e1f861 100644",
+            "--- a/src/index.ts",
+            "+++ b/src/index.ts",
+            "@@ -6,6 +6,7 @@ export default {",
+            "     const { pathname } = new URL(request.url)",
+            "",
+            "     if (pathname === \"/health\") return Response.json({ ok: true })",
+            "+    if (pathname === \"/time\") return Response.json({ time: new Date().toISOString() })",
+            "     return new Response(greeting())",
+            "   },",
+            " } satisfies ExportedHandler"
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "edit": "test/worker.test.ts",
+          "diff": [
+            "diff --git a/test/worker.test.ts b/test/worker.test.ts",
+            "index a58d479..353551f 100644",
+            "--- a/test/worker.test.ts",
+            "+++ b/test/worker.test.ts",
+            "@@ -8,3 +8,8 @@ const get = (path: string) => worker.fetch(new Request(`https://example.com${pat",
+            " test(\"greets on /\", async () => {",
+            "   assert.equal(await (await get(\"/\")).text(), \"Hello, World!\")",
+            " })",
+            "+",
+            "+test(\"/time answers with the time\", async () => {",
+            "+  const { time } = await (await get(\"/time\")).json<{ time: string }>()",
+            "+  assert.ok(Date.parse(time))",
+            "+})"
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "edit": "README.md",
+          "diff": [
+            "diff --git a/README.md b/README.md",
+            "index ce32164..67b604f 100644",
+            "--- a/README.md",
+            "+++ b/README.md",
+            "@@ -5,3 +5,4 @@ A small Worker.",
+            " ## Routes",
+            "",
+            " - `/`: a greeting",
+            "+- `/time`: the time"
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "local",
+      "entries": [
+        {
+          "cwd": "~/my-worker-time",
+          "run": "ci run test",
+          "exit": 0,
+          "took": 4.4,
+          "output": [
+            "▸ install  $ npm ci",
+            "  install │ added 65 packages in 3s",
+            "✓ install  3.5s",
+            "▸ test  $ npm test",
+            "  test    │ > my-worker@0.0.0 test",
+            "  test    │ > node --test",
+            "  test    │ ✔ greets by name (1.968ms)",
+            "  test    │ ✔ greets on / (16.712166ms)",
+            "  test    │ ✔ /time answers with the time (1.272625ms)",
+            "  test    │ ℹ tests 3",
+            "  test    │ ℹ suites 0",
+            "  test    │ ℹ pass 3",
+            "  test    │ ℹ fail 0",
+            "  test    │ ℹ cancelled 0",
+            "  test    │ ℹ skipped 0",
+            "  test    │ ℹ todo 0",
+            "  test    │ ℹ duration_ms 118.853042",
+            "✓ test  0.4s",
+            "",
+            "✓ passed in 4.4 s                                                          ran 2",
+            "",
+            "  install  3.5 s      █████████████████████████████████████████  ← longest",
+            "  test     0.4 s                                                 ████",
+            "",
+            "ci profile · every call"
+          ],
+          "at": [
+            0.36,
+            3.37,
+            3.9,
+            4.02,
+            4.16,
+            4.16,
+            4.3,
+            4.32,
+            4.32,
+            4.33,
+            4.33,
+            4.33,
+            4.33,
+            4.33,
+            4.33,
+            4.33,
+            4.33,
+            4.38,
+            4.39,
+            4.39,
+            4.39,
+            4.39,
+            4.39,
+            4.39,
+            4.39
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "run": "ci run lint",
+          "exit": 0,
+          "took": 1.16,
+          "output": [
+            "  install │ added 65 packages in 3s",
+            "⚡ install  reused",
+            "▸ lint  $ npm run lint",
+            "  lint    │ > my-worker@0.0.0 lint",
+            "  lint    │ > oxlint --config oxlint.json",
+            "  lint    │ Found 0 warnings and 0 errors.",
+            "  lint    │ Finished in 8ms on 7 files with 96 rules using 10 threads.",
+            "✓ lint  0.5s",
+            "",
+            "✓ passed in 1.1 s                                               ran 1 · reused 1",
+            "",
+            "  ⚡ install  reused: inputs unchanged",
+            "  lint    0.5 s                                   █████████████████████████████",
+            "",
+            "ci profile · every call",
+            "",
+            "Looks stale? --force runs everything again"
+          ],
+          "at": [
+            0.48,
+            0.48,
+            0.61,
+            0.77,
+            0.77,
+            1.08,
+            1.08,
+            1.14,
+            1.15,
+            1.15,
+            1.15,
+            1.15,
+            1.15,
+            1.15,
+            1.15,
+            1.15,
+            1.15
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "branch",
+      "entries": [
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git commit -am \"feat: Add a /time route\"",
+          "exit": 0,
+          "took": 0.04,
+          "output": [
+            "[time-route 20d3af3] feat: Add a /time route",
+            " 3 files changed, 7 insertions(+)"
+          ],
+          "at": [
+            0.04,
+            0.04
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git push -u origin time-route",
+          "exit": 0,
+          "took": 4.19,
+          "output": [
+            "remote: effect-ci: time-route 20d3af3: run https://my-ci.example.com/runs/artifacts-my-worker-20d3af30fe14d-9040e1a41db4c8e461e2742085a05975b8e6d674",
+            "remote: effect-ci: ✓ lint: ran, src/index.ts changed",
+            "remote: effect-ci: ✓ test: ran, src/index.ts changed",
+            "remote: effect-ci: ✓ typecheck: ran, src/index.ts changed",
+            "remote: effect-ci: ✓ build: ran, src/index.ts changed",
+            "remote: effect-ci: ✓ time-route 20d3af3: checks passed",
+            "remote: effect-ci: CI 3.8 s · ci profile artifacts-my-worker-20d3af30fe14d-9040e1a41db4c8e461e2742085a05975b8e6d674",
+            "To https://my-ci.example.com/git/my-worker.git",
+            " * [new branch]      time-route -> time-route",
+            "branch 'time-route' set up to track 'origin/time-route'."
+          ],
+          "at": [
+            0.92,
+            2.51,
+            2.57,
+            3.07,
+            4.19,
+            4.19,
+            4.19,
+            4.19,
+            4.19,
+            4.19
+          ],
+          "checks": {
+            "lint": [
+              1.066,
+              2.506
+            ],
+            "typecheck": [
+              1.07,
+              3.069
+            ],
+            "test": [
+              1.08,
+              2.57
+            ],
+            "build": [
+              1.086,
+              4.188
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "scene": "merge",
+      "entries": [
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git push origin time-route:main",
+          "exit": 1,
+          "took": 1.45,
+          "output": [
+            "remote: effect-ci: queued for main: 1 ahead of 20d3af3",
+            "remote: effect-ci: ✗ 20d3af3 conflicts with main (5c6fefd) in README.md; fetch, rebase and push again",
+            "remote: effect-ci: CI 1.1 s · ci profile",
+            "To https://my-ci.example.com/git/my-worker.git",
+            " ! [remote rejected] time-route -> main (conflicts with main (5c6fefd) in README.md; fetch, rebase and push again)",
+            "error: failed to push some refs to 'https://my-ci.example.com/git/my-worker.git'"
+          ],
+          "at": [
+            1.45,
+            1.45,
+            1.45,
+            1.45,
+            1.45,
+            1.45
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git pull --rebase origin main",
+          "exit": 1,
+          "took": 0.19,
+          "output": [
+            "From https://my-ci.example.com/git/my-worker",
+            " * branch            main       -> FETCH_HEAD",
+            "   1535716..5c6fefd  main       -> origin/main",
+            "Auto-merging README.md",
+            "CONFLICT (content): Merge conflict in README.md",
+            "Rebasing (1/1)\rerror: could not apply 20d3af3... feat: Add a /time route",
+            "Could not apply 20d3af3... # feat: Add a /time route"
+          ],
+          "at": [
+            0.16,
+            0.16,
+            0.16,
+            0.19,
+            0.19,
+            0.19,
+            0.19
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "edit": "README.md",
+          "diff": [
+            "diff --git a/README.md b/README.md",
+            "index bdf3cbf..89a8bb3 100644",
+            "--- a/README.md",
+            "+++ b/README.md",
+            "@@ -6,3 +6,4 @@ A small Worker.",
+            "",
+            " - `/`: a greeting",
+            " - `/health`: is it up?",
+            "+- `/time`: the time"
+          ]
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git add README.md && git rebase --continue",
+          "exit": 0,
+          "took": 0.07,
+          "output": [
+            "[detached HEAD 7541f75] feat: Add a /time route",
+            " 3 files changed, 7 insertions(+)",
+            "Successfully rebased and updated refs/heads/time-route."
+          ],
+          "at": [
+            0.06,
+            0.06,
+            0.07
+          ]
+        }
+      ]
+    },
+    {
+      "scene": "land",
+      "entries": [
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git push --force-with-lease",
+          "exit": 0,
+          "took": 0.75,
+          "output": [
+            "remote: effect-ci: time-route 7541f75: run https://my-ci.example.com/runs/artifacts-my-worker-7541f75b1390b-e21a984352a9bd79ba7b4cd490102b0dc429b621",
+            "remote: effect-ci: ⚡ lint: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ⚡ typecheck: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ⚡ test: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ⚡ build: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ✓ time-route 7541f75: checks passed",
+            "remote: effect-ci: CI 0.4 s · ci profile artifacts-my-worker-7541f75b1390b-e21a984352a9bd79ba7b4cd490102b0dc429b621",
+            "To https://my-ci.example.com/git/my-worker.git",
+            " + 20d3af3...7541f75 time-route -> time-route (forced update)"
+          ],
+          "at": [
+            0.61,
+            0.75,
+            0.75,
+            0.75,
+            0.75,
+            0.75,
+            0.75,
+            0.75,
+            0.75
+          ],
+          "checks": {
+            "lint": [
+              0.73,
+              0.732
+            ],
+            "typecheck": [
+              0.732,
+              0.733
+            ],
+            "test": [
+              0.733,
+              0.734
+            ],
+            "build": [
+              0.734,
+              0.737
+            ]
+          }
+        },
+        {
+          "cwd": "~/my-worker-time",
+          "run": "git push origin time-route:main",
+          "exit": 0,
+          "took": 4.61,
+          "output": [
+            "remote: effect-ci: queued for main: first in line",
+            "remote: effect-ci: checking 7541f75 on main (5c6fefd)",
+            "remote: effect-ci: main 7541f75: run https://my-ci.example.com/runs/artifacts-queue-my-worker-7541f75b1390b-f5a027221b34bd2a373eea8e497b272107ad00ab",
+            "remote: effect-ci: ⚡ lint: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ⚡ typecheck: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ⚡ test: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ⚡ build: reused from 20d3af3: inputs unchanged",
+            "remote: effect-ci: ✓ main 7541f75: checks passed",
+            "remote: effect-ci: ✓ main → 7541f75 (0.2 s)",
+            "remote: effect-ci: 7541f75 on main: run https://my-ci.example.com/runs/artifacts-landed-my-worker-7541f75b1390b-b68306a3dd1fa02902b64d8ce6b3ede4d1a91876",
+            "remote: effect-ci: ⏸ Approval requested: Deploy to production?",
+            "remote: effect-ci:   Run: https://my-ci.example.com/runs/artifacts-landed-my-worker-7541f75b1390b-b68306a3dd1fa02902b64d8ce6b3ede4d1a91876",
+            "remote: effect-ci: 🤖 7541f75 is on main. Its run waits up to 7 days for a person: ask them \"Deploy to production?\", and don't answer for them.",
+            "remote: effect-ci:    Only after their yes: ci approve 7541f75.337323   (their no: ci reject 7541f75.337323)",
+            "To https://my-ci.example.com/git/my-worker.git",
+            "   5c6fefd..7541f75  time-route -> main"
+          ],
+          "at": [
+            0.44,
+            0.44,
+            0.44,
+            0.56,
+            0.56,
+            0.56,
+            0.56,
+            0.56,
+            1.76,
+            1.76,
+            4.61,
+            4.61,
+            4.61,
+            4.61,
+            4.61,
+            4.61
+          ],
+          "checks": {
+            "lint": [
+              0.542,
+              0.544
+            ],
+            "typecheck": [
+              0.544,
+              0.545
+            ],
+            "test": [
+              0.545,
+              0.545
+            ],
+            "build": [
+              0.545,
+              0.549
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "scene": "deploy",
+      "entries": [
+        {
+          "cwd": "~/my-worker-time",
+          "run": "ci approve 7541f75.337323",
+          "exit": 0,
+          "took": 3.05,
+          "output": [
+            "Approved: Deploy to production? for 7541f75 on main",
+            "7541f75 on main: run https://my-ci.example.com/runs/artifacts-landed-my-worker-7541f75b1390b-b68306a3dd1fa02902b64d8ce6b3ede4d1a91876",
+            "✓ deploy: ran, it asks for approval each time",
+            "✓ 7541f75 on main: checks passed"
+          ],
+          "at": [
+            0.52,
+            0.52,
+            3.03,
+            3.03
+          ]
+        }
+      ]
+    }
+  ],
+  "teammate": {
+    "run": "git push origin main",
+    "exit": 0,
+    "took": 5.13,
+    "output": [
+      "remote: effect-ci: queued for main: first in line",
+      "remote: effect-ci: checking 5c6fefd on main (1535716)",
+      "remote: effect-ci: main 5c6fefd: run https://my-ci.example.com/runs/artifacts-queue-my-worker-5c6fefd80d292-01323836ff41a3bdb8cd565a0d08ad9975209f58",
+      "remote: effect-ci: ⚡ lint: reused from 1535716: inputs unchanged",
+      "remote: effect-ci: ⚡ typecheck: reused from 1535716: inputs unchanged",
+      "remote: effect-ci: ⚡ test: reused from 1535716: inputs unchanged",
+      "remote: effect-ci: ⚡ build: reused from 1535716: inputs unchanged",
+      "remote: effect-ci: ✓ main 5c6fefd: checks passed",
+      "remote: effect-ci: ✓ main → 5c6fefd (0.2 s)",
+      "remote: effect-ci: 5c6fefd on main: run https://my-ci.example.com/runs/artifacts-landed-my-worker-5c6fefd80d292-bc48de7d10b60e15b1144b56c7dbc42f9e306b41",
+      "remote: effect-ci: ⏸ Approval requested: Deploy to production?",
+      "remote: effect-ci:   Run: https://my-ci.example.com/runs/artifacts-landed-my-worker-5c6fefd80d292-bc48de7d10b60e15b1144b56c7dbc42f9e306b41",
+      "remote: effect-ci: 🤖 5c6fefd is on main. Its run waits up to 7 days for a person: ask them \"Deploy to production?\", and don't answer for them.",
+      "remote: effect-ci:    Only after their yes: ci approve 5c6fefd.a98faf   (their no: ci reject 5c6fefd.a98faf)",
+      "To https://my-ci.example.com/git/my-worker.git",
+      "   1535716..5c6fefd  main -> main"
+    ],
+    "at": [
+      0.79,
+      0.79,
+      0.79,
+      0.92,
+      0.92,
+      0.92,
+      0.92,
+      0.92,
+      2.45,
+      2.45,
+      5.13,
+      5.13,
+      5.13,
+      5.13,
+      5.13,
+      5.13
+    ],
+    "checks": {
+      "lint": [
+        0.909,
+        0.91
+      ],
+      "typecheck": [
+        0.91,
+        0.911
+      ],
+      "test": [
+        0.911,
+        0.912
+      ],
+      "build": [
+        0.912,
+        0.916
+      ]
+    }
+  }
+}

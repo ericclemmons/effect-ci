@@ -17,12 +17,14 @@
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
     "@iconify-json/ph": "^1.2.0",
     "@resvg/resvg-js": "^2.6.2",
+    "@shikijs/twoslash": "4.6.0",
     "@tailwindcss/vite": "^4.1.4",
     "@viz-js/viz": "^3.32.0",
     "astro": "7.4.2",
     "cf": "1.0.0-rc.7",
     "clsx": "^2.1.1",
     "pagefind": "^1.5.2",
+    "playwright-core": "1.63.0",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
@@ -30,6 +32,7 @@
     "sharp": "^0.35.4",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.1.4",
+    "typescript": "6.0.3",
     "unified": "^11.0.5"
   },
   "dependencies": {

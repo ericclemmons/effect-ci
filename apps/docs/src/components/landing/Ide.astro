@@ -1,58 +1,97 @@
 ---
-// One IDE window: Effect CI's file and GitHub Actions' workflow side by side as two
-// editor tabs, and one terminal panel below, split on the same line, so each side's
-// output sits under its file. Both editors take the shorter file's natural height; the
-// taller one scrolls inside it. Each editor pane is exactly one scroll container (the code
-// inside never scrolls on its own). Terminal output is the shared pane (Term.astro).
-// Stacks per side on narrow screens.
+// The one window every demo uses, laid out like an editor: files top left, a view top right
+// (a plan, an app, a picture), the terminal across the bottom. No view: the terminal takes
+// the right side. Panes touch; their surfaces tell them apart. Code shows whole: a pane is as
+// tall as the file it shows, long lines wrap, nothing scrolls.
+//
+// `views` are the right pane's tabs; each is the slot with its id. A file or a terminal with
+// a `view` belongs to that tab and changes with it (one ci.ts line per place that asks).
+// No files: the view takes the full width. Several terminals without a view sit side by side.
+// `gate`: the replay waits there until the reader answers (play.client.ts).
 import { Code } from "../ui/code"
-import Window from "./Window.astro"
+import Window, { type Source } from "./Window.astro"
+import TabBar from "./TabBar.astro"
 import Term from "./Term.astro"
 import type { Line } from "./lines"
-import type { Source } from "./Window.astro"
-type Side = { file: string; code: string; lang: string; lines: Line[] }
-// Without `lines`, the workflow has no terminal: Effect CI's spans the window.
-interface Props { title: string; effect: Side; github: Omit<Side, "lines"> & { lines?: Line[] }; step?: number; source?: Source }
-const { title, effect, github, step } = Astro.props
-// The taller file sizes nothing (height 0, then stretched to the row), so the row is the
-// shorter file's height and the taller one scrolls.
-const rows = (code: string) => code.split("\n").length
-const taller = rows(effect.code) > rows(github.code) ? "e" : rows(github.code) > rows(effect.code) ? "g" : undefined
+interface Props {
+  title: string; source?: Source; gate?: number; press?: number
+  /** The views' tabs go along the top, as they switch the whole window; this names the right pane. */
+  across?: string
+  files?: ReadonlyArray<{ name: string; code: string; lang: string; view?: string; added?: string[]; marked?: string }>
+  views?: ReadonlyArray<{ id: string; label: string }>; viewsLabel?: string
+  terminals: ReadonlyArray<{ lines: ReadonlyArray<Line>; view?: string; label?: string }>
+}
+const { title, source, gate, press, across, files = [], views = [], viewsLabel = "View", terminals } = Astro.props
+// One column of files per view, as each view can have its own.
+const columns = (views.length ? views.map(view => view.id) : [undefined]).map(view => ({ view, files: files.filter(file => !file.view || file.view === view) }))
+const slots = await Promise.all(views.map(async view => ({ ...view, html: await Astro.slots.render(view.id) })))
+// Room for the longest ending, so an answer never makes the window jump.
+const rows = Math.max(...terminals.map(({ lines }) => {
+  const all = lines.filter(line => typeof line === "string" || !line.on).length
+  return all + Math.max(...["yes", "no"].map(on => lines.filter(line => typeof line !== "string" && line.on === on).length))
+}))
+const minHeight = `calc(${rows + 1} * 1.6 * .76rem + 1.5rem)`
+// `added`: lines a tab adds to the file, green as in a diff (Eric). `marked`: the line it is about.
+const lit = (file: { code: string; added?: string[]; marked?: string }) => ({ line(this: { addClassToHast: (node: never, name: string) => void }, node: never, n: number) {
+  const text = file.code.split("\n")[n - 1] ?? ""
+  if (file.added?.some(part => text.includes(part))) this.addClassToHast(node, "added")
+  if (file.marked && text.includes(file.marked)) this.addClassToHast(node, "marked")
+} })
+const panel = (view?: string) => view ? { "data-tab-panel": `view:${view}`, "data-off": view !== views[0]?.id ? "" : undefined } : {}
 ---
-<Window title={title} class="ide" light source={Astro.props.source}>
-  <div class:list={["grid", { solo: !github.lines }]}>
-    <div class="tab e" style="grid-area: et">{effect.file}</div>
-    <div class="tab g" style="grid-area: gt">{github.file}</div>
-    <div class:list={["editor", { fit: taller === "e" }]} style="grid-area: ee"><Code code={effect.code} lang={effect.lang} /></div>
-    <div class:list={["editor g", { fit: taller === "g" }]} style="grid-area: ge"><Code code={github.code} lang={github.lang} /></div>
-    <div class="term-head" style="grid-area: th"><span>terminal</span></div>
-    <div class="out" style="grid-area: eo"><Term lines={effect.lines} step={step} tone="effect" /></div>
-    {github.lines && <div class="out g" style="grid-area: go"><Term lines={github.lines} step={step} tone="github" /></div>}
+<Window title={title} class="ide" light source={source} gate={gate} press={press}>
+  <div class:list={["grid", { beside: !views.length, wide: !files.length, fits: across }]} data-tabs>
+    {across && <div class="across"><TabBar label={viewsLabel} group="view" tabs={views} /></div>}
+    {files.length > 0 && <div class="stack" data-stack>
+      {columns.map(({ view, files }) => <div class="files" {...panel(view)}>
+        <TabBar label="Files" group={`file-${view ?? ""}`} tabs={files.map(file => ({ id: file.name, label: file.name }))} />
+        <div class="stack editor" data-stack>
+          {files.map((file, i) => <div data-tab-panel={`file-${view ?? ""}:${file.name}`} data-off={i > 0 ? "" : undefined}><Code code={file.code} lang={file.lang as "ts"} transformers={[lit(file)]} /></div>)}
+        </div>
+      </div>)}
+    </div>}
+    {views.length > 0 && <div class="views">
+      {across ? files.length > 0 && <TabBar label={across} tabs={[{ id: across, label: across }]} /> : <TabBar label={viewsLabel} group="view" tabs={views} />}
+      <div class="stack stage" data-stack>{slots.map(view => <div {...panel(view.id)} set:html={view.html} />)}</div>
+    </div>}
+    <div class:list={["terminal", terminals.length > 1 && !terminals[0]!.view ? "side" : "stack"]} data-stack>
+      {terminals.map(terminal => <div {...panel(terminal.view)}><Term lines={terminal.lines} label={terminal.label} minHeight={minHeight} maxHeight="none" /></div>)}
+    </div>
   </div>
 </Window>
 
 <style>
-  /* A light-theme IDE with a dark terminal: the frame, tabs and editors follow the site
-     theme (white in light mode); the terminal panel stays dark. */
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "et gt" "ee ge" "th th" "eo go"; }
-  .grid.solo { grid-template-areas: "et gt" "ee ge" "th th" "eo eo"; }
-  .grid > * { min-width: 0; }
-  .tab { padding: .45rem 1rem; background: var(--nb-card, var(--nb-background)); border-bottom: 1px solid var(--nb-border); font: 600 .74rem/1.2 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
-  .tab.e { box-shadow: inset 0 2px 0 #f38020; background: var(--nb-background); color: var(--nb-foreground); }
-  .tab.g, .editor.g { border-left: 1px solid var(--nb-border); }
-  .editor { background: var(--nb-background); overflow: auto; scrollbar-width: thin; }
-  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; overflow: visible !important; }
-  .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; max-height: none !important; overflow: visible !important; width: max-content; min-width: 100%; font-size: .76rem !important; }
-  .editor.fit { height: 0; min-height: 100%; }
-  .term-head, .out { background: #0d1015; }
-  .out.g { border-left: 1px solid #1f2630; }
-  .term-head { padding: .35rem 1rem; border-bottom: 1px solid #1f2630; font: 600 .68rem/1.2 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: #5d6776; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .files, .views { display: flex; flex-direction: column; min-width: 0; }
+  .views { background: color-mix(in oklab, var(--nb-foreground) 2.5%, var(--nb-background)); }
+  .terminal { grid-column: 1 / -1; background: #0d1015; }
+  .beside .terminal { grid-column: auto; }
+  /* The window's own tabs: underlined on its frame, so they don't read as one more file. */
+  .across { grid-column: 1 / -1; min-width: 0; }
+  .across :global(.tabbar) { background: var(--nb-background); }
+  .across :global([aria-selected="true"]) { box-shadow: inset 0 -2px 0 var(--orange); font-weight: 700; }
+  .wide .views { grid-column: 1 / -1; }
+  .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stack { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .stack > * { grid-area: 1 / 1; min-width: 0; }
+  .editor, .stage { flex: 1; background: var(--nb-background); }
+  .stage { background: none; }
+  .stage > * { display: grid; }
+  .terminal > *, .terminal :global(.pane) { display: grid; }
+  .editor :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .grid .editor :global(pre.astro-code) { margin: 0; padding: .9rem 1rem 1.1rem; border: 0; border-radius: 0; background: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .78rem; line-height: 1.6; }
+  .editor :global(.line:is(.added, .marked)) { display: inline-block; width: 100%; border-radius: 3px; }
+  .editor :global(.line.added) { background: color-mix(in oklab, #2da44e 22%, transparent); }
+  .editor :global(.line.marked) { background: color-mix(in oklab, var(--orange) 20%, transparent); }
+  .editor :global(.nb-code-figure)::before { display: none; }
+  /* A window is as tall as what it shows: files and views differ too much in length for one size. */
+  .stack [data-off] { display: none; }
+  .fits .terminal :global(.body) { min-height: 0 !important; }
   @media (max-width: 760px) {
-    .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "et" "ee" "eo" "gt" "ge" "go" "th"; }
-    .grid.solo { grid-template-areas: "et" "ee" "eo" "gt" "ge" "th"; }
-    .tab.g, .editor.g, .out.g { border-left: 0; }
-    .tab.g { border-top: 1px solid var(--nb-border); }
-    .term-head { display: none; }
-    .editor, .editor.fit { height: auto; max-height: 24rem; }
+    .terminal :global(.body) { min-height: 0 !important; }
+    /* An answer adds lines: they have their room from the start, so the page below stays where it is. */
+    :global([data-press]) .terminal :global(.pane) { min-height: 26.5rem; align-content: start; }
+    .grid, .side { grid-template-columns: minmax(0, 1fr); }
+    .grid .editor :global(pre.astro-code) { font-size: .7rem; }
   }
 </style>

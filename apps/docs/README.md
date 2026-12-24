@@ -25,16 +25,20 @@ docs behind it. It shows rather than tells, with one terminal everywhere:
 and `Terminal.astro` the dark window of one pane or two split 50/50 (Effect CI left). One clock (`engine.ts`) replays
 them all: lines print at their time, the running line is highlighted on each side, then
 the result line once that side is done. Every proof replays
-each time it scrolls into view (`play.client.ts`). Code examples are an IDE
-window, two editor tabs over the terminal (`Ide.astro`; one scroll container per editor,
-the taller one scrolls at the shorter one's height). Approvals are tabs, one per channel
-(`Approvals.astro`), the agent loop is a chat beside its terminal (`AgentLoop.astro`).
+each time it scrolls into view (`play.client.ts`). Demos share one editor window
+(`Ide.astro`): file tabs top left, a view top right, the terminal across the bottom, no
+scrolling and no copy buttons. Approvals (`Approvals.astro`) stop at their question until
+the reader answers it. The agent story is a chat beside its terminal (`AgentStory.astro`).
 Effect CI output is the CLI's real output, trimmed. Each headline ends with a muted
-"Docs →". Icons are the same everywhere: ▸ ran, ⚡ cached by Vite+, ↺ reused from a
-pass the host recorded. Brand accent is Cloudflare orange against gray; no red/green or
+"Docs →". Icons are the same everywhere: ▸ ran, ⚡ reused. Brand accent is Cloudflare orange against gray; no red/green or
 blue/green pairs.
 It states no times or costs: add one only from a host run a user would get today, linked to
 its run id and date. Durations are trimmed from recorded output.
+
+The race (`Race.astro`, `race.ts`) draws one pull request on GitHub Actions and on Effect
+CI, from measured files in `src/data/race/<example>/<step>.json`. A missing file is a missing
+race. A file with `sample: true` fails the build; `DOCS_PREVIEW=1 pnpm run build` builds a
+draft with it, marked as sample data.
 
 The sections live in [`src/components/landing/`](./src/components/landing/LandingBody.astro).
 

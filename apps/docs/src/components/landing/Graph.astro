@@ -1,55 +1,96 @@
 ---
-// A plan drawn as a pipeline: each node is a step, each edge a `depends on` from
+// The page's one graph: every plan, workspace and approval is drawn with it, at one size, so
+// they read as the same picture. A plan drawn as a pipeline: each node is a step, each edge a `depends on` from
 // `ci plan`. Rendered finished; play.client.ts lights nodes in order on scroll.
-type Node = { id: string; label: string; col: number; row: number; at: number; state?: "ran" | "cached" | "wait" | "reused"; note?: string }
-interface Props { title: string; nodes: Node[]; edges: [string, string][]; rows?: number }
-const { title, nodes, edges } = Astro.props
-const W = 150, H = 40, GX = 46, GY = 22, PAD = 14
+type Node = { id: string; label: string; col: number; row: number; at: number; /** When it starts: until then it waits, and from then to `at` it runs. */ from?: number; /** A later run of the same step reused it. */ again?: number; /** While it runs, it waits for a person. */ asks?: boolean; /** How long it took, as recorded: "1.2s". */ time?: string; againTime?: string; state?: "ran" | "cached" | "wait" | "reused" | "no" | "skipped"; note?: string; mark?: string; on?: "open" | "yes" | "no" }
+// `bare`: only the drawing, for a pane of a window that has its own frame and replay.
+import ReplayButton from "./ReplayButton.astro"
+interface Props { bare?: boolean; title: string; nodes: Node[]; edges: [string, string][]; rows?: number
+  /** Which nodes are lit when, for a plan whose event decides the path. */
+  lights?: { id: string; at: number; until: number }[] }
+const { title, nodes, edges, bare = false, lights = [] } = Astro.props
+// A box is wider only when a name needs it: 13px mono, "✓ " and the padding included.
+const W = Math.max(124, ...nodes.map(n => Math.max(Math.ceil((n.label.length + 2) * 7.85) + 26 + (n.time || n.againTime ? Math.ceil(Math.max(n.time?.length ?? 0, n.againTime?.length ?? 0) * 6.7) + 8 : 0), Math.ceil((n.note?.length ?? 0) * 6.05) + 24))), H = 40, PAD = 14
+const byId = new Map(nodes.map(n => [n.id, n]))
 const cols = Math.max(...nodes.map(n => n.col)) + 1
 const rows = Astro.props.rows ?? Math.max(...nodes.map(n => n.row)) + 1
-const width = PAD * 2 + cols * W + (cols - 1) * GX
-const height = PAD * 2 + rows * H + (rows - 1) * GY
-const pos = (n: Node) => ({ x: PAD + n.col * (W + GX), y: PAD + n.row * (H + GY) })
-const byId = new Map(nodes.map(n => [n.id, n]))
-const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "↺" } as const
+// A long plan runs from top to bottom on a phone, so all of it is seen: its columns become rows.
+const long = cols > 3
+const layout = (tall: boolean) => {
+  const across = tall ? rows : cols, down = tall ? cols : rows, gx = tall ? 9 : 32, gy = tall ? 24 : 22, pad = tall ? 5 : PAD
+  const pos = (n: Node) => ({ x: pad + (tall ? n.row : n.col) * (W + gx), y: pad + (tall ? n.col : n.row) * (H + gy) })
+  const edge = (from: Node, to: Node) => {
+    const a = pos(from), b = pos(to)
+    if (tall) { const x1 = a.x + W / 2, y1 = a.y + H, x2 = b.x + W / 2, y2 = b.y, my = (y1 + y2) / 2; return `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}` }
+    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2
+    return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`
+  }
+  return { name: tall ? "tall" : long ? "broad" : undefined, width: pad * 2 + across * W + (across - 1) * gx, height: pad * 2 + down * H + (down - 1) * gy, pos, edge }
+}
+const drawings = long ? [layout(false), layout(true)] : [layout(false)]
+const mark = { ran: "✓", cached: "⚡", wait: "⏸", reused: "⚡", no: "✗", skipped: "–" } as const
 ---
-<figure class="graph" data-play>
-  <figcaption>
+<figure class:list={["graph", { bare }]} data-play={bare ? undefined : ""}>
+  {!bare && <figcaption>
     <span class="title">{title}</span>
-    <button type="button" class="replay" data-replay-btn aria-label={`Replay ${title}`}>↻ replay</button>
-  </figcaption>
-  <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}: ${nodes.map(n => n.label).join(", ")}`}>
-    {edges.map(([from, to]) => {
-      const a = pos(byId.get(from)!), b = pos(byId.get(to)!)
-      const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2
-      return <path class="edge" d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} data-at={byId.get(to)!.at - 120} />
-    })}
+    <ReplayButton name={`Replay ${title}`} />
+  </figcaption>}
+  {drawings.map(({ name, width, height, pos, edge }) => <svg class={name} viewBox={`0 0 ${width} ${height}`} style={`max-width:${width}px`} role="img" aria-label={`${title}: ${nodes.map(n => n.label).join(", ")}`}>
+    {edges.map(([from, to]) => <path class="edge" d={edge(byId.get(from)!, byId.get(to)!)} data-at={byId.get(to)!.at - 120} />)}
+    {lights.map(light => { const { x, y } = pos(byId.get(light.id)!)
+      return <rect class="light" x={x - 3} y={y - 3} width={W + 6} height={H + 6} rx="10" data-at={light.at} data-until={light.until} /> })}
     {nodes.map(n => {
       const { x, y } = pos(n)
-      return <g class={`node ${n.state ?? "ran"}`} data-at={n.at}>
+      return <><g class={`node ${n.mark ? "plain" : n.state ?? "ran"} ${n.asks ? "asks" : ""}`} data-at={n.at} data-during={n.from === undefined ? undefined : `${n.from}-${n.at}`} data-on={n.on} hidden={n.on !== undefined && n.on !== "yes" ? "" : undefined}>
         <rect x={x} y={y} width={W} height={H} rx="8" />
-        <text x={x + 12} y={y + (n.note ? 17 : 25)} class="label">{mark[n.state ?? "ran"]} {n.label}</text>
-        {n.note && <text x={x + 12} y={y + 32} class="note">{n.note}</text>}
+        <text x={x + 12} y={y + (n.note ? 17 : 25)} class="label">{n.mark ?? <><tspan class="todo">○</tspan><tspan class="runs">{n.asks ? "⏸" : "▸"}</tspan><tspan class="done">{mark[n.state ?? "ran"] === "⚡" ? "\u00a0" : mark[n.state ?? "ran"]}</tspan></>} {n.label}</text>
+        {!n.mark && mark[n.state ?? "ran"] === "⚡" && <g class="done reused-badge" transform={`translate(${x + 15} ${y + (n.note ? 12.5 : 20.5)})`}><circle r="7.5" /><path d="M1.3 -5.2 l-5.2 6 h3.6 l-1.2 4.5 l5.2 -6 h-3.6 z" /></g>}
+        {n.time && <text x={x + W - 11} y={y + (n.note ? 17 : 25)} class="time done">{n.time}</text>}
+        {n.note && <text x={x + 12} y={y + 32} class={`note ${n.state === "reused" || n.state === "no" ? "result" : ""}`}>{n.note}</text>}
       </g>
+        {n.again !== undefined && <g class="node reused over" data-at={n.again}><rect x={x} y={y} width={W} height={H} rx="8" /><text x={x + 12} y={y + 25} class="label">{"\u00a0"} {n.label}</text>{n.againTime && <text x={x + W - 11} y={y + 25} class="time">{n.againTime}</text>}
+          <g class="reused-badge" transform={`translate(${x + 15} ${y + 20.5})`}><circle r="7.5" /><path d="M1.3 -5.2 l-5.2 6 h3.6 l-1.2 4.5 l5.2 -6 h-3.6 z" /></g></g>}</>
     })}
-  </svg>
+  </svg>)}
 </figure>
 
 <style>
   .graph { margin: 0; border: 1px solid var(--nb-border); border-radius: 10px; background: var(--nb-card); overflow: hidden; min-width: 0; }
   figcaption { display: flex; align-items: center; padding: .55rem .8rem; border-bottom: 1px solid var(--nb-border); font: 500 .75rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-muted-foreground); }
   .title { flex: 1; }
-  .replay { all: unset; cursor: pointer; font-size: .72rem; padding: .15rem .4rem; border-radius: 4px; }
-  .replay:hover, .replay:focus-visible { color: var(--nb-foreground); background: var(--nb-border); }
-  svg { display: block; width: 100%; height: auto; padding: .5rem; font-family: var(--nb-font-mono, ui-monospace, monospace); }
+  svg { display: block; width: 100%; height: auto; margin-inline: auto; padding: .5rem; font-family: var(--nb-font-mono, ui-monospace, monospace); }
   .edge { fill: none; stroke: var(--nb-muted-foreground); stroke-width: 1.5; opacity: .55; transition: opacity .25s; }
+  .light { fill: color-mix(in oklab, var(--orange) 22%, transparent); stroke: var(--orange); stroke-width: 1.5; opacity: 0; transition: opacity .25s; }
+  /* Only while it plays: a finished picture has no event under way. */
+  :global(.playing) .light:not([data-pending]) { opacity: 1; }
   .node rect { fill: var(--nb-background); stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.5; transition: fill .25s, stroke .25s, opacity .25s; }
   .node .label { font-size: 13px; font-weight: 600; fill: var(--nb-foreground); }
+  /* As in `ci plan`: ○ until it starts, ▸ while it runs as in the terminal, then how it ended. */
+  .todo, .runs, .node[data-pending] .done { display: none; } .node[data-pending]:not([data-now]) .todo, .node[data-now] .runs { display: inline; }
+  .node[data-pending] .note { visibility: hidden; } .node[data-now] .note:not(.result) { visibility: visible; }
+  .over { transition: opacity .25s; }
+  .reused-badge circle { fill: var(--orange); } .reused-badge path { fill: var(--on-orange); }
   .node .note { font-size: 10px; fill: var(--nb-muted-foreground); }
-  .node.ran rect { stroke: var(--nb-muted-foreground); fill: var(--nb-background); }
-  .node.cached rect, .node.reused rect { stroke: #f38020; fill: color-mix(in oklab, #f38020 12%, var(--nb-background)); }
+  .node .time { font-size: 11px; font-weight: 500; text-anchor: end; fill: var(--nb-muted-foreground); }
+  /* Review 12: grey while it waits, a moving dashed outline while it runs, green when it has passed, orange when it was reused. */
+  .node.ran rect { stroke: var(--done); fill: color-mix(in oklab, var(--done) 14%, var(--nb-background)); } .node.ran tspan.done { fill: var(--done); }
+  .node.cached rect, .node.reused rect { stroke: var(--orange); fill: color-mix(in oklab, var(--orange) 12%, var(--nb-background)); }
   .node.wait rect { stroke: #3b82f6; stroke-dasharray: 4 3; fill: color-mix(in oklab, #3b82f6 10%, var(--nb-background)); }
+  .node.no rect { stroke: var(--nb-foreground); stroke-width: 2; }
+  .node.skipped { opacity: .55; }
+  .node.skipped rect { stroke-dasharray: 3 3; }
+  .node[hidden] { display: none; }
+  .graph svg.tall { display: none; }
+  @media (max-width: 760px) { .graph svg.broad { display: none; } .graph svg.tall { display: block; } }
+  .bare { border: 0; border-radius: 0; background: none; }
+  .bare svg { padding: 0; }
+  /* In a window that waits, what comes after the question stays faint. */
+  .bare [data-pending].edge { opacity: .2; }
   .graph.playing [data-pending].edge { opacity: 0; }
-  .graph.playing [data-pending].node rect { fill: var(--nb-background); stroke: var(--nb-border); }
-  .graph.playing [data-pending].node { opacity: .45; }
+  .graph [data-pending].node rect { fill: color-mix(in oklab, var(--nb-foreground) 6%, var(--nb-background)); stroke: var(--nb-border-strong, var(--nb-border)); } .graph [data-pending].node .label { fill: var(--nb-muted-foreground); }
+  .graph [data-now].node rect { fill: var(--nb-background); stroke: var(--nb-foreground); stroke-width: 2; stroke-dasharray: 6 4; animation: ants .5s linear infinite; } .graph [data-now].node .label { fill: var(--nb-foreground); }
+  .graph [data-now].node.asks rect { fill: color-mix(in oklab, #f2a600 12%, var(--nb-background)); stroke: #f2a600; stroke-dasharray: none; animation: none; }
+  @keyframes ants { to { stroke-dashoffset: -10; } }
+  @media (prefers-reduced-motion: reduce) { .graph [data-now].node rect { animation: none; } }
+  .graph [data-pending].over { opacity: 0; }
 </style>

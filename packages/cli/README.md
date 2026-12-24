@@ -227,13 +227,17 @@ CI plan: my-app
 Environment: development
 
 ▸ Merge queue
-○ lint
-  $ npm run lint
-○ build
+○ install
+  $ npm ci
+○ build depends on install
   $ npm run build
+○ lint depends on install
+  $ npm run lint
 
 ▸ Push to main
-○ build
+○ install
+  $ npm ci
+○ build depends on install
   $ npm run build
 ○ deploy depends on build
   $ npm run deploy
@@ -713,6 +717,39 @@ In GitHub Actions (with `id-token: write`) or a hosted run, the child command
 gets Cloudflare credentials that are revoked when it exits. `--scopes` asks for
 fewer permissions; the default is `workers:edit`. The host's operator decides
 the account and the most a project can get.
+
+## Make CI faster from its profile
+
+`ci profile` says where the last run's time went. Give it to your agent as JSON:
+
+```console
+$ ci profile --format=json
+```
+
+> Our CI is slow. Below is the output of `ci profile` for its last run. Make the next run faster. Every check that runs today must still run.
+
+We tried that once on our own CI, and the run went from 63.6 s to 31.1 s. The
+agent split one long command into seven steps that run at the same time.
+
+<details>
+<summary>How we ran it</summary>
+
+- One run before and one after, on 2026-12-23: effect-ci 0.1.309 on an Apple
+  M2 Pro with 10 cores, macOS 26.6.2, dependencies already installed.
+- The project was this repository at the commit before we sped its CI up
+  ourselves. We added the file `ci.replay.ts`, because today's `ci` can't read
+  the workflow file from that time.
+- The agent was Claude Opus 5.5. It had only the project and the profile: no
+  network, no memory and no notes. It had one try, which took 4 min 40 s.
+- The second run used another clean copy of the project with the agent's
+  change, on the same machine.
+- A bar on the homepage is one command's own time. The rest of each total is
+  loading, installing and saving what the checks read. Each command takes
+  longer in the second run, because all seven share the machine.
+- To see that no check was lost, we planted a mistake for each of the seven.
+  Each one failed.
+
+</details>
 
 ## Reference
 

@@ -1,0 +1,21 @@
+---
+// The seconds under a timeline, with a fine line up through its bars at each. Every timeline on the
+// page uses it (Eric, 2026-12-23: "the timelines must have their tick marks for seconds!");
+// scripts/home.test.mjs checks that. Its parent spans exactly the track, from 0 to `max` seconds.
+/** `blank`: the lines without their seconds, for a run that isn't measured yet. */
+interface Props { max: number; blank?: boolean }
+const { max, blank = false } = Astro.props
+const step = [1, 2, 5, 10, 20, 30, 60, 120, 300].find(step => max / step <= 6) ?? 600
+const ticks = Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step)
+---
+<div class="axis" data-axis aria-hidden="true">
+  {ticks.map((at, i) => <span class:list={["tick", { few: i % 2 === 1, last: at / max > .96 }]} style={`left:${at / max * 100}%`}>{!blank && <b>{step < 60 ? `${at}s` : `${at / 60}m`}</b>}</span>)}
+</div>
+
+<style>
+  .axis { position: absolute; inset: 0; pointer-events: none; }
+  .tick { position: absolute; top: 0; bottom: 1.15rem; width: 1px; background: color-mix(in srgb, var(--nb-foreground) 13%, transparent); }
+  b { position: absolute; top: 100%; left: 50%; margin-top: .2rem; transform: translateX(-50%); font: 500 .7rem/1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--nb-muted-foreground); }
+  .last b { left: auto; right: 0; transform: none; }
+  @media (max-width: 48rem) { .few b { display: none; } }
+</style>

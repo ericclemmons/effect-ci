@@ -5,21 +5,22 @@
 // left, typical CI (GitHub Actions) on the right.
 import Bars, { type Bar } from "./Bars.astro"
 type Stat = { value: string; label: string; href: string; note?: string; rows?: Bar[]; max?: number; segments?: Bar[] }
-interface Props { id: string; kicker: string; title: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
-const { id, kicker, title, stat, docs } = Astro.props
+interface Props { id: string; kicker?: string; title?: string; label?: string; stat?: Stat; docs?: { label: string; href: string }; wide?: boolean }
+// Without a title the chapter's h2 above says it; `label` names the section then.
+const { id, kicker, title = "", label, stat, docs } = Astro.props
 // `main` in a title is a branch name: backticks render as code.
 const parts = title.split("`")
 const compare = Astro.slots.has("typical")
 const wide = Astro.props.wide || compare
 ---
-<section class:list={["feature", { wide, compare }]} id={id} aria-labelledby={`${id}-title`}>
+<section class:list={["feature", { wide, compare, bare: !title && !Astro.slots.has("pitch") }]} id={id} aria-labelledby={title ? `${id}-title` : undefined} aria-label={title ? undefined : label}>
   <div class="copy">
-    <p class="kicker">{kicker}</p>
+    {kicker && <p class="kicker">{kicker}</p>}
     <div class="head">
-      <h3 id={`${id}-title`}>{parts.map((part, i) => i % 2 ? <code>{part}</code> : part)}</h3>
+      {title ? <h3 id={`${id}-title`}>{parts.map((part, i) => i % 2 ? <code>{part}</code> : part)}</h3> : <div class="pitch"><slot name="pitch" /></div>}
       {docs && <a class="docs" href={docs.href} title={docs.label} aria-label={`Docs: ${docs.label}`}>Docs →</a>}
     </div>
-    <div class="pitch"><slot name="pitch" /></div>
+    {title && <div class="pitch"><slot name="pitch" /></div>}
     {stat && <a class="stat" href={stat.href}>
       <strong>{stat.value}</strong>
       <span>{stat.label}</span>
@@ -34,7 +35,7 @@ const wide = Astro.props.wide || compare
 </section>
 
 <style>
-  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; padding-block: 3rem; border-top: 1px solid var(--nb-border); }
+  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2.5rem; align-items: start; padding-block: 1.9rem; }
   .feature.wide { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
   .feature.wide h3 { max-width: 46rem; }
   .compare .copy { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -43,24 +44,25 @@ const wide = Astro.props.wide || compare
   .side-label { display: flex; align-items: center; gap: .45rem; margin: 0; font: 600 .78rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .04em; text-transform: uppercase; color: var(--nb-foreground); }
   .side-label span { color: var(--nb-muted-foreground); text-transform: none; letter-spacing: 0; font-weight: 500; }
   .side-label i { width: .6rem; height: .6rem; border-radius: 2px; background: color-mix(in oklab, var(--nb-foreground) 45%, transparent); }
-  .side.effect .side-label i { background: #f38020; }
+  .side.effect .side-label i { background: var(--orange); }
   .side :global(.note) { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--nb-muted-foreground); }
   .kicker { margin: 0 0 .4rem; font: 600 .72rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .06em; text-transform: uppercase; color: var(--nb-muted-foreground); }
-  h3 { margin: 0 0 .75rem; font-size: 1.55rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
+  h3 { margin: 0 0 .5rem; font-size: 1.4rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; text-wrap: balance; color: var(--nb-foreground); }
   h3 code { font-size: .9em; padding: .02em .25em; border-radius: 6px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
   .pitch { color: var(--nb-muted-foreground); font-size: 1rem; line-height: 1.65; text-wrap: pretty; }
   .pitch :global(p) { margin: 0 0 .6rem; }
   .pitch :global(code) { font-size: .85em; padding: .05rem .3rem; border-radius: 4px; background: var(--nb-muted, rgb(127 127 127 / .12)); color: var(--nb-foreground); }
   .pitch :global(a) { color: var(--nb-foreground); text-decoration: underline; text-underline-offset: 2px; }
-  .stat { display: grid; gap: .1rem; margin-top: 1rem; padding: .8rem 1rem; border: 1px solid var(--nb-border); border-left: 3px solid #f38020; border-radius: 8px; text-decoration: none; color: inherit; background: var(--nb-card); }
-  .stat:hover { border-color: var(--nb-foreground); border-left-color: #f38020; }
+  .stat { display: grid; gap: .1rem; margin-top: 1rem; padding: .8rem 1rem; border: 1px solid var(--nb-border); border-left: 3px solid var(--orange); border-radius: 8px; text-decoration: none; color: inherit; background: var(--nb-card); }
+  .stat:hover { border-color: var(--nb-foreground); border-left-color: var(--orange); }
   .stat strong { font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--nb-foreground); letter-spacing: -.02em; }
   .stat span { font-size: .9rem; color: var(--nb-foreground); }
   .stat small { font-size: .74rem; color: var(--nb-muted-foreground); }
   .head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
   .docs { flex: none; font-size: .85rem; font-weight: 500; color: var(--nb-muted-foreground); text-decoration: none; white-space: nowrap; }
   .docs:hover, .docs:focus-visible { color: var(--nb-foreground); }
-  .proof { min-width: 0; display: grid; gap: .9rem; }
+  .proof { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+  .bare .copy { display: none; }
   @media (max-width: 760px) { .vs { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 2.25rem; } }
+  @media (max-width: 900px) { .feature { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; padding-block: 1.6rem; } }
 </style>

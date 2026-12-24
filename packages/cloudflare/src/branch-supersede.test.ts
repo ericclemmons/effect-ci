@@ -283,6 +283,21 @@ test("where the tracer can't start, the check runs once without it, and its pass
   }
 })
 
+test("a push cancels only its own branch's older work: not another branch's, and not another check of the same push", async () => {
+  const main = newState(), mine = newState(), theirs = newState()
+  await main.push("c0")
+  for (const folder of ["a", "b"] as const) await check(branch(main, "main"), "run0", "c0", folder, 0).result
+  await mine.push("c1")
+  // Two checks of one push, running at the same time.
+  const checks = (["a", "b"] as const).map(folder => check(branch(mine, "mine", main), "run1", "c1", folder, 0.2))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  // The commit that cancels check-a on its own branch (the test above) goes to another one.
+  await theirs.push("c2")
+  await check(branch(theirs, "theirs", main), "run2", "c2", "a", 0).result
+  for (const { result, executed } of checks) assert.deepEqual([(await result).exitCode, executed()], [0, 1])
+  assert.ok(!(await mine.timeline()).some(line => line.includes("superseded")))
+})
+
 test("on the protected default branch, a new commit never cancels a running check", async () => {
   const main = newState()
   const options = branch(main, "main")

@@ -1,0 +1,26 @@
+---
+// Code as an editor shows it: the compiler's own types on every name (mouse, finger, or Tab and the arrow keys), and its
+// errors open below their line. Both are made while the site builds (Shiki Twoslash), so they can't drift from the real ones.
+import { resolve } from "node:path"
+import { rendererRich, transformerTwoslash } from "@shikijs/twoslash"
+import { Code } from "../ui/code"
+interface Props { code: string; /** Files it imports, by name. */ files?: Record<string, string>; transformers?: object[] }
+const { code, files = {}, transformers = [] } = Astro.props
+const root = resolve(process.cwd(), "../..")
+const twoslash = transformerTwoslash({ throws: true, renderer: rendererRich({ processHoverDocs: docs => docs.split(/\.\s/)[0]!.replace(/\s+/g, " ").replace(/\.?$/, ".") }), twoslashOptions: { vfsRoot: root,
+  compilerOptions: { target: 99, module: 199, moduleResolution: 99, strict: true, skipLibCheck: true, allowImportingTsExtensions: true, noEmit: true } } })
+const before = Object.entries(files).map(([name, text]) => `// @filename: ${name}\n${text}\n`).join("")
+---
+<div class="typed"><Code code={before ? `${before}// @filename: ci.ts\n// ---cut---\n${code}` : code} lang="ts" transformers={[twoslash as never, ...transformers as never[]]} /></div>
+<script src="./typed.client.ts"></script>
+<style>
+  .typed :global(.twoslash-hover) { border-bottom: 1px dotted color-mix(in oklab, var(--nb-foreground) 35%, transparent); cursor: help; }
+  .typed :global(.twoslash-hover:is(:hover, [data-open])) { border-bottom-color: var(--orange); background: color-mix(in oklab, var(--orange) 16%, transparent); }
+  .typed :global(.twoslash-hover:focus-visible) { outline: 2px solid var(--nb-ring); outline-offset: 2px; border-radius: 2px; }
+  .typed :global(.twoslash-popup-container) { display: none; position: fixed; z-index: 60; box-sizing: border-box; width: max-content; max-width: min(36rem, calc(100vw - 1.5rem)); padding: .6rem .75rem; border: 1px solid var(--nb-border-strong, var(--nb-border)); border-radius: 8px; background: var(--nb-background); color: var(--nb-foreground); box-shadow: 0 14px 30px -12px rgb(0 0 0 / .5); font-size: .76rem; line-height: 1.55; cursor: auto; }
+  .typed :global([data-open] > .twoslash-popup-container) { display: block; }
+  .typed :global(.twoslash-popup-code) { display: block; padding: 0; background: none; white-space: pre-wrap !important; overflow-wrap: anywhere; }
+  .typed :global(.twoslash-popup-docs) { margin-top: .4rem; padding-top: .4rem; border-top: 1px solid var(--nb-border); font: 400 .8rem/1.5 var(--nb-font-sans, system-ui, sans-serif); white-space: normal; color: var(--nb-muted-foreground); }
+  .typed :global(.twoslash-error) { text-decoration: underline wavy #e5484d; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+  .typed :global(.twoslash-error-line) { position: relative; width: fit-content; max-width: 100%; box-sizing: border-box; margin: .45rem 0 .5rem auto; padding: .5rem .75rem; border: 1px solid var(--nb-border-strong, var(--nb-border)); border-left: 3px solid #e5484d; border-radius: 6px; background: var(--nb-background); color: var(--nb-foreground); box-shadow: 0 12px 24px -14px rgb(0 0 0 / .5); white-space: normal; }
+</style>

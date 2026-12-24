@@ -1,0 +1,18 @@
+---
+// The big heading of a theme, its line under it, and `Docs →` at the end of the heading's own line (Eric, 2026-12-23).
+import { titleOf, type SectionId } from "./sections"
+interface Props { id: SectionId; docs?: { label: string; href: string } }
+const { id, docs } = Astro.props
+---
+<div class="chapter">
+  <div class="line"><h2 id={id}>{titleOf(id)}</h2>{docs && <a class="docs" href={docs.href} title={docs.label} aria-label={`Docs: ${docs.label}`}>Docs →</a>}</div>
+  {Astro.slots.has("default") && <p><slot /></p>}
+</div>
+<style>
+  .chapter { margin: 6rem 0 0; padding-top: 2.2rem; border-top: 2px solid var(--nb-foreground); }
+  .line { display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; }
+  h2 { margin: 0; font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
+  .docs { flex: none; font-size: .95rem; font-weight: 500; color: var(--nb-muted-foreground); text-decoration: none; white-space: nowrap; } .docs:hover, .docs:focus-visible { color: var(--nb-foreground); text-decoration: underline; text-underline-offset: 3px; }
+  p { margin: .5rem 0 0; font-size: clamp(1.1rem, 1.8vw, 1.3rem); line-height: 1.35; letter-spacing: -.01em; color: var(--nb-muted-foreground); }
+  p :global(code) { font-size: .9em; padding: 0 .2em; border-radius: 6px; background: var(--nb-muted, rgb(127 127 127 / .12)); }
+</style>

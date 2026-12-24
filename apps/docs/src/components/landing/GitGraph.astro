@@ -1,0 +1,82 @@
+---
+// A Git graph as people know it (Eric, 2026-12-23, https://pele.run/examples#git-graph): a straight lane per branch with its name on
+// the left, a dot per commit with its message, merges as curves. What was there before the scene starts has no time.
+// `main` is green, a branch orange; dotted is a try that didn't land. Drawn once wide and once narrow, so the words keep their size.
+type At = [x: number, row: number]
+type State = "done" | "reused" | "warn"
+export type Lane = { name: string; /** The merge queue: no branch, a place to wait. */ ghost?: At }
+export type Line = { from: At; to: At; start?: number; end?: number; until?: number; look?: "main" | "branch" | "dotted" | "link"; /** It hits the gate at `to` and flies off, up and back. */ bounce?: boolean }
+export type Commit = {
+  x: number; row: number; at?: number; until?: number
+  /** Its checks run from the first ms to the second. */ checks?: [number, number]; state?: State
+  /** A commit that never came to be: a dotted outline, off its lane. */ ghost?: boolean
+  /** A commit's message in backticks; `|` breaks it on a phone, an empty `narrow` leaves it out there. */
+  label?: string; narrow?: string; note?: string; narrowNote?: string; place?: "above" | "below" | "right"; anchor?: "start" | "middle" | "end"; narrowAnchor?: "start" | "middle" | "end"
+}
+interface Props { label: string; lanes: Lane[]; lines: Line[]; commits: Commit[]; gate?: { x: number; row: number; at: number }; wide: number; gap: [wide: number, narrow: number]; top: [number, number]; left: [number, number]; bottom?: number }
+const { label, lanes, lines, commits, gate, wide, gap, top, left, bottom = 52 } = Astro.props
+const lift = 70, back = 38
+const drawings = [0, 1].map(i => { const width = i ? 380 : wide, from = left[i]!
+  return { name: i ? "narrow" : "broad", narrow: !!i, width, height: top[i]! + gap[i]! * (lanes.length - 1) + bottom,
+    px: (x: number) => +(from + x / 100 * (width - from - 16)).toFixed(1), py: (row: number) => top[i]! + row * gap[i]! } })
+const id = label.replace(/\W+/g, "-").slice(0, 40)
+---
+{drawings.map(({ name, narrow, width, height, px, py }) => {
+  const d = ({ from, to, bounce }: Line) => { const [x1, y1, x2, y2] = [px(from[0]), py(from[1]), px(to[0]), py(to[1])], mx = (x1 + x2) / 2
+    if (bounce) return `M${x1} ${y1} H${x2 - 20} C${x2 - 4} ${y1} ${x2 - 6} ${y1 - 24} ${x2 - back} ${y1 - lift}`
+    return y1 === y2 ? `M${x1} ${y1} H${x2}` : `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}` }
+  const time = ({ start, end }: Line) => start === undefined ? {} : { pathLength: "1", "data-ease": "", "data-start": start, "data-end": end }
+  return <svg class={`railroad gitgraph ${name}`} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
+    {lanes.map(({ name, ghost }, i) => <>
+      {ghost && <rect class="queue" x={px(ghost[0])} y={py(i) - 38} width={px(ghost[1]) - px(ghost[0])} height="60" rx="14" />}
+      <g class:list={["lane", { main: name === "main", ghost }]}>
+        <rect x="2" y={py(i) - 12} width={name.length * 7.3 + 14} height="24" rx="6" /><text x="9" y={py(i) + 4.5}>{name}</text>
+      </g>
+    </>)}
+    {gate && <g class="gate" data-at={gate.at}><path d={`M${px(gate.x)} ${py(gate.row) - 19} v38`} /></g>}
+    {lines.map((line, i) => { const look = line.look ?? "branch", shown = { "data-at": line.start, "data-until": line.until }
+      return look === "dotted" || look === "link"
+        ? <g class="part" {...line.start === undefined ? {} : shown}>{line.start !== undefined && <mask id={`${id}-${name}-${i}`} maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={height}><path class="show" d={d(line)} {...time(line)} /></mask>}
+            <path class={look} d={d(line)} mask={line.start === undefined ? undefined : `url(#${id}-${name}-${i})`} /></g>
+        : <path class:list={[look, { grows: line.start !== undefined }]} d={d(line)} {...time(line)} /> })}
+    {commits.map(commit => { const x = px(commit.x) - (commit.ghost ? back : 0), y = py(commit.row) - (commit.ghost ? lift : 0), words = (narrow ? commit.narrow ?? commit.label : commit.label) ?? ""
+      const code = words.startsWith("`"), said = words.replaceAll("`", ""), rows = !said ? [] : narrow ? said.split("|") : [said.replaceAll("|", " ")]
+      const anchor = narrow ? commit.narrowAnchor ?? commit.anchor : commit.anchor, place = commit.place ?? "above", all = rows.length + (commit.note ? 1 : 0), first = place === "above" ? y - 19 - (all - 1) * 15 : place === "below" ? y + 28 : y + 4.5 - (all - 1) * 7.5
+      const text = { x: place === "right" ? x + 17 : anchor === "start" ? x - 3 : anchor === "end" ? x + (narrow ? 4 : 8) : x, "text-anchor": place === "right" ? "start" : anchor ?? "middle" } as const
+      const [from, to] = commit.checks ?? [], result = to ?? commit.at
+      return <g class="part commit" data-at={commit.at} data-until={commit.until}>
+        <circle class:list={["part", "dot", { missed: commit.ghost }]} data-until={commit.state === "warn" ? result ?? 0 : undefined} data-at={commit.state === "warn" ? 0 : undefined} cx={x} cy={y} r="9" />
+        {commit.checks && <g class="runs" data-during={`${from}-${to}`}><circle cx={x} cy={y} r="11" /><circle class="ring" cx={x} cy={y} r="9" /></g>}
+        {commit.state && <g class:list={["part", commit.state]} data-at={result}>
+          {commit.state === "warn" ? <path class="triangle" d={`M${x} ${y - 8.5} L${x + 9.8} ${y + 8} H${x - 9.8} Z`} /> : <circle cx={x} cy={y} r="10" />}
+          {commit.state === "done" ? <path class="tick" d={`M${x - 4.4} ${y + .4} l3 3.2 l5.8 -6.6`} /> : commit.state === "warn" ? <path class="tick" d={`M${x} ${y - 2.6} v5 M${x} ${y + 5.2} v.1`} />
+            : <path class="bolt" d={`M${x + 1.8} ${y - 7} l-7 8 h4.8 l-1.5 6 l7 -8 h-4.8 z`} />}
+        </g>}
+        {rows.map((row, i) => <text class:list={{ code }} {...text} y={first + i * 15}>{row}</text>)}
+        {commit.note && <text class="part note" {...text} y={first + rows.length * 15} data-at={result}>{narrow ? commit.narrowNote ?? commit.note : commit.note}</text>}
+      </g> })}
+  </svg>
+})}
+
+<style define:vars={{ w: `${wide}px` }}>
+  .gitgraph { display: block; width: 100%; height: auto; margin: 0 auto; max-width: var(--w) !important; font-family: var(--nb-font-sans, system-ui, sans-serif); --warn: #bf8700; --tint: 14%; }
+  :global([data-mode="dark"]) .gitgraph { --warn: #d29922; --tint: 28%; }
+  path { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .main:not(g) { stroke: var(--done); } .branch { stroke: var(--orange); } .grows, .show { stroke-dasharray: var(--p, 1) 2; stroke-linecap: butt; }
+  .dotted { stroke: var(--nb-muted-foreground); stroke-dasharray: .1 7; } .link { stroke: var(--nb-muted-foreground); stroke-width: 2; stroke-dasharray: 3 5; opacity: .7; } .show { stroke: #fff; stroke-width: 12; }
+  .gate path { stroke: var(--nb-foreground); stroke-width: 5; }
+  .queue { fill: color-mix(in oklab, var(--nb-foreground) 3%, transparent); stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.5; stroke-dasharray: 5 5; }
+  text { font-size: 12.5px; font-weight: 500; fill: var(--nb-foreground); } .code { font: 600 12px var(--nb-font-mono, ui-monospace, monospace); } .note { fill: var(--nb-muted-foreground); }
+  .lane rect { fill: color-mix(in oklab, var(--orange) var(--tint), var(--nb-background)); } .lane text { font: 600 12px var(--nb-font-mono, ui-monospace, monospace); }
+  .lane.main rect { fill: color-mix(in oklab, var(--done) var(--tint), var(--nb-background)); }
+  .lane.ghost rect { fill: none; } .lane.ghost text { fill: var(--nb-muted-foreground); }
+  .dot { fill: var(--nb-card); stroke: var(--nb-muted-foreground); stroke-width: 2; } .missed { stroke-dasharray: .1 4.7; stroke-linecap: round; stroke-width: 2.5; }
+  .runs { opacity: 0; } .runs[data-now] { opacity: 1; } .runs circle { fill: var(--nb-card); } .ring { stroke: var(--nb-foreground); stroke-width: 2.5; stroke-dasharray: 5 4.42; } .runs[data-now] .ring { animation: run .5s linear infinite; }
+  .done circle { fill: var(--done); } .reused circle { fill: var(--orange); } .triangle { fill: var(--warn); stroke: var(--warn); stroke-width: 3; }
+  .tick { stroke: var(--nb-background); stroke-width: 2.2; } .bolt { fill: var(--on-orange); stroke: none; }
+  .part, .gate { transition: opacity .2s; } .part[data-pending], .gate[data-pending] { opacity: 0; }
+  @keyframes run { to { stroke-dashoffset: -9.42; } }
+  .gitgraph.narrow { display: none !important; }
+  @media (max-width: 760px) { .gitgraph.broad { display: none !important; } .gitgraph.narrow { display: block !important; } }
+  @media (prefers-reduced-motion: reduce) { .runs[data-now] .ring { animation: none; } }
+</style>

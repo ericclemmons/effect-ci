@@ -1,0 +1,33 @@
+---
+// Fixing CI by pushing, as GitHub shows it (Eric, 2026-12-23: a real pull request, many red ✗ and at last a green ✓). Made for this
+// page: every commit ran on GitHub. A cut of the pull request's page, taken signed out, always in GitHub's dark look.
+// GitHub shows no ✗ beside the first one, whose YAML it could not read. A phone has its own, so the text stays readable.
+// The times are the commits' own, from the first one; green came 5:51 after it. Under it Eric's own history, another repository's.
+import type { ImageMetadata } from "astro"
+const files = import.meta.glob<{ default: ImageMetadata }>("../../data/fixing-ci/*-dark.webp", { eager: true })
+const picture = (name: string) => files[`../../data/fixing-ci/${name}-dark.webp`]!.default
+const wide = picture("commits-wide"), phone = picture("commits-phone")
+const commits = [["add ci", 0], ["fix indentation ✗", 53], ["fix ci ✗", 78], ["fix indentation again ✗", 121], ["fix typo ✗", 140], ["try again ✗", 177], ["pls ✗", 201], ["fix cache ✗", 243], ["fix ci for real ✗", 267], ["why ✗", 303], ["ok this time ✓", 327]] as const
+const green = 351
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+interface Props { end: number }
+---
+<div class="black"><div class="pushes" data-start="0" data-end={Astro.props.end}>
+  <a class="fixing" href="https://github.com/ericclemmons/effect-ci-github-baseline/pull/76">
+    <span class="times" aria-hidden="true">{commits.map(([, at], i) => <span style={`top:${(i ? 80 + 72 * i : 47) / 848 * 100}%`}>{clock(at)}</span>)}</span>
+    <picture><source media="(max-width: 480px), (min-width: 761px) and (max-width: 960px)" srcset={phone.src} width={phone.width} height={phone.height} /><img src={wide.src} width={wide.width} height={wide.height} alt={`The commits of a pull request on GitHub: ${commits.map(([name]) => name).join(", ")}`} loading="lazy" decoding="async" /></picture>
+  </a>
+</div></div>
+<div class="real">
+  <p><a href="https://github.com/ericclemmons/effect-ci-github-baseline/pull/76">{commits.length} commits, {Math.round(green / 60)} minutes</a></p>
+  <p>This really happened: <a href="https://github.com/ericclemmons/ericclemmons/compare/f64845c%5E...ccc3be3">24 commits in 65 minutes</a> to get one workflow working.</p>
+</div>
+<style>
+  .black { background: #0d1117; }
+  /* One more commit at a time: a row is 72 of the picture's 848 pixels, the first one 128. */
+  .pushes { --rows: round(down, calc(var(--p, 1) * 10), 1); clip-path: inset(0 0 calc((720 - 72 * var(--rows)) / 848 * 100%) 0); }
+  .fixing { display: grid; grid-template-columns: 3.1rem minmax(0, 1fr); min-width: 0; text-decoration: none; } .fixing:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -3px; }
+  .times { position: relative; } .times span { position: absolute; right: .1rem; transform: translateY(-50%); font: 500 .74rem/1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: #9198a1; }
+  img { display: block; width: 100%; height: auto; margin: 0; }
+  .real { padding: .85rem 1rem .95rem; border-top: 1px solid var(--nb-border); } .real p { margin: 0; font-size: 1rem; line-height: 1.5; color: var(--nb-foreground); } .real p + p { margin-top: .3rem; } .real a { color: inherit; font-weight: 650; text-decoration: underline; text-decoration-color: var(--orange); text-underline-offset: 3px; }
+</style>

@@ -1,0 +1,9 @@
+---
+// The page's icons are one set: Phosphor, drawn into the page.
+import { icons } from "@iconify-json/ph/icons.json"
+interface Props { name: string }
+const { name } = Astro.props
+const icon = (icons as Record<string, { body: string }>)[name]
+if (!icon) throw new Error(`Phosphor has no icon "${name}"`)
+---
+<svg data-icon={name} viewBox="0 0 256 256" width="1em" height="1em" aria-hidden="true" set:html={icon.body} />

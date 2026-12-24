@@ -111,6 +111,8 @@ const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(pat
   .implementation :global([data-nb-tabs-list]) { padding-inline: .25rem; }
   .implementation :global([data-nb-tabs] > .mt-3) { flex: 1; display: flex; flex-direction: column; margin-top: 0; }
   .implementation :global([data-nb-tabs-content]:not([hidden])) { flex: 1; display: flex; flex-direction: column; }
+  /* The file hangs on its tabs. */
+  :global(.source-tabs > div:last-child) { margin-top: 0; }
   .source { flex: 1; display: flex; flex-direction: column; }
   .source :global(figure) { flex: 1; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; background: transparent; }
   .source :global(pre) { flex: 1; max-height: 32rem; overflow: auto; font-size: .75rem; line-height: 1.5; margin: 0; border: 0; border-radius: 0; }

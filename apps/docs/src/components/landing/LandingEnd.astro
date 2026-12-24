@@ -1,18 +1,45 @@
 ---
-// The way into the docs. Trying it lives at the top of the page (LandingHero's #try-it).
+// The page's footer, edge to edge in the logo's orange: how to try it, and the two ways on (Eric, 2026-12-23).
+import { Tabs, TabItem } from "@/components/ui/tabs"
+const next = [["In your project: run a package.json script, see each step and its time", "ci run build"], ["Then your own host on Cloudflare", "cf auth login", "ci setup"]]
 ---
-<section class="end" aria-label="Next steps">
-  <div class="cta">
-    <a class="primary" href="/walkthrough/">Start the walkthrough</a>
-    <a href="/examples/features/">Every feature</a>
-    <a href="https://github.com/ericclemmons/effect-ci">GitHub</a>
+<footer class="end" id="try-it" aria-labelledby="try-it-title">
+  <div class="in">
+    <div>
+      <h2 id="try-it-title">Try It on Your Own Repository</h2>
+      <nav aria-label="More">
+        <a href="/walkthrough/">Docs</a>
+        <a href="https://github.com/ericclemmons/effect-ci"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
+      </nav>
+    </div>
+    <Tabs class="attached">
+      {[["npm i -g cf", "npm i -g effect-ci"], ["pnpm add -g cf --allow-build=workerd", "pnpm add -g effect-ci --config.minimum-release-age=0"]].map((install, i) => (
+        <TabItem label={install[0]!.split(" ")[0]!}>
+          <pre class={i ? undefined : "first"} aria-label="Install and try">{install.map((line, i) => <>{i > 0 && "\n"}<span class="dim">$</span> {line}</>)}{next.map(([why, ...commands]) => <>{"\n\n"}<span class="dim"># {why}</span>{commands.map(command => <>{"\n"}<span class="dim">$</span> {command}</>)}</>)}</pre>
+        </TabItem>
+      ))}
+    </Tabs>
   </div>
-</section>
+</footer>
 
 <style>
-  .end { margin: 3rem 0 2rem; }
-  .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }
-  .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
-  .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
-  .cta a:hover { border-color: var(--nb-foreground); }
+  .end { margin-top: 6rem; padding: 3.5rem clamp(16px, 3vw, 48px); background: var(--orange); color: var(--on-orange); }
+  .in { --nb-foreground: var(--on-orange); --nb-primary: var(--on-orange); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2.5rem; align-items: center; max-width: 1132px; margin: 0 auto; }
+  .in > :global(*) { min-width: 0; }
+  h2 { margin: 0 0 1.4rem; font-size: clamp(1.9rem, 3.6vw, 2.7rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; text-wrap: balance; }
+  nav { display: flex; flex-wrap: wrap; gap: .4rem 1.8rem; }
+  nav a { display: inline-flex; align-items: center; gap: .45rem; color: inherit; font-size: 1.05rem; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+  nav a:hover { text-decoration-thickness: 2px; }
+  nav a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
+  svg { width: 1.15em; height: 1.15em; }
+  pre { margin: 0; padding: 1.1rem 1.2rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .9rem/1.8 var(--nb-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dim { color: #8b95a3; }
+  /* The terminal hangs on its tabs: only the corner under the selected one is square (Eric, 2026-12-23). */
+  .first { border-top-left-radius: 0; }
+  .in :global(.attached > div:last-child) { margin-top: 0; } .in :global(.attached [data-nb-tabs-list]) { border: 0; }
+  .in :global(.attached [data-nb-tabs-list] > span) { display: none; } .in :global(.attached [role="tab"][aria-selected="true"]) { border-radius: 10px 10px 0 0; background: #0d1015; }
+  /* The tabs' own greys don't read on orange. */
+  .in :global([role="tab"]) { color: var(--on-orange); }
+  .in :global([role="tab"][aria-selected="true"]) { color: #fff; border-color: #fff; }
+  @media (max-width: 760px) { .end { margin-top: 4rem; padding-block: 2.5rem; } .in { grid-template-columns: minmax(0, 1fr); gap: 1.6rem; } }
 </style>

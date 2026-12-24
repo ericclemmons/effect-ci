@@ -1,0 +1,144 @@
+---
+// Common use cases, why each is faster, and by how much: also where GitHub Actions is faster. A row
+// opens to both timelines, on one scale, in the look of Eric's timeline (Replay.astro).
+import Axis from "./Axis.astro"
+import { also, compared, cost, costRule, docs, lanes, leftOut, pushes, rule, slower, useCases, version, whole } from "./examples-table"
+import ReplayButton from "./ReplayButton.astro"
+import { phases, tip } from "./race"
+const s = (n: number) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, "") : Math.round(n)}s`
+// Headings are in Title Case (Eric, 2026-12-23); the data file has the plain words.
+const names: Record<string, string> = { "From push to merge": "One React App, From Push to Merge", "Real-world examples": "Real-World Examples" }
+const stepNames: Record<string, string> = { open: "Open", source: "Push a fix", readme: "Edit the README", merged: "Merge" }
+---
+<section class="projects" id="projects" aria-labelledby="projects-title">
+  <h2 id="projects-title">Real Projects, Real Runs</h2>
+  <p class="sum">Pushed straight to Effect CI, a PR is <b>{whole.ratio}× faster</b>, at <b>{whole.cost} of the cost</b>: the middle one of {whole.apps} apps, from the first push to merged. They go from {whole.worst}× to {whole.best}×.</p>
+
+  {useCases.map(({ title, line, rows }) => <div class="group">
+    <h3 class="group-title">{names[title] ?? title}</h3><p class="rule">{line.replace(" Open a row for the whole pull request.", "")}</p>
+    <div class="board">
+      <ul class="legend" aria-label="Phases">{Object.entries(phases).map(([key, name]) => <li><i data-phase={key}></i>{name}</li>)}</ul>
+      <div class="row head"><span>Time and cost, per push</span><span>Effect CI</span><span>GitHub Actions</span><span>Difference</span><span></span></div>
+      {rows.map(row => {
+        const github = row.github!, effectCi = row.effectCi!, result = compared(github.seconds, effectCi.seconds), max = Math.max(github.seconds, effectCi.seconds), price = cost(row)
+        // Opened, both sides play together, from the start, on one clock (Eric, 2026-12-23).
+        const ms = 5000 / max
+        const name = <span class="name"><b>{row.title}</b><small>{row.why}{also[row.id] && ` ${also[row.id]}`}</small></span>
+        const steps = Object.entries(row.steps ?? {}).filter(([, step]) => step.github && step.effectCi)
+        return <details class="project">
+          <summary class="row">
+            {name}
+            <span class:list={["num", { best: result.ours }]}><small>Effect CI</small>{s(effectCi.seconds)}<em>{price.effectCi}</em></span>
+            <span class:list={["num", { best: !result.ours }]}><small>GitHub Actions</small>{s(github.seconds)}<em>{price.github}</em></span>
+            <span class:list={["times", { best: result.ours }]}>{result.ours ? <span class="gain-pill">{result.text}</span> : result.text}<em class:list={{ part: price.text.includes("⁄") }}>{price.text}</em></span>
+            <span class="open" aria-hidden="true"></span>
+          </summary>
+          <div class="more" data-play role="group" aria-label={`${row.title}: Effect CI and GitHub Actions`}>
+            <p>{`${row.change}.${leftOut[row.id] ? ` ${leftOut[row.id]}` : ""}`.split("`").map((part, i) => i % 2 ? <code>{part}</code> : part)} <a class="to-docs" href={docs[row.docs]}>Docs →</a></p>
+            <ReplayButton name={`Replay ${row.title}`} />
+            <div class="sides" data-foot>{([["Effect CI", "effectCi", effectCi], ["GitHub Actions", "github", github]] as const).map(([label, side, run]) => <div class="side">
+              <h4>{label} <b><span data-clock={run.seconds} data-speed={1000 / ms} style={`min-width:${Math.max(3, s(run.seconds).length - 1)}ch`}>{s(run.seconds).slice(0, -1)}</span>s</b>
+                {side === "github" ? github.link && <a href={github.link}>See the run on GitHub</a> : <span>effect-ci {effectCi.version}{effectCi.date && `, ${effectCi.date.slice(0, 10)}`}</span>}</h4>
+              <div class="lanes" data-span={Math.round(max * ms)} data-tips tabindex="0" role="group" aria-label={`${label}: timeline. The arrow keys go from part to part`}><div class="grid"><Axis max={max} />{run.seconds < max && <span class="finish" style={`left:${run.seconds / max * 100}%`} data-at={Math.round(run.seconds * ms)}></span>}</div>{lanes(side, run).map(lane => <div class="lane">
+                <span>{lane.name}</span>
+                <div class="track" role="img" aria-label={`${lane.name}: ${lane.spans.map(span => `${span.phase} ${s(span.to - span.from)}`).join(", ")}`}>
+                  {lane.spans.map(span => <i data-phase={span.key} data-start={Math.round(span.from * ms)} data-end={Math.round(span.to * ms)} data-tip={tip(span.key, span.phase, span.to - span.from)} style={`left:${span.from / max * 100}%;width:${(span.to - span.from) / max * 100}%`}><i></i></i>)}
+                </div>
+              </div>)}</div>
+            </div>)}</div>
+            {row.whole?.github && row.whole.effectCi && steps.length === 4 && <dl class="steps-of">
+              {steps.map(([id, step]) => <div><dt>{stepNames[id]}</dt><dd>{s(step.effectCi!.seconds)} <span>{s(step.github!.seconds)}</span></dd></div>)}
+              <div class="sum-of"><dt>The whole pull request</dt><dd>{s(row.whole.effectCi.seconds)} <span>{s(row.whole.github.seconds)}</span> <b>{compared(row.whole.github.seconds, row.whole.effectCi.seconds).text}</b></dd></div>
+            </dl>}
+          </div>
+        </details>
+      })}
+    </div>
+  </div>)}
+
+  <p class="recorded">Most terminal scenes on this page were recorded on a Mac, with a stand-in for the deploy. The times against GitHub Actions come from real runs on Cloudflare.</p>
+  <details class="fine">
+    <summary>How the two sides compare</summary>
+    <p>{rule} Every row ran on effect-ci {version}. The apps' pull requests are four pushes each: open, one more change, README, merge. Ours is always priced at the most Cloudflare can bill.</p>
+    <p>GitHub Actions was faster in {slower.length} of the {pushes.length} pushes: {slower.map(({ app, id, github, effectCi }) => `${app}, "${stepNames[id]}", ${github.seconds}s against ${effectCi.seconds}s`).join("; ")}. When our machines start slowly, that counts.</p>
+    <p>GitHub's caches are filled and our image is built. The first start of a new image takes about ten seconds longer, once after a dependency change. GitHub runs one job per check; Turborepo's checks are one command on both sides.</p>
+    <p>A merge is the commit its button makes, pushed by us. "Push again" counts from the second push. "Update a dependency" counts the pull request's push; its price covers the new image too, and our install is in the check's own bar. When two checks need the build, each of ours makes it itself.</p>
+    <p>GitHub's machine has 4 vCPU and 16 GB, ours 4 vCPU and 4 GB. The price is a private repository's, which gets 2 vCPU and 8 GB there. {costRule}</p>
+  </details>
+</section>
+
+<style>
+  .projects { margin: 5rem 0 0; --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); }
+  :global([data-mode="dark"]) .projects { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  h2 { margin: 0 0 .9rem; font-size: clamp(2.1rem, 4.4vw, 3.1rem); line-height: 1.05; letter-spacing: -.035em; font-weight: 750; color: var(--nb-foreground); text-wrap: balance; }
+  .sum { margin: 0 0 1rem; font-size: 1.15rem; line-height: 1.5; text-wrap: pretty; color: var(--nb-muted-foreground); }
+  .sum b { color: var(--nb-foreground); font-weight: 650; }
+  .group { margin-top: 2.2rem; }
+  .group-title { margin: 0 0 .2rem; font-size: 1.4rem; line-height: 1.2; letter-spacing: -.015em; font-weight: 650; color: var(--nb-foreground); }
+  .recorded { margin: 1.1rem 0 0; font-size: .84rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+  .rule { margin: 0 0 1rem; font-size: .92rem; color: var(--nb-muted-foreground); }
+  .side a { color: inherit; text-decoration: underline; text-decoration-color: var(--orange); text-underline-offset: 3px; }
+  .board { border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card); overflow: hidden; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) 7.5rem 6rem 8.5rem 1.6rem; gap: 1rem; align-items: center; padding: .85rem 1.1rem; }
+  .head { padding-block: .65rem; font-size: .8rem; color: var(--nb-muted-foreground); }
+  .num em, .times em { display: block; margin-top: .1rem; font-size: .86rem; font-style: normal; font-weight: 400; color: var(--nb-muted-foreground); }
+  .part { font-variant-numeric: diagonal-fractions; }
+  .head span:not(:first-child) { text-align: right; }
+  .project { border-top: 1px solid var(--nb-border); }
+  summary { cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  .project > summary { transition: background .15s; } .project > summary:hover { background: color-mix(in srgb, var(--orange) 9%, transparent); }
+  summary:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -2px; }
+  .name b { display: block; font-size: 1rem; font-weight: 650; color: var(--nb-foreground); }
+  .name small { display: block; margin-top: .1rem; font-size: .86rem; line-height: 1.4; color: var(--nb-muted-foreground); }
+  .num, .times { text-align: right; font-size: 1.05rem; font-variant-numeric: tabular-nums; color: var(--nb-muted-foreground); white-space: nowrap; }
+  .num small { display: none; }
+  .best { color: var(--nb-foreground); font-weight: 700; }
+  .open { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: color-mix(in srgb, var(--nb-foreground) 7%, transparent); transition: background .15s; }
+  .open::before { content: ""; display: block; width: .45rem; height: .45rem; margin-top: -.2rem; border: solid var(--nb-foreground); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+  summary:hover .open { background: var(--orange); } summary:hover .open::before { border-color: var(--on-orange); }
+  [open] > summary .open::before { margin-top: .2rem; transform: rotate(225deg); }
+  /* What opened lies lower than its heading (Eric, 2026-12-23). */
+  .more { position: relative; padding: 1rem 1.1rem 1.2rem; border-top: 1px solid var(--nb-border); background: color-mix(in srgb, var(--nb-foreground) 5%, var(--nb-card)); box-shadow: inset 0 5px 7px -5px rgb(0 0 0 / .22), inset 0 -4px 6px -6px rgb(0 0 0 / .16); }
+  .more p { margin: 0 0 .9rem; font-size: .92rem; color: var(--nb-muted-foreground); }
+  .sides { clear: both; display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1rem; }
+  .side { min-width: 0; padding: .9rem; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); background: var(--nb-card); }
+  h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; margin: 0 0 .5rem; font-size: .9rem; font-weight: 650; color: var(--nb-foreground); }
+  /* Its room is the longest time it shows, so the line never wraps while it runs. */
+  h4 b { font-variant-numeric: tabular-nums; } h4 b [data-clock] { display: inline-block; margin: 0; font: inherit; color: inherit; text-align: right; }
+  h4 :is(a, span) { margin-left: auto; font-size: .82rem; font-weight: 400; color: var(--nb-muted-foreground); }
+  .lane { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem; align-items: center; margin-top: .3rem; position: relative; font-size: .8rem; color: var(--nb-muted-foreground); }
+  .lane > span { overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+  .lanes:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; } .lanes { touch-action: pan-y; cursor: crosshair; }
+  .lanes { position: relative; padding: .1rem 0 1.35rem; }
+  .grid { position: absolute; top: 0; bottom: 0; right: 0; left: 7.1rem; }
+  .finish { position: absolute; z-index: 1; top: 0; bottom: 1.15rem; width: 2px; margin-left: -1px; background: var(--orange); }
+  .track { position: relative; height: .9rem; border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); }
+  .track > i { position: absolute; top: 0; bottom: 0; box-sizing: border-box; padding-right: 2px; }
+  .track > i > i { display: block; height: 100%; border-radius: 3px; background: var(--c); clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); } .finish[data-pending] { opacity: 0; }
+  [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); }
+  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: 0; padding: .8rem 1.1rem 0; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground); }
+  .legend li { display: flex; align-items: center; gap: .4rem; }
+  .legend i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
+  .fine { font-size: .84rem; color: var(--nb-muted-foreground); }
+  .more > :global(.again) { position: absolute; top: .7rem; right: .8rem; } .more > p { padding-right: 2.6rem; } .to-docs { float: right; color: inherit; text-decoration: none; font-weight: 500; } .to-docs:hover { color: var(--nb-foreground); }
+  .more code { font-size: .9em; }
+  .steps-of { display: flex; flex-wrap: wrap; gap: .6rem 1.8rem; margin: 0; padding-top: .9rem; border-top: 1px solid var(--nb-border); font-size: .84rem; }
+  dt { color: var(--nb-muted-foreground); } dd { margin: 0; font-weight: 650; color: var(--nb-foreground); font-variant-numeric: tabular-nums; } dd span { margin-left: .3rem; font-weight: 400; color: var(--nb-muted-foreground); } dd b { margin-left: .3rem; }
+  .sum-of { margin-left: auto; }
+  .fine { margin-top: 1rem; line-height: 1.55; }
+  .fine summary { text-decoration: underline; text-underline-offset: 3px; }
+  .fine p { max-width: 52rem; margin: .7rem 0 0; }
+  @media (max-width: 48rem) {
+    .row.head { display: block; } .head span:not(:first-child) { display: none; }
+    .row { grid-template-columns: repeat(3, 1fr) 1.6rem; gap: .5rem .8rem; justify-content: space-between; }
+    .name { grid-column: 1 / 4; grid-row: 1; } .open { grid-column: 4; grid-row: 1; }
+    .num, .times { text-align: left; }
+    .num small { display: block; font-size: .72rem; font-weight: 400; color: var(--nb-muted-foreground); }
+    .times { align-self: end; }
+    .sides { grid-template-columns: minmax(0, 1fr); }
+    .grid { left: 6.3rem; }
+    .lane { grid-template-columns: 5.8rem minmax(0, 1fr); gap: .5rem; }
+  }
+</style>

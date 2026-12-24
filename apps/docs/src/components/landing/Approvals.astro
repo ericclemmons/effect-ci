@@ -1,112 +1,78 @@
 ---
-// The same approval, asked somewhere other than the terminal (the terminal prompt is the
-// HITL section above): a tab per channel, each with its .agents/ci.ts (the layer line
-// included) on the left and what that channel shows on the right. Slack: the thread reply
-// effect-ci/slack posts (packages/ci/src/slack-card.ts, shared with the hosted GitHub app):
-// the step list, the question and its Approve and Reject buttons. Phone: the ntfy layer's
-// push (packages/ci/src/ntfy.ts: "⏸ <workflow>: <title>", the summary, Approve and Reject).
-import { Code } from "../ui/code"
-import Window from "./Window.astro"
-import { logo } from "../logo"
-interface Props { code: { slack: string; phone: string } }
-const { code } = Astro.props
-const tabs = [
-  { id: "slack", label: "Slack" },
-  { id: "phone", label: "Phone" },
-] as const
-// SlackCard.checklistLine while the approval waits.
-const thread = ["1. ✅ install", "2. ✅ lint", "3. ✅ test", "4. ✅ build", "5. ⏳ Ship it? — waiting"]
+// Human in the Loop (Eric, review 12): one question, in the terminal, on the run's page and in Slack at the same time; one answer,
+// and all three say so. The reader can answer first: `y` and `n` in the terminal, Approve and Reject on the page. Slack's button
+// opens the page, so its pointer presses first and the page is lit until it is answered. What it shows is one real push (approvals.ts).
+import ApprovalInSlack from "./ApprovalInSlack.astro"
+import ApprovalOnRunPage from "./ApprovalOnRunPage.astro"
+import Graph from "./Graph.astro"
+import ReplayButton from "./ReplayButton.astro"
+import TabBar from "./TabBar.astro"
+import Term from "./Term.astro"
+import TypedCode from "./TypedCode.astro"
+import { at, files, lines, source } from "./approvals"
+
+const said = { "data-on": "yes", "data-during": `${at.yes}-end`, "data-now": true }
+const waits = `${at.asks}-${at.yes}`
+const slack = (code: string) => ({ line(this: { addClassToHast: (node: never, name: string) => void }, node: unknown, n: number) {
+  if (/effect-ci\/slack|Slack\.layer/.test(code.split("\n")[n - 1] ?? "")) this.addClassToHast(node as never, "marked")
+} })
+const plan = [
+  { id: "install", label: "install", col: 0, row: 0, from: 200, at: at.queued, state: "reused" as const, time: "50ms" },
+  { id: "lint", label: "lint", col: 1, row: 0, from: at.queued, at: at.lint, time: "3.8s" }, { id: "build", label: "build", col: 1, row: 1, from: at.queued, at: at.build, time: "6.5s" },
+  ...(["open", "yes", "no"] as const).map(on => ({ id: "ship", label: "Ship it?", col: 2, row: 0, from: at.asks, at: at.yes, asks: true, on, state: on === "no" ? "no" as const : "ran" as const })),
+  // It waits, stays undone after a no, and runs after a yes until it is done.
+  { id: "deploy", label: "deploy", col: 3, row: 0, at: at.yes, on: "open" as const }, { id: "deploy", label: "deploy", col: 3, row: 0, at: Infinity, on: "no" as const }, { id: "deploy", label: "deploy", col: 3, row: 0, from: at.yes, at: at.done, on: "yes" as const },
+]
 ---
-<div class="approvals" data-tabs>
-  <div class="tabs" role="tablist" aria-label="Where approvals ask">
-    {tabs.map(tab => <button type="button" role="tab" data-tab-for={tab.id} aria-selected={String(tab.id === "slack")}>{tab.label}</button>)}
+<div class="ask" data-play data-tabs data-press={at.yes} data-no-end={at.no} data-source={source} role="group" aria-label="one question in three places: the terminal, the run's page and Slack">
+  <div class="again"><ReplayButton name="Replay one question in three places" /></div>
+  <div class="code"><TabBar label="Files" group="file" tabs={files.map(({ name }) => ({ id: name, label: name }))} />
+    <div class="files" data-stack>{files.map(({ name, code }, i) => <div data-tab-panel={`file:${name}`} data-off={i ? "" : undefined}><TypedCode code={code} files={i ? undefined : { "ci.steps.ts": files[1]!.code }} transformers={[slack(code)]} /></div>)}</div>
+    <div class="plan"><Graph bare title="ci plan" nodes={plan} edges={[["install", "lint"], ["install", "build"], ["lint", "ship"], ["build", "ship"], ["ship", "deploy"]]} /></div>
   </div>
-  {tabs.map(tab => <div class="panel" data-tab-panel={tab.id} hidden={tab.id !== "slack"}>
-    <Window title=".agents/ci.ts" light>
-      <div class="pair">
-        <div class="editor"><Code code={code[tab.id]} lang="ts" /></div>
-        {tab.id === "slack" && <div class="stage slack">
-          <p class="channel"><span aria-hidden="true">☆</span> # deploys</p>
-          <p class="views"><b>Messages</b><span>Files</span></p>
-          <div class="msg" data-at="200">
-            <img class="avatar" src={logo} alt="" width="36" height="36" />
-            <div>
-              <p class="who"><b>Effect CI</b><span class="app">APP</span><time>9:41 AM</time></p>
-              {thread.map((line, i) => <p data-at={400 + i * 250}>{line}</p>)}
-              <div data-at="1700">
-                <p class="ask">Ship it?</p>
-                <p>Deploys dist/ to production.</p>
-                <p class="buttons"><span class="primary">Approve</span><span class="danger">Reject</span></p>
-              </div>
-            </div>
-          </div>
-        </div>}
-        {tab.id === "phone" && <div class="stage phone">
-          <div class="note" data-at="500">
-            <p class="app-row"><span class="icon" aria-hidden="true">n</span><b>ntfy</b><time>now</time></p>
-            <p class="title">⏸ ci: Ship it?</p>
-            <p class="sum">Deploys dist/ to production.</p>
-            <p class="actions"><span>Approve</span><span>Reject</span></p>
-          </div>
-        </div>}
-      </div>
-    </Window>
-  </div>)}
+  <div class="place terminal" data-during={waits}><div class="tab"><span>Terminal</span></div><div class="black"><Term lines={lines} done={at.end} /></div><i class="said" {...said}></i></div>
+  <div class="place page" data-during={waits}><div class="tab"><span>Run Page</span></div><ApprovalOnRunPage /><i class="opened" data-during={`${at.review}-${at.yes}`}></i><i class="said" {...said} data-during={`${at.seen}-end`}></i></div>
+  <div class="place" data-during={waits} data-foot><div class="tab"><span>Slack</span></div><ApprovalInSlack /><i class="said" {...said}></i></div>
 </div>
+<p class="print">Two real runs: one up to the question, one from the yes to ✓ Passed, 2.3 seconds later. Its deploy only prints a line.</p>
+<script>
+  // Slack's Review opens the run's page: here, the one in this window.
+  document.addEventListener("click", event => {
+    const page = event.target instanceof Element && event.target.closest("[data-opens-run]")?.closest(".ask")?.querySelector<HTMLElement>(".page")
+    if (!page) return
+    page.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+    page.classList.add("lit")
+    setTimeout(() => page.classList.remove("lit"), 1400)
+  })
+</script>
 
 <style>
-  .approvals { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-  .tabs { display: flex; flex-wrap: wrap; gap: .4rem; }
-  .tabs button { all: unset; cursor: pointer; padding: .45rem .8rem; border: 1px solid var(--nb-border); border-radius: 8px; font-size: .86rem; font-weight: 600; color: var(--nb-muted-foreground); }
-  .tabs button:hover, .tabs button:focus-visible { border-color: var(--nb-foreground); }
-  .tabs button[aria-selected="true"] { color: var(--nb-foreground); border-color: #f38020; background: color-mix(in oklab, #f38020 8%, transparent); }
-  .panel[hidden] { display: none; }
-  /* Code left, the channel right; stacked on narrow screens. */
-  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .pair > * { min-width: 0; }
-  .editor { overflow: auto; scrollbar-width: thin; border-right: 1px solid var(--nb-border); }
-  .editor :global(.nb-code-figure) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; overflow: visible !important; }
-  .editor :global(pre) { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; overflow: visible !important; width: max-content; min-width: 100%; font-size: .74rem !important; }
-  .term { display: grid; background: #0d1015; }
-  .stage { padding: 1rem 1.1rem; background: var(--nb-background); }
-  p { margin: 0; }
-  .stage [data-at] { transition: opacity .25s ease, transform .25s ease; }
-  .stage [data-pending] { opacity: 0; transform: translateY(4px); }
-  /* Slack, light: a channel with the app's run card, its thread, then the approval. */
-  .slack { font: .88rem/1.45 system-ui, -apple-system, sans-serif; color: #1d1c1d; background: #fff; }
-  .channel { font-weight: 800; font-size: 1rem; }
-  .channel span { color: #616061; font-weight: 400; margin-right: .2rem; }
-  .views { display: flex; gap: 1rem; margin: .35rem 0 .7rem; padding-bottom: .35rem; border-bottom: 1px solid #e2e2e2; font-size: .78rem; color: #616061; }
-  .views b { color: #1d1c1d; box-shadow: 0 .4rem 0 -.25rem #1d1c1d; }
-  .msg { display: flex; gap: .6rem; padding: .45rem 0; }
-  .avatar { flex: none; width: 36px; height: 36px; border-radius: 6px; }
-  .who { display: flex; align-items: baseline; gap: .35rem; }
-  .who b { font-weight: 800; }
-  .app { padding: 0 .2rem; border-radius: 3px; background: #e8e8e8; color: #616061; font-size: .6rem; font-weight: 700; }
-  time { color: #616061; font-size: .72rem; }
-  .card { font-weight: 600; }
-  .bar { letter-spacing: -.12em; }
-  .links { margin-top: .35rem; font-size: .82rem; }
-  .slack .link { color: #1264a3; }
-  .ask { margin-top: .5rem; }
-  .buttons .danger { color: #5d6776; }
-  .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
-  .buttons span { padding: .28rem .8rem; border-radius: 6px; border: 1px solid #c8c8c8; background: #fff; font-weight: 700; font-size: .8rem; }
-  .buttons .primary { background: #f38020; border-color: #f38020; color: #fff; }
-  /* Phone: an ntfy push on the lock screen. */
-  .phone { display: grid; place-items: center; background: color-mix(in oklab, var(--nb-foreground) 4%, var(--nb-background)); }
-  .note { width: min(100%, 22rem); padding: .8rem .9rem; border-radius: 18px; background: var(--nb-background); border: 1px solid var(--nb-border); box-shadow: 0 10px 30px -16px rgb(0 0 0 / .35); font: .86rem/1.4 system-ui, sans-serif; color: var(--nb-foreground); }
-  .app-row { display: flex; align-items: center; gap: .45rem; font-size: .74rem; color: var(--nb-muted-foreground); }
-  .app-row b { flex: 1; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-  .app-row time { color: inherit; }
-  .icon { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: #5d6776; color: #fff; font-weight: 700; font-size: .72rem; }
-  .title { margin-top: .4rem; font-weight: 650; }
-  .sum { color: var(--nb-muted-foreground); }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-top: .7rem; }
-  .actions span { padding: .4rem; border-radius: 10px; background: color-mix(in oklab, var(--nb-foreground) 8%, transparent); text-align: center; font-weight: 600; font-size: .82rem; }
-  @media (max-width: 760px) {
-    .pair { grid-template-columns: minmax(0, 1fr); }
-    .editor { border-right: 0; border-bottom: 1px solid var(--nb-border); max-height: 20rem; }
-  }
-  @media (prefers-reduced-motion: reduce) { .stage [data-at] { transition: none; } }
+  .print { margin: 0; font-size: .86rem; line-height: 1.45; color: var(--nb-muted-foreground); }
+  .ask { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45); }
+  .ask > .again { position: absolute; z-index: 4; top: .15rem; right: .4rem; }
+  .code { display: flex; flex-direction: column; min-width: 0; } .code > :global(.tabbar) { background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); border-bottom: 1px solid var(--nb-border); } .code > :global(.tabbar button) { padding: .55rem 1rem; font-size: .76rem; line-height: 1; }
+  /* As tall as ci.ts; ci.steps.ts, a longer file, scrolls there. */
+  .files { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); } .files > * { grid-area: 1 / 1; min-width: 0; } .files > :nth-child(2) { contain: size; overflow: hidden auto; scrollbar-width: thin; } .files > [data-off] { visibility: hidden; } .files > [data-off] :global(*) { visibility: hidden; }
+  .files :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; } .files :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; font-size: .78rem; line-height: 1.65; }
+  .files :global(.line.marked) { display: inline-block; width: 100%; border-radius: 3px; background: color-mix(in oklab, var(--orange) 24%, transparent); }
+  .plan { padding: .8rem 1.1rem; border-top: 1px solid var(--nb-border); }
+  .plan :global(.node.plain:not([data-pending]) rect) { stroke: var(--nb-foreground); stroke-width: 2; stroke-dasharray: 6 4; animation: march .5s linear infinite; } @keyframes march { to { stroke-dashoffset: -10; } }
+  @media (prefers-reduced-motion: reduce) { .plan :global(.node.plain rect) { animation: none !important; } }
+  .place { position: relative; display: flex; flex-direction: column; min-width: 0; border-left: 1px solid var(--nb-border); } .page { border-left: 0; } .page, .page + .place { border-top: 1px solid var(--nb-border); }
+  .tab { display: flex; border-bottom: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); } .tab span { padding: .55rem 1rem; border-right: 1px solid var(--nb-border); background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  /* The question is open here, and here, and here. */
+  .place::before, .said { content: ""; position: absolute; z-index: 2; inset: 0 0 auto; height: 3px; background: var(--orange); opacity: 0; transition: opacity .25s ease-out; } .place[data-now]::before, .said[data-now] { opacity: 1; }
+  /* One yes, and all three are green. */
+  .said { background: var(--done); }
+  .opened { position: absolute; z-index: 2; inset: 0; border: 3px solid var(--orange); opacity: 0; pointer-events: none; transition: opacity .25s ease-out; } .opened[data-now], .lit .opened { opacity: 1; }
+  /* As tall as the code and the plan beside it: an answer adds lines, never height. */
+  .black { flex: 1; display: grid; contain: size; background: #0d1015; } .black :global(.pane) { min-height: 0; } .black :global(.body) { max-height: none; font-size: .74rem; }
+  /* One line each: what a line is about stands first. The question keeps its buttons whole. */
+  .black :global(.tx:not(:has(button))) { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+  /* The pointer comes from below, never past n on its way to y. */
+  .terminal :global(.mouse) { left: 45%; top: 72%; } .terminal :global(.move) { transform: translate(calc((1 - var(--p, 1)) * -2rem), calc((1 - var(--p, 1)) * 6rem)); }
+  .black :global(.told .l) { grid-template-columns: 3.8em minmax(0, 1fr); }
+  /* On a tablet the terminal and the code are as wide as the window; the page and Slack stay side by side. */
+  @media (min-width: 761px) and (max-width: 960px) { .ask > :is(.code, .terminal) { grid-column: 1 / -1; } .code { order: 1; border-top: 1px solid var(--nb-border); } .black { flex: none; height: 14.4rem; } .terminal, .page { border-left: 0; } }
+  @media (max-width: 760px) { .ask { grid-template-columns: minmax(0, 1fr); } .place { border-left: 0; border-top: 1px solid var(--nb-border); } .files :global(pre.astro-code) { font-size: .7rem; } .black { flex: none; height: 14.4rem; } /* The three places first, so all of them are on the screen when the answer comes. */ .code { order: 1; border-top: 1px solid var(--nb-border); } .terminal { border-top: 0; } }
 </style>

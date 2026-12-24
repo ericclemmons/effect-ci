@@ -1,0 +1,32 @@
+---
+// One window, two sides: each its file, and what that file does under it (slots `left` and `right`; `foot` for both).
+import ReplayButton from "./ReplayButton.astro"
+import TypedCode from "./TypedCode.astro"
+import { Code } from "../ui/code"
+type Side = { name: string; file: string; code: string; lang: "ts" | "json" | "yaml" }
+interface Props { label: string; sides: readonly [Side, Side]; source: string }
+const { label, sides, source } = Astro.props
+---
+<div class="window two-sides" data-play role="group" aria-label={label} data-source={source}>
+  <ReplayButton name={`Replay ${label}`} />
+  {sides.map((side, i) => <div class="side-of">
+    <h3>{side.name}</h3>
+    <div class="file"><span>{side.file}</span></div>
+    <div class="code">{side.lang === "ts" ? <TypedCode code={side.code} /> : <Code code={side.code} lang={side.lang} />}</div>
+    <div class="does">{i ? <slot name="right" /> : <slot name="left" />}</div>
+  </div>)}
+  <div class="foot"><slot name="foot" /></div>
+</div>
+<style>
+  .two-sides { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45); }
+  .two-sides > :global(.again) { position: absolute; z-index: 1; top: .5rem; right: .5rem; }
+  /* Both sides share their rows: name, file, code, what it does. */
+  .side-of { display: grid; grid-template-rows: subgrid; grid-row: span 4; min-width: 0; } .side-of + .side-of { border-left: 1px solid var(--nb-border); }
+  h3 { margin: 0; padding: .75rem 1rem; font-size: 1rem; font-weight: 650; color: var(--nb-foreground); }
+  .file { display: flex; border-block: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); } .file span { padding: .55rem 1rem; border-right: 1px solid var(--nb-border); background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .code { min-width: 0; } .code :global(.nb-code-figure) { margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; } .code :global(pre.astro-code) { padding: 1rem 1.2rem; border: 0; background: none; font-size: .72rem; line-height: 1.6; }
+  .does { min-width: 0; padding: 1rem; border-top: 1px solid var(--nb-border); }
+  .foot { grid-column: 1 / -1; padding: .75rem 1rem; border-top: 1px solid var(--nb-border); }
+  .does :global(dl) { display: flex; flex-wrap: wrap; gap: .5rem 2rem; margin: 1rem 0 0; transition: opacity .3s; } .does :global(dl[data-pending]) { opacity: 0; } .does :global(dt) { font-size: .8rem; color: var(--nb-muted-foreground); } .does :global(dd) { margin: 0; font: 700 1.1rem/1.4 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  @media (max-width: 760px) { .two-sides { grid-template-columns: minmax(0, 1fr); } .side-of + .side-of { border-left: 0; border-top: 6px solid var(--nb-border); } .does :global(dl) { gap: .5rem 1.2rem; } .does :global(dd) { font-size: 1rem; } }
+</style>

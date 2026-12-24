@@ -1,0 +1,54 @@
+---
+// Event-Driven as a swimlane (Eric, 2026-12-23): who has the event now. It goes from you to your app, to CI, to the agent and back,
+// in step with the chat, ci.ts and the error rate (heal.ts). One picture for each part of the story; the parts take turns.
+import Icon from "./Icon.astro"
+import { alert, at, changed, flag, weekly } from "./heal"
+const lanes = [{ name: "You", short: "You", icon: "user" }, { name: "Your app", short: "App", icon: "browser" }, { name: "CI", short: "CI", icon: "lightning" }, { name: "Your agent", short: "Agent", icon: "robot" }] as const
+const you = 0, app = 1, ci = 2, agent = 3
+interface Box { lane: number; says: string; from: number; done: number; /** The errors, while they last. */ bad?: true }
+const stories: { from: number; boxes: Box[] }[] = [
+  { from: 0, boxes: [{ lane: agent, says: "git push", from: 1200, done: 1500 }, { lane: ci, says: "Checks", from: 1700, done: 3300 }, { lane: ci, says: "Merge queue", from: at.merge + 600, done: at.merge + 3300 },
+    { lane: ci, says: "Deploy", from: at.deploy + 300, done: at.deploy + 3300 }, { lane: app, says: "New version", from: at.deploy + 3500, done: at.deploy + 3900 }] },
+  { from: at.on, boxes: [{ lane: you, says: "Flag on", from: flag.on - 500, done: flag.on }, { lane: app, says: "Errors", from: flag.on + 500, done: flag.off + 1500, bad: true }, { lane: ci, says: "Alert", from: alert, done: alert + 700 },
+    { lane: agent, says: "Flag off", from: alert + 900, done: flag.off }, { lane: app, says: "Errors stop", from: flag.off + 300, done: flag.off + 1700 }] },
+  { from: at.fix, boxes: [{ lane: app, says: "Flag changed", from: changed - 200, done: changed }, { lane: ci, says: "Event", from: changed + 200, done: changed + 700 }, { lane: agent, says: "Bug fix", from: changed + 900, done: changed + 5200 },
+    { lane: ci, says: "Checks", from: changed + 5400, done: changed + 7000 }, { lane: app, says: "Fixed", from: changed + 7300, done: changed + 8000 }] },
+  { from: at.again, boxes: [{ lane: you, says: "Flag on", from: flag.again - 500, done: flag.again }, { lane: app, says: "No errors", from: flag.again + 300, done: flag.again + 1500 }, { lane: ci, says: "Flag event", from: flag.again + 1700, done: flag.again + 2300 }] },
+  { from: at.weekly, boxes: [{ lane: ci, says: "Schedule", from: weekly, done: weekly + 700 }, { lane: agent, says: "Flag cleanup", from: weekly + 900, done: weekly + 5300 }, { lane: ci, says: "Checks", from: weekly + 5500, done: weekly + 7100 }, { lane: app, says: "Flag gone", from: weekly + 7400, done: weekly + 8300 }] },
+]
+const drawings = [
+  { name: "broad", W: 560, H: 168, names: 96, side: 10, box: [83, 27], font: 11.2, wrap: false },
+  { name: "narrow", W: 360, H: 200, names: 42, side: 8, box: [54, 34], font: 10, wrap: true },
+] as const
+const label = `The event moves between you, your app, CI and the agent. ${stories.map(({ boxes }) => boxes.map(({ lane, says }) => `${lanes[lane]!.name}: ${says}`).join(", then ")).join(". ")}`
+---
+<div class="lanes">
+{drawings.map(({ name, W, H, names, side, box: [w, h], font, wrap }) => { const lane = H / 4, step = (W - names - 2 * side - w) / 4, x = (i: number) => names + side + w / 2 + step * i, y = (n: number) => lane * (n + .5)
+  return <svg class={name} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+    <rect class="names" width={names} height={H} />
+    {lanes.map((each, n) => <>{n > 0 && <path class="rule" d={`M0 ${lane * n} H${W}`} />}
+      {wrap ? <text class="who" x={names / 2} y={y(n) + 4} text-anchor="middle">{each.short}</text>
+        : <><g class="icon" transform={`translate(10 ${y(n) - 8})`}><Icon name={each.icon} /></g><text class="who" x="32" y={y(n) + 4}>{each.name}</text></>}</>)}
+    {stories.map(({ from, boxes }, s) => { const until = stories[s + 1]?.from
+      return <g class="story" data-at={from} data-until={until} data-pending={until ? "" : undefined}>
+        {boxes.slice(1).map((to, i) => { const a = boxes[i]!, down = Math.sign(to.lane - a.lane), x1 = x(i), x2 = x(i + 1) - w / 2 - 2, y1 = y(a.lane), y2 = y(to.lane)
+          const d = down ? `M${x1} ${y1 + down * h / 2} V${y2 - down * 8} Q${x1} ${y2} ${x1 + 8} ${y2} H${x2 - 5}` : `M${x1 + w / 2} ${y1} H${x2 - 5}`
+          return <><path class="wire" d={d} /><path class="went" pathLength="1" d={d} data-ease data-start={to.from - 250} data-end={to.from} /><path class="tip" data-at={to.from - 60} d={`M${x2} ${y2} l-7 -4 v8 z`} /></> })}
+        {boxes.map((each, i) => { const words = wrap && each.says.includes(" ") ? [each.says.slice(0, each.says.lastIndexOf(" ")), each.says.slice(each.says.lastIndexOf(" ") + 1)] : [each.says]
+          return <g class:list={["box", { bad: each.bad }]} data-during={`${each.from}-${each.done}`}><g class="done" data-at={each.done}><rect x={x(i) - w / 2} y={y(each.lane) - h / 2} width={w} height={h} rx="6" /></g><rect class="edge" x={x(i) - w / 2} y={y(each.lane) - h / 2} width={w} height={h} rx="6" />
+            {words.map((word, k) => <text style={`font-size:${font}px`} x={x(i)} y={y(each.lane) + 4 + (k - (words.length - 1) / 2) * 12} text-anchor="middle">{word}</text>)}</g> })}
+      </g> })}
+  </svg> })}
+</div>
+<style>
+  .lanes { min-width: 0; } svg { display: block; width: 100%; height: auto; font-family: var(--nb-font-sans, system-ui, sans-serif); } svg.narrow { display: none; }
+  .names { fill: color-mix(in oklab, var(--nb-foreground) 4%, var(--nb-card)); } .rule { stroke: var(--nb-border); } .who { font-size: 11.5px; font-weight: 600; fill: var(--nb-foreground); } .narrow .who { font-size: 11px; } .icon { font-size: 16px; color: var(--orange); }
+  .story { transition: opacity .25s ease-out; } .story[data-pending] { opacity: 0; visibility: hidden; }
+  .wire, .went { fill: none; stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.4; } .went { stroke: var(--orange); stroke-width: 2; stroke-dasharray: var(--p, 1) 2; } .tip { fill: var(--orange); } .tip[data-pending] { fill: var(--nb-border-strong, var(--nb-border)); }
+  .box .edge { fill: none; stroke: var(--nb-border-strong, var(--nb-border)); stroke-width: 1.4; } .box > .done rect { fill: color-mix(in oklab, var(--done) 14%, var(--nb-background)); stroke: var(--done); stroke-width: 1.6; } .box text { font-weight: 600; fill: var(--nb-foreground); }
+  .box:not([data-now]):has(.done[data-pending]) .edge { fill: color-mix(in oklab, var(--nb-foreground) 6%, var(--nb-background)); } .box:has(.done:not([data-pending])) .edge { stroke: none; } .done[data-pending] { visibility: hidden; } .box:has(.done[data-pending]):not([data-now]) text { fill: var(--nb-muted-foreground); }
+  .box[data-now] .edge { fill: var(--nb-background); stroke: var(--nb-foreground); stroke-width: 2; stroke-dasharray: 6 4; animation: run .5s linear infinite; } .bad[data-now] .edge { fill: color-mix(in oklab, #e5484d 14%, var(--nb-background)); stroke: #e5484d; stroke-dasharray: none; animation: none; }
+  .bad > .done rect { fill: color-mix(in oklab, #e5484d 14%, var(--nb-background)); stroke: #e5484d; }
+  @keyframes run { to { stroke-dashoffset: -10; } } @media (prefers-reduced-motion: reduce) { .box[data-now] .edge { animation: none; } .story { transition: none; } }
+  @media (max-width: 960px) { svg.broad { display: none; } svg.narrow { display: block; } }
+</style>

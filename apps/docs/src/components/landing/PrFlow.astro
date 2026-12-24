@@ -1,0 +1,16 @@
+---
+// The one caching demo (Eric, 2026-12-24): a typical pull request on both sides, its timeline open, a row per check (pr-flow.ts).
+import Replay from "./Replay.astro"
+import { flow } from "./pr-flow"
+const { effect, github, version, date, pullRequest, sha } = flow
+---
+<Replay effect={effect} github={github} pace={github.total / 30} label="A typical pull request, on Effect CI and on GitHub Actions"
+  source={`src/data/pr-flow, commit ${sha.slice(0, 7)}, effect-ci ${version}, ${date.slice(0, 10)}, real runs with the image loaded, dependencies unchanged; commit messages shortened`} />
+<p class="point">No path filters to write. Effect CI knows what each step read.</p>
+<p class="main">On <code>main</code> too: nothing changed for the build, so it isn't deployed again.</p>
+<p class="run">Image loaded, lockfile unchanged. Same pauses on both sides. <a href={pullRequest}>GitHub's runs</a></p>
+<style>
+  .point { margin: 1rem 0 0; font-size: 1.05rem; color: var(--nb-foreground); }
+  .main { margin: .25rem 0 0; font-size: .95rem; color: var(--nb-muted-foreground); }
+  .run { margin: .35rem 0 0; font-size: .84rem; color: var(--nb-muted-foreground); } .run a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+</style>

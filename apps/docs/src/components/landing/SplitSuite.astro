@@ -1,0 +1,32 @@
+---
+// Splitting a test suite: the two versions of ci.ts, and what each does with the same suite, on one scale (split.ts).
+import Axis from "./Axis.astro"
+import Halves from "./Halves.astro"
+import { sharded, whole } from "./samples"
+import { four, max, one, worked } from "./split"
+const ms = 32, n = (value: number) => value.toLocaleString("en-US"), time = (s: number) => `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`
+// The faster one is on the left, as in every comparison (Eric, 2026-12-23).
+const sides = [{ ...four, slot: "left" }, { ...one, slot: "right" }], last = Math.max(four.seconds, one.seconds)
+const gain = (seconds: number) => seconds < last ? `${(last / seconds).toFixed(1)}×` : undefined
+const part = (from: number, to: number) => ({ style: `left:${from / max * 100}%;width:${(to - from) / max * 100}%`, "data-start": Math.round(from * ms), "data-end": Math.round(to * ms) })
+---
+<Halves label="one suite, on four machines and on one" sides={[{ name: "Four Machines", file: "ci.ts", code: sharded, lang: "ts" }, { name: "One Machine", file: "ci.ts", code: whole, lang: "ts" }]}
+  source="Effect's open-source test suite, one run each, effect-ci 0.1.333, commit 41ae3ce, 2026-12-23, dependencies unchanged, image already built">
+  {sides.map(side => <Fragment slot={side.slot}>
+    <div class="rows" data-foot><div class="grid"><Axis max={max} />{side.seconds < last && <span class="finish" style={`left:${side.seconds / max * 100}%`} data-at={Math.round(side.seconds * ms)}></span>}</div>
+      {side.machines.map(({ name, tests, from, vitest: [begin, end], to }) => <div class="lane"><span>{name}<b>{n(tests)} tests</b></span><div class="track" role="img" aria-label={`${name}: ${n(tests)} tests in ${Math.round(end! - begin!)} seconds, ${Math.round(to - from - (end! - begin!))} more to start and finish`}>
+        <i {...part(from, begin!)}></i><i class="tests" {...part(begin!, end!)}></i><i {...part(end!, to)}></i></div></div>)}
+    </div>
+    <dl data-at={Math.round(side.seconds * ms)}><div><dt>Done after</dt><dd>{time(side.seconds)}{gain(side.seconds) && <> <em class="gain-pill">{gain(side.seconds)}</em></>}</dd></div><div><dt>Machines worked</dt><dd>{Math.round(worked(side))} s</dd></div><div><dt>Cost</dt><dd>{side.dollars}</dd></div></dl>
+  </Fragment>)}
+  <ul class="legend" slot="foot"><li><i class="tests"></i>Tests</li><li><i></i>Start and finish: each of the four needs 7 to 12 s, so four aren't four times as fast</li></ul>
+</Halves>
+<style>
+  .rows { position: relative; display: grid; align-content: start; gap: .45rem; min-height: 11.6rem; padding-bottom: 1.5rem; } .grid { position: absolute; inset: -.3rem 0 0 6.6rem; }
+  .lane { position: relative; display: grid; grid-template-columns: 6.6rem minmax(0, 1fr); align-items: center; } .lane span { font-size: .82rem; font-weight: 600; line-height: 1.25; color: var(--nb-foreground); } .lane b { display: block; font-weight: 450; font-size: .76rem; color: var(--nb-muted-foreground); }
+  .finish { position: absolute; z-index: 1; top: 0; bottom: 1.15rem; width: 2px; margin-left: -1px; background: var(--orange); } .finish[data-pending] { opacity: 0; }
+  .track { position: relative; height: 1.3rem; } i { background: var(--nb-muted-foreground); border-radius: 2px; } i.tests { background: var(--orange); }
+  .track i { position: absolute; inset-block: 0; clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; margin: 0; padding: 0; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground); } .legend li { display: flex; align-items: center; gap: .35rem; } .legend i { flex: none; width: .9rem; height: .6rem; }
+  @media (max-width: 760px) { .rows { min-height: 0; } }
+</style>

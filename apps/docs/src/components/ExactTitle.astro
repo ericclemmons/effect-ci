@@ -1,0 +1,6 @@
+---
+// NimbusHead ends every title with "| Effect CI". A page whose title says it already gets its own words only.
+import { config } from "virtual:nimbus/config";
+const { title } = Astro.props;
+---
+<Fragment set:html={(await Astro.slots.render("default")).replaceAll(`${title} | ${config.title}`, title)} />

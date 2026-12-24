@@ -1,70 +1,32 @@
 ---
-// The landing page's first screen: the prototype banner, the payoff, then the lead demo
-// (an agent pushes, reads the failure, fixes it and lands it), then trying it locally.
-import AgentLoop from "./AgentLoop.astro"
-import { Tabs, TabItem } from "@/components/ui/tabs"
-import { agentChat, agentPush } from "./agent-demo"
+// The landing page's first screen: what this is and why now, beside what it is built from.
+// Its numbers are the use-case table's (src/data/use-cases.json), so it never says more than the table.
+import CloudflareHub from "./CloudflareHub.astro"
+import { whole } from "./examples-table"
 ---
 <header class="hero">
-  <a class="banner" href="https://github.com/ericclemmons/effect-days-2026">
-    <span class="pill">Prototype</span>
-    <span>Built in 2026 by Eric Clemmons to learn <b>Effect</b> on a real need, CI. Presented at <b>Effect Days</b>, Italy, December 2026.</span>
-    <span class="arrow" aria-hidden="true">→</span>
-  </a>
-
-  <div class="copy">
-    <h1>CI for agents: <code>git push</code> is the feedback loop.</h1>
-    <p class="lead">Your agent pushes; the push runs the checks and answers with the failure. <code>main</code> only moves when they pass.</p>
-    <div class="cta">
-      <a class="primary" href="/install/">Install Effect CI</a>
-      <a href="/walkthrough/">Start the walkthrough</a>
+  <div class="first">
+    <div class="copy">
+      <h1>CI for Agentic Scale</h1>
+      <p class="lead">Agents have increased CI jobs <a href="https://claude.com/blog/agentic-coding-is-straining-ci-heres-how-we-scaled-test-impact-analysis-at-anthropic">by 25×</a> and start <a href="https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/">40%+ of pull requests</a>.</p>
+      <p class="lead">Push straight to Effect CI, and a PR is <a href="#projects">{whole.ratio}× faster</a> than on GitHub Actions, at <a href="#projects">{whole.cost} of the cost</a>.</p>
+      <p class="keep">Keep your GitHub repository and pull requests, or host Git on Cloudflare.</p>
     </div>
-  </div>
-  <div class="demo" id="push-errors">
-    <AgentLoop title="your agent pushes a type error" chat={agentChat as never} lines={agentPush}
-      source={{ kind: "illustration", note: "Scripted chat and timing; the push lines are the host's real messages" }} />
-  </div>
-
-  <!-- Try it: runs locally, no server, no account; works in a repository with no CI yet. -->
-  <div class="try" id="try-it">
-    <div>
-      <h2>Try it on your own repository.</h2>
-      <p>Runs on your laptop. No server, no account, no YAML: try it in a repo that has no CI yet.</p>
+    <div class="host" id="self-host">
+      <CloudflareHub />
+      <p>Entirely self-hosted on your Cloudflare account.</p>
     </div>
-    <Tabs>
-      {["npm i -g cf effect-ci", "pnpm add -g effect-ci cf --allow-build=workerd --config.minimum-release-age=0"].map(install => (
-        <TabItem label={install.split(" ")[0]}>
-          <pre aria-label="Try it"><span class="dim">$</span> {install}{"\n"}<span class="dim">$</span> ci list{"\n"}<span class="dim">$</span> ci run build</pre>
-        </TabItem>
-      ))}
-    </Tabs>
   </div>
 </header>
 
 <style>
   .hero { padding-top: 1.5rem; }
-  .banner { display: flex; align-items: center; gap: .75rem; padding: .7rem 1rem; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: color-mix(in oklab, #f38020 9%, var(--nb-background)); border-radius: 10px; color: var(--nb-foreground); text-decoration: none; font-size: .92rem; line-height: 1.45; }
-  .banner:hover { border-color: #f38020; }
-  .pill { flex: none; font: 700 .68rem/1 var(--nb-font-mono, ui-monospace, monospace); letter-spacing: .08em; text-transform: uppercase; padding: .35rem .5rem; border-radius: 999px; background: #f38020; color: #1a0e02; }
-  .arrow { margin-left: auto; color: var(--nb-muted-foreground); }
-  .copy { max-width: 50rem; padding-block: 2.5rem 1.6rem; }
-  h1 code { font-size: .86em; padding: 0 .15em; border-radius: 8px; background: color-mix(in oklab, #f38020 12%, transparent); }
-  .lead code { font-size: .9em; }
-  .demo { margin: 0 0 1.5rem; }
-  .try { display: grid; grid-template-columns: minmax(16rem, 1fr) minmax(0, auto); gap: 1.5rem; align-items: center; margin: 0 0 2.5rem; padding: 1.3rem 1.4rem; border-radius: 14px; border: 1px solid color-mix(in oklab, #f38020 45%, var(--nb-border)); background: var(--nb-card, var(--nb-background)); }
-  .try h2 { margin: 0 0 .35rem; font-size: 1.15rem; letter-spacing: -.01em; font-weight: 700; color: var(--nb-foreground); }
-  .try p { margin: 0 0 .9rem; font-size: .9rem; line-height: 1.5; color: var(--nb-muted-foreground); }
-  .try pre { margin: 0; padding: .8rem 1rem; border-radius: 10px; background: #0d1015; color: #e6e9ee; font: .84rem/1.7 var(--nb-font-mono, ui-monospace, monospace); overflow-x: auto; }
-  .try .dim { color: #5d6776; }
-  @media (max-width: 760px) { .try { grid-template-columns: minmax(0, 1fr); } .copy { padding-block: 2rem 1.25rem; } }
-  .copy .lead a { color: var(--nb-foreground); }
-  .cta { align-items: center; }
-  h1 { margin: 0 0 1.1rem; font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; color: var(--nb-foreground); }
-  .lead { margin: 0 0 1.6rem; font-size: 1.15rem; line-height: 1.6; color: var(--nb-muted-foreground); text-wrap: pretty; max-width: 34rem; }
-  .cta { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.1rem; }
-  .cta a { padding: .6rem 1rem; border-radius: var(--nb-radius); border: 1px solid var(--nb-border-strong, var(--nb-border)); color: var(--nb-foreground); text-decoration: none; font-weight: 500; font-size: .92rem; }
-  .cta a.primary { background: var(--nb-primary); color: var(--nb-primary-foreground); border-color: var(--nb-primary); }
-  .cta a:hover { border-color: var(--nb-foreground); }
-
-  @media (max-width: 520px) { .banner { font-size: .85rem; } }
+  .first { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 2.5rem; align-items: center; padding-block: 2.5rem 1rem; }
+  h1 { margin: 0 0 1.1rem; font-size: clamp(2.6rem, 5.4vw, 4.3rem); line-height: .98; letter-spacing: -.045em; font-weight: 720; text-wrap: balance; color: var(--nb-foreground); }
+  .lead { margin: 0; max-width: 34rem; font-size: clamp(1.08rem, 1.5vw, 1.2rem); line-height: 1.55; color: var(--nb-muted-foreground); text-wrap: pretty; }
+  .lead a { color: var(--nb-foreground); text-decoration: underline; text-decoration-color: var(--orange); text-underline-offset: 3px; }
+  .lead a { white-space: nowrap; } .lead + .lead { margin-top: .9rem; }
+  .keep { margin: .9rem 0 0; max-width: 34rem; font-size: 1rem; line-height: 1.5; color: var(--nb-foreground); text-wrap: pretty; }
+  .host p { max-width: 30rem; margin: .6rem auto 0; font-size: .92rem; line-height: 1.5; text-align: center; color: var(--nb-muted-foreground); text-wrap: balance; }
+  @media (max-width: 900px) { .first { grid-template-columns: minmax(0, 1fr); } }
 </style>

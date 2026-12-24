@@ -1,0 +1,62 @@
+---
+// The timeline of every section below the race, in the look of Eric's (Replay.astro): a row per check
+// or push, a coloured pill per named phase, the seconds under it (Axis.astro) and a round-handled
+// scrubber. It runs on its window's clock (engine.ts); moving the mouse over it moves the whole
+// window. Times are seconds; `ms` is how long the replay takes for one. `empty`: a place for a run
+// that isn't measured yet, its axis without numbers.
+import Axis from "./Axis.astro"
+import type { Phase } from "./race"
+export type Step = { label: string; start: number; end: number; phase: Phase["key"]; track?: number; cancelled?: boolean }
+/** `of`: whose lanes start here, when two sides share one timeline. */
+export type Lane = { name: string; of?: string; steps: Step[]; total?: string; /** When its total is known; without it, always. */ totalAt?: number }
+interface Props { lanes: Lane[]; max: number; ms?: number; marks?: { at: number; label: string }[]; class?: string; empty?: boolean; /** When this side was done, in seconds, if the other one still ran: a line stays there (Eric, 2026-12-23). */ finish?: number; /** Only a picture: the window around it keeps its own time. */ still?: boolean }
+const { lanes, max, ms = 1000, marks = [], empty = false, still = false, finish } = Astro.props
+const pct = (n: number) => `${n / max * 100}%`
+const at = (n: number) => Math.round(n * ms)
+const named = lanes.some(lane => lane.name), totals = lanes.some(lane => lane.total)
+---
+<div class:list={["timeline", Astro.props.class, { named, totals, marked: marks.length, empty, still }]} data-span={still ? undefined : max * ms} data-tips tabindex="0" role="group" aria-label="Timeline. The arrow keys go from part to part">
+  <div class="grid"><Axis max={max} blank={empty} />{marks.map(mark => <span class="mark" style={`left:${pct(mark.at)}`} data-at={at(mark.at)}><b>{mark.label.split(" ").map((word, i, all) => i < all.length - 1 ? <i>{word} </i> : word)}</b></span>)}</div>
+  {lanes.map(lane => <>{lane.of && <b class="of">{lane.of}</b>}<div class="lane">
+    {named && <span class="who">{lane.name}</span>}
+    <div class="track" role="img" style={`--tracks:${1 + Math.max(0, ...lane.steps.map(step => step.track ?? 0))}`} aria-label={`${lane.name}: ${lane.steps.map(step => `${step.label}${step.cancelled && !/failed/.test(step.label) ? ", cancelled" : ""}`).join(", ") || "reused"}`}>
+      {lane.steps.map(step => <span class:list={["seg", { cancelled: step.cancelled }]} data-phase={step.phase} data-tip={step.label} style={`left:${pct(step.start)};width:${pct(step.end - step.start)};--t:${step.track ?? 0}`} data-start={still ? undefined : at(step.start)} data-end={still ? undefined : at(step.end)}><i></i></span>)}
+    </div>
+    {totals && <span class="total" data-at={lane.totalAt === undefined ? undefined : at(lane.totalAt)}>{lane.total}</span>}
+  </div></>)}
+  {finish !== undefined && <div class="grid over"><span class="finish" style={`left:${pct(finish)}`} data-at={at(finish)}></span></div>}
+  {!empty && !still && <div class="grid over"><span class="playhead" data-head={max * ms} data-unit={ms} aria-hidden="true"><output></output></span></div>}
+</div>
+
+<style>
+  .timeline:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: -2px; } .timeline:not(.still) { touch-action: pan-y; }
+  .timeline { --who: 0rem; --num: 0rem; --x: .9rem; position: relative; display: grid; gap: .4rem; padding: .9rem var(--x) 1.9rem; border-top: 1px solid var(--nb-border); background: var(--nb-card);
+    --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong); }
+  :global([data-mode="dark"]) .timeline { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  .named { --who: 7.5rem; } .totals { --num: 3.5rem; } .marked { padding-top: 1.9rem; }
+  .grid { position: absolute; top: .5rem; bottom: .55rem; left: calc(var(--x) + var(--who)); right: calc(var(--x) + var(--num)); }
+  .marked .grid { top: 1.6rem; }
+  .over { pointer-events: none; }
+  .lane { position: relative; display: grid; grid-template-columns: var(--who) minmax(0, 1fr) var(--num); align-items: center; }
+  .timeline:not(.named) .lane { grid-template-columns: minmax(0, 1fr) var(--num); }
+  .who { padding-right: .75rem; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; font-weight: 600; color: var(--nb-foreground); }
+  .of { position: relative; justify-self: start; margin-top: .3rem; padding: 0 .35rem 0 0; font-size: .8rem; font-weight: 650; color: var(--nb-foreground); background: var(--nb-card); }
+  .mark i { font-style: normal; }
+  .total { padding-left: .6rem; font: 700 .85rem/1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .total[data-pending] { opacity: 0; }
+  .track { position: relative; height: calc(var(--tracks) * 1.05rem - .15rem); border-radius: 4px; background: color-mix(in srgb, var(--nb-border) 45%, transparent); cursor: crosshair; }
+  .seg { position: absolute; top: calc(var(--t) * 1.05rem); height: .9rem; box-sizing: border-box; padding-right: 2px; }
+  .seg i { display: block; height: 100%; border-radius: 3px; background: var(--c); clip-path: inset(0 calc(100% - var(--p, 1) * 100%) 0 0); }
+  .seg.cancelled i { background: repeating-linear-gradient(135deg, var(--c) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--c); }
+  [data-phase="push"] { --c: var(--ph-push); } [data-phase="wait"] { --c: var(--ph-wait); } [data-phase="setup"] { --c: var(--ph-setup); }
+  [data-phase="install"] { --c: var(--ph-install); } [data-phase="checks"] { --c: var(--ph-checks); } [data-phase="wrapup"] { --c: var(--ph-wrapup); }
+  .mark { position: absolute; top: 0; bottom: 1.15rem; border-left: 1.5px dashed var(--nb-foreground); }
+  .mark b { position: absolute; bottom: 100%; left: 0; padding-bottom: .15rem; transform: translateX(-50%); font-size: .74rem; font-weight: 600; white-space: nowrap; color: var(--nb-foreground); }
+  .mark[data-pending] { opacity: 0; }
+  .finish { position: absolute; top: 0; bottom: 1.15rem; width: 2px; margin-left: -1px; background: var(--orange); } .finish[data-pending] { opacity: 0; }
+  .playhead { position: absolute; top: 0; bottom: 1.15rem; left: 100%; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--nb-foreground); }
+  .playhead::before { content: ""; position: absolute; top: -.2rem; left: -.3rem; width: .65rem; height: .65rem; border-radius: 50%; background: var(--nb-foreground); }
+  output { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding: .15rem .35rem; border-radius: 4px; background: var(--nb-foreground); color: var(--nb-background); font: 600 .7rem/1.1 var(--nb-font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; opacity: 0; }
+  :global(.scrubbing) output { opacity: 1; }
+  @media (max-width: 760px) { .named { --who: 4.6rem; } .mark ~ .mark i { display: none; } .who { font-size: .74rem; } }
+</style>

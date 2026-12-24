@@ -1,0 +1,59 @@
+---
+// The window every demo on the page uses (homepage-review-4.md, rule 3): its numbered steps on top, then
+// two panels that play together, or one (the default slot). `left` causes what `right` shows, or
+// they are compared; two examples are two windows. A panel's header holds a tab: a file or an
+// app, never an explanation. The replay icon sits in the top right corner.
+import ReplayButton from "./ReplayButton.astro"
+import TabBar from "./TabBar.astro"
+import Track, { type Step } from "./Track.astro"
+interface Props {
+  label: string; steps?: readonly Step[]; end?: number; class?: string
+  tabs?: { left?: string; right?: string }; /** Where the panels come from: only in the HTML. */ source?: string
+  /** The panels' height on a desktop, so nothing jumps while they play. */ height?: string
+  /** Two looks at the right panel, at the same moment: slots `right` and `other`. */ looks?: [string, string]
+  still?: boolean; /** A chat takes a third, its terminal two (Eric, 2026-12-23). */ chat?: boolean
+  /** A question comes up at `ask`; the pointer answers yes at `press` unless the reader is first (ms). */ ask?: number; press?: number
+}
+const { label, steps, end = 0, tabs = {}, source, height, still = false, chat = false, press, looks } = Astro.props
+const two = Astro.slots.has("left") && Astro.slots.has("right")
+---
+<div class:list={["demo", Astro.props.class, { two, chat }]} data-play={still ? undefined : ""} role="group" aria-label={label} data-source={source} data-press={press} data-no-end={press === undefined ? undefined : steps!.at(-1)!.at - 1} data-answered={press === undefined ? undefined : "yes"}>
+  {(steps || !still) && <div class:list={["top", { bare: !steps }]}>
+    {steps && <Track steps={steps} end={end} />}
+    {!still && <ReplayButton name={`Replay ${label}`} />}
+  </div>}
+  {two ? <div class="panels" style={height && `--h:${height}`}>
+    {(["left", "right"] as const).map(side => <div class={side} data-tabs={side === "right" && looks ? "" : undefined}>
+      {side === "right" && looks ? <TabBar label="Who reads it" group="file" tabs={looks.map(look => ({ id: look, label: look }))} /> : tabs[side] && <div class="tab"><span>{tabs[side]}</span></div>}
+      <div class="inside">{side === "left" ? <slot name="left" /> : looks ? <><div class="look" data-tab-panel={`file:${looks[0]}`}><slot name="right" /></div><div class="look" data-tab-panel={`file:${looks[1]}`} hidden><slot name="other" /></div></> : <slot name="right" />}</div>
+    </div>)}
+  </div> : <div class="picture"><slot /></div>}
+  <slot name="below" />
+</div>
+
+<style>
+  .demo { min-width: 0; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); overflow: hidden; background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45); }
+  .top { position: relative; padding: 1.1rem 3.6rem 1rem 1.2rem; border-bottom: 1px solid var(--nb-border); }
+  .top > :global(.again) { position: absolute; z-index: 3; top: .75rem; right: .75rem; }
+  .top.bare { min-height: 2.6rem; padding-block: 0; } .top.bare > :global(.again) { top: .35rem; }
+  .panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: var(--h, auto); }
+  .chat .panels { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .panels > * { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .right { border-left: 1px solid var(--nb-border); }
+  .inside { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .right > :global(.tabbar) { background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); border-bottom: 1px solid var(--nb-border); } .right > :global(.tabbar button) { padding: .55rem 1rem; font-size: .76rem; line-height: 1; }
+  /* A terminal that fills its panel scrolls inside it. */
+  .inside :global(.full) { min-height: 0; } .inside :global(.full .body) { max-height: none; min-height: 0; }
+  .look { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+  .tab { display: flex; border-bottom: 1px solid var(--nb-border); background: color-mix(in oklab, var(--nb-foreground) 3%, var(--nb-card)); }
+  .tab span { padding: .55rem 1rem; border-right: 1px solid var(--nb-border); background: var(--nb-card); font: 500 .76rem/1 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+  .picture { padding: 1.4rem 1.2rem; }
+  .picture > :global(svg), .right :global(.inside > svg) { display: block; width: 100%; max-width: 48rem; height: auto; margin: 0 auto; }
+  @media (max-width: 760px) {
+    .top { padding: 1rem 1rem .4rem; } .top :global(.track-steps) { padding-right: 2.6rem; } .top :global(.scrub) { right: 2.6rem; }
+    .panels, .chat .panels { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+    .panels[style], .chat .panels[style] { grid-template-rows: 25rem 17rem; }
+    .right { border-left: 0; border-top: 1px solid var(--nb-border); }
+    .picture { padding: 1rem .6rem; }
+  }
+</style>

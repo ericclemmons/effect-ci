@@ -1,0 +1,85 @@
+---
+// Built-in profiling, in the agent story's window. The chat is a scene written for the page. The two
+// `ci profile` outputs, the agent's change and both timelines are one recorded run before and one after;
+// commit and push are from a local host, so they have no time (src/data/profile-story.json says which is which).
+import Demo from "./Demo.astro"
+import Term from "./Term.astro"
+import Chat, { type Turn } from "./Chat.astro"
+import type { Line } from "./lines"
+import story from "../../data/profile-story.json"
+import structured from "../../data/profile-agent.json"
+type Out = { text?: string }
+const [before, change, push, after] = story.steps
+const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+const { timelines } = story
+const lanes = ({ bars }: typeof timelines.before) => bars.map(({ name, startMs, durationMs }) => ({ name: name.replace(", types", ""), steps: [{ label: `${name}, ${s(durationMs)}`, start: startMs / 1000, end: (startMs + durationMs) / 1000, phase: "checks" as const }] }))
+const profile = (side: "before" | "after", title: string) => ({ who: "profile" as const, title, total: s(timelines[side].totalMs), lanes: lanes(timelines[side]), max: timelines.scaleMs / 1000 })
+/** Lines of the recording, by a part of each. The build stops when one isn't there (any more). `ci profile`'s own
+ *  bars fill the width in every run; the chat draws both runs on one scale. */
+/** The table without the columns between the times and the command, so its bars fit beside it. */
+const table = (output: Out[], parts: string[]) => { const from = output.map(({ text }) => /^(\s*[\d.]+\s+[\d.]+\s+\S.*?)\$ pnpm check/.exec(text ?? "")?.[1]!.length).find(Boolean)!
+  return real(output, parts).map(text => /^\s*[\d.]+\s+[\d.]+\s/.test(text) ? `${text.slice(0, 17)}${text.slice(from)}` : text) }
+const real = (output: Out[], parts: string[]) => parts.map(part => output.find(({ text }) => text?.includes(part))?.text ?? (() => { throw new Error(`src/data/profile-story.json has no line with "${part}"`) })())
+/** A row of the profile for a phone: its times and its command, without the columns between. */
+const short = (text: string) => { const row = /^(\s*[\d.]+\s+[\d.]+)\s+(.*)$/.exec(text.replace(/\s+[█░]+$/, "")); return row ? `${row[1]}  ${row[2]!.split(/\s{2,}/).at(-1)}` : undefined }
+const print = (command: string, at: number, lines: string[], mark: string[] = []): Line[] => [{ text: `$ ${command}`, at }, ...lines.map((text, i) => ({ text, short: short(text), at: at + 900 + i * 110, mark: mark.some(part => text.includes(part)), kind: "" as const }))]
+const diff = change!.diff!.flatMap(({ lines }) => lines as Out[])
+const [commit, pushed] = push!.commands!
+const said = change!.agentSaid!.find(({ when }) => when === "before the change")!.text
+const end = 29000
+const steps = [
+  { at: 0, title: "Can We Speed Up CI?" },
+  { at: 2000, title: "Profile It", text: "The agent runs `ci profile`." },
+  { at: 7500, title: "Find the Cause", text: "Each check waits for the one before." },
+  { at: 14500, title: "Checks Pass", text: "All seven still run." },
+  { at: 19500, title: "Profile Again", text: "All seven start together." },
+]
+const chat: Turn[] = [
+  { at: 0, who: "you", text: "Can we speed up CI?" },
+  { at: 2000, who: "tool", text: "$ ci profile" },
+  { at: 4600, ...profile("before", "Before") },
+  { at: 7500, who: "agent", text: "I see it: one command runs seven checks, each waiting for the one before." },
+  { at: 10000, who: "agent", text: said },
+  { at: 11500, who: "edit", text: `${change!.filesChanged} files`, diff: real(diff, ['-  yield* workspace.exec("pnpm check")', ...["effect", "packages", "agents", "examples", "demo", "plans", "scripts"].map(name => `+  "check:${name}",`)]) },
+  { at: 14500, who: "tool", text: "$ ci push" },
+  { at: 17600, who: "tool", tone: "ok", text: "✓ checks passed" },
+  { at: 19500, who: "tool", text: "$ ci profile" },
+  { at: 22000, ...profile("after", "After") },
+  { at: 24500, who: "agent", text: "All seven start together now." },
+]
+// The same runs as JSON, which is what `ci profile` prints for an agent.
+const json = (at: number, lines: string[], mark: string[]): Line[] => [{ text: "$ ci profile", at }, ...lines.map((text, i) => ({ text, at: at + 900 + i * 90, mark: mark.some(part => text.includes(part)), kind: "" as const }))]
+const row = (value: object, comma: boolean) => `      ${JSON.stringify(value).replaceAll('":', '": ').replaceAll(',"', ', "').replace(/^{/, "{ ").replace(/}$/, " }")}${comma ? "," : ""}`
+const b = structured.before, a = structured.after
+const agentReads: Line[] = [
+  ...json(2000, ["{", `  "ciMs": ${b.ciMs},`, `  "longest": "${b.longest}",`, '  "steps": [{', `    "id": "${b.step.id}",`, `    "status": "${b.step.status}",`, `    "why": { "reason": "${b.step.why.reason}" },`, `    "calls": [{ "name": "${b.call}", "script": { "parts": [`,
+    ...b.parts.map((part, i) => row(part, i < b.parts.length - 1)), "    ] } }]", "  }]", "}"], ["ciMs", "calls"]),
+  { text: "", at: 14000 },
+  ...print(commit!.command, 14200, real(commit!.output, ["[faster-ci"])),
+  ...print(pushed!.command, 15400, real(pushed!.output, ["checks passed", "[new branch]"])).map((line, i) => i && typeof line !== "string" ? { ...line, at: 17500 } : line),
+  { text: "", at: 19400 },
+  ...json(19500, ["{", `  "ciMs": ${a.ciMs},`, `  "longest": "${a.longest}",`, '  "steps": [', ...a.steps.map((step, i) => row(step, i < a.steps.length - 1)), "  ]", "}"], ["ciMs"]),
+]
+const terminal: Line[] = [
+  ...print("ci profile", 2000, table(before!.output!, ["  start    time", "$ pnpm check  ", "pnpm check:effect   ", "pnpm --filter './packages/*'", "bin/tsc", "check-examples.ts", "effect-ci-demo check", "check-example-plans.ts", "node --test", "CI total"]), ["$ pnpm check  ", "CI total"]),
+  { text: "", at: 14000 },
+  ...print(commit!.command, 14200, real(commit!.output, ["[faster-ci"])),
+  ...print(pushed!.command, 15400, real(pushed!.output, ["checks passed", "[new branch]"])).map((line, i) => i && typeof line !== "string" ? { ...line, at: 17500 } : line),
+  { text: "", at: 19400 },
+  ...print("ci profile", 19500, table(after!.output!, ["  start    time", "$ pnpm check:effect", "$ pnpm check:agents", "$ pnpm check:examples", "$ pnpm check:packages", "$ pnpm check:demo", "$ pnpm check:scripts", "$ pnpm check:plans", "CI total"]), ["CI total"]),
+]
+---
+<Demo label="an agent makes CI faster from its profile" chat steps={steps} end={end} height="38rem" tabs={{ left: "Your agent", right: "Terminal" }} looks={["Human", "Agent"]}
+  source="effect-ci 0.1.309, commit 3cea423f5, 2026-12-23, dependencies unchanged; one run before, one agent try, one run after, on one Mac. The push is from a local host. The chat is a scene">
+  <Chat slot="left" turns={chat} end={end} />
+  <Term slot="right" lines={terminal} class="full tight" />
+  <Term slot="other" lines={agentReads} class="full" />
+</Demo>
+<p>One run each on the same Mac, dependencies unchanged. <code>{story.openTelemetry.command}</code> {story.openTelemetry.text}.</p>
+
+<style>
+  /* The table and its bars on one line. */
+  :global(.tight .body) { font-size: .7rem !important; }
+  @media (max-width: 1100px) { :global(.tight .short) { display: block !important; overflow: hidden; text-overflow: ellipsis; white-space: pre; } :global(.tight .short + .tx) { display: none; } }
+  p { margin: 0; font-size: .88rem; line-height: 1.5; color: var(--nb-muted-foreground); }
+</style>

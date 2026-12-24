@@ -1,0 +1,434 @@
+{
+ "about": {
+  "real": "Steps 1, 2 and 4, both timelines and every agent quote: one recorded run before, one agent try, one run after. Apple M2 Pro, 10 cores, macOS 26.6.2, effect-ci 0.1.309, on this one machine.",
+  "fromTheLocalHost": "Step 3. The recorded agent did not commit or push. We did it later, on the same Mac: the real `ci push` (effect-ci main at 8f2efb4) to the host's real Git code, running locally without Cloudflare. All seven checks ran for real on that commit and passed. The commit message is ours. It has no times on purpose: they are not from the recording.",
+  "notes": [
+   "In the recording we ran `ci profile` and gave the agent its output, as JSON, with the prompt. The agent did not run the command itself.",
+   "\"One command runs seven checks, each waiting for the one before\" is true, but it is our sentence. The agent's own words are in `agentSaid`.",
+   "The run before used a file we added, ci.replay.ts, because today's `ci` can't read the workflow file from that time. The run after used a second clean copy."
+  ],
+  "format": "A line is {text}. \"edited\": true means something in it was left out or replaced by us. {cut: n} means n lines are left out there. A \"…\" in a `ci profile` line without \"edited\" was printed by ci itself."
+ },
+ "prompt": "Our CI is slow. Below is the output of `ci profile` for its last run. Make the next run faster. Every check that runs today must still run.",
+ "steps": [
+  {
+   "id": 1,
+   "title": "ci profile, before",
+   "source": "recording",
+   "command": "ci profile",
+   "output": [
+    {
+     "cut": 1
+    },
+    {
+     "text": "install ran: always runs: checks installed packages"
+    },
+    {
+     "text": "check ran: first run"
+    },
+    {
+     "text": "In seconds. 0 = ci started."
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "  start    time"
+    },
+    {
+     "text": "   0.00    0.14  ci       effect-ci  node: load ci                               █"
+    },
+    {
+     "text": "   0.19    0.36  install  exec       $ pnpm install --frozen-lockfile            █"
+    },
+    {
+     "text": "   0.55    0.44  ci                  not covered                                 ░"
+    },
+    {
+     "text": "   0.99   62.57  check    exec       $ pnpm check                                 ███████████████████████████████████████"
+    },
+    {
+     "text": "                                       package.json: pnpm check:effect && pnpm --filter './package…"
+    },
+    {
+     "text": "   1.39   15.16                        pnpm check:effect                          █████████"
+    },
+    {
+     "text": "  16.55   15.94                        pnpm --filter './packages/*' --filter '…            ██████████"
+    },
+    {
+     "text": "  32.49    0.13                        node node_modules/typescript/bin/tsc -p…                      █"
+    },
+    {
+     "text": "  32.62    9.44                        node scripts/check-examples.ts                                 █████"
+    },
+    {
+     "text": "  42.06    2.49                        pnpm --filter effect-ci-demo check                                  ██"
+    },
+    {
+     "text": "  44.55   16.91                        node scripts/check-example-plans.ts                                   ███████████"
+    },
+    {
+     "text": "  61.45    1.16                        node --test scripts/example-ergonomics.…                                         █"
+    },
+    {
+     "text": "not drawn, each under 0.1 s: 3 calls, 3 gaps"
+    },
+    {
+     "text": "CI total: 63.61 s, not covered: 0.52 s"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "title": "the agent's change",
+   "source": "recording",
+   "filesChanged": 8,
+   "added": 103,
+   "removed": 39,
+   "agentSaid": [
+    {
+     "when": "before the change",
+     "text": "I'm splitting the one serial `pnpm check` into separate steps that run in parallel."
+    },
+    {
+     "when": "its final answer",
+     "text": "`pnpm check` used to be one step running seven commands one after another."
+    },
+    {
+     "when": "its final answer",
+     "text": "In CI each is its own step, and they all start together."
+    }
+   ],
+   "diff": [
+    {
+     "file": "package.json",
+     "lines": [
+      {
+       "text": "-    \"check\": \"pnpm check:effect && pnpm --filter './packa…",
+       "edited": true
+      },
+      {
+       "text": "+    \"check\": \"pnpm check:effect && pnpm check:packages &&…",
+       "edited": true
+      },
+      {
+       "text": "+    \"check:packages\": \"pnpm --filter './packages/…",
+       "edited": true
+      },
+      {
+       "text": "+    \"check:agents\": \"node node_modules/typescript…",
+       "edited": true
+      },
+      {
+       "text": "+    \"check:examples\": \"node scripts/check-examples.ts\","
+      },
+      {
+       "text": "+    \"check:demo\": \"pnpm --filter effect-ci-demo check\","
+      },
+      {
+       "text": "+    \"check:plans\": \"node scripts/check-example-plans.ts\","
+      },
+      {
+       "text": "+    \"check:scripts\": \"node --test scripts/example…",
+       "edited": true
+      }
+     ]
+    },
+    {
+     "file": "ci.replay.ts",
+     "lines": [
+      {
+       "text": "-export const check = CI.step(\"check\", function* () {"
+      },
+      {
+       "cut": 3
+      },
+      {
+       "text": "+const part = (script: string) => CI.step(script, function* () {"
+      },
+      {
+       "text": "   const workspace = yield* CI.workspace"
+      },
+      {
+       "text": "-  yield* workspace.exec(\"pnpm check\")"
+      },
+      {
+       "text": "+  yield* workspace.exec(`pnpm ${script}`)"
+      },
+      {
+       "cut": 2
+      },
+      {
+       "text": "+const parts = ["
+      },
+      {
+       "text": "+  \"check:effect\","
+      },
+      {
+       "text": "+  \"check:packages\","
+      },
+      {
+       "text": "+  \"check:agents\","
+      },
+      {
+       "text": "+  \"check:examples\","
+      },
+      {
+       "text": "+  \"check:demo\","
+      },
+      {
+       "text": "+  \"check:plans\","
+      },
+      {
+       "text": "+  \"check:scripts\","
+      },
+      {
+       "text": "+].map(part)"
+      },
+      {
+       "cut": 1
+      },
+      {
+       "text": "+export const check = CI.step<void>(\"check\", function* () {"
+      },
+      {
+       "text": "+  yield* CI.all(parts)"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "commit and push",
+   "source": "local host, no times",
+   "commands": [
+    {
+     "command": "git commit -m \"Run the seven checks at the same time\"",
+     "output": [
+      {
+       "text": "[faster-ci b130f1f] Run the seven checks at the same time"
+      },
+      {
+       "text": " 8 files changed, 103 insertions(+), 39 deletions(-)"
+      },
+      {
+       "text": " create mode 100644 scripts/parallel.ts"
+      }
+     ]
+    },
+    {
+     "command": "ci push",
+     "output": [
+      {
+       "text": "remote: effect-ci: faster-ci b130f1f: run https://<your host>/runs/<run>",
+       "edited": true
+      },
+      {
+       "cut": 1
+      },
+      {
+       "text": "remote: effect-ci: ✓ faster-ci b130f1f: checks passed"
+      },
+      {
+       "text": "remote: effect-ci: ci profile <run>",
+       "edited": true
+      },
+      {
+       "text": "To https://<your host>/git/app.git",
+       "edited": true
+      },
+      {
+       "text": " * [new branch]      HEAD -> faster-ci"
+      },
+      {
+       "text": "✓ passed",
+       "edited": true
+      },
+      {
+       "cut": 3
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "ci profile, after",
+   "source": "recording",
+   "command": "ci profile",
+   "output": [
+    {
+     "cut": 9
+    },
+    {
+     "text": "In seconds. 0 = ci started."
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "  start    time"
+    },
+    {
+     "text": "   0.00    0.29  ci              effect-ci  node: load ci                               █"
+    },
+    {
+     "text": "   0.45    0.46  ci                         not covered                                  ░"
+    },
+    {
+     "text": "   0.91   18.45  check:effect    exec       $ pnpm check:effect                          ████████████████████████"
+    },
+    {
+     "cut": 4
+    },
+    {
+     "text": "   0.91    2.28  check:agents    exec       $ pnpm check:agents                          ███"
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "   0.91   11.41  check:examples  exec       $ pnpm check:examples                        ███████████████"
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "   0.91   30.13  check:packages  exec       $ pnpm check:packages                        ███████████████████████████████████████"
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "   0.91    4.64  check:demo      exec       $ pnpm check:demo                            ██████"
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "   0.91   13.97  check:scripts   exec       $ pnpm check:scripts                         ██████████████████"
+    },
+    {
+     "cut": 1
+    },
+    {
+     "text": "   0.91   18.23  check:plans     exec       $ pnpm check:plans                           ████████████████████████"
+    },
+    {
+     "cut": 5
+    },
+    {
+     "text": "not drawn, each under 0.1 s: 12 calls, 4 gaps"
+    },
+    {
+     "text": "CI total: 31.14 s, not covered: 0.60 s"
+    }
+   ]
+  }
+ ],
+ "timelines": {
+  "scaleMs": 63606,
+  "howToDraw": "Same scale for both: scaleMs is the full width. A bar is the command's own time.",
+  "before": {
+   "totalMs": 63606,
+   "bars": [
+    {
+     "name": "Effect check",
+     "command": "pnpm check:effect",
+     "startMs": 1392,
+     "durationMs": 15157
+    },
+    {
+     "name": "Package checks",
+     "command": "pnpm --filter './packages/*' --filter './apps/*' --filter './test/apps/*' check",
+     "startMs": 16549,
+     "durationMs": 15944
+    },
+    {
+     "name": "Agent files, types",
+     "command": "node node_modules/typescript/bin/tsc -p .agents/tsconfig.json --noEmit",
+     "startMs": 32493,
+     "durationMs": 128
+    },
+    {
+     "name": "Examples",
+     "command": "node scripts/check-examples.ts",
+     "startMs": 32621,
+     "durationMs": 9440
+    },
+    {
+     "name": "Demo",
+     "command": "pnpm --filter effect-ci-demo check",
+     "startMs": 42061,
+     "durationMs": 2488
+    },
+    {
+     "name": "Example plans",
+     "command": "node scripts/check-example-plans.ts",
+     "startMs": 44549,
+     "durationMs": 16906
+    },
+    {
+     "name": "Script tests",
+     "command": "node --test scripts/example-ergonomics.test.ts scripts/cf-only.test.ts scripts/temp-cleanup.test.ts",
+     "startMs": 61455,
+     "durationMs": 1158
+    }
+   ]
+  },
+  "after": {
+   "totalMs": 31137,
+   "bars": [
+    {
+     "name": "Effect check",
+     "command": "pnpm check:effect",
+     "startMs": 911,
+     "durationMs": 18449
+    },
+    {
+     "name": "Package checks",
+     "command": "pnpm check:packages",
+     "startMs": 913,
+     "durationMs": 30130
+    },
+    {
+     "name": "Agent files, types",
+     "command": "pnpm check:agents",
+     "startMs": 913,
+     "durationMs": 2280
+    },
+    {
+     "name": "Examples",
+     "command": "pnpm check:examples",
+     "startMs": 913,
+     "durationMs": 11410
+    },
+    {
+     "name": "Demo",
+     "command": "pnpm check:demo",
+     "startMs": 914,
+     "durationMs": 4639
+    },
+    {
+     "name": "Example plans",
+     "command": "pnpm check:plans",
+     "startMs": 914,
+     "durationMs": 18235
+    },
+    {
+     "name": "Script tests",
+     "command": "pnpm check:scripts",
+     "startMs": 914,
+     "durationMs": 13968
+    }
+   ]
+  }
+ },
+ "openTelemetry": {
+  "command": "ci profile --format=otlp",
+  "text": "gives the run as an OpenTelemetry trace",
+  "note": "Released later than the recording: in 0.1.317 and newer, not in 0.1.309."
+ }
+}

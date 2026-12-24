@@ -1,0 +1,16 @@
+---
+// Every window's replay button: the same icon, in its top right corner (Eric, 2026-12-23). The name
+// is for screen readers and the tooltip. It only ever replays: a timeline pauses when
+// the mouse is on it.
+import Icon from "./Icon.astro"
+interface Props { name: string }
+---
+<button type="button" class="again" data-replay-btn aria-label={Astro.props.name} title="Replay">
+  <Icon name="arrow-counter-clockwise" />
+</button>
+<style>
+  .again { flex: none; display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground); font-size: 1.1rem; cursor: pointer; }
+  .again:hover { color: var(--nb-foreground); background: color-mix(in oklab, var(--nb-foreground) 9%, transparent); }
+  .again:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 1px; }
+  .again :global(svg) { grid-area: 1 / 1; }
+</style>

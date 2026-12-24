@@ -1,0 +1,12 @@
+---
+// What a part of the page still waits for. Only a preview (DOCS_PREVIEW=1) may show one: any other
+// build stops here, so an unfinished part can't go live. scripts/home.test.mjs checks it as well.
+import { preview } from "./race"
+interface Props { waits: string }
+const { waits } = Astro.props
+if (!preview) throw new Error(`An unfinished part of the homepage can't be published: it waits for ${waits}. Give it its smaller, true version`)
+---
+<p class="draft" data-draft>draft: waits for {waits}</p>
+<style>
+  .draft { width: fit-content; margin: 0 0 1rem; padding: .3rem .7rem; border: 1px dashed var(--orange); border-radius: 6px; font: 500 .8rem/1.4 var(--nb-font-mono, ui-monospace, monospace); color: var(--nb-foreground); }
+</style>

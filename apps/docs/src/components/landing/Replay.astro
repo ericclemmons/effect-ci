@@ -1,0 +1,294 @@
+---
+// ERIC'S TIMELINE: the replay of December 9 (commit 8b5cbe790, RunReplay.astro), which he asked to
+// have back on 2026-12-23. One coloured pill per named phase, a round-handled scrubber through both
+// sides, hovering scrubs, and the line that was running then is highlighted. Don't restyle it or draw
+// another one without asking him; scripts/home.test.mjs checks it.
+// Where the timeline goes is his choice too: at the bottom of each window, on one scale and moving
+// together; on a phone, where the windows are stacked, one for both under them.
+// Server-rendered finished; the client replays it. Times are real seconds, `pace` real seconds a second.
+import Bolt from "./Bolt.astro"
+import GitSteps from "./GitSteps.astro"
+import ReplayButton from "./ReplayButton.astro"
+import Bars from "./ReplayBars.astro"
+import GitHubRuns, { type GitHubRun } from "./GitHubRuns.astro"
+import { phases as LABELS, type Phase } from "./race"
+export type Line = { at: number; text: string; kind: "cmd" | "ok" | "meta" | "group" | "" }
+/** A row of the open timeline: a check, or what the push itself does. Two runs at once lie on two tracks. */
+export type Row = { name: string; pills: (Phase & { track?: number })[]; bolts?: number[] }
+export type Side = { total: number; phases: Phase[]; /** One row per check instead of one for all (Eric, 2026-12-23). */ rows?: Row[]; /** GitHub's side shows its runs, as its Actions page does. */ runs?: GitHubRun[]; lines: Line[]; parts: { id: string; from: number; to: number; message: string; /** Checks were reused, none of them ran again. */ reused?: boolean }[] }
+interface Props { effect: Side; github: Side; pace: number; label: string; source: string }
+const { effect, github, pace, label, source } = Astro.props
+const sides = [["effect", "Effect CI", effect], ["github", "GitHub Actions", github]] as const
+const max = Math.max(github.total, effect.total)
+// How much sooner the winner is through, from the unrounded times.
+const [first, last] = [...sides].sort((a, b) => a[2].total - b[2].total)
+const gain = (id: string) => id === first![0] ? `${(last![2].total / first![2].total).toFixed(1)}× faster` : undefined
+const s = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)}s`
+const pct = (n: number) => `${(n / max) * 100}%`
+// Log-style stamp, from the first push: 0:04.5
+const stamp = (n: number) => `${Math.floor(n / 60)}:${(n % 60).toFixed(1).padStart(4, "0")}`
+---
+<div class="replay" role="group" aria-label={label} data-replay data-pace={pace} data-source={source}>
+  <div class="scene" data-scene data-max={max}>
+    <ReplayButton name="Replay" />
+    <div class="terms">
+      {sides.map(([id, name, side]) => <div class="term" data-side={id} data-total={side.total}>
+        <div class="chrome">
+          <span class="title">{name}</span>
+          <span class="status"><span data-status>{s(side.total)}</span>{gain(id) && <span class="gain-pill" data-gain>{gain(id)}</span>}</span>
+        </div>
+        <div class="steps"><GitSteps parts={side.parts} side={id} /></div>
+        <div class="black">
+          {side.runs ? <div class="actions"><GitHubRuns runs={side.runs} /></div> : <div class="screen" data-screen tabindex="0" aria-label={`${name} output`}>
+            {side.lines.map(line => <div class="ln" data-at={line.at} data-kind={line.kind}><span class="ts">{stamp(line.at)}</span><span class="tx">{line.text}</span></div>)}
+          </div>}
+          <div class="now" aria-live="off">
+            {side.phases.map(phase => <span data-now={phase.key} data-start={phase.start} data-end={phase.end} hidden>
+              <i data-phase={phase.key}></i><b>{LABELS[phase.key]}</b> {phase.note}
+            </span>)}
+            <span data-now="done"><i class="ok"></i><b>Merged into main</b> in {s(side.total)}</span>
+          </div>
+        </div>
+        <Bars sides={[[id, name, side]]} max={max} own />
+      </div>)}
+    </div>
+    <Bars sides={sides} max={max} />
+    <div class="foot">
+      <ul class="legend" aria-label="Phases">{Object.entries(LABELS).map(([key, name]) => <li><i data-phase={key}></i>{name}</li>)}{effect.parts.some(part => part.reused) && <li class="bolted"><Bolt />reused</li>}</ul>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { mount } from "@cloudflare/nimbus-docs/client"
+  import { inView, paintRuns } from "./engine"
+
+  mount("[data-replay]", (root) => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
+    let frame = 0
+    let visible = false
+    const scene = root.querySelector<HTMLElement>("[data-scene]")!
+    const pace = Number(root.dataset.pace)
+
+    const fmt = (t: number) => `${t < 10 ? t.toFixed(1) : Math.floor(t)}s`
+    // A finished side's time is rounded, as everywhere else; a running clock only counts full seconds.
+    const whole = (t: number) => `${t < 10 ? t.toFixed(1) : Math.round(t)}s`
+    const button = root.querySelector<HTMLButtonElement>("[data-replay-btn]")!
+    let at = 0
+    const paint = (t: number) => {
+      const max = Number(scene.dataset.max)
+      at = Math.min(Math.max(t, 0), max)
+      // One timeline, or one per window: every scrubber stands at the same moment.
+      for (const scrub of scene.querySelectorAll<HTMLInputElement>("[data-scrub]")) scrub.value = String(at)
+      for (const head of scene.querySelectorAll<HTMLElement>("[data-playhead]")) { head.style.left = `${(at / max) * 100}%`; head.querySelector("[data-moment]")!.textContent = fmt(at) }
+      for (const seg of scene.querySelectorAll<HTMLElement>(".seg")) {
+        const start = Number(seg.dataset.start), end = Number(seg.dataset.end)
+        seg.style.setProperty("--p", String(Math.max(0, Math.min(1, (at - start) / (end - start || 1)))))
+      }
+      // The Git graph: a commit is solid once it is made, the line to the next one fills while its push runs.
+      for (const fill of scene.querySelectorAll<SVGElement>(".fill")) {
+        const start = Number(fill.dataset.start), end = Number(fill.dataset.end)
+        fill.style.setProperty("--p", String(Math.max(0, Math.min(1, (at - start) / (end - start || 1)))))
+      }
+      for (const bolt of scene.querySelectorAll<HTMLElement | SVGElement>("[data-bolt]")) bolt.toggleAttribute("data-later", at < Number(bolt.dataset.bolt))
+      for (const step of scene.querySelectorAll<SVGElement>("[data-step]")) {
+        const start = Number(step.dataset.start), end = Number(step.dataset.end)
+        step.toggleAttribute("data-painted", true)
+        step.toggleAttribute("data-now-step", start <= at && at < end)
+        step.toggleAttribute("data-done-step", at >= start)
+      }
+      for (const bar of scene.querySelectorAll<HTMLElement>(".bar")) {
+        const total = Number(bar.dataset.total)
+        bar.querySelector("[data-time]")!.textContent = at >= total ? whole(total) : fmt(at)
+        bar.dataset.done = String(at >= total)
+      }
+      paintRuns(scene, at)
+      for (const line of scene.querySelectorAll<HTMLElement>("[data-finish]")) line.toggleAttribute("data-later", at < Number(line.dataset.finish))
+      for (const term of scene.querySelectorAll<HTMLElement>(".term")) {
+        const total = Number(term.dataset.total)
+        const done = at >= total
+        term.dataset.done = String(done)
+        term.querySelector("[data-status]")!.textContent = done ? whole(total) : fmt(at)
+        const gain = term.querySelector<HTMLElement>("[data-gain]")
+        // How much faster shows the moment this side is through (Eric, 2026-12-23).
+        if (gain) gain.hidden = !done
+        let changed = false, newest: HTMLElement | undefined
+        for (const line of term.querySelectorAll<HTMLElement>(".ln")) {
+          const on = Number(line.dataset.at) <= at
+          if (line.hidden === on) { line.hidden = !on; changed = true }
+          if (on) newest = line
+        }
+        // The line that was running at this moment.
+        for (const line of term.querySelectorAll<HTMLElement>(".ln")) line.toggleAttribute("data-current", line === newest)
+        if (changed || t === Infinity) { const screen = term.querySelector<HTMLElement>("[data-screen]"); if (screen) screen.scrollTop = screen.scrollHeight }
+        for (const now of term.querySelectorAll<HTMLElement>("[data-now]")) {
+          now.hidden = now.dataset.now === "done" ? !done : done || !(Number(now.dataset.start) <= at && at < Number(now.dataset.end))
+        }
+      }
+      return t < max
+    }
+    const label = (playing: boolean) => { root.dataset.live = String(playing) }
+    const stop = () => { cancelAnimationFrame(frame); frame = 0; label(false) }
+    // Confetti from Effect CI's check mark the moment it goes green (playback only): a pop, then a slow fall, as GitHub
+    // still runs for a while (Eric, 2026-12-23). It falls inside the terminal, beside its lines; on a phone, where there is
+    // no such place, behind them and faint.
+    const COLORS = ["#ee7fac", "#338ced", "#f47230", "#00b894", "#f2a600", "#3fb950"]
+    const confetti = (term: HTMLElement) => {
+      const reach = (line: Element) => { const range = document.createRange(); range.selectNodeContents(line); return range.getBoundingClientRect() }
+      const from = reach([...term.querySelectorAll('.ln[data-kind="ok"] .tx')].at(-1)!)
+      const black = term.querySelector<HTMLElement>(".black")!, box = black.getBoundingClientRect()
+      const longest = Math.max(...[...term.querySelectorAll(".ln:not([hidden]) .tx")].map(line => reach(line).right)) - box.left, beside = box.width - longest > 120
+      const left = beside ? longest + 24 : from.left - box.left + 4, top = from.top - box.top + from.height / 2, wide = beside ? box.width - left - 20 : 260
+      for (let i = 0; i < 60; i++) {
+        const bit = document.createElement("i")
+        bit.className = "confetti"
+        bit.style.background = COLORS[i % COLORS.length]
+        bit.style.left = `${left}px`
+        if (!beside) bit.style.opacity = ".45"
+        bit.style.top = `${top}px`
+        black.append(bit)
+        // Gravity against the air: it slows down at once, and then comes down at its own steady pace, swaying.
+        const falls = 45 + Math.random() * 45, turns = 200 + Math.random() * 500, sways = 6 + Math.random() * 12, phase = Math.random() * 6
+        let vx = Math.random() * wide * 2.2, vy = -(120 + Math.random() * 420), x = 0, y = 0
+        const frames: Keyframe[] = [], step = 0.05
+        let time = 0
+        for (; time < 9 && top + y < box.height + 12; time += step) {
+          if (frames.length * 0.15 <= time + 1e-6) frames.push({ transform: `translate(${(x + Math.sin(time * 2 + phase) * sways).toFixed(1)}px, ${y.toFixed(1)}px) rotate(${(time * turns / 3).toFixed(0)}deg)` })
+          vx -= vx * 2.2 * step
+          vy += (falls - vy) * 2.2 * step
+          x += vx * step
+          y += vy * step
+        }
+        bit.animate(frames, { duration: time * 1000, easing: "linear" }).finished.then(() => bit.remove(), () => bit.remove())
+      }
+    }
+    // Play from `from` seconds (the start, or wherever the timeline was dragged to).
+    const play = (from = 0) => {
+      cancelAnimationFrame(frame)
+      if (reduced) { paint(Infinity); return label(false) }
+      if (from >= Number(scene.dataset.max)) from = 0
+      paint(from)
+      label(true)
+      const began = performance.now() - (from / pace) * 1000
+      const effect = scene.querySelector<HTMLElement>('.term[data-side="effect"]')!
+      const green = Number(effect.dataset.total)
+      let last = from
+      const tick = (now: number) => {
+        const t = ((now - began) / 1000) * pace
+        const more = paint(t)
+        // After painting, so the success line is on screen to launch from.
+        if (last < green && t >= green) confetti(effect)
+        last = t
+        if (more) frame = requestAnimationFrame(tick)
+        else stop()
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    button.addEventListener("click", () => play(0))
+    for (const scrub of root.querySelectorAll<HTMLInputElement>("[data-scrub]")) {
+      // Keyboard and touch: the range input moves the playhead and pins it there.
+      scrub.addEventListener("input", () => { hover = undefined; stop(); paint(Number(scrub.value)); label(false) })
+    }
+    // The arrow keys on a timeline go from pill to pill (tip.client.ts).
+    root.addEventListener("seek", (event) => { hover = undefined; stop(); paint((event as CustomEvent<number>).detail) })
+    // Mouse: hovering the timeline shows that moment; leaving returns to the replay
+    // where it was; a click pins the hovered moment.
+    let hover: { at: number; playing: boolean } | undefined
+    for (const area of root.querySelectorAll<HTMLElement>(".scrubber")) {
+      const moment = (event: PointerEvent) => {
+        const box = area.getBoundingClientRect()
+        return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * Number(scene.dataset.max)
+      }
+      area.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "mouse") return
+        if (!hover) { hover = { at, playing: frame !== 0 }; stop() }
+        root.toggleAttribute("data-hover", true); paint(moment(event)); label(false)
+      })
+      area.addEventListener("pointerleave", (event) => {
+        root.toggleAttribute("data-hover", false)
+        if (event.pointerType !== "mouse" || !hover) return
+        const { at: back, playing } = hover
+        hover = undefined
+        if (playing) play(back); else { paint(back); label(false) }
+      })
+      area.addEventListener("click", (event) => {
+        if (event.pointerType && event.pointerType !== "mouse") return
+        event.preventDefault(); hover = undefined; stop(); paint(moment(event)); label(false)
+      })
+    }
+    // Starts when its terminals come into view (engine.ts, inView), from an empty start, so nothing has
+    // played before it is seen. Once out of sight it is ready to start over.
+    const look = () => { if (!visible && inView(root)) { visible = true; play(0) } }
+    let asked = 0
+    const scrolled = () => { asked ||= requestAnimationFrame(() => { asked = 0; look() }) }
+    addEventListener("scroll", scrolled, { passive: true })
+    addEventListener("resize", scrolled, { passive: true })
+    const seen = new IntersectionObserver(([entry]) => {
+      if (entry!.isIntersecting) return look()
+      visible = false; stop(); if (!reduced) paint(0)
+    })
+    if (reduced) { paint(Infinity); label(false) } else { paint(0); label(false) }
+    seen.observe(root)
+    return () => { cancelAnimationFrame(frame); seen.disconnect(); removeEventListener("scroll", scrolled); removeEventListener("resize", scrolled) }
+  })
+</script>
+
+<style>
+  .replay {
+    position: relative;
+    --ph-push: #ee7fac; --ph-wait: #257de0; --ph-setup: #f47230; --ph-install: #00b894; --ph-checks: #f2a600; --ph-wrapup: var(--nb-border-strong);
+    margin: 0; padding: 1.25rem; border: 1px solid var(--nb-border); border-radius: calc(var(--nb-radius) * 1.5); background: var(--nb-card); box-shadow: 0 20px 40px -30px rgb(0 0 0 / .45);
+  }
+  :global([data-mode="dark"]) .replay { --ph-push: #e24d8b; --ph-wait: #338ced; --ph-setup: #e76624; --ph-install: #00a888; --ph-checks: #d28e05; }
+  .replay :global([data-phase="push"]) { --c: var(--ph-push); }
+  .replay :global([data-phase="wait"]) { --c: var(--ph-wait); }
+  .replay :global([data-phase="setup"]) { --c: var(--ph-setup); }
+  .replay :global([data-phase="install"]) { --c: var(--ph-install); }
+  .replay :global([data-phase="checks"]) { --c: var(--ph-checks); }
+  .replay :global([data-phase="wrapup"]) { --c: var(--ph-wrapup); }
+
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-top: .9rem; }
+  .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin: 0; padding: 0; list-style: none; font-size: .8rem; color: var(--nb-muted-foreground); }
+  .legend li { display: flex; align-items: center; gap: .4rem; }
+  .legend i { width: .9rem; height: .6rem; border-radius: 3px; background: var(--c); }
+  .steps { padding: .9rem .9rem .7rem; }
+  .terms { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+  /* A window is the page's own card; only its terminal is black. */
+  .term { position: relative; display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--nb-border); border-radius: var(--nb-radius); overflow: hidden; background: var(--nb-card); }
+  .chrome { display: flex; box-sizing: border-box; min-height: 2.75rem; align-items: baseline; gap: .6rem; padding: .6rem .9rem; border-bottom: 1px solid var(--nb-border); font-size: .9rem; }
+  .title { font-weight: 650; color: var(--nb-foreground); }
+  .status { display: flex; align-items: baseline; gap: .5rem; margin-left: auto; font-family: var(--nb-font-mono); font-weight: 700; font-variant-numeric: tabular-nums; color: var(--nb-foreground); }
+  .black { position: relative; overflow: hidden; background: #0d1117; color: #d1d7e0; } .black > :not(:global(.confetti)) { position: relative; z-index: 1; }
+  .actions { display: grid; height: 19rem; } .actions > :global(.runs) { min-height: 0; }
+  .screen { height: 19rem; overflow: auto; padding: .55rem .7rem; font-family: var(--nb-font-mono); font-size: .72rem; line-height: 1.45; scrollbar-width: thin; }
+  .ln { display: grid; grid-template-columns: 4.2em 1fr; gap: .7em; }
+  .ln .ts { color: #6e7681; font-variant-numeric: tabular-nums; user-select: none; }
+  .ln .tx { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ln { margin-inline: -.35rem; padding-inline: .35rem; border-radius: 4px; }
+  .ln[data-current] { background: rgb(255 255 255 / .09); }
+  .term[data-side="effect"] .ln[data-current] { background: rgb(243 128 32 / .22); }
+  .ln[data-kind="cmd"] .tx { color: #f0f3f6; font-weight: 600; }
+  .ln[data-kind="meta"] .tx { color: #e3b341; }
+  .ln[data-kind="group"] .tx { color: #9198a1; }
+  .ln[data-kind="ok"] .tx { color: #3fb950; font-weight: 600; }
+  .now { display: flex; align-items: center; min-height: 2.1rem; padding: .4rem .7rem; border-top: 1px solid rgb(255 255 255 / .08); font-size: .75rem; color: #9198a1; }
+  .now span { display: flex; align-items: center; gap: .4rem; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .now b { color: #f0f3f6; font-weight: 600; }
+  .now i { flex: none; width: .6rem; height: .6rem; border-radius: 2px; background: var(--c); }
+  .replay[data-live="true"] .now span:not([data-now="done"]) i { animation: pulse 1s ease-in-out infinite; }
+  .now i.ok { background: #3fb950; }
+  [hidden] { display: none !important; }
+  .replay :global(.confetti) { position: absolute; z-index: 0; width: 7px; height: 11px; margin: -5px 0 0 -3px; border-radius: 1px; pointer-events: none; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* The one button, in the top right corner of the race. */
+  .scene { position: relative; }
+  .scene > :global(.again) { position: absolute; top: .28rem; right: .4rem; z-index: 1; }
+  .term:last-child .chrome { padding-right: 2.9rem; }
+  .screen:focus-visible { outline: 2px solid var(--nb-ring); outline-offset: 2px; }
+  @media (max-width: 48rem) {
+    .terms { grid-template-columns: 1fr; }
+    .term:last-child .chrome { padding-right: .9rem; } .term:first-child .chrome { padding-right: 2.9rem; }
+    .screen { height: 13rem; } .actions { height: 18rem; }
+  }
+</style>

@@ -1,0 +1,26 @@
+{
+  "about": "The two pull requests of src/data/race, priced: a React app and a Node project without a CI file, 4 pushes each. GitHub: private repository, past the included usage. Effect CI 0.1.320: low to high, Containers, Git storage and Workers. Runs and prices of 2026-12-23.",
+  "github": {
+    "jobs": 20,
+    "minutes": 20,
+    "dollars": 0.12,
+    "perMinute": 0.006,
+    "oneJob": {
+      "minutes": 8,
+      "dollars": 0.048,
+      "cheaperPercent": [
+        73,
+        87
+      ]
+    }
+  },
+  "effectCi": {
+    "containerSeconds": 53.3,
+    "dollarsLow": 0.0063,
+    "dollarsHigh": 0.0129,
+    "newImage": {
+      "dollarsLow": 0.003,
+      "dollarsHigh": 0.012
+    }
+  }
+}
