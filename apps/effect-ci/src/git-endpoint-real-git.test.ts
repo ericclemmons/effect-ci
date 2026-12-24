@@ -817,6 +817,7 @@ test("effect-ci merge asks the host once before its push, and for commits only w
   assert.notEqual(refused.status, 0);
   assert.deepEqual(refused.asked, ["ls-remote", "fetch"], refused.output);
   assert.match(refused.output, new RegExp(`main is at ${theirs.slice(0, 7)}, which three does not contain`));
+  assert.doesNotMatch(refused.output, /fatal:/, "Git's own words add nothing");
   assert.equal(main(), theirs); assert.equal(storageHead("refs/heads/three"), undefined);
 
   // Rebased onto it, it lands; and what is there already isn't landed again.
