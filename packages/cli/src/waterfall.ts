@@ -15,6 +15,7 @@ export const whyText = (why: StepWhy | undefined): string | undefined => {
     case "asks-approval": return "asks for approval"
     case "no-earlier-pass": return "no earlier pass it may reuse"
     case "failed-before": return "failed before"
+    case "superseded": return `its run on ${why.name} was superseded`
     case "same-commit": return "same commit"
     case "inputs-unchanged": return "inputs unchanged"
     case "previously-approved": return "previously approved"

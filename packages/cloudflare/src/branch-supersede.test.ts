@@ -65,7 +65,7 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
   const command = `node check.mjs ${folder}`
   let stop: (() => void) | undefined
   let executed = 0
-  let trace: string | undefined
+  let trace: string | undefined, because: object | undefined
   const result = runSuperseded(options, {
     stepId: `check-${folder}`, command, root, cwd: root, run, commit,
     execute: () => new Promise<CheckResult>((resolve, reject) => {
@@ -79,8 +79,9 @@ const check = (options: SupersedeRun, run: string, commit: string, folder: "a" |
     }),
     readFile: async path => path.endsWith(".reads") ? undefined : path.endsWith(".before") ? "null\n//\n" : trace,
     interrupt: async () => stop?.(),
+    because: why => { because = why },
   })
-  return { result, executed: () => executed }
+  return { result, executed: () => executed, because: () => because }
 }
 
 const newState = () => new EventedState(storage())
@@ -133,13 +134,16 @@ test("on a branch, a new commit cancels only the check whose traced inputs chang
   assert.equal(again.executed(), 0)
 })
 
-test("a check cancelled before any run of it is on record says that, not that a file changed", async () => {
+test("a check cancelled before any run of it is on record says that, and the next run that it was superseded, not that it failed", async () => {
   const state = newState(), options = branch(state, "feature")
   await state.push("c1")
   const first = check(options, "run1", "c1", "a", 0.3)
   await new Promise(resolve => setTimeout(resolve, 50))
   await state.push("c2")
   assert.match((await first.result).stderr, /superseded by c2: nothing earlier to compare with on this version, cancelled; the run for c2 reruns it/)
+  const next = check(options, "run2", "c2", "a", 0)
+  assert.equal((await next.result).exitCode, 0)
+  assert.deepEqual([next.executed(), next.because()], [1, { reason: "superseded", name: "c1" }])
 })
 
 test("a check's pass counts only in the image it ran in", async () => {

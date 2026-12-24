@@ -50,6 +50,7 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
     case "setting-changed": return from ? `${name} ${from} → ${to}` : `${name} changed`;
     case "not-reusable": return `its earlier pass can't count: ${name}`;
     case "failed-before": return "it didn't pass before";
+    case "superseded": return `its run on ${name} was superseded`;
     case "first-run": return "its first run";
     case "forced": return "asked to run everything";
     case "always": return `it always runs${name ? `: ${name}` : ""}`;
