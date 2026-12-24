@@ -618,7 +618,8 @@ export const workflowEntrypoint = <A>(
             card.setReviewUrl(url)
 
             return true
-          }, undefined), workflowDetailsUrl),
+            // Nothing else happens until somebody answers: no later event makes up for it.
+          }, undefined, false, undefined, true), workflowDetailsUrl),
         ci: true,
         env: "cloudflare",
         event: runEvent,

@@ -265,11 +265,12 @@ test("while Slack keeps refusing, each event asks it once; when it takes one, a 
       yield* tell(step("a"), true); yield* tell(step("b"), true)
       yield* tell(step("c"), false)
       yield* tell({ ...step("a"), status: "complete" }, true); yield* tell({ ...step("b"), status: "complete" }, true)
-      // Nothing comes after the last one, so it's worth the wait.
+      // Nothing comes after a question or the last one, so they are worth the wait.
+      yield* tell({ type: "approval.requested", stepId: "c", requestId: "1", approval: { title: "Ship it?" }, ...at }, true)
       yield* tell({ type: "workflow.completed", conclusion: "success", ...at }, true)
     })))
   } finally { globalThis.fetch = original }
-  assert.deepEqual(tries, [4, 1, 1, 1, 4, 1, 4])
+  assert.deepEqual(tries, [4, 1, 1, 1, 4, 1, 4, 4])
 })
 
 test("Slack counts two questions of a run, not what this event skips, and names what failed", async () => {

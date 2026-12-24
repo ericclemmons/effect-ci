@@ -90,8 +90,8 @@ test("Slack asks in the run's message while it waits; each button answers its ow
     assert.ok(done.messages.slice(1).every(({ thread_ts }) => thread_ts === done.messages[0]!.ts))
   }
 
-  // Slack refuses the first message's three tries and the next event's only one: then it takes the run's message, once.
-  await see("/start?id=throttled&refusing=4")
+  // Slack refuses the first message's three tries, then each event's only one. The question is worth the wait: nothing comes after it.
+  await see("/start?id=throttled&refusing=9")
   const later = await until("throttled", seen => asked(seen).length === 2 && seen.messages[0]!.blocks.filter(({ type }) => type === "actions").length === 2)
   assert.deepEqual([later.refusing, later.messages.filter(({ thread_ts }) => !thread_ts).length], [0, 1])
 })

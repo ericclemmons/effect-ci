@@ -92,8 +92,8 @@ export const layer = (options: { readonly channel: string }): NotifierLayer => L
       card.add(event)
       const line = endedLine(event)
       if (line) ended.push(SlackCard.escape(line.slice(0, 500)))
-      // No later event makes up for the last one.
-      if (RunEvent.$is("Finished")(event)) refusing = false
+      // No later event makes up for the last one, or for a question: then nothing happens until somebody answers.
+      if (RunEvent.$is("Finished")(event) || RunEvent.$is("ApprovalRequested")(event)) refusing = false
       try {
         await show()
       } catch (error) {
