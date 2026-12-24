@@ -11,7 +11,6 @@ on:
         description: Keep the published check results; don't wait for this commit's checks
         type: boolean
         default: false
-      skip_recipes: { type: boolean, description: Old name; ignored. Only so a release that was already running can publish. }
 
 permissions:
   contents: read
