@@ -4,6 +4,7 @@ import type { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 import type { RuntimeEvent, WorkflowPlan } from "@effect-ci/ci"
 import { Reporter } from "@effect-ci/github"
+import { jobClient, jobReport } from "./src/job-reporting.ts"
 
 const required = (name: string): string => {
   const value = process.env[name]
@@ -50,7 +51,8 @@ const reporter = new Reporter({
     ? { externalId: process.env.EFFECT_CI_EXTERNAL_ID }
     : {}),
   ...(group ? { group } : {}),
-})
+}, jobClient())
+const report = jobReport(reporter)
 const child = spawn(process.execPath, [
   runtime,
   "--workflow",
@@ -65,15 +67,16 @@ const eventStream = child.stdio[3] as Readable | null
 
 if (!eventStream) throw new Error("Effect CI event stream is unavailable")
 
-let reportingError: unknown
+let streamError: unknown, undelivered: unknown
 const reporting = (async () => {
   const lines = createInterface({ input: eventStream })
 
   for await (const line of lines) {
-    await reporter.report(JSON.parse(line) as RuntimeEvent)
+    const event = JSON.parse(line) as RuntimeEvent
+    await report.event(event).catch((error: unknown) => { undelivered = error })
   }
 })().catch((error: unknown) => {
-  reportingError = error
+  streamError = error
   child.kill("SIGTERM")
 })
 
@@ -84,9 +87,11 @@ const exitCode = await new Promise<number>((resolve, reject) => {
 
 await reporting
 
-if (!reporter.isComplete) await reporter.abort()
-if (reportingError) throw reportingError
+if (!reporter.isComplete && !undelivered) await report.abort().catch((error: unknown) => { undelivered = error })
+if (undelivered) console.error((undelivered as Error).message)
+if (streamError) throw streamError
 if (exitCode !== 0) throw new Error(`Effect CI exited with code ${exitCode}`)
+if (undelivered) throw undelivered
 
 // A plan reports no checks, so only a run can show that nothing ran.
 if (process.env.EFFECT_CI_REQUIRE_STEPS && !process.env.DRY_RUN && reporter.size === 0) {
