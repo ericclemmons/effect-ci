@@ -75,7 +75,8 @@ const host = (t: TestContext, files: Files, values: Readonly<Record<string, stri
       },
       readFile: async (path: string) => existsSync(join(directory, path)) ? readFileSync(join(directory, path), "utf8").replaceAll(workspace, "/workspace") : undefined,
       files: {
-        keep: (path: string, size: number, record: (file: { readonly key: string; readonly hash: string; readonly size: number }) => Promise<void>) => {
+        keep: (path: string, size: number, record: (file: { readonly key: string; readonly hash: string; readonly size: number } | { readonly no: string }) => Promise<void>) => {
+          if (full) { keeping.push(record({ no: "the build before it couldn't be stored" })); return; }
           const bytes = readFileSync(join(directory, path)), key = `${kept.size}`;
           assert.equal(bytes.length, size);
           kept.set(key, bytes);
@@ -86,7 +87,7 @@ const host = (t: TestContext, files: Files, values: Readonly<Record<string, stri
     };
   };
   const keeping: Promise<void>[] = [], printed: string[] = [];
-  let whileAsked = () => {}, lost = false;
+  let whileAsked = () => {}, lost = false, full = false;
   const execute = async ({ id, params }: (typeof created)[number], { red = false } = {}) => {
     printed.length = 0;
     const at = (name: string) => machine(params.revision, `${id} ${name}`);
@@ -111,6 +112,8 @@ const host = (t: TestContext, files: Files, values: Readonly<Record<string, stri
     commit, git, kept,
     /** What happens while a person is asked, before the yes. */
     asked: (happens: () => void) => { whileAsked = happens; },
+    /** From now on the store takes nothing. */
+    fill: () => { full = true; },
     /** The Container that asked is gone when the yes comes. */
     lose: () => { lost = true; },
     /** What the last run's checks printed. */
@@ -170,6 +173,14 @@ test("three agents at once: no code is built twice", e2e, async t => {
   const builds = ran.filter(line => line.startsWith("build"));
   assert.deepEqual(builds, [...new Set(builds)]);
   assert.deepEqual(ran, ["build a+main", "build b+main", "build c+main", "deploy a+main", "build a+b+main", "deploy a+b+main", "build a+b+c+main", "deploy a+b+c+main"]);
+});
+
+test("a build that couldn't be stored: main builds again, and says why", e2e, async t => {
+  const { commit, push, land, printed, fill } = host(t, { ".agents/ci.ts": ci() });
+  fill();
+  await push(commit({ "app.txt": "two" }));
+  assert.deepEqual((await land(commit()))[1], ["build", "deploy two"], printed());
+  assert.match(printed(), /ran, the build before it couldn't be stored/);
 });
 
 test("a deploy that fails after a reused build says what isn't there", e2e, async t => {

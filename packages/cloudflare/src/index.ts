@@ -345,7 +345,10 @@ const keepsFiles = (bucket: R2Bucket, container: () => Container, cwd: string, r
         throw new Error(`${seen()} of ${size} bytes came, exit ${await within(cat.exitCode, 1_000).catch(String)}: ${String(error)}`)
       })
       await record({ key, size, hash: hash.digest("hex") })
-    })().catch(error => console.warn("[kept-build] not kept", String(error)))),
+    })().catch(async error => {
+      console.warn("[kept-build] not kept", String(error))
+      await record({ no: "the build before it couldn't be stored" }).catch(() => undefined)
+    })),
     bring: async ({ key, hash }) => {
       const stored = await bucket.get(key)
       if (!stored) return false

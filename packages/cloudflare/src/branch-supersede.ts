@@ -685,7 +685,7 @@ export interface SupersededCommand {
 }
 export interface KeepsFiles {
   /** Stores `size` bytes of `path`, a file of the Container, and `record`s it. Nobody waits for it but the end of the Container. */
-  readonly keep: (path: string, size: number, record: (file: Pick<KeptFiles, "key" | "hash" | "size">) => Promise<void>) => void
+  readonly keep: (path: string, size: number, record: (file: Pick<KeptFiles, "key" | "hash" | "size"> | { readonly no: string }) => Promise<void>) => void
   /** Writes them to `broughtPath` in the Container. False: they are gone, or aren't what was stored. */
   readonly bring: (files: KeptFiles) => Promise<boolean>
 }
@@ -1367,7 +1367,7 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   await Promise.all([saved, closed, note().finally(() => saved)])
   if (work && passed && reads && names && files) {
     if ("no" in files) await coordinator.update(id, { files })
-    else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: { ...file, at: Date.now(), work,
+    else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: "no" in file ? file : { ...file, at: Date.now(), work,
       variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
   }
   if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
