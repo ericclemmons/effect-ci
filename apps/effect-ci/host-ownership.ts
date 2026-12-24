@@ -88,6 +88,28 @@ export const workerContainers = async (login: Login, host: string): Promise<Host
   return applications.filter(({ durable_objects }) => own.has(durable_objects?.namespace_id ?? "")).map(({ id, name }) => ({ id, name }))
 }
 
+/** The host's images that its record has lost: an earlier version of its Worker started Containers from them. Only for a Worker shown
+ * to be the host's. The name alone is no proof: an image that no version names is left, and said to be. */
+export const workerImages = async (login: Login, host: string, record: HostRecord): Promise<HostRecord["containers"]> => {
+  const get = reader(login, `Could not look for the host's images. ${nothingChanged("teardown")}`), at = `/workers/scripts/${host}/versions`
+  const catalog = await registryCatalog(await registryCredential({ host: "registry.cloudflare.com", accountId: login.accountId, repository: "" }, login.token, ["pull"]))
+  const unknown = new Set(hostImageRepositories(login.accountId, host, catalog).map(repository => repository.slice(login.accountId.length + 1))
+    .filter(name => name !== `${host}-ci-images` && !record.containers.some(container => container.name === name)))
+  const found: Array<{ id: string; name: string }> = []
+  for (let page = 1; unknown.size; page++) {
+    const { items = [] } = await get<{ items?: ReadonlyArray<{ id: string }> }>(`${at}?per_page=100&page=${page}`) ?? {}
+    for (let index = 0; index < items.length && unknown.size; index += 10) {
+      const versions = await Promise.all(items.slice(index, index + 10).map(({ id }) => get<{ resources?: { script_runtime?: { containers?: ReadonlyArray<{ images?: Record<string, string> }> } } }>(`${at}/${id}`)))
+      for (const ref of versions.flatMap(version => version?.resources?.script_runtime?.containers ?? []).flatMap(({ images = {} }) => Object.values(images))) {
+        const [, name = ""] = new RegExp(`^registry\\.cloudflare\\.com/${login.accountId}/([^/@:]+)[@:]`).exec(ref) ?? []
+        if (unknown.delete(name)) found.push({ id: "", name })
+      }
+    }
+    if (items.length < 100) break
+  }
+  return found
+}
+
 /** Deletes a Container application of the host's that the state didn't have, if it's still there. */
 export const deleteContainers = async (login: Login, ids: ReadonlyArray<string>): Promise<void> => {
   for (const id of ids) {

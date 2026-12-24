@@ -16,6 +16,27 @@ test("a host the state holds is set up again and torn down whole, with its image
   assert.equal(run("setup").error, undefined);
 });
 
+test("a host whose record is from an earlier setup is torn down whole: its full cache, and an image only an earlier version of its Worker names", t => {
+  const { run, earlier } = account(t), unclear = "effectci-image-ba9876543210-shop-abcdefgh2345:one";
+  assert.equal(run("setup").error, undefined);
+  earlier("TaskCache", row => { delete row.props.forceDestroy; });
+  const listed = run("list", { theirs: ["cached", "lost image"] });
+  assert.deepEqual(listed.changes, [], "a list changes nothing");
+  assert.ok(JSON.stringify(listed.done).includes("effectci-image-0123456789ab-shop-abcdefgh2345"), JSON.stringify(listed.done));
+  const { error, has, done } = run("teardown");
+  assert.deepEqual([error, has, done.deleted], [undefined, [`image ${unclear}`], true]);
+  assert.deepEqual(done.left.map(({ what }: { what: string }) => what), [`Container image ${unclear}`]);
+});
+
+test("a full bucket that isn't the host's keeps what's in it", t => {
+  const { run, earlier } = account(t);
+  assert.equal(run("setup").error, undefined);
+  earlier("TaskCache", row => { delete row.props.forceDestroy; });
+  const { error, changes, has } = run("teardown", { theirs: ["another bucket", "cached"] });
+  assert.match(error ?? "", /Nothing was deleted\./);
+  assert.deepEqual([changes, has.includes("bucket shop-cache")], [[], true]);
+});
+
 test("an update builds an image only when what its build gets changed, and removes those neither it nor the version before it asks for", t => {
   const { run } = account(t), env = { EFFECT_CI_HOST_REPOSITORY: "app" };
   const asks = (...names: string[]) => names.map(name => `CI.image(new URL("./${name}/Dockerfile", import.meta.url));`).join("\n");
