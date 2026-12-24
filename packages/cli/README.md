@@ -509,7 +509,7 @@ remote: effect-ci: ✓ main → 99e6ae4 (<seconds>)
 remote: effect-ci: 99e6ae4 on main: run https://<host>/runs/artifacts-my-app-99e6ae4…-main
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   View on Cloudflare: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/artifacts-my-app-99e6ae4…-main
+remote: effect-ci:   Run: https://<host>/runs/artifacts-my-app-99e6ae4…-main
 Approve? [y/n, Enter to answer later] y
   Approved.
 remote: effect-ci: ✓ 99e6ae4 on main: checks passed
@@ -549,12 +549,12 @@ The push prints the command: the commit, and the one question it answers. So a l
 answers another question. `ci approve` alone answers nothing, and lists the command of each question
 that `HEAD` waits on.
 
-On your own host, the run's page at `/runs/<run>` asks the question too, with **Approve** and **Reject**, and then says who
-answered. The buttons are for a person whose own sign-in Cloudflare Access verified. An agent that passes on a yes with the
-host's agent token uses `ci approve`, and the run says so: `Approved by an agent token`.
+The link opens the run's page: what it asks, with **Approve** and **Reject**, what ran and why, and then who answered. The
+buttons are for a person whose own sign-in Cloudflare Access verified. An agent that passes on a yes with the host's agent
+token uses `ci approve`, and the run says so: `Approved by an agent token`.
 The question can come to Slack too, with a button to that page ([Set up Slack](../../apps/effect-ci/SELF-HOST.md#set-up-slack)).
 
-Without the CLI, the link opens the run in Cloudflare's dashboard, on
+Without the CLI, **Open in Cloudflare** on that page leads to the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting.
 **Terminate** is a no as well: nothing it asked about runs, and `ci push` fails with `deploy was not approved: its run was stopped`.
@@ -574,7 +574,7 @@ $ git push
 …
 remote: effect-ci: ⏸ Approval requested: Ship it?
 remote: effect-ci:   Lint and build passed.
-remote: effect-ci:   View on Cloudflare: https://dash.cloudflare.com/?to=/:account/workers/workflows/<host>/instance/<run>
+remote: effect-ci:   Run: https://<host>/runs/<run>
 remote: effect-ci: 🤖 99e6ae4 is on main. Its run waits up to 7 days for a person: ask them "Ship it?", and don't answer for them.
 remote: effect-ci:    Only after their yes: ci approve 99e6ae4.3fa92c   (their no: ci reject 99e6ae4.3fa92c)
 ```

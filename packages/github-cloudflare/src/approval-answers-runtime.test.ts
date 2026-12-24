@@ -62,6 +62,7 @@ const host = async (slack?: (method: string, body: { readonly blocks: ReadonlyAr
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
     exports: { WorkspaceContainer: { type: "durable-object", storage: "sqlite" }, Run: { type: "workflow", name: "approval-answers-run" } },
     env: { EFFECT_CI_DETAILS_URL: { type: "text", value: "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/{id}" },
+      EFFECT_CI_RUN_URL: { type: "text", value: "https://my-host.example.workers.dev/runs/{id}" },
       ...(slack && token ? { TOKEN: { type: "text", value: token } } : {}) },
   }, ...(slack ? { dev: { outboundService: { type: "fetcher", handler: async (request: Request) => {
     assert.equal(request.headers.get("authorization"), "Bearer xoxb-host")
@@ -93,7 +94,7 @@ test("an approval is answered by its own event: nothing in it is a yes, \"no\" i
   const asked = await until("yes", waiting(1))
   const [first] = waits(asked)
   assert.match(first!, /^approve-deploy-web-[0-9a-f]{8}$/, "a person can read what it approves")
-  assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/dash\.cloudflare\.com\/\?to=\/:account\/workers\/workflows\/my-host\/instance\/yes"/)
+  assert.match(JSON.stringify(asked.events), /"detailsUrl":"https:\/\/my-host\.example\.workers\.dev\/runs\/yes"/, "its links go to the host's own page")
   // What `ci approve` reads: the question, open until it is answered.
   const open = (seen: Seen) => CIInternal.runQuestions(seen.events).map(({ requestId, answeredAt }) => [typeof requestId, answeredAt === undefined])
   assert.deepEqual(open(asked), [["string", true]])
@@ -195,7 +196,7 @@ test("a question with a Slack channel is one message there: its button opens the
   t.after(() => runtime.dispose())
   await follow(runtime, "slack")
   const plain = (text: string) => ({ type: "plain_text", text, emoji: false })
-  const from = "shop · slack · aaaaaaa", page = "https://dash.cloudflare.com/?to=/:account/workers/workflows/my-host/instance/slack"
+  const from = "shop · slack · aaaaaaa", page = "https://my-host.example.workers.dev/runs/slack"
   assert.deepEqual(sent.map(({ method, channel, ts, text }) => [method, channel, ts, text]), [
     ["chat.postMessage", "#deploys", undefined, `Ship to staging? (${from})`],
     ["chat.update", "C0123", "1.1", `Approved by ada@example.com: Ship to staging? (${from})`],

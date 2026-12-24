@@ -23,6 +23,7 @@ test("a failed run's page says what failed, where and why, and what it reused", 
   const view = runView("run-1", failedRun("lint", "retitle", typeError), started + 60_000);
   assert.deepEqual([view.state, view.title, view.repo, view.branch, view.commit], ["failed", "lint failed", "app", "retitle", commit]);
   assert.deepEqual(view.errors, [{ steps: ["lint"], where: "src/port.ts:1:14", message: "TS2322: Type 'string' is not assignable to type 'number'." }], "neither the host's command nor JSON");
+  assert.deepEqual(view.lead, { name: "start the run", end: started + 2000 }, "until its first step");
   const { build, lint } = Object.fromEntries(view.steps.map(step => [step.id, step]));
   assert.deepEqual([build?.status, build?.why, build?.commit], ["reused", "nothing it read changed since", "54d58de0650b6"]);
   assert.deepEqual([lint?.status, lint?.output?.[0], lint?.command], ["failed", "$ pnpm lint", "ci run lint"]);

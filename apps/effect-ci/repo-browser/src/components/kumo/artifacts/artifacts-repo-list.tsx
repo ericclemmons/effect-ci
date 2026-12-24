@@ -367,7 +367,7 @@ function RepoRow({ repo }: { repo: ArtifactsRepo }) {
         )}
       </span>
       <span
-        className="shrink-0 text-xs whitespace-nowrap text-kumo-subtle @max-[640px]/artifacts:hidden"
+        className={cn("shrink-0 text-xs whitespace-nowrap text-kumo-subtle @max-[640px]/artifacts:hidden", RepoStatus && "w-36")}
         suppressHydrationWarning
       >
         {repo.last_push_at

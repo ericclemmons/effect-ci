@@ -67,6 +67,8 @@ export interface RunView {
   readonly start?: number;
   /** Its end, or while it runs the time to draw it up to. */
   readonly until: number;
+  /** What the host did before the first step, and until when: from the run's own first event. */
+  readonly lead?: { readonly name: string; readonly end: number };
   readonly steps: ReadonlyArray<StepView>;
   readonly errors: ReadonlyArray<RunError>;
   readonly questions: ReadonlyArray<RunQuestion>;
@@ -166,6 +168,13 @@ const runError = (message: string): string => {
   return firstError(said) ?? said[0] ?? "The run failed.";
 };
 
+/** Before the first step, Cloudflare starts the run, and the host reads the plan (or makes one) and sees which steps run or are reused. */
+const leadOf = (events: ReadonlyArray<RunEvent>, start: number, end: number): RunView["lead"] => {
+  if (end - start < 100) return undefined;
+  const planned = events.some(({ stepName, timestamp = Infinity }) => timestamp <= end && typeof stepName === "string" && /"(?:project workflow|planned checks)"/.test(stepName));
+  return { name: planned ? "start the run, plan" : "start the run", end };
+};
+
 /** `now` ends what still runs. `origin` is the host's own address. */
 export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number, origin = "https://host.invalid"): RunView => {
   const folded = new RunSteps(), ends = new Map<string, CheckEnd>(), questions = new Map<string, RunQuestion>();
@@ -200,6 +209,7 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
   const nodes = (last?.output as { readonly nodes?: ReadonlyArray<{ readonly id?: unknown; readonly status?: unknown; readonly optional?: unknown; readonly replacedBy?: { readonly commit?: string } }> } | undefined)?.nodes ?? [];
   const names = failed.length ? failed.map(({ id }) => id)
     : nodes.flatMap(({ id, status, optional, replacedBy }) => optional !== true && !replacedBy && /^(?:errored|failed|terminated)$/.test(String(status)) ? [String(id)] : []);
+  const first = Math.min(until, ...steps.flatMap(step => step.start ?? [])), lead = start === undefined ? undefined : leadOf(events, start, first);
   const newer = last?.type === "workflow_errored" ? supersededBy(last.error?.message)
     : nodes.find(node => node.replacedBy)?.replacedBy?.commit;
   const broke = last?.type === "workflow_errored" && !newer;
@@ -219,7 +229,7 @@ export const runView = (id: string, events: ReadonlyArray<RunEvent>, now: number
   const queue = (params.queue as { readonly base?: unknown } | undefined)?.base, ref = text(params.ref);
   const branch = text(queue) ?? ref?.replace(/^refs\/heads\//, ""), repo = /\/([^/]+?)(?:\.git)?$/.exec(text(params.repository) ?? "")?.[1], commit = text(params.revision);
   return { state, title, over, live: events.length > 0 && !over && !waits, ...(repo ? { repo } : {}), ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), ...(text(queue) ? { queue: true } : {}), ...(newer ? { newer } : {}),
-    ...(start === undefined ? {} : { start }), until, steps, errors: together(errors), questions: [...questions.values()] };
+    ...(start === undefined ? {} : { start }), until, ...(lead ? { lead } : {}), steps, errors: together(errors), questions: [...questions.values()] };
 };
 
 /** The command that answers a question, as a push prints it (`questionCode` in packages/ci/src/internal.ts). */
