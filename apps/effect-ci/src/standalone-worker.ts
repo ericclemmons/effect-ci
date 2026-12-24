@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import type * as CI from "@effect-ci/ci";
 import { operatorRemote } from "./remote-identity.ts";
 import { checkEndStep, gitEndpoint, isGitRoute, retryInternal } from "./git-endpoint.ts";
-import { signedInPerson, verifyGitSignIn } from "./git-auth.ts";
+import { accessIdentity, verifyGitSignIn } from "./git-auth.ts";
 import type { OidcEnvironment } from "./oidc-repositories.ts";
 import * as GitHubCloudflare from "@effect-ci/github-cloudflare";
 import * as CIInternal from "@effect-ci/ci/internal";
@@ -310,16 +310,16 @@ async function route(request: Request, environment: Environment, context: Execut
       return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
-    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, await signedInPerson(request, environment));
-    // An answer to a run's question is a person's own: a service token or the API token (CI, an agent) may look, not answer.
+    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person);
+    // An answer to a run's question. The page's buttons are for a person. `ci approve` may also pass on a person's yes with
+    // an agent's token, and the record says that: only a token Access signed names somebody, never a header.
     if (isAnswerRequest(request, path)) {
-      const person = await signedInPerson(request, environment);
-      if (!person) return new Response("Only a person who signs in to this host can answer: ask them to.\n", { status: 403 });
-      const headers = new Headers(request.headers);
-      // Whoever the signed token names, never who a header says.
-      headers.set("cf-access-authenticated-user-email", person);
-      headers.delete("authorization");
-      return operatorRemote(new Request(request, { headers }), environment, forward, async () => true);
+      const who = await accessIdentity(request, environment), headers = new Headers(request.headers);
+      // A browser says where a request comes from; no page can leave that out.
+      if (!who?.person && request.headers.has("sec-fetch-site")) return new Response("Only a person who signs in to this host can answer here.\n", { status: 403 });
+      headers.delete("cf-access-authenticated-user-email");
+      if (who || access) headers.set("cf-access-authenticated-user-email", who?.person ?? (who ? "an agent token" : "somebody signed in through Access"));
+      return operatorRemote(new Request(request, { headers }), environment, forward, async () => access || who !== undefined);
     }
     if (path === "/capabilities" || path === "/runs" || path.startsWith("/runs/")) return operatorRemote(request, environment, forward, verify);
     // The images runs built (CI.image), with when a run last used each.

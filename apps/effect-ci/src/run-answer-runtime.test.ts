@@ -32,8 +32,8 @@ test("a run's page answers its questions for a person who signed in, once each, 
       assert.ok(!done, text);
     }
   };
-  const answer = async (url: string, decision: string, who: Record<string, string>) => {
-    const response = await runtime.dispatchFetch(url, { method: "POST", body: JSON.stringify({ decision }), headers: { ...who, origin: host, "sec-fetch-site": "same-origin", "content-type": "application/json" } });
+  const answer = async (url: string, decision: string, who: Record<string, string>, from: Record<string, string> = { "sec-fetch-site": "same-origin" }) => {
+    const response = await runtime.dispatchFetch(url, { method: "POST", body: JSON.stringify({ decision }), headers: { ...who, ...from, origin: host, "content-type": "application/json" } });
     return [response.status, (await response.text()).trim()];
   };
   const [staging] = (await view(({ questions }) => questions.length === 1)).questions;
@@ -46,5 +46,13 @@ test("a run's page answers its questions for a person who signed in, once each, 
   assert.equal((await answer(second.questions[1]!.url, "rejected", grace))[0], 200);
   const ended = await view(({ over }) => over);
   assert.deepEqual(ended.questions.map(({ answer }) => answer), ["Approved by ada@example.com", "Rejected by grace@example.com"]);
+  // An agent passes on a yes with `ci approve`: the run says that, and never a person's name.
+  await (await runtime.dispatchFetch(`${host}/start/run-2`)).text();
+  const forged = { ...service, "cf-access-authenticated-user-email": "ada@example.com" };
+  const other = (url: string) => url.replace("run-1", "run-2");
+  assert.equal((await answer(other(staging!.url), "approved", forged, {}))[0], 200);
+  assert.deepEqual(await answer(other(second.questions[1]!.url), "approved", { "x-access": "1", "cf-access-authenticated-user-email": "ada@example.com" }), [403, "Only a person who signs in to this host can answer here."]);
+  assert.equal((await answer(other(second.questions[1]!.url), "approved", { "x-access": "1", "cf-access-authenticated-user-email": "ada@example.com" }, {}))[0], 200);
+  assert.deepEqual((await (await runtime.dispatchFetch(`${host}/output/run-2`)).json() as { output: unknown }).output, { answers: ["approved by an agent token", "approved by somebody signed in through Access"] });
   assert.deepEqual((await (await runtime.dispatchFetch(`${host}/output/run-1`)).json() as { output: unknown }).output, { answers: ["approved by ada@example.com", "rejected by grace@example.com"] });
 });

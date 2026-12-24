@@ -339,10 +339,9 @@ export const sendDecision = async (route: URL, decision: CI.ApprovalDecision, op
   const response = await (options.fetch ?? fetch)(route, { method: "POST", headers, body: JSON.stringify({ decision }),
     redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
   // A late answer (409): the host says why, such as a run that already ended.
-  const said = response?.status === 409 || response?.status === 403 ? (await response.text().catch(() => "")).trim() : ""
+  const late = response?.status === 409 ? (await response.text().catch(() => "")).trim() : ""
   await response?.body?.cancel().catch(() => {})
-  // Only a person may answer (403): the host says so.
-  return { ok: response?.ok ?? false, late: response?.status === 409 ? said : "", status: response?.status === 403 && said ? said : response?.status ?? "no response" }
+  return { ok: response?.ok ?? false, late, status: response?.status ?? "no response" }
 }
 
 /** A local run's prompt: shown like `ci push` shows a hosted request. */

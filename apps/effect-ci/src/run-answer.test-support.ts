@@ -35,8 +35,8 @@ const worker = `
     const { pathname } = new URL(request.url);
     if (pathname.startsWith("/start/")) { await context.exports.EffectCIWorkflow.create({ id: pathname.slice(7), params: { repository: "https://artifacts.invalid/git/ns/app.git", ref: "refs/heads/release", revision: "${commit}" } }); return new Response(); }
     if (pathname.startsWith("/output/")) return Response.json(await (await context.exports.EffectCIWorkflow.get(pathname.slice(8))).status());
-    // On a host without Access in front there is no \`access\`, whatever a header says.
-    const access = request.headers.has("cf-access-jwt-assertion") ? { aud: env.EFFECT_CI_ACCESS_AUD } : undefined;
+    // On a host without Access in front there is no \`access\`, whatever a header says. \`x-access\`: it is, but sends no token along.
+    const access = request.headers.has("cf-access-jwt-assertion") || request.headers.has("x-access") ? { aud: env.EFFECT_CI_ACCESS_AUD } : undefined;
     return host.fetch(request, env, { access, exports: context.exports, waitUntil: work => context.waitUntil(work), passThroughOnException() {} });
   } };`;
 

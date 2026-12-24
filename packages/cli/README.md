@@ -550,8 +550,8 @@ answers another question. `ci approve` alone answers nothing, and lists the comm
 that `HEAD` waits on.
 
 On your own host, the run's page at `/runs/<run>` asks the question too, with **Approve** and **Reject**, and then says who
-answered. Only a person counts there and for `ci approve`: somebody whose own sign-in Cloudflare Access verified. A service
-token, such as an agent's or a CI job's, may read the run but not answer it.
+answered. The buttons are for a person whose own sign-in Cloudflare Access verified. An agent that passes on a yes with the
+host's agent token uses `ci approve`, and the run says so: `Approved by an agent token`.
 
 Without the CLI, the link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.

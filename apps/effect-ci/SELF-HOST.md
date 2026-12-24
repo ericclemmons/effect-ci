@@ -459,8 +459,7 @@ ci --env-file ~/.config/effect-ci/<worker>.env push --format=json
 ```
 
 With `--format=json`, a run waiting for approval writes the request and its
-approval URL to stderr and keeps waiting. A person answers it, on the run's page or with
-`ci approve` and their own sign-in: the host refuses an answer from a service token.
+approval URL to stderr and keeps waiting; answer it from a signed-in session.
 
 `--env-file` loads host settings for `push`, `merge`, `doctor` and `oidc`. `effect-ci run`
 always runs where you invoke it and needs none. The file holds `EFFECT_CI_REMOTE_URL`, `CF_ACCESS_CLIENT_ID` and

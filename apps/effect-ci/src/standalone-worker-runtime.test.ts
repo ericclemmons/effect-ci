@@ -94,14 +94,14 @@ test(
         assert.equal(missing.status, 404, path);
         assert.equal(await missing.text(), "No such run\n", path);
       }
-      // Only a person answers a run's question, from the host's own page: the token Access signed says who.
+      // Only a person answers from the run's page: the token Access signed says who.
       const ada = await accessToken({ email: "ada@example.com" });
       const answer = async (headers: Record<string, string>) => {
         const response = await request("/runs/no-such-run/approvals/deploy", { method: "POST", body: JSON.stringify({ decision: "approved" }),
           headers: { origin: "https://acme.invalid", "content-type": "application/json", ...headers } });
         return [response.status, (await response.text()).trim()];
       };
-      const nobody = [403, "Only a person who signs in to this host can answer: ask them to."];
+      const browser = { "sec-fetch-site": "same-origin" }, nobody = [403, "Only a person who signs in to this host can answer here."];
       for (const [who, headers] of Object.entries({
         "only a header": { "cf-access-authenticated-user-email": "ada@example.com" },
         "the API token": { ...authenticated.headers, "cf-access-authenticated-user-email": "ada@example.com" },
@@ -109,13 +109,17 @@ test(
         "another team's key": { "cf-access-jwt-assertion": await accessToken({ email: "ada@example.com" }, { key: stranger.privateKey }) },
         "another application": { "cf-access-jwt-assertion": await accessToken({ email: "ada@example.com" }, { aud: "b".repeat(64) }) },
         "an expired sign-in": { "cf-access-jwt-assertion": await accessToken({ email: "ada@example.com" }, { exp: Math.floor(Date.now() / 1000) - 60 }) },
-      })) assert.deepEqual(await answer(headers), nobody, who);
+      })) assert.deepEqual(await answer({ ...headers, ...browser }), nobody, who);
       const refused = [401, "Unauthorized"], signedIn = { "cf-access-jwt-assertion": ada };
       assert.deepEqual(await answer({ ...signedIn, origin: "https://evil.example" }), refused);
       assert.deepEqual(await answer({ ...signedIn, "sec-fetch-site": "cross-site" }), refused);
       assert.deepEqual(await answer({ ...signedIn, "content-type": "application/x-www-form-urlencoded" }), refused);
       assert.equal((await request("/runs/no-such-run/approvals/deploy", { headers: signedIn })).status, 401, "a GET never answers");
-      assert.deepEqual(await answer(signedIn), [404, "No such run"], "a person's answer reaches the run");
+      assert.deepEqual(await answer({ ...signedIn, ...browser }), [404, "No such run"], "a person's answer reaches the run");
+      // `ci approve` passes on a yes with an agent's token too.
+      assert.deepEqual(await answer({ "cf-access-jwt-assertion": await accessToken({ common_name: "ci.access", sub: "" }) }), [404, "No such run"]);
+      assert.deepEqual(await answer({ "cf-access-jwt-assertion": await accessToken({ email: "ada@example.com" }, { key: stranger.privateKey }) }), refused);
+      assert.deepEqual(await answer({ "cf-access-authenticated-user-email": "ada@example.com" }), refused);
       // The signed-in homepage: JSON for agents, HTML for browsers, nothing without auth.
       assert.equal((await request("/")).status, 401);
       const home = await request("/", { headers: { ...authenticated.headers, accept: "application/json" } });
