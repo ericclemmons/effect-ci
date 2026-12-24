@@ -383,6 +383,9 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
+/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own. */
+const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
+
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
  * manager reads: the trace does. */
@@ -413,6 +416,8 @@ const traceInstall = [
   "    if [ $c -ge 127 ]; then echo \"the install ended with $c while it was traced: not run again, as something it started may still run\" >&2; return $c; fi",
   // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
   "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
+  // From nothing: pnpm keeps a package file it finds here, also one the failed try only half copied, and then passes.
+  `    ${dropInstalled} || :`,
   "  fi",
   // Nothing it left may live on beside the check, whose record of what it read it could change.
   "  if [ -d /proc/self ] && [ -x /usr/local/bin/effect-ci-trace ] && /usr/local/bin/effect-ci-trace --untraced /bin/sh -c : 2>/dev/null; then",
@@ -467,9 +472,6 @@ export const installedNode = "/workspace/.effect-ci-installed-node";
 /** The CLI's own file that puts the project's Node.js in `projectNodeHome` (@effect-ci/ci's project-node-main.ts). */
 export const findProjectNode = `p="$(dirname "$(readlink -f "$(command -v effect-ci)")")/project-node-main.js"`;
 export const useProjectNode = `if [ -d ${projectNodeHome}/current ]; then PATH="${projectNodeHome}/current/bin:$PATH"; export PATH; fi`;
-
-/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own. */
-const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
 
 /** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
  * already here that another Node.js installed go: their native addons may not load in this one. */
