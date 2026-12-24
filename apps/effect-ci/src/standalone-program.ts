@@ -611,6 +611,8 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     for (const other of byId.get(id)?.dependencies ?? []) if (!all.has(other)) { all.add(other); used(other, all); }
     return [...all];
   };
+  /** `runs`, and what undoes them in the same Container when it fails. */
+  const withUndo = (runs: ReadonlyArray<string>) => [...runs, ...[...byId.values()].filter(({ rollbackFor }) => rollbackFor && runs.includes(rollbackFor)).flatMap(({ id }) => used(id))];
   const checkOf = ({ id, after, runs, recovers, looks, needs, answers, asks, opens }: CIInternal.PlanChecks["checks"][number]): PlannedCheck => ({
     // By its id, the CLI finds what it needs in the workflow too.
     target: needs ? id : targetOf(id) ?? id, ...(targetOf(id) && !needs ? {} : { byId: true as const, ...([id, ...needs ?? []].every(each => targetOf(each) || byId.get(each)?.loaded) ? { loaded: true as const } : {}) }), id, stepId: hostStep(id), after: after.map(hostStep), ...questionOf(runs), ...(recovers ? { recovers } : {}), ...(looks ? { looks } : {}), ...(needs ? { needs } : {}),
@@ -619,7 +621,7 @@ export const splitPlan = (planned: unknown, event?: CI.Event): NextChecks | Whol
     ...(runs.some((node: string) => byId.get(node)?.commands?.some(command => command?.trace === false)) ? { untraced: true as const } : {}),
     ...(runs.some((node: string) => byId.get(node)?.condition) ? { conditional: true as const } : {}),
     ...(answers ? { answers } : {}), ...(asks ? { asks } : {}), ...alwaysIn(id, runs, asks), secrets: declaredSecrets(byId, runs),
-    ...(largestContainer(byId, runs) ? { container: largestContainer(byId, runs)! } : {}),
+    ...(largestContainer(byId, withUndo(runs)) ? { container: largestContainer(byId, withUndo(runs))! } : {}),
     ...(!needs && !asks ? keptWork(id, runs) : {}), ...(opens && keptWork(opens, used(opens)).work ? { brings: checkOf({ id: opens, after: [], runs: used(opens) }) } : {}) });
   const checks = next.map(checkOf);
   const asking = new Set(next.filter(({ runs }) => runs.some((node: string) => byId.get(node)?.approvals?.length || byId.get(node)?.kind === "approval")).map(({ id }) => hostStep(id)));
@@ -684,6 +686,14 @@ const quoted = (names: ReadonlyArray<string>) => names.map(name => `"${name}"`).
 /** Another version made the plan: running it whole would be a guess. */
 export const unreadablePlan = (planned: unknown, event?: CI.Event): PlanFailed | undefined => splitPlan(planned, event) ? undefined
   : new PlanFailed({ message: "no check ran: this host can't read the workflow's plan. Update the host: ci setup" });
+/** A workflow that runs whole does so in one Container, started before ci.ts was read: a size in it would be ignored. */
+export const sizeLost = (planned: unknown, defaultMib = 4096): PlanFailed | undefined => {
+  const nodes = (planned as { readonly plan?: { readonly plan?: { readonly nodes?: ReadonlyArray<PlanNodeShape> } } } | undefined)?.plan?.plan?.nodes ?? [];
+  const byId = new Map(nodes.map(node => [node.id, node])), sizeOf = (id: string) => largestContainer(byId, [id])?.memory;
+  const lost = nodes.map(({ id }) => id).find(id => { const size = sizeOf(id); return size !== undefined && CIInternal.memoryMib(size) > defaultMib; });
+  return lost === undefined ? undefined : new PlanFailed({ message: `no check ran: step ${lost} asks for ${sizeOf(lost)!}, but this workflow's steps can't run as checks of their own, so all of it would run in one Container with ${defaultMib / 1024} GiB. ` +
+    "That happens when ci.ts has code around a step that only a run can answer. Move that code into a step, or leave CI.container out" });
+};
 /** The project can't be planned: nothing of it ran, so nothing of it passed. */
 export class PlanFailed extends Data.TaggedError("PlanFailed")<{ readonly message: string }> {}
 const planFailed = (why: string, versions?: CliVersions) => new PlanFailed({ message: `ci.ts couldn't be planned, so no check ran: ${why}${versions ? `\n${versionsText(versions)}` : ""}` });
@@ -775,6 +785,8 @@ export interface StandaloneOptions {
   readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** The memory of a Container no step asked a size for. */
+  readonly memoryMib?: number;
   /** The host signs no receipt for what this run proves, so nobody reads what its checks report. */
   readonly unsigned?: boolean;
   /** Deletes an approval checkpoint once its run no longer needs it. Undefined: the
@@ -1180,6 +1192,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       if (!next || !("checks" in next)) {
         const unreadable = unreadablePlan(isolated.planned, options.event);
         if (unreadable) return yield* unreadable;
+        const lost = sizeLost(isolated.planned, options.memoryMib);
+        if (lost) return yield* lost;
         // What comes next isn't known ahead, or there are no checks: it runs whole, with nothing left to plan. Each command
         // gets only the secrets its own step declares (packages/ci/SECRET.md).
         yield* Effect.logInfo("planned with no Container: no check runs by itself, so the whole workflow runs here");
@@ -1238,6 +1252,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       }
       const unreadable = unreadablePlan(plan, options.event);
       if (unreadable) return yield* unreadable;
+      const lost = sizeLost(plan, options.memoryMib);
+      if (lost) return yield* lost;
     }
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
     return skipped;

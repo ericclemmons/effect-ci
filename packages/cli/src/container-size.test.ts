@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test, { type TestContext } from "node:test"
 import * as CIInternal from "@effect-ci/ci/internal"
-import { splitPlan, type NextChecks } from "../../../apps/effect-ci/src/standalone-program.ts"
+import { sizeLost, splitPlan, type NextChecks } from "../../../apps/effect-ci/src/standalone-program.ts"
 
 const cli = fileURLToPath(new URL("./hosted.ts", import.meta.url))
 const folder = (t: TestContext) => {
@@ -22,14 +22,16 @@ const project = (t: TestContext, code: string, root = folder(t)) => {
   writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from "effect-ci"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as fs from "node:fs"
 const big = Effect.provide(CI.container({ memory: "8 GiB" })), small = Effect.provide(CI.container({ memory: "2 GiB" }))
 const say = (what) => Effect.flatMap(CI.workspace, (workspace) => workspace.exec("echo said-" + what))
 const a = CI.step("a", () => say("a")), b = CI.step("b", () => say("b")), undo = CI.step("undo", () => say("undo"))
 const push = CI.Condition.event("Push")
 ${code}`)
-  return (args: ReadonlyArray<string>, event = "push", host = true) => {
+  return (args: ReadonlyArray<string>, event = "push", host = true, mib?: number) => {
+    rmSync(join(root, "made"), { force: true })
     const { stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH!, HOME: root, CI: "true", NODE_NO_WARNINGS: "1", EFFECT_CI_NO_LOCAL: "1",
-      EFFECT_CI_EVENT: event, GITHUB_REF: "refs/heads/main", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_FAILED_CHECKS: "[]" } : {}) } as unknown as NodeJS.ProcessEnv })
+      EFFECT_CI_EVENT: event, GITHUB_REF: "refs/heads/main", ...(host ? { EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_HOSTED_APPROVALS: "1", EFFECT_CI_FAILED_CHECKS: "[]" } : {}), ...(mib ? { [CIInternal.containerMemoryName]: `${mib}` } : {}) } as unknown as NodeJS.ProcessEnv })
     return stdout + stderr
   }
 }
@@ -50,6 +52,7 @@ const cases: Readonly<Record<string, readonly [code: string, sizes: Readonly<Rec
   "a step inside another, which share a Container: the largest": [`const c = CI.step("c", function* () { yield* a.pipe(big); yield* say("c") })\n${onPush("c.pipe(small)")}`, { c: "8 GiB" }],
   "two that ask for one step: no conflict, the largest": [`const c = CI.step("c", function* () { yield* a.pipe(small); yield* say("c") }), d = CI.step("d", function* () { yield* a.pipe(big); yield* say("d") })\n${onPush("CI.all([c, d])")}`, { c: "8 GiB", d: "8 GiB" }],
   "a step that shares one with others: theirs stay as they are": [`const c = CI.step("c", function* () { yield* a; yield* say("c") }), d = CI.step("d", function* () { yield* a; yield* say("d") })\n${onPush("CI.all([c.pipe(big), d])")}`, { c: "8 GiB", d: undefined }],
+  "what undoes it, in its own code: they share a Container": [`const back = CI.step("back", () => say("back").pipe(big))\n${onPush("CI.all([a.pipe(CI.rollback(back)), b])")}`, { a: "8 GiB", b: undefined }],
   "beside another layer": [onPush("a.pipe(Effect.provide(Layer.mergeAll(CI.container({ memory: '8 GiB' }), Layer.empty)))"), { a: "8 GiB" }],
   "more than a host has: the most": [onPush("a.pipe(Effect.provide(CI.container({ memory: '64 GiB' })))"), { a: "12 GiB" }],
 }
@@ -84,4 +87,45 @@ test("a size that couldn't count stops the plan", (t) => {
     [onPush("CI.when(Effect.provide(a, CI.container({ memory: '8 GiB' })), push)"), /CI\.when expects a CI action or step/],
     [onPush("a.pipe(Effect.provide(CI.container({ memory: 'lots' })))"), /memory must look like/],
   ] as const) assert.match(project(t, code)(["plan", "--format=json"]), sentence)
+})
+
+/** Each check as the host runs it, in a Container of the size the plan gave it. */
+const hosted = (ci: ReturnType<typeof project>) => checksOf(ci).map(({ stepId, needs, container }) =>
+  ci(["run", `--step=${stepId}`, ...(needs ?? []).map((id) => `--needs=${id}`), "--loaded", "--force", "--format=text"], "push", true, container ? CIInternal.memoryMib(container.memory) : 4096)).join("\n")
+
+test("a size the plan can't see stops the step, whose Container has started", (t) => {
+  for (const then of ['yield* a.pipe(big); yield* say("c")', 'yield* say("heavy").pipe(big)']) {
+    const text = hosted(project(t, `const c = CI.step("c", function* () { yield* (yield* CI.workspace).exec("touch made"); if (fs.existsSync("made")) { ${then} } })\n${onPush("CI.all([c, b])")}`))
+    assert.match(text, /Step [ac] asks for 8 GiB, but its Container started with 4 GiB: .*Put CI\.container around the step the workflow asks for/)
+    assert.doesNotMatch(text, /said-(a|c|heavy)$/m)
+    assert.match(text, /said-b/)
+  }
+})
+
+test("a size the plan has never stops a check", (t) => {
+  for (const code of [...Object.values(cases).map(([code]) => code),
+    // Each is asked for in another check too: one that waits for it, uses it, or undoes it.
+    onPush("Effect.gen(function* () { yield* a.pipe(big); yield* b })"),
+    `const c = CI.step("c", () => Effect.gen(function* () { yield* a; yield* say("c-" + (yield* Stage)) }))\nimport * as Context from "effect/Context"\nconst Stage = Context.Reference("Stage", { defaultValue: () => "x" })\n${onPush('Effect.gen(function* () { yield* a.pipe(big); yield* c.pipe(Effect.provideService(Stage, "y")) })')}`,
+    `const back = CI.step("back", () => say("back").pipe(big)), late = CI.step("late", () => Effect.flatMap(CI.workspace, (w) => w.exec("exit 1")))\n${onPush("Effect.gen(function* () { yield* a.pipe(CI.rollback(back)); yield* late })")}`, onPush("CI.all([a.pipe(CI.optional), CI.always(b.pipe(big))])")]) {
+    const text = hosted(project(t, code))
+    assert.doesNotMatch(text, /asks for|started without/, code)
+    assert.match(text, /said-/)
+  }
+})
+
+test("too little memory never keeps a step from being undone", (t) => {
+  const ci = project(t, `const back = CI.step("back", function* () { yield* (yield* CI.workspace).exec("touch made"); if (fs.existsSync("made")) yield* say("back").pipe(big) })
+const dep = CI.step("dep", function* () { yield* a.pipe(CI.rollback(back)); yield* (yield* CI.workspace).exec("exit 1") })
+${onPush("CI.all([dep, b])")}`)
+  assert.match(hosted(ci), /said-back[^]*Step .* asks for 8 GiB and undoes what failed in a Container with 4 GiB|Step .* asks for 8 GiB and undoes what failed in a Container with 4 GiB[^]*said-back/)
+})
+
+test("a workflow that runs whole, in one Container: nothing runs, and it says why", (t) => {
+  const planned = (code: string) => ({ plan: JSON.parse(project(t, code)(["plan", "--format=json"])) as unknown })
+  const whole = planned(onPush('CI.always(a.pipe(Effect.andThen(say("extra")), big))'))
+  assert.equal(splitPlan(whole) !== undefined && "checks" in splitPlan(whole)!, false)
+  assert.match(sizeLost(whole)!.message, /step a asks for 8 GiB, but .* one Container with 4 GiB/)
+  assert.equal(sizeLost(whole, 12288), undefined)
+  assert.equal(sizeLost(planned(onPush('CI.always(a.pipe(Effect.andThen(say("extra")), small))'))), undefined)
 })

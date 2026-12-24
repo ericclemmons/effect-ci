@@ -829,7 +829,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
       },
       // The host runs each check: it plans the project in a Container, then forks each check.
       // An unchanged check, by what it read, starts no Container at all.
-      { containers: runContainers(environment as unknown as Environment),
+      { containers: runContainers(environment as unknown as Environment), memoryMib: Cloudflare.instanceMemoryMib(instance(environment as unknown as Environment)),
         ...(signsReceipts(parameters) ? {} : { unsigned: true }),
         ...projectEvent(parameters),
         releaseCheckpoint: handle => besideTheEnd(parameters, releaseSnapshot(environment as unknown as Environment, exports, instanceId, handle)

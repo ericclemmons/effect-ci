@@ -424,6 +424,8 @@ export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unkno
 
 /** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
 export const callsName = "EFFECT_CI_CALLS"
+/** The memory the Container of a host's check started with, in MiB. The host only says it to its CLI: it is no input of a check. */
+export const containerMemoryName = "EFFECT_CI_CONTAINER_MIB"
 /** What a host's CLI says when it has to look at the checkout under its own trace (folder-look.ts). Tests fail on it. */
 export const noHelper = "effect-ci: folder-look-main.js is missing beside the CLI, so this check counts every file as read and runs again after any change. Install effect-ci again"
 /** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */

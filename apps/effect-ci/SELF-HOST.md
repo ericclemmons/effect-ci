@@ -310,7 +310,8 @@ export const test = CI.step("test", function* () {
 }).pipe(Effect.provide(CI.container({ memory: "8 GiB" })))
 ```
 
-The innermost size counts, from 1 to 12 GiB. Steps that share a container get the largest. A command killed for memory (exit 137), or a container that dies
+The innermost size counts, from 1 to 12 GiB. Steps that share a container get the largest. A size a host
+can't give, such as one ci.ts only comes to after a command, stops the step and says so. A command killed for memory (exit 137), or a container that dies
 without a result, fails the check with a message to give it more. The host does
 not retry it.
 

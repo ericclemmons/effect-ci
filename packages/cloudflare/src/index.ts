@@ -1145,7 +1145,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       return notes && text && !text.endsWith("\n") ? `${text}\n${notes}` : text + notes
     }
     const argv = [...this.processCommand(command, cwd, options)]
-    const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
+    // The CLI stops a step that asks for more memory than its Container has.
+    const says = command.some(text => text.includes("EFFECT_CI_HOST_WORKSPACE=1") && text.includes("$r run")) ? { [CIInternal.containerMemoryName]: String(instanceMemoryMib(options.instance ?? defaultInstance)) } : undefined
+    const execOptions = cwd || environment || says || options.user ? { ...(cwd ? { cwd } : {}), ...(environment || says ? { env: { ...environment, ...says } } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
     if (checkCapture) {
       this.checkCapture = undefined

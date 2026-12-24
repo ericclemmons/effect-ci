@@ -41,7 +41,7 @@ import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
+  memoryMib, containerMemoryName, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -481,7 +481,7 @@ export interface RuntimeShape {
   /** The executor starts the steps' Containers itself. */
   readonly sizesContainers: boolean
   /** The size of each step's Container: the largest it was asked for with. `started`: a host started it. */
-  readonly sizes: { readonly asked: Map<string, ContainerSize>; readonly started: Map<string, ContainerSize | undefined> }
+  readonly sizes: { readonly asked: Map<string, ContainerSize>; readonly started: Map<string, ContainerSize | undefined>; undoing?: true }
   /** The fields of the event the workflow's own code used so far. */
   readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
@@ -2422,14 +2422,23 @@ const Container = Context.Reference<ContainerSize | undefined>("@effect-ci/Conta
 
 const containerLayers = new WeakSet<object>()
 
+/** On a host, `size` counts only where the plan saw it: the Container of this check runs already. */
+const enough = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => {
+  const has = Number(EventInputs.startedWith()[containerMemoryName])
+  if (!size || !has || memoryMib(size.memory) <= has) return Effect.void
+  // Undone with too little memory is better than not undone.
+  if (runtime.sizes.undoing) return Effect.logWarning(`Step ${id} asks for ${size.memory} and undoes what failed in a Container with ${has / 1024} GiB`)
+  return Effect.fail(new WorkflowPlanError(`Step ${id} asks for ${size.memory}, but its Container started with ${has / 1024} GiB: ci.ts only came to that size after a command, or by what one said. Put CI.container around the step the workflow asks for`))
+}
+
 /** Step `id` runs in a Container of this size at least: one runs it whoever asks for it. */
 const sized = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => Effect.suspend(() => {
   const { asked, started } = runtime.sizes, before = asked.get(id)
   if (!size || (before && memoryMib(before.memory) >= memoryMib(size.memory))) return Effect.void
   asked.set(id, size)
   // A plan told a host. Where none did, the first one that asks for the step decided.
-  return runtime.mode === "execute" && runtime.sizesContainers && started.has(id)
-    ? Effect.fail(new WorkflowPlanError(`The Container of step ${id} started without its ${size.memory}. Provide CI.container where the step is first asked for`)) : Effect.void
+  if (runtime.mode !== "execute" || !started.has(id)) return Effect.void
+  return runtime.sizesContainers ? Effect.fail(new WorkflowPlanError(`The Container of step ${id} started without its ${size.memory}. Provide CI.container where the step is first asked for`)) : enough(runtime, id, size)
 })
 
 /**
@@ -3623,7 +3632,7 @@ const makeRuntime = (
               }),
             )
           : body
-        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return reusableBody })
+        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return mode === "execute" ? Effect.andThen(enough(runtime, id, runtime.sizes.asked.get(id)), reusableBody) : reusableBody })
 
         const execution = mode === "execute" && definition.concurrency
           ? coordinator
@@ -3889,6 +3898,7 @@ const makeRuntime = (
           ),
         ]
         const failures: Array<unknown> = []
+        runtime.sizes.undoing = true
 
         for (const rollback of rollbacks) {
           yield* runtime.registerRollback(

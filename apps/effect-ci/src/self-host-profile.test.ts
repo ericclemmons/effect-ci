@@ -1150,6 +1150,23 @@ test("a check asks for the most memory any step it runs asks for, prerequisites 
   assert.deepEqual(checks?.map(check => [check.target, check.container?.memory]), [["lint", "2 GiB"], ["test", "6 GiB"], ["docs", "12 GiB"]]);
 });
 
+test("a workflow that runs whole doesn't start with too little memory for one of its steps", async () => {
+  for (const [memory, runs] of [["8 GiB", false], ["4 GiB", true]] as const) {
+    const project = twoChecks();
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const run = (command: string) => Effect.gen(function* () { const source = yield* CI.Source; return yield* (yield* source.checkout()).exec(command) })
+const test = CI.step("test", () => run("echo tested"))
+export default CI.on({ Push: () => CI.always(test.pipe(Effect.andThen(run("echo extra")), Effect.provide(CI.container({ memory: "${memory}" })))) })\n`);
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+      if (runs) assert.equal(failure, undefined);
+      else assert.match(String(failure), /no check ran: step test asks for 8 GiB, but/);
+      assert.equal(commands.some(({ command }) => command.includes("$r run")), runs);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
+});
+
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {
   for (const targets of [["--help"], ["notes; echo unsafe"], ["notes", "notes"], Array(17).fill("notes")]) {
     assert.throws(() => standaloneProgram(".", targets), /Invalid project goals/);
