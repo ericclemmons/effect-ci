@@ -15,6 +15,15 @@ export const passed = ["PATH", "HOME", "VP_REMOTE_CACHE", "VP_REMOTE_CACHE_URL",
 /** What this process was given and hides from ci.ts (event-inputs.ts). Shared by every loaded copy of the SDK. */
 export const hiddenVariables: Map<string, string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/hiddenVariables")] ??= new Map()) as Map<string, string>
 
+/** What a `CI.always` step returned, where another run of a check may compare it: a plain value of a step that ran no
+ * command and used no other step. Else why not, for people. */
+export type Answer = { readonly value: unknown } | { readonly no: string }
+/** What a command read from outside isn't known, so nothing says that its step's answer stands for it. */
+export const askedByCommand = "runs a command, so its answer isn't compared"
+const answers = ((globalThis as { [key: symbol]: unknown })[Symbol.for("effect-ci/answers")] ??= { given: new Map(), found: new Map() }) as { readonly given: Map<string, unknown>; readonly found: Map<string, Answer> }
+/** What this run's host was answered already, by step, and what the steps answered here. Shared by every loaded copy of the SDK. */
+export const givenAnswer = answers.given, foundAnswers = answers.found
+
 /** A variable this process was given, hidden or not: how Effect CI reads its own. */
 export const givenVariable = (name: string): string | undefined => hiddenVariables.get(name) ?? process.env[name]
 

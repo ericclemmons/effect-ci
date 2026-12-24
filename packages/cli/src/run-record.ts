@@ -169,7 +169,7 @@ export const followRun = (command: string, forced: boolean) => {
         const started = silent && known?.queued !== undefined ? Math.max(known.queued, ...before.flatMap(other => statuses.get(other)?.ended ?? [])) : known?.started
         const time = known?.started === undefined && !node.codeRan || started === undefined ? {} : { startMs: since(started), durationMs: Math.max(0, Math.round((known?.ended ?? Date.now()) - started)) }
         const needs = before.length ? { needs: before } : {}
-        if (reusedStatuses.has(now) && !node.codeRan || now === "complete" && node.tasks && node.tasks.reused === node.tasks.total && !node.tasks.otherCommands) {
+        if (reusedStatuses.has(now) && !node.codeRan || CIInternal.toolReused(now, node.tasks)) {
           const last = earlier.flatMap(run => run.steps.filter(step => step.id === node.id).map(step => ({ run: run.id, step })))[0]
           const from = last?.step.status === "ran" ? { from: last.run, thenMs: last.step.durationMs } : last?.step.status === "reused" ? { from: last.step.from, thenMs: last.step.thenMs } : {}
           return [{ id: node.id, ...asks(node), status: "reused", why: { reason: node.kind === "approval" ? "previously-approved" : "inputs-unchanged" }, ...needs, ...(from.from === undefined ? {} : { from: from.from, ...(from.thenMs === undefined ? {} : { thenMs: from.thenMs }) }) }]

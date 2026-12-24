@@ -114,6 +114,7 @@ const { metafile } = await build({
     // Run by a host in its Containers.
     { in: join(packages, "cloudflare", "src", "check-reads-main.ts"), out: "check-reads-main" },
     { in: join(packages, "cloudflare", "src", "image-install-main.ts"), out: "image-install-main" },
+    { in: join(sdk, "folder-look-main.ts"), out: "folder-look-main" },
   ],
   absWorkingDir: here, outdir: dist, bundle: true, splitting: true, format: "esm", platform: "node", target: "node22.19",
   chunkNames: "chunks/[name]-[hash]", plugins: [external], logLevel: "warning", metafile: true,

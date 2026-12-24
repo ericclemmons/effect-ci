@@ -116,7 +116,9 @@ const examples: Readonly<Record<string, Example>> = {
     { what: "a task finds Git, and reads the README itself", edit: ["packages/web/package.json", "oxlint src", "oxlint src && git rev-parse --show-toplevel && grep -c Turborepo ../../README.md"], checks: ["turbo run lint test build"] },
     { what: "then a README change reruns it", edit: ["README.md", "", "\nTurborepo\n"], checks: ["turbo run lint test build"] }] },
   "node-npm": {},
-  "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" } },
+  "workers-deploy": { secrets: { CLOUDFLARE_API_TOKEN: "made-up-for-this-run" }, scripts: { deploy: "cf deploy --prebuilt --mode production --dry-run", smoke: "node --eval \"console.log('smoke test')\"" },
+    // The two: a plan, which a host keeps and this doesn't, and the question.
+    then: [{ what: "its build asks for updates first: with the same answer, only the question runs again", adds: { ".agents/ci.ts": readFileSync(new URL("../examples/workers-deploy/.agents/ci/content-updates.ts", import.meta.url), "utf8") }, checks: ["deploy"], empty: 2 }] },
   "supersede-by-inputs": { then: [{ what: "a change in a/ reruns only check-a", edit: ["a/input.txt", "", "changed\n"], checks: ["check-a"], settles: true }] },
   "approval-split": { asks: 2, then: [{ what: "another empty commit", asks: 0, empty: 0 }, { what: "a no stops the deploy", edit: ["README.md", "", "\n"], no: true, fails: true, neverPrints: "echo cf deploy" }, ...questions] },
   "rollback-compensation": { then: [{ what: "a failed deploy is rolled back", edit: [".agents", "echo deploy", "exit 1"], fails: true, prints: "echo rollback" }] },
@@ -149,6 +151,9 @@ for (const tool of ["npm", "npx", "pnpm"]) {
   // A script that runs it where it lies: a shim (pnpm on a GitHub runner) finds its files next to itself.
   if (found) { writeFileSync(join(bin, tool), `#!/bin/sh\nexec '${found}' "$@"\n`); chmodSync(join(bin, tool), 0o755) }
 }
+// A host's CLI has a helper beside it, which looks at the checkout for it.
+writeFileSync(join(bin, "effect-ci"), "#!/bin/sh\nexit 1\n"); chmodSync(join(bin, "effect-ci"), 0o755)
+writeFileSync(join(bin, "folder-look-main.js"), `import(${JSON.stringify(new URL("../packages/ci/src/folder-look-main.ts", import.meta.url).href)})`)
 const clean = { HOME: home, PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter), TMPDIR: tmpdir(), CI: "true",
   // A host runs its own CLI, not the one the project installs.
   EFFECT_CI_NO_LOCAL: "1",
@@ -239,7 +244,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           // On a Mac, pnpm runs macOS's xattr on what it puts in a new store, and nothing sees what that reads: this machine's store.
           .replaceAll(/ p?npm_config_store_dir=\S+/g, "")
         execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
-          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : 0, stdout, stderr }))
+          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr }))
       })
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
     }

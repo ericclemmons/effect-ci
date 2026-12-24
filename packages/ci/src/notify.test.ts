@@ -214,6 +214,35 @@ test("a Slack reply says how long its step worked, without the wait for an answe
   assert.deepEqual(texts.flatMap(text => text.split("\n")), ["✓ install · 31s", "✓ lint · cached", "✓ Ship it? · approved", "✓ deploy · 1m 7s", "✗ smoke &lt;all&gt; · 4s"])
 })
 
+test("Slack asked too often takes the run's message again, and one update it never takes doesn't end the rest", async () => {
+  const titles: Array<string> = [], original = globalThis.fetch
+  const refusals: Record<string, { times: number; after: string }> = { "lint · ▰": { times: 2, after: "0" }, "build · ▰▰": { times: 1, after: "60" } }
+  globalThis.fetch = async (_, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"))
+    const refused = Object.entries(refusals).find(([part, { times }]) => body.blocks && times > 0 && body.text.includes(part))?.[1]
+    if (refused) {
+      refused.times--
+      return new Response(JSON.stringify({ ok: false, error: "ratelimited" }), { status: 429, headers: { "retry-after": refused.after } })
+    }
+    if (body.blocks) titles.push(body.text)
+    return Response.json({ ok: true, channel: "C1", ts: "1" })
+  }
+  const at = { workflowId: "shop", timestamp: new Date(1765900000000).toISOString() }
+  const step = (stepId: string, status: "running" | "complete") => ({ type: "step.status" as const, stepId, status, optional: false, ...at })
+  try {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const notifiers = yield* makeNotifiers([Slack.layer({ channel: "#deploys" })], { resolve: () => Effect.succeed(Redacted.make("xoxb-test")) }, yield* Effect.scope,
+        {}, Effect.succeed([{ step: "lint" }, { step: "build" }, { step: "deploy" }]))
+      for (const event of [
+        { type: "workflow.started" as const, ...at }, step("lint", "running"), step("lint", "complete"), step("build", "running"), step("build", "complete"),
+        step("deploy", "running"), step("deploy", "complete"), { type: "workflow.completed" as const, conclusion: "success" as const, ...at },
+      ]) yield* notifiers.publish(event as RuntimeEvent)
+    })))
+  } finally { globalThis.fetch = original }
+  assert.deepEqual(titles, ["► shop · Preparing · ▱▱▱ 0/3", "► shop · lint · ▱▱▱ 0/3", "► shop · lint · ▰▱▱ 1/3", "► shop · build · ▰▱▱ 1/3",
+    "► shop · deploy · ▰▰▱ 2/3", "► shop · deploy · ▰▰▰ 3/3", "✓ shop · deploy · ▰▰▰ 3/3"])
+})
+
 test("Slack counts two questions of a run, not what this event skips, and names what failed", async () => {
   const work = (id: string, command = "true") => CI.step(id, function* () {
     const source = yield* CI.Source

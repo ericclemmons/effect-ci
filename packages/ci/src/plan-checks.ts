@@ -19,6 +19,10 @@ export interface PlanCheck {
   /** Steps the workflow asks for that no other Container runs: this one runs them, and fails when one of them does,
    * even where its own code goes on without them. */
   readonly needs?: ReadonlyArray<string>
+  /** `CI.always` steps it does first, whose answer is all they give it: each is a check of its own, `answers`, before this one. */
+  readonly asks?: ReadonlyArray<string>
+  /** It is one of those. */
+  readonly answers?: true
 }
 /** A check that failed: itself, or because something it needs did. `stuck`: it crashed, or never ended (cancelled, its
  * machine lost). No code goes on from that as from a failure, so to the code it stays open. */
@@ -217,3 +221,17 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   }),
     asked: [...whole.reached], passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}) }
 })
+
+/** `plan` with each of `questions` as a check of its own, before the checks that ask it first. */
+export const withQuestions = (plan: PlanChecks, questions: ReadonlyArray<string>, first: (check: string, id: string) => boolean): PlanChecks => {
+  const waits = (from: string, id: string, seen = new Set<string>()): boolean => from === id || (!seen.has(from) && !!seen.add(from) &&
+    (plan.checks.find((check) => check.id === from)?.after ?? []).some((other) => waits(other, id, seen)))
+  // One the workflow asks for only after the check stays a step of it.
+  const checks = plan.checks.map((check) => {
+    const asks = questions.filter((id) => id !== check.id && check.runs.includes(id) && first(check.id, id) && !waits(id, check.id))
+    return asks.length ? { ...check, asks, after: [...new Set([...check.after, ...asks])] } : check
+  })
+  const asked = questions.filter((id) => checks.some(({ asks }) => asks?.includes(id)))
+  return { ...plan, asked: [...new Set([...plan.asked, ...asked])], checks: [...asked.flatMap((id) => checks.some((check) => check.id === id) ? [] : [{ id, after: [], runs: [id], answers: true as const }]),
+    ...checks.map((check) => asked.includes(check.id) ? { ...check, answers: true as const } : check)] }
+}

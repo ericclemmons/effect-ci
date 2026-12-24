@@ -43,7 +43,7 @@ Its thread gets a reply as each step finishes, with its time:
 ✓ deploy · 12s
 ```
 
-Slack notifies nobody of a change to a message, so nothing rings when a question comes up.
+Slack may not notify anyone when a question comes up.
 
 `ci run` reads the number of steps from the text of `ci.ts`, so a message never runs a
 step's code. A step the text doesn't settle, such as one in a loop, counts when it starts.

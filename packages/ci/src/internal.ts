@@ -21,7 +21,7 @@ export const nameWorkflow = (workflow: Workflow<unknown>, id: string): void => {
   if (workflowRoutes.has(workflow) && !named.has(workflow)) { named.add(workflow); (workflow as { id: string }).id = id }
 }
 const named = new WeakSet<object>()
-export { before, commandPrinted, grantedSecrets, heldApproval, uncached, type HeldApproval } from "./uncached.ts"
+export { before, commandPrinted, givenAnswers, grantedSecrets, heldApproval, uncached, type HeldApproval } from "./uncached.ts"
 
 export { boundedCommandOutput, commandDiagnosticLimit, decodeCommandDiagnostics, encodeCommandDiagnostics, namesFailure, ownExitCode, plainText, unprefixed } from "./command-diagnostics.ts"
 export { makeRuntimeObservers } from "./observers.ts"
@@ -41,7 +41,7 @@ export { contextSources, imageInputs } from "./image-inputs.ts"
 export { turboGoals, turboProject, type TurboGoals, type TurboManifest } from "./turbo-graph.ts"
 export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
-export { givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
+export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
@@ -404,6 +404,8 @@ export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unkno
 
 /** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
 export const callsName = "EFFECT_CI_CALLS"
+/** What a host's CLI says when it has to look at the checkout under its own trace (folder-look.ts). Tests fail on it. */
+export const noHelper = "effect-ci: folder-look-main.js is missing beside the CLI, so this check counts every file as read and runs again after any change. Install effect-ci again"
 /** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */
 export type Why =
   /** The first is the one that decided. `fileCount`: how many changed, once the step's own record says so. */
@@ -436,6 +438,20 @@ export const recordWhy = (stepId: string, why: Why) => { calls.why?.(stepId, why
 export const recordNotKepts = (notKept: (stepId: string, reason: string) => void) => { calls.notKept = notKept }
 /** Why a step's pass isn't kept for the next run; "" when that isn't certain. */
 export const recordNotKept = (stepId: string, reason: string) => { calls.notKept?.(stepId, reason) }
+/** On a host a step gets this instead of the secret's value (apps/effect-ci/src/secret-proxy.ts `secretPlaceholder`). */
+const placeholderOf = (value: string): string | undefined => /^effect-ci-secret-(\w+)-end$/.exec(value)?.[1]
+/** `files` hold the placeholder of a secret, where a reader may expect its value. A fact, not a failure: an `.npmrc` works like that. */
+export const placeholderNote = (value: string, files: ReadonlyArray<string>): string | undefined => {
+  const name = placeholderOf(value), more = files.length - 2
+  if (name === undefined || !files.length) return undefined
+  const shown = files.slice(0, 2).map(file => file.replace(/\s+/g, " ")).join(more > 0 ? ", " : " and ")
+  return `⚠ ${shown}${more > 0 ? ` and ${more} more` : ""} ${files.length > 1 ? "contain" : "contains"} the placeholder of ${name}, not its value. ` +
+    "If this ends up in the browser, it isn't a secret: put the value in a file of the project, such as .env.production, or write it in the command."
+}
+/** Those notes, in what a check printed: for people only, as any command can print one. */
+export const placeholderNotes = (printed: string): ReadonlyArray<string> =>
+  [...new Set([...printed.matchAll(/⚠ (.*?contains? the placeholder of \w+, not its value\..*)/g)].map(([, note]) => note!.slice(0, 500)))].slice(0, 10)
+
 /** Whether `CI.run` prints its plan when it ends. The CLI prints a run's waterfall instead. */
 export const PrintsPlan = Context.Reference<boolean>("@effect-ci/PrintsPlan", { defaultValue: () => true })
 
@@ -460,6 +476,15 @@ export const planCheckMarker = "EFFECT_CI_PLAN_CHECK=1"
 
 /** In a host check's command: it runs a `CI.always` step, so no pass ever stands in for it. */
 export const alwaysCheckMarker = "EFFECT_CI_ALWAYS_CHECK=1"
+
+/** In a host check's command, after `alwaysCheckMarker`: which step makes it run every time, for people. */
+export const alwaysCheckWhy = "EFFECT_CI_ALWAYS_WHY="
+
+/** In a host check's command: the file its host wrote what the run's questions answered to, by step id. Those steps
+ * don't run again there: they return it. */
+export const answersVariable = "EFFECT_CI_ANSWERS"
+/** In a question's own command: the file its host reads the step's answer from (`Answer`). */
+export const answerVariable = "EFFECT_CI_ANSWER"
 
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */
@@ -610,9 +635,13 @@ const statusSymbol = (status: PlanNode["status"]) => status === "complete" || st
   ? "–"
   : "○"
 
+/** It ran nothing but Vite+ tasks, and Vite+ took all of them from its cache. */
+export const toolReused = (status: PlanNode["status"], tasks: PlanNode["tasks"]): boolean =>
+  status === "complete" && !!tasks && tasks.reused === tasks.total && !tasks.otherCommands
+
 /** What a step's summary line says it reused: the whole step, or some of the Vite+ tasks it ran. */
 const reusedWork = ({ status, tasks }: PlanNode): string =>
-  status === "reused" || (status === "complete" && tasks && tasks.reused === tasks.total && !tasks.otherCommands) ? " ⚡ reused"
+  status === "reused" || toolReused(status, tasks) ? " ⚡ reused"
     : status === "complete" && tasks?.reused ? ` ⚡ ${tasks.reused} of ${tasks.total} Vite+ tasks reused` : ""
 
 /** Said once, below a run on a person's machine that reused anything: reuse is best effort there, and nobody answers for it. */

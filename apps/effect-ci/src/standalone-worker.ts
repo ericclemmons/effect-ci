@@ -625,7 +625,7 @@ const reuseQuestion = async (environment: Environment, exports: unknown, paramet
   return supersede && { already: () => already, changes: (from: string) => supersede.changes(from, parameters.revision),
     /** `goesOn`: called with another run's attempt that still checks the same, and what waits for it. */
     ask: async (check: AskedCommand, goesOn?: (attempt: Cloudflare.CheckAttempt, ends: (event: Parameters<typeof Cloudflare.attemptEnds>[3]) => Promise<void>) => void) => {
-      const asked = { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets)), run, commit: parameters.revision };
+      const asked = { stepId: check.stepId, command: check.command, cwd: check.cwd, variables: await calls.time("worker", "sealedVariables", () => Cloudflare.sealedVariables(supersede, check.secrets, check.answers)), run, commit: parameters.revision };
       return await Cloudflare.reusedResult(supersede, asked, () => { already = true; }, goesOn && (attempt => goesOn(attempt, event => Cloudflare.attemptEnds(supersede, asked, attempt, event))));
     } };
 };
@@ -739,8 +739,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     return { mustRun: { at: started, checks: await Promise.all(mustRun.map(askedKey)), ...(imageRef && dependencies ? { dependencies } : {}), ...(ahead.length ? { ahead: ahead.map(check => check.stepId) } : {}) },
       ...(ahead.length ? { startAhead: (run: string, of: AheadOf) => later!(startAhead(environment, exports, parameters, run, ahead, of)) } : {}) };
   } catch (error) { console.warn("[answer] a run decides", { revision, error: String(error) }); return undefined; }
-}, { started: ({ repository, ref, revision }: Parameters<NonNullable<Answered["started"]>>[0]) => calls.time("worker", "coordinator.push", () =>
-  Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, ref.slice("refs/heads/".length)).push(revision)) });
+}, { started: ({ repository, ref, revision, before }: Parameters<NonNullable<Answered["started"]>>[0]) => calls.time("worker", "coordinator.push", () =>
+  Cloudflare.branchCoordinator((exports as { readonly Branch: DurableObjectNamespace }).Branch, repository, ref.slice("refs/heads/".length)).push(revision, before)) });
 const workspaces = (exports: unknown) => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer;
 /** Wakes the Objects of the checks a run would start with: no slot, no Container, and nothing written. */
 const wakeChecks = async (exports: unknown, parameters: GitHubCloudflare.WorkflowParameters, instanceId: string, checks: ReadonlyArray<string>) => {
@@ -845,10 +845,12 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         },
         holds: stepId => (exports as { WorkspaceContainer: DurableObjectNamespace<WorkspaceContainer> }).WorkspaceContainer.getByName(Cloudflare.forkedWorkspaceName(workspace, stepId)).holds(),
         reuse: async (check, waits) => {
-          plans.get(parameters)?.asked.set(check.stepId, check);
+          // Kept for the next push, which has no answer of its own: its run asks.
+          const { answers, ...asked } = check;
+          plans.get(parameters)?.asked.set(check.stepId, asked);
           // The push that started this run just asked. In a CI.image it is another question, and a check that waited for
           // others asks again: an earlier commit's run may have passed it since.
-          if (mustRun && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
+          if (mustRun && !answers && Date.now() - mustRun.at < 10_000 && !GitHubCloudflare.runImage(parameters) && mustRun.checks.includes(await askedKey(check))) return false;
           const started = Date.now(), calls = new Cloudflare.SpanLog(), waited = new Set<string>();
           const question = await reuseQuestion(environment as unknown as Environment, exports, parameters, workspace, calls);
           let earlier: Awaited<ReturnType<NonNullable<typeof question>["ask"]>>;
@@ -873,7 +875,7 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         ...(parameters.trigger === "remote" && parameters.schedule ? {} : { approved: async check => {
           const supersede = await runSupersede(environment, { exports, parameters });
           if (!supersede) return false;
-          const given = async ({ secrets, ...asked }: AskedCommand) => ({ ...asked, variables: await Cloudflare.sealedVariables(supersede, secrets), run: workspace, commit: parameters.revision });
+          const given = async ({ secrets, answers, ...asked }: AskedCommand) => ({ ...asked, variables: await Cloudflare.sealedVariables(supersede, secrets, answers), run: workspace, commit: parameters.revision });
           return !!await Cloudflare.approvedResult(supersede, { ...await given(check), asked: check.asked, ahead: check.ahead === true, sameFiles: check.sameFiles, later: check.later && await Promise.all(check.later.map(given)) });
         } }),
         landedLater: () => landedLater(environment as unknown as Environment, exports, parameters),
@@ -883,10 +885,10 @@ const RunWorkflow = GitHubCloudflare.workflowEntrypoint(
         onReplaced: replaced => { replacedChecks.set(parameters, replaced); },
         askImage: ask => { imageAsks.set(parameters, ask); },
         ended: end => {
-          const { calls: spans, because: known } = checksRan.get(parameters)?.get(end.check) ?? {};
+          const { calls: spans, because: known, notes } = checksRan.get(parameters)?.get(end.check) ?? {};
           // Where the host doesn't know what differs, this much is true of every check that ran.
           const because = known ?? (end.result === "passed" || end.result === "failed" ? { reason: "no-earlier-pass" } : undefined);
-          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}) });
+          checkEnds.get(parameters)?.({ ...end, ...(spans ? { spans } : {}), ...(because ? { because } : {}), ...(notes ? { notes } : {}) });
         },
         versions: () => versions,
         planInIsolate }).workflow;

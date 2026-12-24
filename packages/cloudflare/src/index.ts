@@ -2424,7 +2424,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
         if (memory === undefined) stepMemory.delete(stepId)
         else stepMemory.set(stepId, memory)
       },
-      execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], shown, stepId, workspace }) => Effect.tryPromise({
+      execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], answers, shown, stepId, workspace }) => Effect.tryPromise({
         try: async () => {
           if (workspace.kind !== "remote" || workspace.id !== options.workspaceId) {
             throw new Error(`Workspace ${workspace.cwd} does not belong to this Container`)
@@ -2483,7 +2483,7 @@ export const makeRunner = (options: RunnerOptions): Runner => {
                 // It never gets the command's secrets or bindings.
                 const own = first && secrets.length ? await options.commandEnvironment?.(stepId, []) : environment
                 // Sealed here, from the same host environment as the command's own.
-                const variables = sup && await sealedVariables(sup, secrets)
+                const variables = sup && await sealedVariables(sup, secrets, answers)
                 const target = await containerFor(stepId, workspace)
                 await forkFrom(stepId, target, input)
                 const spans = await target.launchCheck({ id, instance: events.instanceId, command: text, cwd: workspace.cwd, stepId, root: targetDirectory,
@@ -2495,7 +2495,10 @@ export const makeRunner = (options: RunnerOptions): Runner => {
               try {
                 const { payload } = await options.step.waitForEvent<CheckOutcome>(`${at}:result`,
                   { type: checkEventType(id), timeout: stepOptions.timeout ?? "1 hour" })
-                if ("exitCode" in payload && (payload.calls || payload.because || payload.before)) events.ran?.(stepId, payload.before ? { ...payload, calls: [payload.before.span, ...(payload.calls ?? [])] } : payload)
+                if ("exitCode" in payload) {
+                  const notes = CIInternal.placeholderNotes(`${payload.stdout}\n${payload.stderr}`)
+                  if (payload.calls || payload.because || payload.before || notes.length) events.ran?.(stepId, { ...payload, ...(payload.before ? { calls: [payload.before.span, ...(payload.calls ?? [])] } : {}), ...(notes.length ? { notes } : {}) })
+                }
                 return payload
               } catch {
                 await options.step.do(`${at}:timed out`, () => containerFor(stepId, workspace).then(c => c.interrupt("Timed out")).catch(() => undefined))

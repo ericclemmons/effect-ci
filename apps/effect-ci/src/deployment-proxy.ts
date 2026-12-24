@@ -1,7 +1,9 @@
 import { AppMarker, workerWritten } from "./deployed-apps.ts";
+import { sendUpload, type Refusal } from "./refused-upload.ts";
 
-/** Non-secret CLI credentials. Real credentials exist only in the host proxy. */
-export const deploymentToken = "effect-ci-outbound-proxy";
+/** Non-secret CLI credentials. Real credentials exist only in the host proxy. In parts: a host that deploys a host uploads this code,
+ * and refuses an upload with the whole word in it (refused-upload.ts). */
+export const deploymentToken = ["effect-ci", "outbound", "proxy"].join("-");
 
 /** One command's outbound authentication, discarded when that command exits. */
 export class DeploymentProxy {
@@ -13,6 +15,7 @@ export class DeploymentProxy {
   private readonly upstream: (request: Request) => Promise<Response>;
   /** Marks the Workers this host's command makes (deployed-apps.ts); none without the host's name. */
   private readonly apps: AppMarker | undefined;
+  private readonly refusal: Refusal | undefined;
   private readonly time: <A>(name: string, work: () => Promise<A>) => Promise<A>;
   constructor(account: string, token: string,
     // Workers' global fetch requires its global receiver. Storing fetch itself
@@ -22,7 +25,9 @@ export class DeploymentProxy {
     /** A registry login the host already holds (an image build's push), used for the dummy one Docker sends. */
     registry?: { readonly username: string; readonly password: string },
     /** The host whose live sites to mark, and its `--profile` timer: marking is Cloudflare API calls of its own. */
-    apps?: { readonly host?: string | undefined; readonly time?: <A>(name: string, work: () => Promise<A>) => Promise<A> }) {
+    apps?: { readonly host?: string | undefined; readonly time?: <A>(name: string, work: () => Promise<A>) => Promise<A> },
+    refusal?: Refusal) {
+    this.refusal = refusal;
     this.account = account; this.token = token; this.upstream = upstream;
     if (registry) this.registry = { ...registry };
     const host = apps?.host;
@@ -68,7 +73,7 @@ export class DeploymentProxy {
         ...(preparationBody === undefined ? {} : { body: preparationBody }) });
       let response: Response;
       for (let attempt = 0; ; attempt++) {
-        response = await this.upstream(preparationBody === undefined ? outbound : new Request(outbound, { body: preparationBody }));
+        response = preparationBody === undefined ? await sendUpload(outbound, this.refusal, this.upstream) : await this.upstream(new Request(outbound, { body: preparationBody }));
         // Cloudflare explicitly defines preparation as idempotent for this
         // digest-pinned image: https://developers.cloudflare.com/api/resources/containers/subresources/images/methods/prepare/
         // Never extend this policy to uploads, deployments, registry pushes,

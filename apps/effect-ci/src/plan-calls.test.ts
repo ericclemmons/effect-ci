@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { planFailure, planScript, splitPlan, type NextChecks } from "./standalone-program.ts";
+import { checkCommands, planFailure, planScript, splitPlan, type NextChecks } from "./standalone-program.ts";
 
 const calls: Array<string> = [];
 const server = createServer((request, response) => { calls.push(`${request.method} ${request.url}`); response.setHeader("content-type", "application/json"); response.end('{"deploy":true,"list":[1]}'); });
@@ -107,6 +107,43 @@ test("an approval only the answer asks for: it is still asked", async t => {
 test("a CI.always step and an untraced command after the call: the check always runs, untraced", async t => {
   const { checks: [check] } = await project(t, `const inner = CI.always(CI.step("inner", function* () { yield* (yield* CI.workspace).exec("true", { trace: false }) }))\nconst deploy = CI.step("deploy", function* () { yield* answer; yield* inner })\nexport default CI.on({ Push: () => deploy })`);
   assert.deepEqual([check!.always, check!.untraced], [true, true]);
+});
+const asks = `const content = CI.step("content", function* () { return JSON.stringify(yield* answer) }).pipe(CI.always)
+`;
+const build = (body: string, more = "") => `${asks}${more}const build = CI.step("build", function* () { ${body}; yield* ship() })\nexport default CI.on({ Push: () => build })`;
+test("a CI.always step the build asks first is a check of its own, and the build is given its answer", async t => {
+  const { checks: [question, check, ...more] } = await project(t, build("yield* content"));
+  assert.deepEqual([question!.stepId, question!.answers, question!.always, question!.noReceipts, more.length], ["content", true, true, undefined, 0]);
+  assert.deepEqual([check!.stepId, check!.asks, check!.after, check!.always, check!.noReceipts], ["build", ["content"], ["content"], undefined, true]);
+  // A receipt of the queue's run says nothing of this run's answer, and this check's own would say nothing of it either.
+  const { askedCheck } = checkCommands({ root: ".", reports: true, trusted: true }), evidence = /EFFECT_CI_(?:HOST|TRUSTED)_EVIDENCE=/g;
+  assert.equal(askedCheck({ ...check!, given: { content: '"A"' } }).command.match(evidence), null);
+  assert.equal(askedCheck(question!).command.match(evidence)?.length, 2);
+});
+test("asked beside another step, it is a check of its own too: neither waits for the other", async t => {
+  const { checks } = await project(t, build("yield* CI.all([CI.step(\"other\", ship), content])"));
+  assert.deepEqual(checks.map(({ stepId, asks, always }) => [stepId, asks, always]), [["content", undefined, true], ["build", ["content"], undefined]]);
+});
+test("a deploy behind that build is given the answer too, and uses it", async t => {
+  const { checks } = await project(t, `${asks}const build = CI.step("build", function* () { yield* content; yield* ship() })
+const deploy = CI.step("deploy", function* () { yield* build; yield* ship() })\nexport default CI.on({ Push: () => deploy })`);
+  assert.deepEqual(checks.map(({ stepId, asks, always }) => [stepId, asks, always]), [["content", undefined, true], ["deploy", ["content"], undefined]]);
+});
+// In each of these the build may do something else, or with something else, than the answer says.
+const other = `const migrate = CI.step("migrate", ship)\n`;
+for (const [name, code] of Object.entries({
+  "a command before it": build("yield* ship(); yield* content"),
+  "another step before it": build("yield* migrate; yield* content", other),
+  "a failed answer the build goes on without": build("yield* content.pipe(Effect.catch(() => Effect.void))"),
+  "an optional one": build("yield* CI.optional(content)"),
+  "one that runs a command": build("yield* content").replace("return JSON", "yield* ship(); return JSON"),
+  "one that uses another step": build("yield* content").replace("return JSON", "yield* migrate; return JSON").replace("const content", `${other}const content`),
+})) test(`${name}: the build asks for itself, and always runs`, async t => {
+  const { checks } = await project(t, code);
+  assert.deepEqual(checks.filter(({ answers, asks }) => answers || asks), []);
+  const check = checks.find(({ stepId }) => stepId === "build")!;
+  assert.equal(check.always, true);
+  assert.match(check.why ?? "", /^"content" /);
 });
 test("a call to an address that is a secret is planned like any other step", async t => {
   const { checks: [check], run } = await project(t, `const deploy = CI.step("deploy", function* () {

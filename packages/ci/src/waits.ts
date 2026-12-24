@@ -21,7 +21,7 @@ export const makeWaits = (stopped: Deferred.Deferred<never, unknown>) => {
   const settle = Effect.suspend(() => {
     if (!asked.size || over) return Effect.void
     for (const id of running) if (holds(id)) held.add(id)
-    if (commands || [...running].some((id) => !holds(id))) return Effect.void
+    if (commands || [...running].some((id) => !held.has(id))) return Effect.void
     over = true
     return Effect.asVoid(Deferred.fail(stopped, error))
   })

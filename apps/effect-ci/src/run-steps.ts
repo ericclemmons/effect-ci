@@ -59,7 +59,7 @@ export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostS
 };
 
 /** A check no run started for: the commit its pass ran on, and why it counts. */
-export interface AnsweredCheck { readonly check: string; readonly commit: string; readonly why: string }
+export interface AnsweredCheck { readonly check: string; readonly commit: string; readonly why: string; readonly notes?: ReadonlyArray<string> }
 
 export interface StepsEvent { readonly type?: string; readonly timestamp?: number; readonly stepName?: unknown; readonly output?: unknown }
 

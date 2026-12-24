@@ -64,7 +64,7 @@ Its thread gets a reply as each step finishes, with its time:
 ✓ deploy · 12s
 ```
 
-Slack notifies nobody of a change to a message, so nothing rings when a question comes up.
+Slack may not notify anyone when a question comes up.
 
 ## Write your own notifier
 

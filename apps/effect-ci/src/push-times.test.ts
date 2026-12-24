@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { renderTimeline, timelineOf } from "../../../packages/cli/src/profile.ts";
+import { answeredLines } from "./artifacts-push.ts";
 import { checkEndLines } from "./git-endpoint.ts";
 import { setup } from "./git-host.test-support.ts";
 
@@ -91,4 +92,11 @@ test("a push says how each of Turborepo's tasks ended, in the order they began",
     ["✓ turbo run build: ran", "  ⚡ core#build: reused, 0.0 s", "  ✓ web#build: ran, 0.6 s", "  and 3 more tasks: their results are in the run's output"]);
   assert.deepEqual(checkEndLines({ check: "turbo run build", result: "failed", failure: { exitCode: 1, lines: ["no"], target: "build" }, spans: [task("core#build", "failed", 1000, 300), ...["a", "b", "c", "d"].map((id, at) => task(id, "not run", 1301 + at, 0))] }),
     ["× turbo run build: failed (exit 1)", "  × core#build: failed, 0.3 s", "  – a: not run", "  – b: not run", "  – c: not run", "  – d: not run", "  no", "  Everything it prints: ci run build"]);
+});
+
+test("a push names the files that hold a placeholder, below a check that ran and below a reused one", () => {
+  const notes = ["dist/index.js contains the placeholder of SENTRY_DSN, not its value."], line = `  ⚠ ${notes[0]}`;
+  assert.deepEqual(checkEndLines({ check: "build", result: "passed", notes }), ["✓ build: ran", line]);
+  assert.deepEqual(checkEndLines({ check: "build", result: "reused", commit: "7ffcb8d0", why: "same commit", notes }), ["⚡ build: reused from 7ffcb8d: same commit", line]);
+  assert.deepEqual(answeredLines("main", { reused: [{ check: "build", commit: "7ffcb8d0", why: "same commit", notes }] }).slice(0, 2), ["⚡ build: reused from 7ffcb8d: same commit", line]);
 });

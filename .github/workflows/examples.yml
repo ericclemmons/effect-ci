@@ -49,6 +49,8 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - run: node packages/effect-ci/build.ts
+      # Not in `pnpm check`: CI traces that, and this starts the tracer.
+      - run: node --test --test-name-pattern="installed package finds" packages/effect-ci/package.test.ts
       - run: echo "NODE_24=$(command -v node)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v7
         with:
