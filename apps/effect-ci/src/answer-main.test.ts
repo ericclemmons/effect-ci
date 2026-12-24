@@ -6,7 +6,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { BranchState, runSuperseded, type BranchEvent } from "../../../packages/cloudflare/src/branch-supersede.ts";
 import * as CIInternal from "@effect-ci/ci/internal";
-import { answeredLines, artifactsRunId, landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
+import { answeredLines, artifactsRunId, dispatchArtifactsPush, landPendingMerge, queueRef, startArtifactsBranchRun, startLandedRun, startQueueRun, type Answered, type AnsweredBy, type RunIndex } from "./artifacts-push.ts";
 import { commitsChecks } from "./commit-checks.ts";
 import { imageFoundation } from "./dependency-image.ts";
 import { plannedSteps } from "./plan.test-support.ts";
@@ -47,7 +47,7 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
   const branches = new Map<string, object>(), asked: string[] = [];
   const branch = (id: string) => branches.get(id) ?? branches.set(id, (() => {
     const listeners = new Set<(event: BranchEvent) => void>(), state = new BranchState(storage()), update = state.update.bind(state), latest = state.latest.bind(state), push = state.push.bind(state);
-    return Object.assign(state, { push: async (commit: string, replaced?: string) => { const before = await push(commit, replaced); if (before !== commit && await state.head() === commit) for (const tell of listeners) tell({ head: commit }); return before; }, latest: async (key: never, run: never) => { asked.push(String(run)); keys.push(key); return latest(key, run); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
+    return Object.assign(state, { push: async (commit: string, replaced?: string) => { const before = await push(commit, replaced); if (before !== commit && await state.head() === commit) for (const tell of listeners) tell({ head: commit }); return before; }, latest: async (key: never, run: never, ...more: []) => { asked.push(String(run)); keys.push(key); return latest(key, run, ...more); }, nudge: async () => {}, listeners, update: async (id: string, patch: never) => { await update(id, patch); const attempt = await state.attempt(id); if (attempt && attempt.state !== "running") { for (const tell of listeners) tell({ attempt }); for (const { event } of await state.waiters(id)) eventOf(event).send(); await state.told(id); } } });
   })()).get(id)!;
   const status = new Map<string, string>(), created: Started[] = [], plans: string[] = [], keys: string[] = [];
   const workflow = {
@@ -111,6 +111,10 @@ const host = ({ always = false, names = [], asks = false, shared = false, first 
     /** Queued, landed, and main's run done. */
     push: async (revision: string) => { const checked = await queue(revision), made = await land(revision); return [checked, made ? await execute(made) : "answered"]; },
     branch: async (revision: string, name = "feature") => { const made = await started(startArtifactsBranchRun(environment, workflow, index, "app", `refs/heads/${name}`, revision, answered)); return made ? execute(made) : "answered"; },
+    /** Its run on the branch, made and not started yet. */
+    made: (revision: string) => started(startArtifactsBranchRun(environment, workflow, index, "app", "refs/heads/feature", revision, answered)),
+    /** Artifacts tells the host of a push, some time after it. */
+    told: (revision: string, before: string) => dispatchArtifactsPush({ type: "cf.artifacts.repo.pushed", source: { namespace: "acme", repoName: "app" }, payload: { ref: "refs/heads/feature", before, after: revision } }, environment, workflow, index, answered),
     byHand: async (revision: string, more: object = { force: true }) => execute({ id: `by-hand-${count++}`, params: { trigger: "remote", repository: url, ref: main, revision, ...more } as never }),
     hold: (revision: string, step = "ship") => { let reached = () => {}, release = (_fails = false) => {}; const at = new Promise<void>(resolve => { reached = resolve; }); holds.set(`${step} ${revision}`, { reached, until: new Promise(resolve => { release = (fails = false) => resolve(fails); }) }); return { reached: at, release }; },
     landRaw: async (revision: string) => { await index.setLanded("app", "main", revision); return started(startLandedRun(environment, workflow, index, "app", "main", revision)); } };
@@ -375,6 +379,46 @@ for (const outcome of ["green", "still going"] as const) test(`a scheduled run o
   assert.notDeepEqual(await push(second), none);
   assert.equal(live.at(-1), "v2", live.join());
 });
+test("a push that needed no run gets none when Artifacts tells of it after the next push, and the queue takes that one's passes", async () => {
+  const { commit, push, branch, made, told, execute, queue, created } = host({ shared: true }), three = { "app.txt": "v3", "README.md": "2" };
+  await push(commit());
+  const feature = commit({ "app.txt": "v2" }), readme = commit({ "app.txt": "v2", "README.md": "2" }), update = commit(three);
+  assert.deepEqual(await branch(feature), ["test"]);
+  assert.equal(await branch(readme), "answered");
+  const next = await made(update), runs = created.length;
+  const late = await told(readme, feature);
+  const passes = execute(next!);
+  for (const run of created.slice(runs)) await Promise.all([passes, execute(run)]);
+  assert.deepEqual(await passes, ["test"]);
+  assert.equal(await queue(commit(three)), "answered");
+  assert.ok("skipped" in late, JSON.stringify(late));
+  assert.equal(created.length, runs, "no run for a push that was answered");
+});
+
+test("the queue takes a branch's pass past an older push's run that came to that check later: stopped, or still at it. One that failed counts", async t => {
+  const three = { "app.txt": "v3" };
+  for (const what of ["stopped", "still at it", "failed"] as const) await t.test(what, async () => {
+    const { commit, push, made, execute, queue, hold } = host({ shared: true }), older = commit({ "app.txt": "v2" }), newer = commit(three);
+    await push(commit());
+    const slow = await made(older), next = await made(newer), held = hold(older, "test");
+    assert.deepEqual(await execute(next!), ["test"]);
+    if (what === "failed") held.release(true);
+    const late = execute(slow!);
+    if (what === "still at it") await held.reached; else await late;
+    assert.deepEqual(await queue(commit(three)), what === "failed" ? ["test"] : "answered");
+    held.release();
+    await late;
+  });
+  await t.test("its own failed", async () => {
+    const { commit, push, made, execute, queue, hold } = host({ shared: true }), newer = commit(three);
+    await push(commit());
+    const run = await made(newer);
+    hold(newer, "test").release(true);
+    await execute(run!);
+    assert.deepEqual(await queue(commit(three)), ["test"]);
+  });
+});
+
 test("two landed at once: neither is answered by a commit that isn't right before it unless the same run answered that one", async () => {
   const { commit, push, queue, land, index, execute, live } = host(), first = commit(), a = commit(), b = commit({ "app.txt": "v2" }), c = commit();
   await push(first);

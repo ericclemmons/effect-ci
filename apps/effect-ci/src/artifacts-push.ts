@@ -383,7 +383,9 @@ export async function dispatchArtifactsPush(
   const gated = await gateRawPush(environment, workflow, index, event, repository, defaultBranch);
   if (gated) return gated;
   const existing = await existingRun(workflow, event.source.repoName, event.payload.after, index);
-  const earlier = existing.state ? undefined : await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
+  // The push itself was answered already. Asked again now, with a newer commit on the branch, its checks would seem to need a run.
+  const earlier = existing.state ? undefined : await index?.answeredBy?.(existing.own).catch(() => undefined)
+    ?? await answered?.({ repository, ref: event.payload.ref, revision: event.payload.after });
   if (earlier && "run" in earlier) {
     await answeredPush(environment, index, event.source.repoName, event.payload.ref, event.payload.after, defaultBranch);
     return { skipped: `no check would run: ${earlier.run} answers it` };

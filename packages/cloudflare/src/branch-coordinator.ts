@@ -27,7 +27,7 @@ export class BranchCoordinator extends DurableObject implements BranchCoordinato
   }
   head() { return this.#state.head() }
   last(key: string) { return this.#state.last(key) }
-  latest(key: string, run: string) { return this.#state.latest(key, run) }
+  latest(key: string, run: string, ended?: boolean) { return this.#state.latest(key, run, ended) }
   since(id: string, asking?: string) { return this.#state.since(id, asking) }
   attempt(id: string) { return this.#state.attempt(id) }
   replaced(run: string) { return this.#state.replaced(run) }
