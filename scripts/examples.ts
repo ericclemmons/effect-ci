@@ -82,6 +82,9 @@ export const deploy = CI.step("deploy", function* () {
 export default CI.on({ Push: ({ branch }) => branch === "main" ? deploy : build, MergeQueue: build })
 `
 
+/** macOS hides what some of the build's programs read, so there it builds again. */
+const ships = process.platform === "linux" ? { prints: "same commit" } : {}
+
 /** The build, then a deploy that fails when the app isn't there, or a source map is. */
 const shipsWithoutMaps = `import * as CI from "effect-ci"
 
@@ -129,8 +132,8 @@ const examples: Readonly<Record<string, Example>> = {
   "vite-react-cloudflare": { life: "src/main.tsx", names: ["lint", "build"], then: [{ what: "one source change reruns the checks", edit: ["src/main.tsx", "", "document.title += \".\"\n"], checks: ["build", "lint"], settles: true },
     { what: "the deploy never sees the source maps the build deleted", edit: ["package.json", "vp build", "vp build --sourcemap && find .cloudflare/output -name '*.map' -print -delete"], adds: { ".agents/ci.ts": shipsWithoutMaps }, prints: "index.js.map" },
     { what: "nor when only the deploy changed", edit: [".agents", "bundle/index.js", "bundle/index.js -a -d .cloudflare/output"] },
-    { what: "main deploys the build that passed in the queue", adds: { ".agents/ci.ts": deployOnMain }, queued: true, checks: ["deploy"], prints: "same commit" },
-    { what: "and builds in the queue only when the app changed", edit: ["src/App.tsx", "", "// changed\n"], queued: true, checks: ["deploy"], prints: "same commit" }] },
+    { what: "main deploys the build that passed in the queue", adds: { ".agents/ci.ts": deployOnMain }, queued: true, checks: ["deploy"], ...ships },
+    { what: "and builds in the queue only when the app changed", edit: ["src/App.tsx", "", "// changed\n"], queued: true, checks: ["deploy"], ...ships }] },
   "turborepo-cache": {},
   "turbo-ci": { names: ["lint", "test", "build"], then: [{ what: "one source change reruns its one check, and prints each task", edit: ["packages/core/src/index.ts", "", "// changed\n"], checks: ["turbo run lint test build"], prints: "@turbo-ci/web#test", settles: true },
     { what: "a task finds Git, and reads the README itself", edit: ["packages/web/package.json", "oxlint src", "oxlint src && git rev-parse --show-toplevel && grep -c Turborepo ../../README.md"], checks: ["turbo run lint test build"] },
