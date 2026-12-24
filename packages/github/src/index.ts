@@ -1,5 +1,5 @@
 import { updateVisibleCheck } from "./check-update.ts"
-import { createReportedCheck } from "./check-create.ts"
+import { createReportedCheck, headers } from "./check-create.ts"
 
 export type CheckConclusion =
   | "action_required"
@@ -43,14 +43,6 @@ export interface UpdateCheckOptions {
   readonly status?: "queued" | "in_progress" | "completed"
   readonly conclusion?: CheckConclusion
 }
-
-const headers = (token: string) => ({
-  accept: "application/vnd.github+json",
-  authorization: `Bearer ${token}`,
-  "content-type": "application/json",
-  "user-agent": "effect-ci",
-  "x-github-api-version": "2026-03-10",
-})
 
 const responseError = async (operation: string, response: Response) => {
   const body = await response.text()

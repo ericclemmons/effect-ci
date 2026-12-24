@@ -32,5 +32,6 @@ jobs:
           EFFECT_CI_EVENT: workflow_dispatch
           EFFECT_CI_WORKFLOW: examples/hitl-deploy/.agents/ci.ts
           EFFECT_CI_SHA: ${{ github.sha }}
+          EFFECT_CI_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           EFFECT_CI_EXTERNAL_ID: github-actions:${{ github.run_id }}:${{ github.run_attempt }}:production
         run: node packages/github/run.run.ts
