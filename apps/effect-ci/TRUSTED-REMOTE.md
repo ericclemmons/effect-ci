@@ -44,12 +44,11 @@ runner allocations remained unchanged. No repair replay or model call occurred.
 
 ## Inspect
 
-The demo host is gone, so these run ids no longer open in the dashboard.
-
-- First remote run (`45c5cd9a-b3c1-49c7-a94f-73f4c2b48360`)
-- Same-commit reuse (`cbcad0a8-16bf-468a-b0eb-52ce517fe308`)
-- README remote verification (`f0fd267b-03f4-49e4-a313-f430b7158cdc`)
-- SCM reuse and publication (`837af500-ca94-11f1-837e-3ff533395c7b`)
+- [First remote run](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/45c5cd9a-b3c1-49c7-a94f-73f4c2b48360)
+- [Same-commit reuse](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/cbcad0a8-16bf-468a-b0eb-52ce517fe308)
+- [README remote verification](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/f0fd267b-03f4-49e4-a313-f430b7158cdc)
+- [SCM reuse and publication](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/837af500-ca94-11f1-837e-3ff533395c7b)
+- [Published preview](https://effect-ci-demo-site.ericclemmons.workers.dev/r/9f8fd26bb80cbc4705b53fb95b67effacd39a487/c16894ed915e5a6fc58f4b360cfd8d00f334b47ce1b3e5cc63cf7d05c844bcf6/index.html)
 
 The SCM plan reports `test: verified` and `build: reused`. Its native history has
 no test-suite or build command checkpoint. Both receipts retain the remote
@@ -73,9 +72,9 @@ The [authored org workflow](./src/workflows/pull-request.ts) owns the rule. The
 host supplies canonical evidence and a journaled exact-head writer, not a merge
 capability. Each action has its own native checkpoint; planning makes no API calls.
 
-- Remote test/build (`c4a7cd1b-9a91-4c14-90c1-8c9783301846`) signed the exact pushed commit.
+- [Remote test/build](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-demo/instance/c4a7cd1b-9a91-4c14-90c1-8c9783301846) signed the exact pushed commit.
 - [PR #345 approval](https://github.com/ericclemmons/effect-ci/pull/345#pullrequestreview-5561282518) followed the real PR-open event, without a model.
-- Native actions (`review-d1c741e0-caa4-11f1-867e-0072b079b97d-345`) completed once each, with zero retries.
+- [Native actions](https://dash.cloudflare.com/0db135ec469e2f216fcea26426f29755/workers/workflows/effect-ci-small-change-review/instance/review-d1c741e0-caa4-11f1-867e-0072b079b97d-345) completed once each, with zero retries.
 
 Proof head: `a11e97f292058f2edca46cf6d56f06098610aa00`.
 Host source: `bddafc121abb97753fa85be6f0682f2390751cd4`.
