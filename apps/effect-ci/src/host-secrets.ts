@@ -23,6 +23,8 @@ import { SecretProxy, secretPlaceholder, writtenForms } from "./secret-proxy.ts"
 import { secretPrefix, storedSecrets } from "./stored-secrets.ts";
 import type { Unfilled } from "./refused-upload.ts";
 
+/** Set once `ci ssh` opened this Container: it gets nothing of the host's any more. */
+const openKey = "open-to-ssh";
 /** Which secrets the running command was granted: names, never a value. */
 const grantKey = "secret-grant";
 
@@ -48,9 +50,9 @@ export const handedSecrets = (environment: object): Record<string, string> =>
 
 /** The host's credential.ci capability. Its upstream is host-internal: it accepts
  * exactly the operator's credential, so a success bit proves the host injected it. */
-export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment> {
+export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly open?: true }> {
   override fetch(request: Request): Promise<Response> {
-    const secret = this.env.EFFECT_CI_OUTBOUND_CREDENTIAL;
+    const secret = this.ctx.props?.open ? undefined : this.env.EFFECT_CI_OUTBOUND_CREDENTIAL;
     if (!secret) return Promise.resolve(new Response("Credential capability not configured on this host", { status: 403 }));
     return credentialRequest(request, async () => secret, async incoming =>
       new Response(null, { status: incoming.headers.get("authorization") === `Bearer ${secret}` ? 200 : 403 }));
@@ -60,11 +62,12 @@ export class CredentialOutbound extends WorkerEntrypoint<HostSecretsEnvironment>
 /** The host's cache.ci capability: Vite+'s remote task cache over the TASK_CACHE bucket, one
  * prefix per run (task-cache.ts taskCacheNamespace). `write` and `reads` are the
  * host's per-command grant (WorkspaceContainer.configureOutbound): the run's own. */
-export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string> }> {
+export class TaskCacheOutbound extends WorkerEntrypoint<HostSecretsEnvironment, { readonly write?: string; readonly reads?: ReadonlyArray<string>; readonly open?: true }> {
   override fetch(request: Request): Promise<Response> {
     const bucket = this.env.TASK_CACHE;
     if (!bucket) return Promise.resolve(new Response("Task cache not configured on this host", { status: 404 }));
-    const { write, reads = [] } = this.ctx.props;
+    const { write, reads = [], open } = this.ctx.props;
+    if (open) return Promise.resolve(new Response("No task cache in a Container that ci ssh opened", { status: 403 }));
     return taskCacheRequest(request, new URL(request.url).pathname, namespacedStore({
       get: async name => { const object = await bucket.get(name); return object ? new Uint8Array(await object.arrayBuffer()) : undefined; },
       put: async (name, bytes) => { await bucket.put(name, bytes); },
@@ -184,15 +187,29 @@ export class WorkspaceContainer extends Base {
     return [...[...Object.values(storedSecrets(environment)).map(({ value }) => value), ...Object.values(ownDeploySecrets(environment))].flatMap(writtenForms),
       ...(environment.EFFECT_CI_OUTBOUND_CREDENTIAL ? [environment.EFFECT_CI_OUTBOUND_CREDENTIAL] : [])];
   }
+  /** `ci ssh` opens this Container to a person: from here on it gets no secret of the host's and no task cache, whatever runs in it.
+   * Returns the id to connect to. */
+  async openForSsh(): Promise<string> {
+    if (!this.ctx.container?.running) throw new Error("Its Container stopped before ci ssh could open it");
+    await this.ctx.storage.put(openKey, true);
+    await this.configureOutbound();
+    return this.ctx.id.toString();
+  }
+
   protected override async configureOutbound(environment?: Record<string, string>): Promise<Record<string, string> | void> {
     await super.configureOutbound(environment);
     const exports = this.ctx.exports as unknown as Record<"CredentialOutbound" | "TaskCacheOutbound" | "DeployOutbound" | "SecretOutbound", (options?: object) => Fetcher>;
-    await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound({}));
+    const open = await this.ctx.storage.get<true>(openKey) ? { open: true as const } : undefined;
+    await this.ctx.container!.interceptOutboundHttp("credential.ci", exports.CredentialOutbound(open ? { props: open } : {}));
     // Reads for every command; stores only when the host's environment for this one says so.
     if ((this.env as HostSecretsEnvironment).TASK_CACHE) await this.ctx.container!.interceptOutboundHttp("cache.ci",
-      exports.TaskCacheOutbound({ props: {
+      exports.TaskCacheOutbound({ props: open ?? {
         ...(environment?.VP_REMOTE_CACHE === "read-write" && environment.EFFECT_CI_CACHE_WRITE ? { write: environment.EFFECT_CI_CACHE_WRITE } : {}),
         reads: environment?.EFFECT_CI_CACHE_READS?.split(" ").filter(Boolean) ?? [] } }));
+    if (open) {
+      await this.withheldDeployCredentials(undefined, exports.DeployOutbound!);
+      return { ...environment, ...await this.withheldSecrets(undefined, exports.SecretOutbound!) };
+    }
     const deploy = (await this.withheldDeployCredentials(environment, exports.DeployOutbound!)) ?? environment;
     const secrets = (await this.withheldSecrets(deploy, exports.SecretOutbound!)) ?? deploy;
     return secrets === environment ? undefined : secrets;

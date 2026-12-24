@@ -19,6 +19,8 @@ export interface HostStep {
   readonly commit?: string;
   /** Failed: the answer to its approval was no. */
   readonly rejected?: true;
+  /** Failed: the command that looks inside it (ssh.ts). */
+  readonly debug?: { readonly command: string };
   /** The checks it waited for. */
   readonly needs?: ReadonlyArray<string>;
   /** What it needs that failed. */
@@ -110,7 +112,7 @@ export class RunSteps {
     this.#steps.set(key, step);
     if (kind === "check") {
       const value = outputOf(output);
-      const { result, why, because, after, commit, rejected } = (value ?? {}) as { readonly result?: string; readonly rejected?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
+      const { result, why, because, after, commit, rejected, debug } = (value ?? {}) as { readonly result?: string; readonly debug?: HostStep["debug"]; readonly rejected?: string; readonly why?: string; readonly commit?: string; readonly after?: ReadonlyArray<string>; readonly because?: NonNullable<HostStep["because"]> };
       if (type !== "step_completed" || !result) return;
       step.end = timestamp;
       const installed = installEnd(value);
@@ -120,6 +122,7 @@ export class RunSteps {
       if (because && (step.status === "ran" || step.status === "failed")) step.because = because;
       if (step.status === "reused") Object.assign(step, reusedStep(id, { commit, why }));
       if (rejected) step.rejected = true;
+      if (debug) step.debug = debug;
       if (after?.length) step.needs = after;
       if (needed) step.waitsFor = needed; else if (result === "cancelled" && why) step.why = why.slice(0, 200);
       return;

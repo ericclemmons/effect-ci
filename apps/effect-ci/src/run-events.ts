@@ -28,6 +28,8 @@ export interface CheckEnd {
   readonly rejected?: string;
   /** How it failed, and the target that runs it (`ci run <target>`). */
   readonly failure?: CheckFailure & { readonly target: string };
+  /** The command that looks inside a failed check, where one may (ssh.ts). */
+  readonly debug?: { readonly command: string };
   /** The checks it waited for. */
   readonly after?: ReadonlyArray<string>;
   /** Why it ran, where its host knows for certain (standalone-worker.ts adds it). */

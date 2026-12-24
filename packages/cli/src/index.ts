@@ -23,6 +23,7 @@ import { nodeFolders } from "@effect-ci/ci/project-node-install"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Result from "effect/Result"
 import * as Fiber from "effect/Fiber"
 import type { Logger } from "effect/Logger"
 import { CurrentLogAnnotations, CurrentLoggers, MinimumLogLevel } from "effect/References"
@@ -440,6 +441,36 @@ const commitRuns = async (connection: ReturnType<typeof hostConnection>, root: s
   const branches = new Set(["main", clonedDefaultBranch(root), gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")])
   const ids = [artifactsRunId(repo, revision), queueRunId(repo, revision), ...[...branches].flatMap(branch => branch ? [landedRunId(repo, branch, revision)] : [])]
   return (await Promise.all(ids.map(async id => ({ id, events: await runEvents(connection, id, AbortSignal.timeout(10_000)).catch(() => []) })))).filter(run => run.events.length)
+}
+
+/** `ci ssh <check> [-- <command>]`. Its exit code is the command's. */
+const runSsh = async (input: ReadonlyArray<string>, cwd: string, chosen: (format: OutputFormat) => void): Promise<void> => {
+  const { ssh, sshHelp } = await import("./ssh.ts"), usage = "Use ci ssh <check> [--yes] [-- <command>]", split = input.indexOf("--")
+  const [own, command] = split < 0 ? [input, []] : [input.slice(0, split), input.slice(split + 1)]
+  const { values, positionals } = (() => {
+    try { return parseArgs({ args: [...own], options: { format: { type: "string" }, yes: { type: "boolean" }, to: { type: "string" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }) }
+    catch (error) { throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `${error instanceof Error ? error.message : error}. ${usage}`) }
+  })()
+  if (values.help) return console.log(sshHelp)
+  if (values.format === "text" || values.format === "json") chosen(values.format)
+  const [check] = positionals
+  if (!check || positionals.length > 1 || split >= 0 && !command.length || values.format !== undefined && values.format !== "text" && values.format !== "json") throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, usage)
+  const root = gitOptional(cwd, "rev-parse", "--show-toplevel")
+  if (!root) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "ci ssh runs inside a Git repository")
+  const connection = hostConnection(cwd), { origin } = new URL(connection.remoteUrl), name = values.to ?? hostRemoteName(root, connection), target = hostRemote(root, name, origin)
+  if (!target) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `This checkout was never pushed to ${origin}: ci push first`)
+  // A command's output is its own, also for an agent: JSON only when asked for.
+  const capture = values.format === "json" && command.length > 0
+  const result = await Effect.runPromise(ssh({ origin, headers: connection.requestHeaders, repo: target.repo, branch: gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD") ?? clonedDefaultBranch(root) ?? "main",
+    commits: git(root, "rev-list", "--first-parent", "--max-count=50", "HEAD").split("\n") }, { check, command, yes: values.yes === true, capture }).pipe(Effect.result))
+  if (Result.isFailure(result)) {
+    const { message, usage, refused } = result.failure
+    throw new CliFailure(usage ? "CI_USAGE_ERROR" : refused ? "CI_SSH_REFUSED" : "CI_REMOTE_FAILED", usage || refused ? ExitCode.usage : ExitCode.providerUnavailable, message)
+  }
+  const { exitCode, passed } = result.success
+  if (capture || passed && values.format === "json") console.log(JSON.stringify({ ok: exitCode === 0, command: "ssh", ...result.success }))
+  else if (passed) console.error(`${check} passed this time, nothing to open`)
+  process.exitCode = exitCode
 }
 
 const inColour = () => !!process.stdout.isTTY && process.env.NO_COLOR === undefined && process.env.FORCE_COLOR !== "0"
@@ -911,6 +942,7 @@ Usage:
                                 Squash this branch onto the default branch (pushing it first), only once it passed
   ci approve <commit>.<question>  Pass on a person's yes to a question a run waits on, and follow the run
   ci reject <commit>.<question>   The same with their no
+  ci ssh <check> [-- <command>]  Run a failed check of your last push again, and get into its machine
   ci profile <run> [<after run>]  Where a host run's time went, per phase (two runs: before → after)
   ci oidc [--service https://your-ci-host]
   ci oidc -- <deploy command>
@@ -1757,6 +1789,10 @@ export const runCli = async (
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       await (await import("./secrets.ts")).runSecrets(args.slice(1), format === "json" ? "json" : "text")
+      return
+    }
+    if (args[0] === "ssh") {
+      await runSsh(args.slice(1), cwd, value => { format = value })
       return
     }
     if (args[0] === "teardown") {
