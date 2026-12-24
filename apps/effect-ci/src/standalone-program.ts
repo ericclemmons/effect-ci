@@ -12,6 +12,7 @@ import { checkFailure } from "./check-failure.ts";
 import type { CheckEnd } from "./run-events.ts";
 import { buildCommand, pushCommand, type IdentifiedImage } from "./host-images.ts";
 import { hostSteps, type HostStep } from "./run-steps.ts";
+import { opensToSsh, sshCommand, sshRefusal, sshShell, waitForSsh, writeSshShell, type SshRequest, type SshSays } from "./ssh.ts";
 import { timedSetup } from "../../../packages/cloudflare/src/setup-times.ts";
 import { approvalHoldMs } from "../../../packages/cloudflare/src/approval-hold.ts";
 import { linkFollowerSource } from "../../../packages/cloudflare/src/trace-links.ts";
@@ -385,6 +386,10 @@ export const planSecrets = (planned: unknown, event?: CI.Event): ReadonlyArray<s
   return declaredSecrets(byId, [...byId.keys()].filter(id => !isSkipped(byId.get(id), event)));
 };
 
+/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own.
+ * Yarn's note of what it built goes too: with it, Yarn doesn't build a deleted package again. */
+const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**' ':(glob)**/.yarn/install-state.gz'";
+
 /** Runs an install traced, scripts and all: a script may write anything, so every check depends on what the
  * package manager and each script read (@effect-ci/cloudflare's `InstallTrace`). Nothing here lists what a package
  * manager reads: the trace does. */
@@ -415,6 +420,8 @@ const traceInstall = [
   "    if [ $c -ge 127 ]; then echo \"the install ended with $c while it was traced: not run again, as something it started may still run\" >&2; return $c; fi",
   // It failed, or can't run under a tracer (a script starts its own): as the project runs it.
   "    rm -f $o/trace.json; echo 'the install failed while it was traced: running it again without the tracer' >&2",
+  // From nothing: pnpm keeps a package file it finds here, also one the failed try only half copied, and then passes.
+  `    ${dropInstalled} || :`,
   "  fi",
   // Nothing it left may live on beside the check, whose record of what it read it could change.
   "  if [ -d /proc/self ] && [ -x /usr/local/bin/effect-ci-trace ] && /usr/local/bin/effect-ci-trace --untraced /bin/sh -c : 2>/dev/null; then",
@@ -469,9 +476,6 @@ export const installedNode = "/workspace/.effect-ci-installed-node";
 /** The CLI's own file that puts the project's Node.js in `projectNodeHome` (@effect-ci/ci's project-node-main.ts). */
 export const findProjectNode = `p="$(dirname "$(readlink -f "$(command -v effect-ci)")")/project-node-main.js"`;
 export const useProjectNode = `if [ -d ${projectNodeHome}/current ]; then PATH="${projectNodeHome}/current/bin:$PATH"; export PATH; fi`;
-
-/** Deletes what was installed, never what the project committed under a node_modules: fixtures, or a package of its own. */
-const dropInstalled = "git clean -ffdxq -- ':(glob)**/node_modules/**'";
 
 /** From here on, `node` is the one the project names. What it reads for that counts as read by the install. Dependencies
  * already here that another Node.js installed go: their native addons may not load in this one. */
@@ -761,6 +765,9 @@ export interface StandaloneOptions {
   readonly event?: CI.Event;
   /** Run each check in its own Container, up to this many at once. */
   readonly containers?: number;
+  /** `ci ssh`: the run is this one check, then the machine it failed in. `open` cuts that machine off from all the host gives it. */
+  readonly ssh?: Pick<SshRequest, "check" | "yes"> & { readonly say: (says: SshSays) => Promise<unknown>;
+    readonly open: (stepId: string) => Promise<{ readonly container: string; readonly account?: string }> };
   /** The memory of a Container no step asked a size for. */
   readonly memoryMib?: number;
   /** The host signs no receipt for what this run proves, so nobody reads what its checks report. */
@@ -1138,6 +1145,9 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     });
     return { asked, planIn, text: () => text };
   };
+  /** `ci ssh` can't do it: nothing of the project's ran. */
+  const refuseSsh = (message: string) => Effect.promise(() => options.ssh!.say({ is: "refused", message })).pipe(Effect.andThen(Effect.fail(new PlanFailed({ message }))));
+  const noChecks = "this workflow runs whole, in one Container: ci ssh only opens a check that runs by itself";
   const noticedWith = (lines: ReadonlyArray<string>) => lines.length ? { notice: lines.join("\n") } : {};
   /** Plans the project here. A workflow that can't be planned fails the run with its error: nothing runs, lands or deploys.
    * One whose plan lists a check the workflow makes as it runs, runs whole here instead. */
@@ -1173,6 +1183,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (lost) return yield* lost;
         // What comes next isn't known ahead, or there are no checks: it runs whole, with nothing left to plan. Each command
         // gets only the secrets its own step declares (packages/ci/SECRET.md).
+        if (options.ssh) return yield* refuseSsh(noChecks);
         yield* Effect.logInfo("planned with no Container: no check runs by itself, so the whole workflow runs here");
         const repository = yield* checkout;
         yield* runGoals(yield* install(repository), isolated.goals, false, planSecrets(isolated.planned, options.event));
@@ -1232,6 +1243,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
       const lost = sizeLost(plan, options.event, options.memoryMib);
       if (lost) return yield* lost;
     }
+    if (options.ssh) return yield* refuseSsh(noChecks);
     yield* runGoals(installed ?? (yield* install(repository)), goals, false, declared);
     return skipped;
   });
@@ -1315,6 +1327,30 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     checks.set(check.stepId, action = check.container ? step.pipe(Effect.provide(CI.container(check.container))) : step);
     return action;
   };
+  /** `ci ssh`: this check alone, then its machine for whoever asked, once it failed. Its result is the run's. */
+  const checkAndOpen = (check: PlannedCheck) => {
+    const { say, open } = options.ssh!, ended = (end: Partial<CheckEnd>) => options.ended?.({ check: check.stepId, result: "passed", ...seen.get(check.stepId), ...end });
+    const step = CI.step(check.stepId, function* () {
+      return yield* Effect.ensuring(Effect.gen(function* () {
+        const { workspace, first } = yield* installOf(options.checkout ?? (yield* checkout), ({ stderr }) => saw(check, installedBy(stderr)));
+        const { given: _, work: _work, brings: _brings, ...marks } = check;
+        const failed = yield* workspace.exec(goalsCommand([check.target], true, false, [], { ...marks, noReceipts: true }),
+          { [CIInternal.grantedSecrets]: check.secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.as(undefined),
+          Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError, error => Effect.succeed(error)));
+        if (!failed) return ended({});
+        if (!ofInstall(failed) && failed.exitCode === approvalExitCode) return yield* refuseSsh(sshRefusal({ ...check, approval: true }, true)!);
+        ended({ result: "failed", failure: { ...checkFailure(failed), target: check.target } });
+        yield* workspace.exec(writeSshShell, { diagnostic: true });
+        const machine = yield* Effect.promise(() => open(check.stepId));
+        yield* Effect.promise(() => say({ is: "open", ...machine, shell: sshShell, unset: check.secrets }));
+        // It ends when nobody is in it any more, or with its Container.
+        yield* workspace.exec(waitForSsh(), { diagnostic: true }).pipe(Effect.ignore);
+        yield* Effect.promise(() => say({ is: "closed" }));
+        return yield* Effect.fail(failed);
+      }), Effect.promise(() => options.releaseCheck?.(check.stepId).catch(() => undefined) ?? Promise.resolve()));
+    });
+    return check.container ? step.pipe(Effect.provide(CI.container(check.container))) : step;
+  };
   /** What the workflow asks for once these checks failed: its code runs again with them failed. */
   const nextChecks = (failed: ReadonlyArray<CIInternal.FailedCheck>) => Effect.gen(function* () {
     const sandboxed = root !== "." || !options.planInIsolate ? undefined
@@ -1345,6 +1381,15 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         options.askImage?.({ message: image!, checked, replaced });
         return Effect.fail(new PlanImageRequired({ message: image! }));
       });
+      if (options.ssh && (yield* CI.executionMode) !== "plan") {
+        const { check: name, yes } = options.ssh, checks = planned.checks ?? [];
+        const check = checks.find(({ stepId }) => stepId === name) ?? checks.find(({ target }) => target === name);
+        if (!check && image) return yield* ask([]);
+        const refused = check ? sshRefusal(check, yes === true)
+          : `there is no check ${name}${checks.length ? `. The checks: ${checks.map(({ stepId }) => stepId).join(", ")}` : ""}`;
+        if (refused) return yield* refuseSsh(refused);
+        return yield* checkAndOpen(check!);
+      }
       if (image && !planned.checks) return yield* ask([]);
       if (!planned.checks) return;
       // Those that passed in the run's first image, before it started again in this one.
@@ -1361,7 +1406,8 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
         if (!planning && !replacedCommit(options.alreadyReplaced, check.stepId)) {
           const { result, ...what } = seen.get(check.stepId) ?? {};
           options.ended?.({ check: check.stepId, result: result ?? (value?.replaced ? "cancelled" : value ? "passed" : "failed"), ...(check.after.length ? { after: check.after } : {}), ...what,
-            ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}) });
+            ...(value?.replaced && !what.why ? { why: `${value.replaced.slice(0, 7)} landed later` } : {}), ...(recovers ? { optional: true as const } : {}),
+            ...(what.failure && opensToSsh(check) && (!options.event || ["Push", "MergeQueue"].includes(options.event._tag)) ? { debug: { command: sshCommand(check.stepId) } } : {}) });
         }
         if (value) { passed.add(check.stepId); if (value.replaced) replaced[check.stepId] = value.replaced; return; }
         // What comes first in this image runs again in the next one, where its failure counts.

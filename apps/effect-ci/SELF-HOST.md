@@ -195,7 +195,7 @@ For a [deploy from source](#deploy-from-main-with-short-lived-credentials), `EFF
 | --- | --- |
 | A new host | `ci setup`: every member of the Cloudflare account, whatever their role, and you |
 | A teammate | [Add them to the account](https://developers.cloudflare.com/fundamentals/manage-members/manage/) |
-| Someone outside it | `ci setup --email them@example.com` |
+| Someone outside it | `ci setup --email them@example.com`: they sign in with a code by email |
 | Only people you name | `ci setup --no-members --email you@example.com` |
 | A host set up with a list of emails | keeps it, until `ci setup --members` |
 
@@ -207,7 +207,8 @@ Added the One-time PIN login, which emails a code, to this account.
 Who may sign in to effect-ci is now: every member of this Cloudflare account, them@example.com, you@example.com; added them@example.com
 ```
 
-Setup asks the same before it adds the Cloudflare login, which members need. Without it, a new host is yours only.
+Setup asks the same before it adds the Cloudflare login, which members need: on a new host, and on one with a list of
+emails when some of them are in the account. Without it, a new host is yours only. `ci teardown` removes neither login.
 
 `--email` names everyone outside the account: repeat it for each. Remove someone, there or in the
 Cloudflare dashboard, and they stay out: only these flags change the list. A session they already have ends within 24 hours.

@@ -575,3 +575,21 @@ test("an image no check can run in fails its setup with one line that says what 
   assert.match(setup(...node, "curl"), /lacks git, python3\. /);
   assert.match(setup("node", "npm", "user", "apt-get"), /lacks root as its last USER\. /);
 });
+
+test("an install that failed while it was traced starts again from nothing", { skip: !traceBinary() && "no tracer here" }, () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-install-again-"))), checkout = join(root, "workspace/repository"), bin = join(root, "bin");
+  try {
+    // As pnpm 12 does: a file it finds in node_modules is kept, though its first try left only half of it.
+    write(bin, { npm: "#!/bin/sh\nfor at in . packages/a; do\n  mkdir -p $at/node_modules/dep\n  [ -z \"$EFFECT_CI_TRACED\" ] || printf ha > $at/node_modules/dep/file\n  [ -e $at/node_modules/dep/file ] || printf half > $at/node_modules/dep/file\ndone\n[ -n \"$EFFECT_CI_TRACED\" ] || exit 0\nmkdir -p .yarn; touch .yarn/install-state.gz; exit 1\n" });
+    chmodSync(join(bin, "npm"), 0o755);
+    write(checkout, { "package.json": manifest({}), "packages/a/package.json": "{}", "node_modules/committed.txt": "kept" });
+    for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first"], ["checkout", "-q", "--detach"]]) execFileSync("git", args, { cwd: checkout });
+    write(checkout, { "made-before.txt": "kept" });
+    const { status, stdout, stderr } = spawnSync("/bin/sh", ["-c", local(root, projectInstall("npm ci"))], { cwd: checkout, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: root } });
+    assert.equal(status, 0, stdout + stderr);
+    assert.match(stderr, /running it again without the tracer/);
+    // With it, Yarn (nodeLinker: pnpm) takes a deleted package for built.
+    assert.equal(existsSync(join(checkout, ".yarn/install-state.gz")), false);
+    assert.deepEqual(["node_modules/dep/file", "packages/a/node_modules/dep/file", "node_modules/committed.txt", "made-before.txt"].map(path => readFileSync(join(checkout, path), "utf8")), ["half", "half", "kept", "kept"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
