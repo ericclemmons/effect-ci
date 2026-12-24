@@ -1060,7 +1060,7 @@ test("a check started late still waits for what's ahead of the step that used it
   assert.deepEqual(await plan(["approve", "tells", "again"], { approve: [], tells: ["deploy|optional", "notify"], again: ["deploy"], deploy: [], notify: [] }), { approve: [], tells: ["approve"], again: ["tells"] });
 });
 
-test("a deploy never starts before its approval, wherever else the workflow uses it", async () => {
+{
   // How often the yes ships: each check that uses the deploy runs it again in its own Container.
   const workflows = {
     "yield* nightly.pipe(night); yield* approve; yield* deploy": 1,
@@ -1072,7 +1072,7 @@ test("a deploy never starts before its approval, wherever else the workflow uses
     "yield* approve; yield* shipsFirst": 1,
     "yield* approve; yield* asksAgain; yield* deploy": 1,
   };
-  for (const [workflow, ships] of Object.entries(workflows)) await Promise.all(["Later?", "No?", "a failing test"].map(async title => {
+  for (const [workflow, ships] of Object.entries(workflows)) test(`a deploy never starts before its approval, wherever else the workflow uses it: ${workflow}`, async () => { await Promise.all(["Later?", "No?", "a failing test"].map(async title => {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-")), shipped = `${project}-shipped`;
     try {
       mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
@@ -1099,8 +1099,8 @@ export default CI.workflow("ci", function* () { ${workflow} })
       assert.equal(times.length, title === "Later?" ? ships : 0, `${workflow}, ${title}`);
       assert.ok(times.every(time => time >= Math.floor(answered[0]! / 1000)), `${workflow}: shipped before the yes`);
     } finally { rmSync(project, { recursive: true, force: true }); rmSync(shipped, { force: true }); }
-  }));
-});
+  })); });
+}
 
 test("a landing that deploys runs 0 checks in the deploy's Container: the deploy runs after the checks, not with them", async () => {
   // .agents/ci.ts's Push handler. Its checks are their own (reused from the queue run's receipts); were they what the
@@ -1300,12 +1300,12 @@ export default CI.workflow("ci", function* () { yield* tests; yield* deploy })
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
-test("an approval nobody exported is asked in a Container without the deploy's secret, and a no stops the deploy", async () => {
+{
   const approve = (title: string) => `CI.approval({ title: "${title}" })`;
   for (const [name, body] of [
     ["a step", (title: string) => `const approve = CI.step("approve", function* () { yield* ${approve(title)} })\nexport default CI.workflow("ci", function* () { yield* approve; yield* deploy })`],
     ["the workflow's own", (title: string) => `export default CI.workflow("ci", function* () { yield* ${approve(title)}; yield* deploy })`],
-  ] as const) for (const title of ["Ship it?", "No?"]) {
+  ] as const) for (const title of ["Ship it?", "No?"]) test(`an approval nobody exported is asked in a Container without the deploy's secret, and a no stops the deploy: ${name}, ${title}`, async () => {
     const project = mkdtempSync(join(tmpdir(), "effect-ci-approve-"));
     try {
       mkdirSync(join(project, ".git")); mkdirSync(join(project, ".agents"));
@@ -1319,8 +1319,8 @@ ${body(title)}
       assert.equal(failure === undefined, title !== "No?", `${where}: ${failure}`);
       assert.deepEqual([...new Set(ran.filter(({ secrets }) => secrets.length).map(({ stepId }) => stepId))], title === "No?" ? [] : ["deploy"], where);
     } finally { rmSync(project, { recursive: true, force: true }); }
-  }
-});
+  });
+}
 
 // The plan runs no command: there `version` gives nothing, and the person would be asked to ship "undefined".
 {

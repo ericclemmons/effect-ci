@@ -137,7 +137,7 @@
   "apps/effect-ci/src/secret-proxy.test.ts": [0.4],
   "apps/effect-ci/src/secrets-command.test.ts": [0.5],
   "apps/effect-ci/src/secrets-end-to-end.test.ts": [4.6],
-  "apps/effect-ci/src/self-host-profile.test.ts": [111,111,111,111,111,111],
+  "apps/effect-ci/src/self-host-profile.test.ts": [100,100,100,100,100,100],
   "apps/effect-ci/src/shared-host-images.test.ts": [8],
   "apps/effect-ci/src/shared-names-real-git.test.ts": [85.7],
   "apps/effect-ci/src/showcase-access-runtime.test.ts": [1.7],

@@ -16,7 +16,8 @@ Object.assign(process.env, {
   EFFECT_CI_OPERATOR_EMAILS: "operator@example.invalid", EFFECT_CI_TOKEN_ISSUER: "fixture-only",
 });
 // The token resources read the user and permission groups to compile their policies, and setup
-// lists R2 buckets to learn whether R2 is on; nothing else may call Cloudflare.
+// lists R2 buckets to learn whether R2 is on; the host's address needs the account's subdomain. Nothing else may
+// call Cloudflare. Alchemy asks again for 23 s when a call fails: a call missing here makes each compile that slow.
 const user = { id: "1".repeat(32) };
 const groups = ["API Tokens Write", "Workers Scripts Write", "Workers Containers Write", "Cloudchamber Write",
   "Access: Apps and Policies Write", "Access: Service Tokens Write", "Artifacts Write", "Secrets Store Write", "Workers R2 Storage Write", "Account Settings Read",
@@ -26,7 +27,8 @@ globalThis.fetch = async (input: string | URL | Request) => {
   // A source deploy asks npm whether its CLI version is published yet (published-cli.ts): it is.
   if (hostname === "registry.npmjs.org") return Response.json({ name: "effect-ci", version: pathname.split("/").pop() });
   const result = pathname === "/client/v4/user" ? user : pathname === "/client/v4/user/tokens/permission_groups" ? groups
-    : pathname === `/client/v4/accounts/${"0".repeat(32)}/r2/buckets` ? { buckets: [] } : undefined;
+    : pathname === `/client/v4/accounts/${"0".repeat(32)}/r2/buckets` ? { buckets: [] }
+    : pathname === `/client/v4/accounts/${"0".repeat(32)}/workers/subdomain` ? { subdomain: "acme" } : undefined;
   if (!result) throw Error(`Stack compilation must not call Cloudflare (${pathname})`);
   return Response.json({ success: true, errors: [], messages: [], result });
 };
