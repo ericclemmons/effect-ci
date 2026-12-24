@@ -80,7 +80,6 @@ const cases: Readonly<Record<string, readonly [code: string, lines: ReadonlyArra
   "twice, the inner one counts": [on('() => deploy.pipe(production).pipe(Effect.provideService(Stage, "outer"))'), ["said-deploy-production"]],
   "a layer": [on('() => deploy.pipe(Effect.provide(Layer.succeed(Stage, "layer")))'), ["said-deploy-layer"]],
   "a service with no default": [`const named = CI.step("named", function* () { yield* say("named-" + (yield* Name).name) })\n${on('() => named.pipe(Effect.provideService(Name, { name: "x" }))')}`, ["said-named-x"]],
-  "by the step to one the workflow asked for first": [`const release = CI.step("release", function* () { yield* build.pipe(production); yield* say("release") })\n${on("function* () { yield* build; yield* release }")}`, ["said-build-staging", "said-release"]],
   "a layer that closes what it opened": [`const open = Layer.effect(Name, Effect.acquireRelease(Effect.sync(() => ({ name: "open" })), (it) => Effect.sync(() => { it.name = "closed" })))
 const named = CI.step("named", function* () { yield* say("named-" + (yield* Name).name) })\n${on("() => named.pipe(Effect.provide(open))")}`, ["said-named-open"]],
 }
@@ -121,7 +120,7 @@ test("a shared step uses a service that only one of its users provides: refused,
     for (const text of [whole.text, plan]) assert.ok(text.includes(sentence), text)
     assert.notEqual(whole.status, 0)
   }
-  const sentence = "Step inner runs once and uses the service Http: a provides it, b doesn't. Provide it in both places, or inside inner"
+  const sentence = "Step inner runs once and uses the service Http: a provides it, b doesn't. Provide the same value in both places, or inside inner. If you want both, make two steps"
   const b = `const b = CI.step("b", function* () { yield* inner; yield* say("b") })\n`
   refused(b + on("function* () { yield* a; yield* b }"), sentence)
   refused(b + on("function* () { yield* b; yield* a }"), sentence)
@@ -132,6 +131,26 @@ test("a shared step uses a service that only one of its users provides: refused,
 const c = CI.step("c", function* () { yield* mid.pipe(withHttp) }), d = CI.step("d", function* () { yield* mid })\n${on("function* () { yield* c; yield* d }")}`, "Step mid runs once and uses the service Http: c provides it, d doesn't.")
   refused(`const deep = CI.step("deep", () => Effect.gen(function* () { yield* Effect.all([Effect.gen(function* () { yield* say("deep-" + (yield* Http).name()) })], { concurrency: 2 }) }).pipe(production, Effect.scoped, Effect.withSpan("x"), Effect.provide(Layer.succeed(Name, { name: "n" }))))
 const e = CI.step("e", function* () { yield* deep.pipe(withHttp) }), f = CI.step("f", function* () { yield* deep })\n${on("function* () { yield* f; yield* e }")}`, "Step deep runs once and uses the service Http: e provides it, f doesn't.")
+})
+
+test("a shared step gets another setting from each: refused, unless it is the same or it doesn't use it", { timeout: 120_000 }, (t) => {
+  const release = (stage: string) => `const release = CI.step("release", function* () { yield* build.pipe(Effect.provideService(Stage, "${stage}")); yield* say("release") })\n`
+  const refused = (code: string, sentence: string) => {
+    const { whole, plan } = project(t, code)("push")
+    for (const text of [whole.text, plan]) assert.ok(text.includes(sentence), text)
+    assert.notEqual(whole.status, 0)
+  }
+  const doesNot = "Step build runs once and uses the service Stage: release provides it, the workflow doesn't. Provide the same value in both places, or inside build. If you want both, make two steps"
+  refused(release("production") + on("function* () { yield* build; yield* release }"), doesNot)
+  refused(release("production") + on("function* () { yield* release; yield* build }"), doesNot)
+  refused(release("production") + on("function* () { yield* build.pipe(Effect.provideService(Stage, 'preview')); yield* release }"), "the workflow and release provide different values.")
+  same(t, release("production") + on("function* () { yield* build.pipe(production); yield* release }"), ["said-build-production", "said-release"])
+  same(t, release("production") + on("() => release"), ["said-build-production", "said-release"])
+  // A layer, provided in two places: made twice, and the same.
+  same(t, `const live = Layer.effect(Name, Effect.sync(() => ({ name: () => "live" }))), named = CI.step("named", function* () { yield* say("named-" + (yield* Name).name()) })
+const a = CI.step("a", function* () { yield* named.pipe(Effect.provide(live)) }), b = CI.step("b", function* () { yield* named.pipe(Effect.provide(live)) })\n${on("function* () { yield* a; yield* b }")}`, ["said-named-live"])
+  // `other` doesn't use it.
+  same(t, `const other = CI.step("other", function* () { yield* say("other") }), c = CI.step("c", function* () { yield* other.pipe(production); yield* say("c") })\n${on("function* () { yield* other; yield* c }")}`, ["said-c", "said-other"])
 })
 
 test("a service only one user provides, and nobody shares: as before", { timeout: 120_000 }, (t) => {
