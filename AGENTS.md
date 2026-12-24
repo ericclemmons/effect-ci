@@ -64,7 +64,7 @@ real numbers and the real reason for each difference.
 an error, and our own bans on `throw` and `try` (`oxlint.config.ts`). `pnpm check` includes it.
 Violations that were already there are counted per file and rule in `lint-baseline/`, one file per
 package. It fails only where a file's count goes up, so a pull request doesn't touch the baseline.
-Tests and fixtures get only the type check for now. Until `strict` is on in `scripts/lint.ts`, a rule that
+Tests and fixtures get only the type check and the `mistakes` rules for now. Until `strict` is on in `scripts/lint.ts`, a rule that
 already has known violations only warns.
 
 - New code follows every rule: Schema instead of `JSON.parse`, tagged errors instead of
