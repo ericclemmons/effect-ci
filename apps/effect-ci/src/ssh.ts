@@ -57,24 +57,31 @@ const once = `# ${CIInternal.alwaysCheckMarker}`;
 /** When process $1 started: with its id, that is this process and no later one. */
 const started = `started() { s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1; echo "\${s##*) }" | cut -d' ' -f20; }`;
 
-/** Writes the shell, with the variables and the user of the check's own command, which is what runs this: in its folder, with none of its secrets. */
+/**
+ * Writes the shell, with the variables and the user of the check's own command, which is what runs this: in its folder, with none of its secrets.
+ * npm warns about `npm_config_store_dir`, which is for pnpm alone (a step's own output leaves the warning out, step-render.ts).
+ */
 export const writeSshShell = [once, "set -eu", `rm -rf ${inside}; mkdir -p ${inside}`,
-  `(unset VP_REMOTE_CACHE VP_REMOTE_CACHE_URL; HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"; PATH="$PWD/node_modules/.bin:$PATH"; export HOME PATH; export -p) > ${environment}`,
-  `{ echo '#!/bin/sh'; echo "[ \\"\\$(id -u)\\" != 0 ] || [ $(id -u) = 0 ] || exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups \\"\\$0\\" \\"\\$@\\""; echo "cd '$PWD'"; cat <<'EFFECT_CI_EOF'`,
+  `(unset VP_REMOTE_CACHE VP_REMOTE_CACHE_URL; [ -e pnpm-lock.yaml ] || unset npm_config_store_dir; HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"; PATH="$PWD/node_modules/.bin:$PATH"; export HOME PATH; export -p) > ${environment}`,
+  // The connection is root's, and so is its terminal: the wait, which is this user's, says there why it stops.
+  `{ echo '#!/bin/sh'; echo "[ \\"\\$(id -u)\\" != 0 ] || [ $(id -u) = 0 ] || { chmod o+w \\"\\$(tty)\\" 2>/dev/null; exec setpriv --reuid=$(id -u) --regid=$(id -g) --init-groups \\"\\$0\\" \\"\\$@\\"; }"; echo "cd '$PWD'"; cat <<'EFFECT_CI_EOF'`,
   "terminal=\"${TERM:-xterm-256color}\"", `. ${environment}`, "TERM=\"$terminal\"; export TERM", started, "terminal=\"$(tty)\" || terminal=", `echo "$(started $$) $terminal" > ${inside}/$$`,
   // One argument is a line for a shell, as with ssh; more are a command and its arguments.
   "[ $# != 1 ] || exec sh -c \"$1\"", "[ $# = 0 ] || exec \"$@\"", "[ ! -x /bin/bash ] || exec /bin/bash --norc", "exec sh",
   "EFFECT_CI_EOF", `} > ${sshShell}`, `chmod 755 ${sshShell}`].join("\n");
 
-/** Runs while the machine is open, and ends when nobody is in it any more. */
-export const waitForSsh = ({ first, next, idle, most } = sshWaits) => [once, started, `from=$(date +%s); last=$from; wait=${first}`,
+/** Runs while the machine is open, and ends when nobody is in it any more. A shell that is still there reads why. */
+export const waitForSsh = ({ first, next, idle, most } = sshWaits) => [once, started, `from=$(date +%s); last=$from; wait=${first}; why="nobody typed for ${idle / 60} minutes"`,
   "while sleep 1; do", "  now=$(date +%s); someone=",
   `  for file in ${inside}/*; do`, "    [ -s \"$file\" ] || continue", `    wait=${next}; read -r began terminal < "$file"`,
   "    if [ \"$(started \"${file##*/}\")\" != \"$began\" ]; then rm -f \"$file\"; last=$now; continue; fi",
   // A terminal was last read when somebody last typed.
   `    typed=$now; [ -z "$terminal" ] || typed="$(stat -c %X "$terminal" 2>/dev/null)" || typed=$now`,
   `    [ $((now - typed)) -ge ${idle} ] || { someone=1; last=$now; }`, "  done",
-  `  [ $((now - from)) -lt ${most} ] || break`, "  [ -n \"$someone\" ] || [ $((now - last)) -lt $wait ] || break", "done"].join("\n");
+  `  [ $((now - from)) -lt ${most} ] || { why="it was open for an hour"; break; }`, "  [ -n \"$someone\" ] || [ $((now - last)) -lt $wait ] || break", "done",
+  `for file in ${inside}/*; do`, "  [ -s \"$file\" ] || continue", "  read -r began terminal < \"$file\"; [ -n \"$terminal\" ] || continue",
+  // In the background: a terminal that nobody reads any more takes nothing.
+  "  printf '\\r\\n%s\\r\\n' \"This machine stops: $why\" 2>/dev/null > \"$terminal\" < /dev/null &", "done", "sleep 1"].join("\n");
 
 /** What `ci ssh` asks its host (`POST /ssh`). */
 export const SshAsk = Schema.Struct({

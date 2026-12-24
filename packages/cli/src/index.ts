@@ -827,7 +827,7 @@ const rejectEnvFile = (args: ReadonlyArray<string>): void => {
   for (const argument of args) {
     if (argument === "--") return
     if (argument === "--env-file" || argument.startsWith("--env-file="))
-      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--env-file only applies to push, merge, doctor and oidc")
+      throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "--env-file only applies to push, merge, ssh, doctor and oidc")
   }
 }
 
@@ -959,7 +959,7 @@ Usage:
   ci run path/to/workflow.ts [target]
   ci --workflow path/to/workflow.ts [run|plan|list] [target]
   ci --workflow path/to/package [run|plan|list] [target]
-  ci --env-file path/to/.env push  Load host settings (push, merge, approve, profile, doctor, oidc)
+  ci --env-file path/to/.env push  Load host settings (push, merge, approve, profile, ssh, doctor, oidc)
 
 Commands:
   oidc    Enable repository deployment, or run a command with temporary credentials
@@ -1726,7 +1726,7 @@ export const runCli = async (
       if (process.env[key] === undefined) process.env[key] = value
     }
     const command = args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "--env-file")
-    if (!["push", "merge", "approve", "reject", "profile", "doctor", "oidc", "login", "setup", "secrets", "teardown"].includes(command ?? "")) {
+    if (!["push", "merge", "approve", "reject", "profile", "doctor", "oidc", "login", "setup", "secrets", "ssh", "teardown"].includes(command ?? "")) {
       const requested = args.find(arg => arg.startsWith("--format="))?.slice("--format=".length)
       if (requested === "text" || requested === "json") format = requested
       rejectEnvFile(args)
@@ -1734,6 +1734,8 @@ export const runCli = async (
     const remaining: string[] = []
     for (let index = 0; index < args.length; index++) {
       const argument = args[index]!
+      // What follows is another command's, with its own options.
+      if (argument === "--") { remaining.push(...args.slice(index)); break }
       if (argument !== "--env-file" && !argument.startsWith("--env-file=")) {
         remaining.push(argument)
         continue

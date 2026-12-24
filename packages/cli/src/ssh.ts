@@ -23,6 +23,7 @@ no result, no cache.
 
 --yes                    The check uses secrets: run it again all the same
 --to <git remote>        The host's Git remote
+--env-file <path>        Host settings from a file: ci --env-file <path> ssh <check>
 --format=text|json       Output format; json holds a command's output too
 
 It connects with Cloudflare's own CLI: npm i -g cf, then cf auth login.`

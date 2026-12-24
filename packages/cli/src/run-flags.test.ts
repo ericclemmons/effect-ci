@@ -31,7 +31,7 @@ test("run's unknown flags and --env-file fail as usage errors and never reach th
       child.on("error", reject); child.on("close", code => resolve({ code, output }));
     });
     const workflow = ["--workflow", join(directory, "ci.ts")];
-    const envFile = "--env-file only applies to push, merge, doctor and oidc";
+    const envFile = "--env-file only applies to push, merge, ssh, doctor and oidc";
     for (const [args, message] of [
       [["run", "test", "--remote"], /^Unknown option '--remote'/],
       [["plan", "--remote"], /^Unknown option '--remote'/],
@@ -53,6 +53,10 @@ test("run's unknown flags and --env-file fail as usage errors and never reach th
       }
     }
     assert.equal(requests, 0);
+    // `ci ssh` reads its host from the file, and leaves its command's own options alone.
+    await writeFile(join(directory, ".env.theirs"), "EFFECT_CI_REMOTE_URL=http://127.0.0.1:2\n");
+    for (const command of [["ls"], ["tool", "--env-file", ".env.theirs"]])
+      assert.match((await run(["--env-file", ".env.production", "ssh", "build", "--", ...command])).output, /never pushed to http:\/\/127\.0\.0\.1:1:/);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
