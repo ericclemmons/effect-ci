@@ -3,7 +3,9 @@ import { instanceSize, meteredContainer, type ContainerInstance, type ContainerU
 export type { ContainerInstance }
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import { broughtPath } from "@effect-ci/ci/kept-build"
 import { workspaceFanout as workspaceFanoutOf } from "./workspace-fanout.ts"
+import { createHash } from "node:crypto"
 import { gitSourceChangesCommand, parseGitSourceChanges } from "@effect-ci/ci/source-changes"
 import { readOutputManifest, type OutputManifest } from "./output-manifest.ts"
 import type { RunnerWorkspaceResult } from "./runner-step-result.ts"
@@ -36,7 +38,7 @@ import { scheduledParameters, type WorkflowSchedule } from "./schedule.ts"
 import type { SourceFile } from "./artifacts-source.ts"
 import { withWobsLogging } from "./wobs-logger.ts"
 import { authenticatedGitFailure, checkoutRepositoryPath, gitCheckoutHost, gitCheckoutRequest, prefetchCheckout, checkoutBaseline, type GitPackCache } from "./git-checkout-proxy.ts"
-import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
+import { recordStoredResult, runSuperseded, sealedVariables, type Because, type BranchEvent, type KeepsFiles, type SupersedeOptions, type SupersedeRun } from "./branch-supersede.ts"
 import { checkEventType, checkLaunchId, beforeOutput, checkOutcome, type BeforeRan, type CheckLaunch, type CheckOutcome, type CommandRan } from "./check-launch.ts"
 export type { CommandRan } from "./check-launch.ts"
 export { BranchCoordinator } from "./branch-coordinator.ts"
@@ -328,6 +330,36 @@ const containerStopped = "Its Container stopped while it ran, and Cloudflare giv
 const withoutResult = (record: LaunchRecord | undefined, reason: string) => record?.begun === false
   ? { error: lostResult, reason: neverBegan, neverStarted: true as const } : { error: lostResult, reason }
 
+/** What builds wrote, in the host's `bucket`. The host itself reads the bytes from the Container, and knows them again by their hash. */
+const keepsFiles = (bucket: R2Bucket, container: () => Container, cwd: string, ready: () => Promise<unknown>, keeping: (stored: Promise<void>) => void): KeepsFiles => {
+  const hashed = () => {
+    const hash = createHash("sha256")
+    let size = 0
+    return { hash, seen: () => size, through: new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, out) => { size += bytes.length; hash.update(bytes); out.enqueue(bytes) } }) }
+  }
+  return {
+    keep: (path, size, record) => keeping((async () => {
+      const key = `builds/${crypto.randomUUID()}`, { hash, through, seen } = hashed(), { readable, writable } = new FixedLengthStream(size)
+      // Held until it ended: a process nobody refers to is cleaned up, and its output with it, halfway through (2026-12-24).
+      const cat = await container().exec(["cat", "--", path], { cwd })
+      const stored = Promise.all([bucket.put(key, readable), cat.stdout!.pipeThrough(through).pipeTo(writable)])
+      await stored.catch((error: unknown) => { throw new Error(`${seen()} of ${size} bytes came: ${String(error)}`) })
+      if (await cat.exitCode !== 0) throw new Error("cat failed")
+      await record({ key, size, hash: hash.digest("hex") })
+    })().catch(async error => {
+      console.warn("[kept-build] not kept", String(error))
+      await record({ no: "the build before it couldn't be stored" }).catch(() => undefined)
+    })),
+    bring: async ({ key, hash }) => {
+      const stored = await bucket.get(key)
+      if (!stored) return false
+      await ready()
+      const seen = hashed(), run = await container().exec(["/bin/sh", "-c", 'cat > "$1"', "sh", broughtPath], { stdin: stored.body.pipeThrough(seen.through) })
+      return (await run.output()).exitCode === 0 && seen.hash.digest("hex") === hash
+    },
+  }
+}
+
 export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironment> {
   private recording: { key: string; digest: string; directory: string } | undefined
   /** The capture directory of the launched check whose command runs next (launchCheck). */
@@ -585,12 +617,15 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
             if (!this.branchListeners.size) await branch.coordinator.unwatch(watcher)
           }
         } } satisfies SupersedeRun
+        const bucket = this.keptBuilds?.()
+        const files = bucket && keepsFiles(bucket, () => this.container(), cwd, () => this.materialize(stepId, revision, options), keeping => { this.keeping = keeping; this.ctx.waitUntil(keeping) })
         const result = checkOutcome(supersede ? await runSuperseded(supersede, {
           stepId, command, root, cwd, container: this.ctx.id.toString(), run: launch.supersede!.run, commit: launch.supersede!.commit, variables: launch.supersede!.variables, execute,
           readFile: path => this.readFile(path, cwd, stepId, revision, options),
           readFiles: paths => around.time("exec", "read back what it read", () => this.readFiles(paths, cwd, stepId, revision, options)),
           interrupt: reason => this.interrupt(reason),
           because: why => { because = why },
+          ...(files ? { files } : {}),
         }) : await execute(command))
         recorded = true
         const did = [...around.take(), ...calls].sort((a, b) => a.start - b.start)
@@ -615,6 +650,11 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
     }))
     return this.spans.take()
   }
+
+  /** Where the host keeps what builds wrote, for a day. Without it, every build is made again. No Container gets to it. */
+  protected keptBuilds?(): R2Bucket | undefined
+  /** What this Container's build wrote is on its way there. */
+  private keeping: Promise<void> | undefined
 
   private gitCheckout: { repository: string; token: string; capability: string; expiresAt: number; failure?: string } | undefined
 
@@ -1167,7 +1207,8 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
   async release(reason: string): Promise<void> {
     await this.ctx.storage.put("released", true)
     await this.stopBy(Date.now(), reason)
-    this.ctx.waitUntil(this.stopDue())
+    // Its run is over, and doesn't wait for this either.
+    this.ctx.waitUntil(within(this.keeping ?? Promise.resolve(), 8_000).catch(() => undefined).then(() => this.stopDue()))
   }
 
   /** Written down before anyone moves on, with an alarm: a restart of this Object, or a destroy that

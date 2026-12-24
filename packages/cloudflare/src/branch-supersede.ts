@@ -22,7 +22,8 @@ import * as Supersede from "@effect-ci/ci/supersede"
 import * as CIInternal from "@effect-ci/ci/internal"
 import { rawTrace } from "@effect-ci/ci/trace"
 import { checkoutBefore, describeCheckout, endLook, installTracePath, keptReads, readsFile, noTrace, sayTooMany, startLook, summarizer, summaryOf, tooManyFiles } from "./check-reads.ts"
-import { changedRead, unpackReads, type PackedReads } from "./packed-reads.ts"
+import { changedRead, unpackReads, withReads, type PackedReads } from "./packed-reads.ts"
+import { broughtPath, buildFile } from "@effect-ci/ci/kept-build"
 import { followTrace } from "./trace-links.ts"
 import { sharedKey } from "./shared-key.ts"
 
@@ -55,6 +56,19 @@ export interface Because {
   /** The two versions, for the host's own (`name: "effect-ci"`). */
   readonly from?: string
   readonly to?: string
+}
+
+/** The files a passed check wrote, as its host keeps them, for a check that starts with it (kept-build.ts). */
+export interface KeptFiles {
+  readonly key: string
+  /** The SHA-256 of what the host itself read from the check's Container. */
+  readonly hash: string
+  readonly size: number
+  readonly at: number
+  /** A hash of its commands, as the plan had them (`CIInternal.keptWorkMark`). */
+  readonly work: string
+  /** Every variable it read or declared, none of them a secret it was given. */
+  readonly variables: CheckVariables
 }
 
 /** One run of one check command on one commit. */
@@ -90,6 +104,7 @@ export interface CheckAttempt {
   /** Its CLI said which plain variables it read: they are in `variables`. Without that its pass counts for no other run. */
   readonly reported?: true
   readonly result?: CheckResult
+  readonly files?: KeptFiles | { readonly no: string }
   readonly cancelled?: { readonly by: string; readonly input: string }
   /** The last of the branch's runs (`since`) it is known to count for: its own, or a later one that reused it. */
   readonly through?: number
@@ -159,7 +174,7 @@ export interface Waiter { readonly run: string; readonly stepId: string; readonl
 export type BranchEvent = { readonly head: string } | { readonly attempt: CheckAttempt }
 
 /** What a run changes on an attempt: its outcome, or a newer commit it counts for. */
-export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through">> & { readonly countFor?: string }
+export type AttemptPatch = Partial<Pick<CheckAttempt, "state" | "reads" | "variables" | "reported" | "result" | "cancelled" | "abandoned" | "through" | "files">> & { readonly countFor?: string }
 
 /** Results kept per attempt. A Durable Object value holds at most 2 MB. */
 const outputLimit = 32 * 1024
@@ -665,6 +680,14 @@ export interface SupersededCommand {
   readonly interrupt: (reason: string) => Promise<void>
   /** It runs, and this is why. */
   readonly because?: (why: Because) => void
+  /** The host's store of the files builds wrote. Without it, every build is made again. */
+  readonly files?: KeepsFiles
+}
+export interface KeepsFiles {
+  /** Stores `size` bytes of `path`, a file of the Container, and `record`s it. Nobody waits for it but the end of the Container. */
+  readonly keep: (path: string, size: number, record: (file: Pick<KeptFiles, "key" | "hash" | "size"> | { readonly no: string }) => Promise<void>) => void
+  /** Writes them to `broughtPath` in the Container. False: they are gone, or aren't what was stored. */
+  readonly bring: (files: KeptFiles) => Promise<boolean>
 }
 
 /** The most bytes the host reads back to know what a check and its install read: above it the check counts for no other commit. */
@@ -758,10 +781,11 @@ export const supersededExitCode = 130
  * Runs one check command with per-check supersession (see the module comment). Returns its result,
  * an earlier run's result that counts for this commit, or a cancelled result (`supersededExitCode`).
  */
+const lineOf = (mark: string, command: string) => new RegExp(`^ ?${mark}(.*)$`, "m").exec(command)?.[1]
 const checkKey = (options: Pick<SupersedeOptions, "environment" | "forced">, check: Pick<SupersededCommand, "stepId" | "command" | "cwd">) =>
   // "reads-14": every name as the program wrote it, left by no process of the check's own (packages/trace), kept compressed, run with CI=true, and reads with the real paths every link led to, its own too, Git data, every listed folder, the files a check wrote, what every install script read and the variables it read. An older pass never matches.
   // A forced run's command differs only in its flag, and one behind an approval in its mark: it answers for the same check.
-  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, ""), check.cwd])
+  JSON.stringify(["reads-14", options.environment, check.stepId, (options.forced ? check.command.replace(" --force ", " ") : check.command).replace(`${CIInternal.approvalCheckMarker} `, "").replace(new RegExp(`^ ?(${CIInternal.keptWorkMark}|${CIInternal.broughtMark}).*\n`, "gm"), ""), check.cwd])
 const checkStep = (check: Pick<SupersededCommand, "stepId" | "cwd">) => JSON.stringify([check.cwd, check.stepId])
 const checkLabel = (check: Pick<SupersededCommand, "stepId" | "command">) => `[${check.stepId}] ${check.command.split("\n")[0]!.slice(0, 120)}`
 const checkLog = (options: SupersedeOptions, check: Pick<SupersededCommand, "stepId" | "command" | "commit">) =>
@@ -1093,6 +1117,38 @@ export const approvedResult = async (options: SupersedeOptions, check: AskedChec
   return adopt(options, check, proven, proven.result, `approved and passed on ${short(proven.commit)}, counts for ${short(check.commit)}: same request, inputs unchanged, reused`)
 }
 
+/** The build a check starts with, when one passed with the very same inputs: as for a check, but its files ship, so another commit id
+ * is another input. What it wrote is compared by the commit it really ran on, whichever run took that pass over since. */
+const keptBuild = async (options: SupersedeOptions, check: SupersededCommand): Promise<{ readonly id: string } & ({ readonly no: string } | { readonly build: CheckAttempt & { readonly files: KeptFiles }; readonly said: string }) | undefined> => {
+  const line = lineOf(CIInternal.broughtMark, check.command)
+  if (!line || !check.files) return undefined
+  const { id, stepId, command } = JSON.parse(line) as { readonly id: string; readonly stepId: string; readonly command: string }
+  const key = checkKey(options, { ...check, stepId, command }), plain = await options.variables?.plain?.()
+  let no: string | undefined
+  for (const from of [options.landedFrom, options.coordinator]) {
+    const attempt = await from?.latest(key, check.run), files = attempt?.files, ran = attempt?.from ?? attempt?.commit
+    if (attempt?.state !== "passed" || !files || !plain) continue
+    if ("no" in files) { no ??= files.no; continue }
+    const changed = async (): Promise<string | undefined> => {
+      if (files.work !== lineOf(CIInternal.keptWorkMark, command)) return "its commands changed"
+      const input = changedRead(attempt.reads, await options.changes(ran!, check.commit))
+      if (input !== undefined) return input === ".git/commit" || input.endsWith("its commit") ? "the commit id changed" : becauseText(becauseOf({ input }))
+      const names = Object.keys(files.variables), now = await plainOf(options, names, plain), given = await options.variables!.given(names)
+      const other = names.find(name => given[name] !== null || now[name]!.seen !== files.variables[name]!.seen)
+      if (other !== undefined) return Supersede.commitVariables.includes(other) ? "the commit id changed" : `${other} changed`
+      if (!await check.files!.bring(files)) return `the build from ${short(ran!)} is no longer kept`
+    }
+    const why = await changed()
+    if (why === undefined) return { id, build: { ...attempt, files }, said: `reused from ${short(ran!)}, built ${ago(Date.now() - files.at)}: ${ran === check.commit ? "same commit" : "inputs unchanged"}` }
+    no ??= why
+  }
+  return { id, no: no ?? "no earlier build of it to use" }
+}
+const ago = (ms: number): string => {
+  const minutes = Math.floor(ms / 60_000), [count, unit] = minutes < 60 ? [minutes, "minute"] : [Math.floor(minutes / 60), "hour"]
+  return count === 0 ? "just now" : `${count} ${unit}${count === 1 ? "" : "s"} ago`
+}
+
 /** For one check's first look: why it runs again (`whyAnew`) reads the same lists that were just looked through for a pass. */
 const lookedUpOnce = <O extends SupersedeOptions>(options: O): O => {
   const once = <A>(look: () => Promise<A>) => { let found: Promise<A> | undefined; return () => found ??= look() }
@@ -1208,13 +1264,17 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     throw error
   })
   const variablesPath = `.effect-ci/cache/variables-${crypto.randomUUID()}.json`
+  const kept = await keptBuild(options, check).catch(error => { console.warn("[kept-build] not looked up", String(error)); return undefined })
+  const brings = kept ? `export ${CIInternal.broughtVariable}=${quote(JSON.stringify("no" in kept ? kept : { id: kept.id, path: broughtPath, said: kept.said }))}; ` : ""
+  // Given a secret, or what the run's questions answered, what it writes is never kept.
+  const work = check.files && plain && Object.values(check.variables ?? {}).every(({ secret, seen }) => secret && seen === null) ? lineOf(CIInternal.keptWorkMark, check.command) : undefined
   const report = plain ? `mkdir -p .effect-ci/cache && export ${CIInternal.hostVariablesName}="$PWD/${variablesPath}"; ` : ""
   // What this does around the check's own command, for `ci profile` (setup-times.ts `insideSpans`): each since the one before.
   const calls = `made() { [ -z "$${CIInternal.callsName}" ] || { n=$(date +%s%3N); [ -z "$1" ] || printf '["%s",%s,%s]\\n' "$1" "$m" "$n" >>"$${CIInternal.callsName}"; m=$n; }; }; made; `
-  const traced = calls + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
+  const traced = calls + brings + report + marked + (check.command.includes(untracedCheckMarker) ? "" : `${describeCheckout(check.root, beforePath)}made "git ls-files --others"; `) + (check.command.includes(untracedCheckMarker) ? `/bin/sh -c ${quote(check.command)}`
     : `if [ -x ${quote(tracer)} ] && [ ! -e ${CIInternal.otherImageFile} ]; then mkdir -p .effect-ci/cache; checked=$(git -C ${quote(check.root)} rev-parse HEAD 2>/dev/null); ` +
       // Built for a newer glibc than this image has, or for glibc and this is musl: the check runs without it.
-      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; ${startLook}EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; ${endLook}made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', summarizer)}made "node: what it read"; (exit $c); ` +
+      `if EFFECT_CI_TRACED=1 ${quote(tracer)}${endLeftovers} ${quote(`${tracePath}.probe`)} /bin/sh -c : >/dev/null 2>&1; then rm -f ${quote(`${tracePath}.probe`)}*; made "fspy: does it start here"; ${startLook}EFFECT_CI_TRACED=1 EFFECT_CI_TRACE_GIT=1 ${quote(tracer)}${endLeftovers} ${quote(tracePath)} /bin/sh -c ${quote(check.command)}; c=$?; ${endLook}made\nrm -f ${quote(readsFile(tracePath))}\n${followTrace(tracePath, check.root, installTracePath, '"$checked"', work ? `${summarizer} keep` : summarizer)}made "node: what it read"; (exit $c); ` +
       `else ${leave(CIInternal.tracerCannotStart)}/bin/sh -c ${quote(check.command)}; fi; ` +
     `else /bin/sh -c ${quote(check.command)}; fi` +
     // The Object that reads these has 128 MB, for all the checks it shares it with. It reads the summary, or all the rest without one.
@@ -1288,9 +1348,11 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
     const before = trace && !trace.incomplete ? await checkoutBefore(await check.readFile(beforePath), check.readFile) : undefined
     summary = keptReads(check.root, check.cwd, trace, before)
   } catch { summary = keptReads(check.root, check.cwd, undefined, undefined) }
-  const { reads, incomplete, unknown, tools } = summary
+  const { incomplete, unknown, tools, files } = summary
+  // Its own CLI never opened what the brought step read, and depends on it all the same.
+  const reads = kept && "build" in kept ? withReads(summary.reads, kept.build.reads) : summary.reads
   const names = passed && plain ? reportedNames(variables) : undefined
-  const read = names && { variables: { ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
+  const read = names && { variables: { ...kept && "build" in kept ? kept.build.files.variables : {}, ...await plainOf(options, names, plain!), ...check.variables }, reported: true as const }
   const saved = coordinator.update(id, { state: passed ? "passed" : "failed", ...(reads ? { reads } : {}), ...(tools ? { tools } : {}), ...read, ...(incomplete === otherImage || incomplete === CIInternal.tracerCannotStart ? {} : { result }) })
   const note = async () => {
     if (!reads && (passed || unknown === noTrace)) await say(`${passed ? "passed" : "failed"} untraced: ${unknown}`)
@@ -1303,6 +1365,13 @@ export const runSuperseded = async (options: SupersedeRun, check: SupersededComm
   }
   // The result leaves only once its record is there.
   await Promise.all([saved, closed, note().finally(() => saved)])
+  if (work && passed && reads && names && files) {
+    if ("no" in files) await coordinator.update(id, { files })
+    else check.files!.keep(buildFile(tracePath), files.size, async file => coordinator.update(id, { files: "no" in file ? file : { ...file, at: Date.now(), work,
+      variables: await plainOf(options, [...new Set([...names, ...Object.keys(check.variables ?? {})])], plain!) } }))
+  }
+  if (!passed && kept && "build" in kept && result.stdout.includes(kept.said))
+    return { ...result, stderr: `${result.stderr}effect-ci: '${kept.id}' was ${kept.said}. Only what it wrote in the project is here, nothing from the home folder or /tmp\n` }
   // Whoever pushed sees why it runs every time.
   return passed && unknown?.endsWith(tooManyFiles) ? { ...result, stderr: `${result.stderr}effect-ci: ${unknown}: it runs again on every push\n` } : result
 }

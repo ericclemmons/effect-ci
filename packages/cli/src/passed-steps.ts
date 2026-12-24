@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import * as CI from "@effect-ci/ci"
 import * as CIInternal from "@effect-ci/ci/internal"
+import { returnedPath, unpackBuild } from "@effect-ci/ci/kept-build"
 
 type Packed = string | number | boolean | null | ReadonlyArray<Packed> | { readonly [name: string]: Packed }
 /** As JSON, exactly. An object keeps its values under `of`, so none is taken for another kind. Throws for what JSON can't hold. */
@@ -52,6 +53,26 @@ export const keepPassedSteps = (root: string, attempt: CI.WorkflowAttempt): void
   } catch { return [] } }))
   mkdirSync(dirname(file(root)), { recursive: true })
   writeFileSync(file(root), JSON.stringify({ ...attempt, plan: { ...attempt.plan, nodes: attempt.plan.nodes.filter(({ id }) => Object.hasOwn(outputs, id)) }, outputs, variables: [...CIInternal.readVariables] }), { mode: 0o600 })
+}
+/** Leaves what the steps of this run returned for the host's pack of what they wrote. One can't be kept: neither can the pack. Nor when
+ * the workflow gave a step a service: the deploy's own may be another. */
+export const keepReturned = (root: string, attempt: CI.WorkflowAttempt): void => {
+  const at = join(root, returnedPath)
+  rmSync(at, { force: true })
+  if (CIInternal.givenSteps.size) return
+  try {
+    const text = JSON.stringify(Object.entries(attempt.outputs).map(([id, value]) => [id, pack(value)]))
+    if (CI.scrubSecrets(text) === text) writeFileSync(at, text)
+  } catch { /* The next run builds. */ }
+}
+/** What the host brought instead of the step this run starts with. */
+export const broughtStep = (root: string, environment: NodeJS.ProcessEnv): CIInternal.BroughtStep | undefined => {
+  const text = environment[CIInternal.broughtVariable]
+  if (!text) return undefined
+  const { id, path, said, no } = JSON.parse(text) as { readonly id: string; readonly path?: string; readonly said?: string; readonly no?: string }
+  const variables = JSON.stringify(process.env)
+  return path ? { id, said: said!, sameVariables: () => JSON.stringify(process.env) === variables, open: () => new Map((JSON.parse(unpackBuild(root, path)) as ReadonlyArray<readonly [string, Packed]>).map(([id, value]) => [id, unpack(value)])) }
+    : { id, said: `ran, ${no}` }
 }
 /** The rollbacks of the steps that passed, last first: what a no to the question undoes. */
 export const rollbacksOf = (plan: CI.WorkflowPlan): ReadonlyArray<string> => {

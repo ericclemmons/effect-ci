@@ -44,6 +44,7 @@ export { scriptChains, setsShell, usualScripts } from "./script-parts.ts"
 export { hideVariables, reportField, startedWith } from "./event-inputs.ts"
 export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, hiddenVariables, onHost, passed } from "./step-environment.ts"
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
+export { givenSteps, startsBody } from "./given-services.ts"
 
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
@@ -367,6 +368,11 @@ export const WorkflowModule = Context.Reference<() => string | undefined>(
 /** What a run will do and ask, as far as it is known without running any of its code, for its notifiers. The CLI, which can parse the workflow's files, provides it. */
 export const ReadStepsAhead = Context.Reference<(event: Event) => ReadonlyArray<StepAhead> | undefined>("@effect-ci/ReadStepsAhead", { defaultValue: () => () => undefined })
 
+/** A step whose files a host keeps from an earlier run (kept-build.ts). `open` puts them in the checkout and returns what it and the steps it
+ * used returned. Without `open` it runs. `sameVariables`: no code but the loading of ci.ts set one. `said`: which of the two, and why. The CLI provides it. */
+export interface BroughtStep { readonly id: string; readonly said: string; readonly open?: () => ReadonlyMap<string, unknown>; readonly sameVariables?: () => boolean }
+export const Brought = Context.Reference<BroughtStep | undefined>("@effect-ci/Brought", { defaultValue: () => undefined })
+
 /**
  * Why a step can't be reused for a variable: its source uses one the workflow's code changes while it runs,
  * such as one another step sets. The step isn't reused: what it would hold isn't known, and a reused step sets nothing.
@@ -494,6 +500,13 @@ export const alwaysCheckWhy = "EFFECT_CI_ALWAYS_WHY="
 export const answersVariable = "EFFECT_CI_ANSWERS"
 /** In a question's own command: the file its host reads the step's answer from (`Answer`). */
 export const answerVariable = "EFFECT_CI_ANSWER"
+
+/** Lines of a host check's command for its Container's Object: a hash of all its commands, when a later run may use the files it writes,
+ * and the check it starts with, whose files may be brought (`brought`). */
+export const keptWorkMark = "# effect-ci keeps "
+export const broughtMark = "# effect-ci brings "
+/** What the CLI is told of that step, as JSON: `path`, the packed files, and `said`, where they come from; or `no`, why it runs. */
+export const broughtVariable = "EFFECT_CI_BROUGHT"
 
 /** In a host check's command: it asks for an approval, or waits for a check that does. What a person says yes to
  * in the merge queue runs, though it ran on the branch. */
