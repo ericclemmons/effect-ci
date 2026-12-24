@@ -289,14 +289,15 @@ export const gitFetch = (root: string, target: HostRemote, ref: string, env: Nod
   } catch { return undefined }
 }
 
-/** The host's default branch (the protected one) and where it is; undefined when Git could not read the remote. */
-export const remoteHead = (root: string, target: HostRemote, env: NodeJS.ProcessEnv):
-  { readonly defaultBranch?: string; readonly head?: string } | undefined => {
+/** The host's default branch (the protected one), and where it and each of `branches` is, in one request; undefined when Git could not read the remote.
+ * Git's version 2 protocol asks what the host can do first, and then for the branches: 1.2 s on a live host, not 0.7 s. */
+export const remoteHead = (root: string, target: HostRemote, env: NodeJS.ProcessEnv, branches: ReadonlyArray<string> = []):
+  { readonly defaultBranch?: string; readonly at: (branch: string) => string | undefined } | undefined => {
   try {
-    const listed = execFileSync("git", ["ls-remote", "--symref", target.remote, "HEAD"], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const listed = execFileSync("git", ["-c", "protocol.version=0", "ls-remote", "--symref", target.remote, "HEAD", ...branches.map(branch => `refs/heads/${branch}`)], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
     const defaultBranch = listed.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1]
-    const head = listed.match(/^([0-9a-f]{40})\tHEAD$/m)?.[1]
-    return { ...(defaultBranch ? { defaultBranch } : {}), ...(head ? { head } : {}) }
+    const refs = new Map(listed.split("\n").map(line => line.split("\t")).map(([commit = "", ref = ""]) => [ref, commit]))
+    return { ...(defaultBranch ? { defaultBranch } : {}), at: branch => refs.get(`refs/heads/${branch}`) ?? (branch === defaultBranch ? refs.get("HEAD") : undefined) }
   } catch { return undefined }
 }
 

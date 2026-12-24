@@ -669,16 +669,18 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   const name = values.to ?? hostRemoteName(root, connection)
   const target = pushTarget(root, name, connection, line => { if (format === "text") console.log(line) })
   const env = hostGitEnvironment(new URL(connection.remoteUrl).origin)
-  const remote = remoteHead(root, target, env)
+  const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+  const remote = remoteHead(root, target, env, [current, values.into].filter(branch => branch !== undefined))
   const into = values.into ?? remote?.defaultBranch
   if (!into) throw new CliFailure("CI_REMOTE_UNAVAILABLE", ExitCode.providerUnavailable, `Could not read ${name}'s default branch; pass --into <branch>`)
-  const current = gitOptional(root, "symbolic-ref", "--quiet", "--short", "HEAD")
   if (!current) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, "Check out the branch to merge")
   if (current === into) throw new CliFailure("CI_USAGE_ERROR", ExitCode.usage, `You are on ${into}: ci push (or git push) lands it`)
   const head = git(root, "rev-parse", "HEAD")
   // An unpushed branch goes up with the merge, so the host has what lands.
-  const unpushed = gitFetch(root, target, `refs/heads/${current}`, env) !== head
-  const base = gitFetch(root, target, `refs/heads/${into}`, env)
+  const unpushed = remote?.at(current) !== head
+  // Each question to the host takes a second or more: it is asked for commits only when this clone lacks the one it needs.
+  const listed = remote?.at(into), here = listed !== undefined && gitOptional(root, "cat-file", "-e", `${listed}^{commit}`) !== undefined
+  const base = here ? listed : remote && !listed ? undefined : gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
       `${into} is at ${base.slice(0, 7)}, which ${current} does not contain. Rebase onto it (git pull --rebase ${name} ${into}), git push, and try again.`)
