@@ -12,6 +12,7 @@ on:
       - packages/cloudflare-dynamic-worker/src/**
       # The self-host Worker bundled into the package for `effect-ci setup` (packages/effect-ci/build.ts).
       - apps/effect-ci/src/**
+      - apps/effect-ci/repo-browser/**
       - apps/effect-ci/cloudflare.config.ts
       - apps/effect-ci/host-profile.ts
       - apps/effect-ci/vite.config.ts
