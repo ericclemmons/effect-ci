@@ -103,7 +103,7 @@ export const plannedTasks = (body: string): { readonly commands: number; readonl
  */
 export const reusedTasks = (text: string, { commands, tasks }: ReturnType<typeof plannedTasks>): number => {
   const lines = stripVTControlCharacters(text).split("\n").map(line => line.trim()).filter(Boolean)
-  const said = commands === 1 ? +/ ◉ cache hit, replaying$/.test(lines.find(line => /^\S*\$ /.test(line)) ?? "")
+  const said = commands === 1 ? +/ ◉ cache hit, replaying$/.test(lines.find(line => /^(?:~\/[^$]*)?\$ /.test(line)) ?? "")
     : Number(/^vp run: (\d+)\/\d+ cache hit\b/.exec(lines.at(-1) ?? "")?.[1] ?? 0)
   return Math.min(tasks, said)
 }

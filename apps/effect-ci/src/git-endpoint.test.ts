@@ -912,6 +912,7 @@ test("a push says how each check ended, once, and a failed run names every check
   let n = 0;
   const end = (check: string, output: object, image = "") => `${JSON.stringify({ eventId: ++n, type: "step_completed", stepName: `${image}${checkEndStep(check)}-1`, output: { check, ...output } })}\n`;
   const body = end("lint", { result: "reused", commit: "7ffcb8d1".repeat(5), why: "only the commit id changed" }) + end("build", { result: "passed", dependencies: "ready", because: { reason: "inputs-changed", files: ["src/App.tsx"] } }) + end("types", { result: "passed", because: { reason: "no-earlier-pass" } }) +
+    end("docs", { result: "passed", because: { reason: "superseded", name: "9aee5cb" } }) +
     end("test 1 of 2", { result: "failed", dependencies: "installed", why: "no image has these dependencies yet",
       failure: { exitCode: 1, lines: [" FAIL  src/a.test.ts > adds", "✗ 1 of 9 failed"], target: "testOne" } }) + end("spelling", { result: "failed", optional: true }) +
     end("test 2 of 2", { result: "failed", dependencies: "ready" }, "image-0a1b:") + end("deploy", { result: "cancelled", why: "build failed" });
@@ -919,7 +920,7 @@ test("a push says how each check ended, once, and a failed run names every check
   const { progress } = await push("refs/heads/feature", zero, broken);
   const said = progress.map(line => line.replace(/^effect-ci: /, ""));
   assert.deepEqual(said.filter(line => /^[✓×↷⚡] /u.test(line)), ["⚡ lint: reused from 7ffcb8d: only the commit id changed", "✓ build: ran, src/App.tsx changed, dependencies ready", "✓ types: ran, no earlier pass it may reuse",
-    "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
+    "✓ docs: ran, its run on 9aee5cb was superseded", "× test 1 of 2: failed (exit 1)", "× spelling: failed (optional)",
     "× test 2 of 2: failed", "↷ deploy: cancelled, build failed"]);
   // What failed, how to see the rest, and apart from both, where its dependencies came from.
   const at = said.indexOf("× test 1 of 2: failed (exit 1)");

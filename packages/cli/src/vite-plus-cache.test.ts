@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
-import { parseRunPlan } from "../../ci/src/vite-plus.ts"
+import { parseRunPlan, reusedTasks } from "../../ci/src/vite-plus.ts"
 
 const bin = fileURLToPath(new URL("./effect-ci.ts", import.meta.url))
 const ci = new URL("../../ci/src/index.ts", import.meta.url).href
@@ -85,6 +85,12 @@ test("a run plan after a vp banner still parses, and garbage names what it got",
   const plan = parseRunPlan(`VITE+ - The Unified Toolchain for the Web\n\n{"version":1,"plan":{}}`)
   assert.deepEqual(plan.plan, {})
   assert.throws(() => parseRunPlan("VITE+ v0.1.11\nnot a plan"), /JSON run plan.*VITE\+ v0\.1\.11/)
+})
+
+test("a task in a folder with a space in its name is counted by its own line, not by one it starts", () => {
+  const one = { commands: 1, tasks: 1 }, inner = "~/plain$ node u.mjs ◉ cache hit, replaying\nu\n"
+  assert.equal(reusedTasks("~/my apps/a$ node t.mjs ◉ cache hit, replaying\n1\n", one), 1)
+  assert.equal(reusedTasks(`~/my apps/a$ node t.mjs ○ cache miss: 'my apps/a/x.txt' modified, executing\n2\n${inner}`, one), 0)
 })
 
 test("the summary says which scripts Vite+ reused, and how many tasks of a script that starts several", () => {

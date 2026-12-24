@@ -46,8 +46,8 @@ export interface InstalledFrom { readonly key: string; readonly made: Readonly<R
 /** Why a check ran, only where the host knows it for certain: shown, and never part of a decision. */
 export interface Because {
   /** `first-run`: no run of it before, on its branch or the default branch. `not-reusable`: a pass exists, and `name` says why it
-   * doesn't count. */
-  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
+   * doesn't count. `superseded`: a newer commit stopped its last run, on commit `name`. */
+  readonly reason: "inputs-changed" | "setting-changed" | "failed-before" | "superseded" | "first-run" | "always" | "asks-approval" | "forced" | "not-reusable"
   /** At most three, the one that decided first. A folder ends in `/`. */
   readonly files?: ReadonlyArray<string>
   /** What changed or stands in the way, by name: never a value. */
@@ -857,13 +857,13 @@ const becauseOf = ({ input, variable }: { readonly input: string; readonly varia
     : { reason: "inputs-changed", files: [input.startsWith(".git, asked for ") ? ".git/" : input.replace(/\*\*$/, "")] }
 const becauseText = ({ reason, files, name, from, to }: Because): string =>
   reason === "inputs-changed" ? `${files!.join(", ")} changed` : reason === "setting-changed" ? from ? `${name} ${from} → ${to}` : `${name} changed`
-    : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before"
+    : reason === "not-reusable" ? `its earlier pass can't count (${name})` : reason === "failed-before" ? "it didn't pass before" : reason === "superseded" ? `its run on ${name} was superseded`
     : reason === "first-run" ? "its first run" : reason === "asks-approval" ? "it asks for approval each time" : reason === "forced" ? "asked to run everything" : `it always runs${name ? `: ${name}` : ""}`
 
 /** A step with an approval starts each time, to ask it: whether it needs a new answer is decided then (`approvedResult`). */
 const asksFirst: Because = { reason: "asks-approval" }
-/** An attempt that ended without a pass. One that stopped to ask for an approval didn't fail. */
-const notPassed = ({ result }: CheckAttempt): Because => result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
+/** An attempt that ended without a pass. One that a newer commit stopped, or that stopped to ask for an approval, didn't fail. */
+const notPassed = ({ result, cancelled, commit }: CheckAttempt): Because => cancelled ? { reason: "superseded", name: short(commit) } : result?.stderr.split("\n").some(line => line.startsWith(CIInternal.approvalRequestMarker)) ? asksFirst : { reason: "failed-before" }
 /** What a newer commit changed, for people. */
 const changedText = (input: string): string =>
   input === "no trace yet" || input === "a record that can't be read" ? "nothing earlier to compare with on this version"

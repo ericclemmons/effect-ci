@@ -135,9 +135,11 @@ test("a push's waterfall: two totals, each check lighter until its own command b
   const steps = hostSteps([{ id: "lint", status: "reused" },
     { id: "test", status: "ran", start: 700, own: 3700, end: 9700, because: { reason: "inputs-changed", files: ["src/a.ts"] } },
     { id: "build", status: "ran", start: 700, own: 3100, end: 5300, because: { reason: "setting-changed", name: "effect-ci", from: "0.1.277", to: "0.1.278" } },
+    { id: "types", status: "ran", start: 700, own: 1500, end: 3000, because: { reason: "superseded", name: "9aee5cb" } },
     { id: "docs", status: "ran", start: 700, own: 1500, end: 3000 }], 0)
   const lines = renderWaterfall({ ok: true, totalMs: 10_000, steps, host: { url: "https://host.example/runs/1", pushMs: 1400 } }).split("\n")
-  assert.match(lines[0]!, /^✓ passed · push 1\.4 s, then CI 10\.0 s +ran 3 · reused 1$/)
+  assert.match(lines[0]!, /^✓ passed · push 1\.4 s, then CI 10\.0 s +ran 4 · reused 1$/)
+  assert.match(lines.find(line => line.startsWith("  types"))!, /░+█+ {2}its run on 9aee5cb was superseded$/)
   assert.match(lines.find(line => line.startsWith("  test"))!, /^ {2}test +9\.0 s +░+█+ {2}← longest {2}src\/a\.ts changed$/)
   assert.match(lines.find(line => line.startsWith("  build"))!, /░+█+ {2}effect-ci 0\.1\.277 → 0\.1\.278$/)
   assert.match(lines.find(line => line.startsWith("  docs"))!, /░+█+$/, "nothing where the host doesn't know")
