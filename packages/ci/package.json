@@ -27,7 +27,6 @@
     "./slack": "./src/slack.ts",
     "./slack-card": "./src/slack-card.ts",
     "./discord": "./src/discord.ts",
-    "./ntfy": "./src/ntfy.ts",
     "./google-chat": "./src/google-chat.ts"
   },
   "scripts": {

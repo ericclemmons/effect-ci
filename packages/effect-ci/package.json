@@ -63,10 +63,6 @@
       "types": "./dist/types/discord.d.ts",
       "default": "./dist/discord.js"
     },
-    "./ntfy": {
-      "types": "./dist/types/ntfy.d.ts",
-      "default": "./dist/ntfy.js"
-    },
     "./google-chat": {
       "types": "./dist/types/google-chat.d.ts",
       "default": "./dist/google-chat.js"

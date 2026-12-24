@@ -103,7 +103,7 @@ host, including hosted runs and `effect-ci push`, fails the request with the
 command to run, instead of approving without it. Without a terminal (agents,
 CI), `EFFECT_CI_APPROVAL_<TITLE>=true` runs it.
 
-A request with a command gets no one-tap links: a phone can't answer npm's 2FA in
+A request with a command gets no one-tap links: a link can't answer npm's 2FA in
 your terminal. A replayed approval (`⚡ previously approved`) never runs the
 command again.
 
@@ -116,7 +116,7 @@ id is its title in capitals, `Ship it?` is `SHIP_IT`, so
 title without letters or digits uses the step's name.
 Without one, a local `effect-ci run` in a terminal asks there
 ([CLI approvals](../cli/README.md#approvals)). A `ci run` with notifiers also gets
-signed one-tap links, so a phone, Slack or Google Chat can answer
+signed one-tap links, so Slack or Google Chat can answer
 ([CI.Notifier](./NOTIFIER.md)).
 
 A host that mints links implements `links` on its `ApprovalHandler`: it returns

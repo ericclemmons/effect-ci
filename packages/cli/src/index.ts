@@ -1215,7 +1215,7 @@ const defaultLocalOptions = (root: string, format: OutputFormat, notifies: boole
     : githubSourceComparison(event ?? "push", payload, revision)
   // Only a person at a terminal reading text output can answer; agents and CI keep the environment.
   const prompt = format === "text" && process.stdin.isTTY && process.stdout.isTTY ? terminalApprovalPrompt : undefined
-  // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from a phone.
+  // A notifier can answer with one tap: from this machine, or through EFFECT_CI_APPROVAL_URL from another device.
   let links: Promise<LocalApprovalLinks> | undefined
   const approval = environmentApprovalHandler(started, prompt,
     ["ci", ...process.argv.slice(2).filter(arg => arg !== "--no-local")].join(" "),

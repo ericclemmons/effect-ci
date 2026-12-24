@@ -279,6 +279,7 @@ only `announce`, with no checkout:
 
 ```console
 $ EFFECT_CI_EVENT=flag_changed EFFECT_CI_EVENT_PAYLOAD='{"flag":"new-checkout","enabled":true}' effect-ci run
+🚩 new-checkout is live
 ✓ announce new-checkout
 $ EFFECT_CI_EVENT=push effect-ci run
 ✓ test

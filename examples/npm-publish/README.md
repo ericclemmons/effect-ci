@@ -119,7 +119,7 @@ Staged package 86924a69-524a-4361-8478-e690f056b704 approved and published succe
 
 Or approve it later with `npm stage approve <id>` or on npmjs.com.
 
-Agents and CI have no terminal, and a phone can't answer npm's 2FA, so the
+Agents and CI have no terminal, and a link can't answer npm's 2FA, so the
 approval gets no one-tap links. The run stages, then prints how to approve:
 
 ```console

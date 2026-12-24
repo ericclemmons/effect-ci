@@ -605,8 +605,8 @@ Agents get the same in JSON, with the steps that passed before it stopped:
 
 A workflow with notifiers also gets signed one-tap links while it waits: the
 terminal or the first link to answer wins. Set `EFFECT_CI_APPROVAL_URL` to a
-tunnel to `127.0.0.1:8790` (`EFFECT_CI_APPROVAL_PORT` picks another port) so a
-phone can reach them; then a run without a terminal waits for a link instead of
+tunnel to `127.0.0.1:8790` (`EFFECT_CI_APPROVAL_PORT` picks another port) so
+another device can reach them; then a run without a terminal waits for a link instead of
 failing:
 
 ```console

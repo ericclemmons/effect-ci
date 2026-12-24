@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const packages = join(here, "..")
 const dist = join(here, "dist")
 const sdk = join(packages, "ci", "src")
-const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "source-schemas", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "ntfy", "google-chat", "project-node-main"]
+const sdkEntries = ["index", "internal", "command-diagnostics", "directory-deployment", "source-changes", "source-schemas", "task-cache", "paths", "vite-plus", "input-evidence", "slack", "discord", "google-chat", "project-node-main"]
 
 /** Alchemy, for `ci setup` and `ci teardown`: only the code they use goes inside. As packages it is 340 MB in every install. */
 const alchemy = /^(jose|alchemy|@alchemy\.run\/[^/]+|@distilled\.cloud\/[^/]+|@effect\/platform-node|@effect\/platform-node-shared)(\/|$)/

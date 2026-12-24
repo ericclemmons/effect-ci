@@ -57,7 +57,6 @@ of the run.
 | --- | --- | --- |
 | `Slack.layer({ channel })` from `effect-ci/slack` | One Slack message, updated in place: progress, repository@commit and Dashboard, and a waiting question with its buttons. Each finished step is a reply in its thread, with its time | `SLACK_BOT_TOKEN`, a bot with `chat:write` that is in the channel |
 | `Discord.layer({ webhook })` from `effect-ci/discord` | One Discord message, updated in place | `DISCORD_TOKEN`, the last part of the channel's webhook; `webhook` is the address before it, `https://discord.com/api/webhooks/123` |
-| `Ntfy.layer({ topic, server? })` from `effect-ci/ntfy` | A phone push when the run waits for approval, and when it ends | `NTFY_TOKEN`, only for a topic that needs one |
 | `GoogleChat.layer({ webhook })` from `effect-ci/google-chat` | One thread per run: an approval card, each answer, the result | `GOOGLE_CHAT_TOKEN`, the `token` in the space's incoming webhook; `webhook` is that address without `&token=…` |
 | `CI.notifier(id, fn)` | Whatever `fn` does | Any |
 
@@ -85,7 +84,7 @@ prints one warning and gets no more events that run:
 one before it. `CI.RunEvent.$match` handles every kind of event, and TypeScript
 fails when one is missing:
 
-[`.agents/ntfy.ts`](../../examples/notifications/.agents/ntfy.ts "source")
+[`.agents/terminal.ts`](../../examples/notifications/.agents/terminal.ts "source")
 
 | Event | When | Fields |
 | --- | --- | --- |
@@ -97,8 +96,8 @@ fails when one is missing:
 | `Finished` | The run ends | `workflow`, `conclusion` |
 
 `links` is `{ approve, reject }`: signed one-tap answer links, when the run
-serves them. A GET shows the question; a POST answers it. ntfy, Google Chat and
-Slack render them as buttons.
+serves them. A GET shows the question; a POST answers it. Slack and
+Google Chat render them as buttons.
 
 For an Effect-based notifier, build a layer of `CI.Notifier` yourself:
 `Layer.succeed(CI.Notifier, { id, notify: (event) => … })`.

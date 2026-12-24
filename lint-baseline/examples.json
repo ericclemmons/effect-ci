@@ -500,12 +500,6 @@
  "examples/notifications/.agents/ci.ts": {
   "any-unknown-in-error-context": 11
  },
- "examples/notifications/.agents/ntfy.ts": {
-  "any-unknown-in-error-context": 6,
-  "async-function": 1,
-  "global-fetch": 1,
-  "process-env": 1
- },
  "examples/npm-publish/.agents/ci.ts": {
   "any-unknown-in-error-context": 9
  },

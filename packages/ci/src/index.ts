@@ -4073,7 +4073,7 @@ const makeRuntime = (
         }
 
         const runtimeRequest: ApprovalRuntimeRequest = { ...request, summary: request.summary ?? "", requestId: id, stepId, workflowId, key: input.approval.key }
-        // A phone can't answer another system's 2FA, so a request with a command gets no links.
+        // A link can't answer another system's 2FA, so a request with a command gets no links.
         const links = approvalHandler.links && !request.command ? yield* approvalHandler.links(runtimeRequest) : undefined
         yield* emitEvent({
           type: "approval.requested",
