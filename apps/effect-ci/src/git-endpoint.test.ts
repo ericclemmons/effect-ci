@@ -1078,6 +1078,22 @@ test("git push to protected main streams its run's output while the run goes, th
   assert.equal(refs.get("refs/heads/main"), fresh);
 });
 
+test("a stream that breaks off once its run is over: the push reads the rest from another one", async t => {
+  const { push, holdRuns, release, setEvents, pollEvery, restore } = host();
+  t.after(restore);
+  holdRuns();
+  pollEvery(200);
+  const line = (eventId: number, stdout: string) => new TextEncoder().encode(`${JSON.stringify({ eventId, type: "step_completed", output: { stdout } })}\n`);
+  setEvents(async (_id, cursor) => cursor === undefined ? new Response(new ReadableStream({ start(controller) {
+    controller.enqueue(line(1, "before the break"));
+    // After the first quiet time, in which the push asks and hears that the run is over.
+    setTimeout(() => controller.error(Error("cut")), 300);
+  } })) : new Response(line(2, "after the break")));
+  setTimeout(release, 100);
+  const { progress } = await push("refs/heads/other", zero, broken);
+  assert.deepEqual(progress.filter(said => said.includes("the break")), ["effect-ci: before the break", "effect-ci: after the break"], progress.join("\n"));
+});
+
 test("the run's last event ends the push at once, though its stream stays open", async t => {
   const { push, holdRuns, setEvents, pollEvery, restore } = host();
   t.after(restore);

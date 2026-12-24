@@ -798,6 +798,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
         }
       }
       if (ended) cancel();
+      // It broke off: what it hadn't told yet is read from another one.
+      if (done && !ended) toldAll = false;
       if (done || ended) break;
     }
     signal?.removeEventListener("abort", cancel);

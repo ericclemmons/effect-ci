@@ -386,7 +386,7 @@ const runInstance = async (workflow: Workflow<WorkflowParameters>, instanceId: s
 
 const noSuchRun = () => new Response("No such run\n", { status: 404 })
 
-/** The last step of a run with a coordinator, passed or not: its end follows at once. */
+/** The last step of a run with a coordinator, passed or not: its end follows at once, or the same run again in the project's own image. */
 export const lastStep = "supersede:end"
 
 const streamEvents = async (
@@ -440,7 +440,8 @@ const streamEvents = async (
             send(last)
             // The run's own end.
             if (/^workflow_(completed|errored|terminated)$/.test(last.type)) break
-            if (last.type === "step_completed" && last.stepName.startsWith(`${lastStep}-`)) steps = "over"
+            // A project with its own image has one before its checks run in that image, whose steps' names have a prefix.
+            if (last.type.startsWith("step_")) steps = last.type === "step_completed" && `:${last.stepName}`.includes(`:${lastStep}-`) ? "over" : "going"
             quiet = steps === "over" ? soon : end ? 1000 : 2000
             return
           }

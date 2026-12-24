@@ -5,9 +5,9 @@ import { worker, type WorkerEnvironment } from "./worker.ts";
 
 const step = (eventId: number) => ({ eventId, type: "step_completed", stepName: `step-${eventId}`, timestamp: 1000 + eventId });
 /** The stream of a run whose subscription sends `step(1)`, then nothing until `send`. */
-const stream = async (status: () => object, cursor?: number) => {
+const stream = async (status: () => object, cursor?: number, first: ReadonlyArray<object> = [step(1)]) => {
   let asked = 0, disposed = 0, send!: (value: object) => void;
-  const events = [...cursor === undefined ? [Promise.resolve(step(1))] : [], new Promise<object>(resolve => { send = resolve; }), new Promise<object>(() => {})];
+  const events = [...cursor === undefined ? first.map(event => Promise.resolve(event)) : [], new Promise<object>(resolve => { send = resolve; }), new Promise<object>(() => {})];
   const application = worker({ workflow: () => ({ get: async () => ({
     status: async () => { asked++; return status(); },
     subscribe: async () => ({ next: async () => ({ done: false, value: await events.shift() }), [Symbol.dispose]: () => { disposed++; } }),
@@ -57,4 +57,19 @@ test("a run's own end closes its stream at once, with no second end", async () =
   send(end);
   assert.deepEqual((await response.text()).trim().split("\n").map(line => JSON.parse(line)), [step(1), end]);
   assert.deepEqual([asked(), disposed()], [0, 1]);
+});
+
+test("a run's last step ends its stream sooner; one before its checks run in the project's own image doesn't", async () => {
+  const end = { ...step(1), stepName: "supersede:end-1" }, inImage = { ...step(2), type: "step_started", stepName: "image-69df:check-1" }, late = { ...step(3), stepName: "image-69df:check-1" };
+  const last = { type: "workflow_errored", instanceId: "run-1" }, lines = async (response: Response) => (await response.text()).trim().split("\n").map(line => JSON.parse(line));
+  for (const only of [end, { ...end, stepName: "image-69df:supersede:end-1" }]) {
+    const began = Date.now(), { response, asked } = await stream(() => ({ status: "errored" }), undefined, [only]);
+    assert.deepEqual(await lines(response), [only, { ...last, timestamp: 1001 }]);
+    assert.ok(Date.now() - began < 1000);
+    assert.equal(asked(), 1);
+  }
+  // The failed check's line comes 0.7 s after the run's end.
+  const { response, send, asked } = await stream(() => { setTimeout(() => send(late), 700); return { status: "errored" }; }, undefined, [end, inImage]);
+  assert.deepEqual(await lines(response), [end, inImage, late, { ...last, timestamp: 1003 }]);
+  assert.equal(asked(), 1);
 });
