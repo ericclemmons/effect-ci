@@ -78,3 +78,12 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
     ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl };
 };
 
+/** The answer a run got to one of its requests (github-cloudflare's approval handler). */
+export const answeredOf = (event: RunEvent): { readonly requestId: string; readonly decision: string; readonly actor: string } | undefined => {
+  if (event.type !== "step_completed" || typeof event.stepName !== "string" || !event.stepName.includes("approval:answered:")) return undefined;
+  let value = event.output;
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return undefined; } }
+  const answered = (value as { answered?: Record<string, unknown> } | undefined)?.answered;
+  const [requestId, decision, actor] = [answered?.requestId, answered?.decision, answered?.actor].map(text);
+  return requestId && decision && actor ? { requestId, decision, actor } : undefined;
+};

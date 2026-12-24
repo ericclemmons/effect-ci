@@ -370,6 +370,48 @@ test("effect-ci push in a terminal: asks, answers y with the push's sign-in, and
   assert.match(decisions[0]!.path, /^\/runs\/artifacts-app-[\w-]+\/approvals\/deploy-request$/);
 });
 
+test("effect-ci push in a terminal: an answer from elsewhere closes its prompt and says who gave it, and the next question is asked", { skip: !python && "needs python3 for a terminal", timeout: 60_000 }, async t => {
+  const context = await setup({ questions: () => [["deploy", "Ship it?"], ["announce", "Tell them?"]] });
+  const { work, port, commit, run, decisions, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "release");
+  const { bin, env } = cli(context);
+  for (const decision of ["approved", "rejected"]) {
+    decisions.length = 0;
+    commit(`ship it: ${decision}`);
+    let elsewhere = false, late = false, here = false;
+    const result = await run(work, ["-c", "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))",
+      cliNode, bin, "push", "--format=text"], { command: "python3", env, onOutput: (output, child) => {
+      const prompts = output.split("[y/n, Enter to answer later]").length - 1, url = output.match(/Run: (\S+)/)?.[1];
+      // Both questions are out before the first one is answered.
+      if (prompts === 1 && !elsewhere && url && output.includes("Tell them?")) {
+        elsewhere = true;
+        void fetch(`${url}/approvals/deploy-request`, { method: "POST", body: JSON.stringify({ decision }) });
+      }
+      // A yes to the first question, just after its prompt closed: it never answers the second one.
+      if (!late && output.includes("Approved by ada")) { late = true; setTimeout(() => child.stdin.write("y\n"), 150); }
+      if (prompts === 2 && !here) { here = true; setTimeout(() => { assert.equal(decisions.length, 1); child.stdin.write("n\n"); }, 500); }
+    } });
+    const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
+    assert.equal(result.status, 1, shown);
+    assert.doesNotMatch(shown, /::effect-ci-push/, shown);
+    if (decision === "approved") {
+      assert.match(shown, /Approve\? \[y\/n, Enter to answer later\] \nremote: effect-ci: Approved by ada@example\.com: Ship it\?\n⏸ Approval requested: Tell them\?\n[^]*Approve\? \[y\/n, Enter to answer later\] n\n/, shown);
+      // This terminal's own answer is said once.
+      assert.equal(shown.match(/ {2}Rejected\.\n/g)?.length, 1, shown);
+      assert.doesNotMatch(shown, /(?:Approved|rejected) by \S+ Tell them/, shown);
+      assert.deepEqual(decisions.map(({ path }) => path.split("/").at(-1)), ["deploy-request", "announce1-request"]);
+      assert.deepEqual(decisions.map(({ body }) => body), [{ decision: "approved" }, { decision: "rejected" }]);
+    } else {
+      assert.match(shown, /Tell them\?[^]*Enter to answer later\] \nremote: effect-ci: [^]*✗ release \w{7}: checks failed/, shown);
+      assert.doesNotMatch(shown, /Approved by/, shown);
+    }
+  }
+});
+
 test("effect-ci merge in a terminal: every run's approval gets its own prompt, main's own run last", { skip: !python && "needs python3 for a terminal", timeout: 90_000 }, async t => {
   const context = await setup();
   const { work, port, commit, run, decisions, storageHead, storageGit, close } = context;
@@ -420,7 +462,7 @@ test("effect-ci push in a terminal, answered elsewhere: the question goes away w
   } });
   const shown = result.output.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
   assert.equal(result.status, 0, shown);
-  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: ✓ deploy: ran\s*\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
+  assert.match(shown, /\[y\/n, Enter to answer later\] \n?remote: effect-ci: Approved by ada@example\.com: Ship it\?\nremote: effect-ci: ✓ deploy: ran\s*\nremote: effect-ci: ✓ release \w{7}: checks passed/, shown);
   assert.deepEqual(decisions.map(({ authorization }) => authorization), [undefined], "only the other answer was sent");
 });
 

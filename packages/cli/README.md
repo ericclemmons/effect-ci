@@ -524,6 +524,15 @@ Push: function* () {
 },
 ```
 
+Answered elsewhere first, the prompt closes and the push says who it was:
+
+```console
+Approve? [y/n, Enter to answer later]
+remote: effect-ci: Approved by ada@example.com: Ship it?
+```
+
+After a no, the step says it: `× deploy: rejected by ada@example.com`.
+
 Enter leaves the run waiting, and the push keeps following it; main already moved, so
 Ctrl-C undoes nothing. Answer it later with `ci approve`, or `ci reject`:
 
