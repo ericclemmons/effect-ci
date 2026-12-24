@@ -59,6 +59,8 @@ export interface PushApproval {
   readonly summary: string;
   readonly approveLabel?: string;
   readonly rejectLabel?: string;
+  /** The host's release that asked it. */
+  readonly release?: string;
   /** The host's approval route: POST {"decision":"approved"|"rejected"}. */
   readonly url: string;
   readonly runUrl: string;
@@ -75,9 +77,9 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   // The summary is optional: without one, the prompt shows the title alone.
   const summary = text(approval?.summary) ?? "";
   if (!approval || !requestId || !stepId || !title || !path || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) return undefined;
-  const [approveLabel, rejectLabel] = [approval.approveLabel, approval.rejectLabel].map(text);
+  const [approveLabel, rejectLabel, release] = [approval.approveLabel, approval.rejectLabel, approval.release].map(text);
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
-    ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl };
+    ...(rejectLabel ? { rejectLabel } : {}), ...(release ? { release } : {}), url: new URL(`/${path}`, runUrl).href, runUrl };
 };
 
 /** The answer a run got to one of its requests (github-cloudflare's approval handler). */

@@ -41,4 +41,5 @@ test("reviewer and workspace/channel/app restrictions fail closed", async () => 
 test("navigation acknowledgements never approve; invalid capabilities report failure", async () => {
   assert.equal((await slackInteraction(signed({ ...payload, actions: [{ action_id: "view_workflow" }] }), environment, async () => { assert.fail("must not deliver"); return true })).status, 200)
   assert.match(await (await slackInteraction(signed(), environment, async () => false)).text(), /invalid or the run has already finished/)
+  assert.equal((await (await slackInteraction(signed(), environment, async () => "Why it doesn't count.")).json() as { text: string }).text, "Why it doesn't count.")
 })

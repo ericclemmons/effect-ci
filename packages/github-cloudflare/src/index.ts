@@ -250,9 +250,11 @@ const approvalHandler = (
 
         // The pending request, on the run's event stream: whoever follows the run
         // (effect-ci push) can show it and answer it.
-        const asked = await step.do(`approval:request:${name}`, async () => ({
+        const release = environment.EFFECT_CI_CLI_VERSION
+        const asked: { readonly askedAt: number; readonly approval: { readonly release?: string } } = await step.do(`approval:request:${name}`, async () => ({
           askedAt: Date.now(),
           approval: {
+            ...(release ? { release } : {}),
             requestId: request.requestId,
             stepId: request.stepId,
             title: request.title,
@@ -287,7 +289,10 @@ const approvalHandler = (
           if (answer) {
             if (held && answer.decision === "approved") await here(held)
             // On the run's event stream, as the request is: whoever still asks it stops, and can say who answered.
-            await step.do(`approval:answered:${name}`, async () => ({ answered: { requestId: request.requestId, ...answer } })).catch(() => undefined)
+            // One that comes under another release than the question's counts for nothing. An answer recorded before the update stays.
+            const updated = release !== undefined && asked.approval.release !== release
+            const told: { readonly answered?: unknown } | undefined = await step.do(`approval:answered:${name}`, async () => updated ? { stdout: CIInternal.hostUpdated } : { answered: { requestId: request.requestId, ...answer } }).catch(() => undefined)
+            if (updated && !told?.answered) throw new Error(CIInternal.hostUpdated)
             return answer
           }
           if (held) {
@@ -309,7 +314,7 @@ const approvalHandler = (
         await tell(`${answer.decision === "approved" ? "Approved" : "Rejected"} by ${answer.actor}`)
         return answer
       } catch (error) {
-        await tell("It waits for no answer any more")
+        await tell(error instanceof Error && error.message === CIInternal.hostUpdated ? CIInternal.hostUpdated : "It waits for no answer any more")
         throw error
       }
     },

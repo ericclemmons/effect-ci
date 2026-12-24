@@ -37,7 +37,7 @@ import type { Services } from "./provided.ts"
 export type { FailedCheck, PlanChecks } from "./plan-checks.ts"
 import { imageInputs } from "./image-inputs.ts"
 import { answerCommand, type Asked } from "./answer-command.ts"
-export { answerCommand, type Asked } from "./answer-command.ts"
+export { answerCommand, closedQuestions, hostUpdated, updatedActor, type Asked } from "./answer-command.ts"
 import * as StepReplay from "./step-replay.ts"
 export { modules } from "./step-replay.ts"
 import * as Trace from "./trace.ts"
@@ -247,6 +247,8 @@ export interface RunQuestion {
   readonly requestId: string
   readonly stepId: string
   readonly title: string
+  /** The host's release that asked it. */
+  readonly release?: string
   /** When its answer came. Without one it still waits, unless the run ended. */
   readonly answeredAt?: number
   readonly answer?: { readonly decision: "approved" | "rejected"; readonly actor: string }
@@ -269,9 +271,9 @@ export const runQuestions = (events: Iterable<{ readonly type?: string; readonly
           questions.set(name, { ...question!, answeredAt: question!.answeredAt ?? timestamp ?? 0, answer: { decision, actor } })
         continue
       }
-      const { requestId, stepId, title } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
+      const { requestId, stepId, title, release } = (value as { approval?: Partial<Record<keyof RunQuestion, unknown>> } | null)?.approval ?? {}
       if (typeof requestId !== "string" || typeof stepId !== "string" || typeof title !== "string") continue
-      questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " ") })
+      questions.set(name, { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), ...(typeof release === "string" ? { release } : {}) })
       continue
     }
     const question = questions.get(name)

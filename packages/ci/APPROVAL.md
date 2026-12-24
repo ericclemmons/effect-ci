@@ -51,6 +51,7 @@ After a no, their `CI.rollback` steps run; one made inside the workflow's own fu
 Once a newer commit has landed on main they don't run: they would undo its deploy.
 Cleanup such as `Effect.ensuring` runs when the run stops to wait, so don't tear down there a preview you need after
 the yes.
+Updating the host closes its open questions: no answer counts any more, and **Run again** on the run's page asks again.
 
 A step that asks for approval never replays whole from a cache, because that
 would skip the question. The work before and after the question replays on its

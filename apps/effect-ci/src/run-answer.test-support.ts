@@ -41,22 +41,27 @@ const worker = `
   } };`;
 
 /** `page`: the built page (repo-browser/dist/page.txt). */
-export const answerHost = async ({ port = 0, page = JSON.stringify({ run: '<meta name="effect-ci-person" content="__EFFECT_CI_PERSON__">', files: {} }) } = {}) => {
+export const answerHost = async ({ port = 0, page = JSON.stringify({ run: '<meta name="effect-ci-person" content="__EFFECT_CI_PERSON__"><meta name="effect-ci-release" content="__EFFECT_CI_RELEASE__">', files: {} }),
+  contents = worker, objects = [] as ReadonlyArray<string>, release = "", persist = "" } = {}) => {
   const team = await generateKeyPair("RS256"), key = { ...await exportJWK(team.publicKey), kid: "team", alg: "RS256" };
-  const bundle = await build({ stdin: { contents: worker, resolveDir: new URL(".", import.meta.url).pathname, loader: "ts" },
+  const bundle = await build({ stdin: { contents, resolveDir: new URL(".", import.meta.url).pathname, loader: "ts" },
     bundle: true, write: false, format: "esm", target: "esnext", platform: "neutral", conditions: ["workerd", "import"], external: ["cloudflare:*", "node:*"], logLevel: "error",
     plugins: [{ name: "page", setup(build: { onResolve: Function; onLoad: Function }) {
       build.onResolve({ filter: /repo-browser\/dist\/page\.txt$/ }, () => ({ path: "page.txt", namespace: "page" }));
       build.onLoad({ filter: /.*/, namespace: "page" }, () => ({ loader: "text", contents: page }));
     } }] });
-  const runtime = new Miniflare({ port, workers: [{ config: { name: "answers", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
+  const options = (release: string) => ({ port, ...(persist ? { resourcePersistencePath: persist } : {}), workers: [{ config: { name: "answers", compatibilityDate: "2026-10-07", compatibilityFlags: ["nodejs_compat"],
     manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: bundle.outputFiles[0].text } } },
-    exports: { EffectCIWorkflow: { type: "workflow", name: "answers" } },
-    env: { EFFECT_CI_ACCESS_ISSUER: { type: "text", value: issuer }, EFFECT_CI_ACCESS_AUD: { type: "text", value: audience } },
+    exports: { EffectCIWorkflow: { type: "workflow", name: "answers" }, ...Object.fromEntries(objects.map(name => [name, { type: "durable-object", storage: "sqlite" }])) },
+    env: { EFFECT_CI_ACCESS_ISSUER: { type: "text", value: issuer }, EFFECT_CI_ACCESS_AUD: { type: "text", value: audience },
+      ...(release ? { EFFECT_CI_CLI_VERSION: { type: "text", value: release } } : {}) },
   }, dev: { outboundService: { type: "fetcher", handler: async () => Response.json({ keys: [key] }) } } }] });
+  let runtime = new Miniflare(options(release));
   /** What Access adds to a visitor's request: its signed token, and the header that only repeats it. */
   const visitor = async (claims: { readonly email?: string; readonly common_name?: string }): Promise<Record<string, string>> => ({
     "cf-access-jwt-assertion": await new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "team" }).setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime("1h").sign(team.privateKey),
     ...(claims.email ? { "cf-access-authenticated-user-email": claims.email } : {}) });
-  return { runtime, visitor };
+  return { get runtime() { return runtime; }, visitor,
+    /** Another release of the host, with everything it stored. */
+    update: async (release: string) => { await runtime.dispose(); runtime = new Miniflare(options(release)); } };
 };

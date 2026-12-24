@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { hostUpdated } from "@effect-ci/ci/answer-command";
 import { answerLine, type RunQuestion, type RunView } from "../../src/run-view";
 
 /** Who signed in, as the host writes it into the page (repo-browser.ts): empty for anyone who may only look. */
@@ -12,6 +13,30 @@ const send = async (url: string, decision: "approved" | "rejected"): Promise<str
   if (response?.type === "opaqueredirect" || response?.status === 401) return "Your sign-in ended: reload the page, then answer.";
   return (await response?.text().catch(() => ""))?.trim() || "The host didn't get your answer: try again.";
 };
+
+/** Starts the run's commit anew, and goes to that run. Undefined: on its way there, else why not. */
+const runAgain = async (id: string): Promise<string | undefined> => {
+  const response = await fetch(`/runs/${encodeURIComponent(id)}/again`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => undefined);
+  if (response?.ok) { const { run } = await response.json() as { readonly run: string }; window.location.assign(`/runs/${encodeURIComponent(run)}`); return undefined; }
+  if (response?.type === "opaqueredirect" || response?.status === 401) return "Your sign-in ended: reload the page, then run it again.";
+  return (await response?.text().catch(() => ""))?.trim() || "The host didn't get that: try again.";
+};
+
+/** `hostUpdated`, with a button where it says "Run again". */
+function Closed({ id, person }: { id: string; person: string }) {
+  const [sending, setSending] = useState(false), [failed, setFailed] = useState<string>();
+  const [why, then] = hostUpdated.split("Run again");
+  const press = async () => {
+    setSending(true);
+    setFailed(undefined);
+    const said = await runAgain(id);
+    if (said) { setFailed(said); setSending(false); }
+  };
+  return <>
+    <div className="run-closed">{why}{person ? <button type="button" disabled={sending} onClick={() => void press()}>Run again</button> : <b>Run again</b>}{then}</div>
+    {failed && <p role="alert">{failed}</p>}
+  </>;
+}
 
 /** The command that answers in a terminal. Hovered, focused or tapped, it says what its `9300664.75a80b` stands for. */
 function Command({ command }: { command: string }) {
@@ -30,6 +55,8 @@ function Command({ command }: { command: string }) {
 export function Question({ id, view, question, refresh, titled }: { id: string; view: RunView; question: RunQuestion; /** Reads the run's events again. */ refresh: () => Promise<void>; /** The page's headline has its title. */ titled: boolean }) {
   const [command, setCommand] = useState(""), [sending, setSending] = useState(false), [failed, setFailed] = useState<string>(), [taken, setTaken] = useState<string>();
   const open = question.answeredAt === undefined && !view.over, person = signedIn();
+  // A page from before the update hears of it when somebody answers.
+  const closed = question.closed || failed === hostUpdated;
   useEffect(() => { void answerLine(id, view, question).then(setCommand); }, [id, view.commit, view.branch, view.queue, question.requestId]);
   const answer = async (decision: "approved" | "rejected") => {
     setSending(true);
@@ -44,15 +71,15 @@ export function Question({ id, view, question, refresh, titled }: { id: string; 
     <section className="run-question" data-effect-ci="question" data-open={open}>
       {!titled && <b>{question.title}</b>}
       {question.summary && <p>{question.summary}</p>}
-      <div className="run-answer">
+      {closed ? <Closed {...{ id, person }} /> : <div className="run-answer">
         {open && person && <>
           <button type="button" disabled={sending} onClick={() => void answer("approved")}>{question.approveLabel ?? "Approve"}</button>
           <button type="button" disabled={sending} onClick={() => void answer("rejected")}>{question.rejectLabel ?? "Reject"}</button>
         </>}
         {open ? <span className="run-mute">{person && "or "}<Command command={command} /></span>
           : <span>{question.answer ?? (question.answeredAt === undefined ? taken ?? "Nobody answered" : "Answered")}</span>}
-      </div>
-      {open && failed && <p role="alert">{failed}</p>}
+      </div>}
+      {open && !closed && failed && <p role="alert">{failed}</p>}
     </section>
   );
 }

@@ -13,8 +13,9 @@ import type { CheckEnd } from "./run-events.ts";
 import { askedKey, askKept, onlyCommitId, samePlan, type KeptPlan } from "./kept-plan.ts";
 import { createHash } from "node:crypto";
 import * as Cloudflare from "@effect-ci/cloudflare";
+import { endsAfterUpdate, runAgain } from "./run-again.ts";
 import { projectCapabilities, projectSelection } from "./project-runner.ts";
-import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
+import { artifactsCapability, artifactsCheckout, artifactsRepoName, branchHead, pushedRuns, pushedRunsLike, dispatchArtifactsPush, runEnded, landedRun, landedRunId, landedRunKey, landPendingMerge, artifactsRunId, queueRunId, passedInQueue, runPhase, type AheadOf, type AnsweredBy, type Answered, pushedBranch, queueRef, forcedRun, refusedByBudget, remoteRunAllowed, type ArtifactsEnvironment, type RunIndex } from "./artifacts-push.ts";
 // Mirrors host-profile.ts (a build-time module `cf dev` cannot load in the Worker).
 const instanceTypes = ["lite", "standard-1", "standard-2", "standard-3", "standard-4"] as const;
 type InstanceType = (typeof instanceTypes)[number];
@@ -241,6 +242,18 @@ const mainRunAllowed = async (request: Request, environment: Environment, contex
     { repository: input.repository, revision: input.revision, ...(typeof input.ref === "string" ? { ref: input.ref } : {}) });
 };
 
+/** What "Run again" needs of this host (run-again.ts). */
+const againHost = (environment: Environment, context: ExecutionContext): Parameters<typeof runAgain>[1] => ({
+  workflow: effectCIWorkflow(context) as unknown as Parameters<typeof runAgain>[1]["workflow"], index: runIndex(context.exports), release: environment.EFFECT_CI_CLI_VERSION,
+  repository: async parameters => {
+    const repo = artifactsRepoName(environment, parameters.repository), main = repo && await defaultRef(environment, parameters);
+    return repo && main ? { repo, main: main.slice("refs/heads/".length) } : undefined;
+  },
+  landedLater: parameters => landedLater(environment, context.exports, parameters),
+  refused: async () => { const { refused, lines } = await refusedByBudget(runIndex(context.exports)); return refused ? lines.join("\n") : undefined; },
+  queue: (repo, branch) => mergeQueue((context.exports as unknown as { Branch: DurableObjectNamespace<Branch> }).Branch, repo, branch),
+});
+
 async function route(request: Request, environment: Environment, context: ExecutionContext): Promise<Response> {
   {
     const path = new URL(request.url).pathname;
@@ -304,6 +317,8 @@ async function route(request: Request, environment: Environment, context: Execut
     const forward = async (verified: Request, auth: OidcEnvironment) => {
       // Asked only of a signed-in caller (ci.fetch refuses the rest), so neither answer reveals anything.
       const token = auth.EFFECT_CI_API_TOKEN ?? environment.EFFECT_CI_API_TOKEN;
+      const [, again] = isAnswerRequest(verified, path) ? /^\/runs\/([^/]+)\/again$/.exec(path) ?? [] : [];
+      if (again) return token && verified.headers.get("authorization") === `Bearer ${token}` ? runAgain(again, againHost(environment, context)) : new Response("Unauthorized", { status: 401 });
       if (path === "/runs" && verified.method === "POST" && token && verified.headers.get("authorization") === `Bearer ${token}`) {
         // A run as an Artifacts repository's default branch only for a commit the host landed there.
         if (!await mainRunAllowed(verified, environment, context))
@@ -314,7 +329,7 @@ async function route(request: Request, environment: Environment, context: Execut
       return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
-    if (access && isRunPageRequest(request, path)) return runPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person);
+    if (access && isRunPageRequest(request, path)) return runPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person, environment.EFFECT_CI_CLI_VERSION);
     // An answer to a run's question. The page's buttons are for a person. `ci approve` may also pass on a person's yes with
     // an agent's token, and the record says that: only a token Access signed names somebody, never a header.
     if (isAnswerRequest(request, path)) {
@@ -536,7 +551,7 @@ const runSupersede = async (environment: unknown, { exports, parameters }: { rea
     repository: parameters.repository, ref: parameters.ref, revision: parameters.revision, defaultBranch: defaultBranch || "main",
     alive: async run => !await runEnded(effectCIWorkflow({ exports }) as unknown as Parameters<typeof runEnded>[0], run.replace(/:.*$/, "")),
     landed: async () => await runIndex(exports).landings?.(repo, defaultBranch || "main") ?? [],
-    mainRun: async (run, commit) => run === landedRunId(repo, defaultBranch || "main", commit) && !!await runIndex(exports).landed?.(repo, defaultBranch || "main", commit),
+    mainRun: async (run, commit) => (run === landedRunId(repo, defaultBranch || "main", commit) || run === await runIndex(exports).runFor(repo, landedRunKey(defaultBranch || "main", commit))) && !!await runIndex(exports).landed?.(repo, defaultBranch || "main", commit),
     changes: Cloudflare.artifactsChanges(host.ARTIFACTS, repo), environment: imageContents(parameters), check: isCheckRun,
     ...(dependencies?.key ? { installed: { key: dependencies.key, made: dependencies.made ?? {} } } : {}),
     ...(host.EFFECT_CI_CLI_VERSION ? { version: host.EFFECT_CI_CLI_VERSION } : {}),
@@ -1261,6 +1276,9 @@ export class EffectCIWorkflow extends RunWorkflow {
         return await buildDependencies(environment, this.ctx.exports, event.instanceId, step, event.payload,
           () => this.#attempt(event, prefixedSteps(step, "build: "), keeping));
       }
+      // Beside its first steps, which a run that wakes has done already, and before any Container starts.
+      const goesOn = endsAfterUpdate(step, environment.EFFECT_CI_CLI_VERSION, () => effectCIWorkflow({ exports: this.ctx.exports }).get(event.instanceId));
+      goesOn.catch(() => undefined);
       if (event.payload.trigger === "remote" && event.payload.mustRun?.ahead) startedAhead.set(event.instanceId, new Set(event.payload.mustRun.ahead));
       // Beside the steps before the plan, not after them.
       plannedAhead.set(event.instanceId, planAhead(environment, event.payload));
@@ -1287,6 +1305,7 @@ export class EffectCIWorkflow extends RunWorkflow {
       // The push chose already, for the Containers it started. With no image it's asked again: one may be ready by now.
       const chosen = event.payload.trigger === "remote" ? event.payload.mustRun?.dependencies as DependencyChoice | undefined : undefined;
       const dependencies = chosen ?? await choose("dependencies");
+      await goesOn;
       const { imageRef } = dependencies;
       const started = { ...event, payload: { ...event.payload, checked: undefined, replaced: undefined, ...(imageRef ? { imageRef } : {}), dependencies } } as unknown as typeof event;
       const result = await inRequiredImage(imageHost(environment, this.ctx.exports, event.instanceId, event.payload, build), started, step, root,
