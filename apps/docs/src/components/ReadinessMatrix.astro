@@ -38,6 +38,9 @@ const results = groups.map(group => ({ ...group, id: group.title.toLowerCase().r
     environments[index] === "Effect CI on Cloudflare" ? hostedResult(hosted, row.recipe) :
     cellResult(snapshot, checkNames(row.recipe, environments[index]), checkApp(environments[index]))),
 })) }))
+// A check that didn't run on this commit says nothing: no result, and no source line when none ran.
+const shown = result => result && (result.reported || !result.href)
+const checked = results.some(group => group.rows.some(row => row.results.some(result => result?.href && result.reported)))
 const utc = (date) => new Date(date).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC")
 const language = (path) => path.endsWith(".json") ? "json" : /\.ya?ml$/.test(path) ? "yaml" : "ts"
 const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted"]
@@ -64,7 +67,7 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
             <div class="implementation-head">
               <strong>{product.label}</strong>
               {row.results.map((result, index) => {
-                if ((index === 0) !== (product.id === "github") || !result) return
+                if ((index === 0) !== (product.id === "github") || !shown(result)) return
                 const Result = result.href ? "a" : "span"
                 return <Result href={result.href} title={result.state} aria-label={`${row.title} · ${environments[index]}: ${result.state}`}>
                   {`${result.passing ? "🟢" : result.failing ? "🔴" : "—"} ${environmentLabels[index]}`}
@@ -80,11 +83,12 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
               </TabItem>)}
             </Tabs>
           </div>)}
+          <a class="folder" href={`${repository}/tree/main/examples/${row.recipe}`}>examples/{row.recipe}</a>
         </div>
       </details>)}
     </>)}
   </div>
-  <p>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>.
+  <p>{checked && <>GitHub: <a href={`${repository}/commit/${snapshot.sha}`}>{snapshot.sha.slice(0, 7)} · {snapshot.total_count} completed checks</a> · <time datetime={snapshot.fetchedAt}>{utc(snapshot.fetchedAt)}</time>. </>}
     Hosted: {hosted ? <><a href={`${repository}/commit/${hosted.sha}`}>{hosted.sha.slice(0, 7)}</a> · <time datetime={hosted.fetchedAt}>{utc(hosted.fetchedAt)}</time></> : "not collected"}.</p>
 </section>
 <style>
@@ -110,6 +114,7 @@ const environmentLabels = ["Workflow run", "Local", "On GitHub Actions", "Hosted
   .compare { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0 0 .75rem; background: var(--nb-border); border: 1px solid var(--nb-border); }
   .compare::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 2px 4px rgb(0 0 0 / .05); }
   .implementation { min-width: 0; display: flex; flex-direction: column; background: var(--nb-card); }
+  .folder { text-decoration: underline; text-underline-offset: .2em; grid-column: 1 / -1; padding: .5rem .75rem; background: var(--nb-card); font-size: .8125rem; }
   .implementation-head { display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem .75rem; font-size: .8125rem; }
   .implementation :global([data-nb-tabs]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .implementation :global([data-nb-tabs-list]) { padding-inline: .25rem; }

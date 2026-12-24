@@ -66,9 +66,9 @@ The existing Cloudflare authentication action obtains and revokes a short-lived
 OIDC deployment token after the static build passes.
 
 Green means the mapped check passed; red means a recorded failure, timeout
-or required action. Missing, skipped, cancelled and neutral checks show a gray
-em dash (—), because they do not establish success or failure. Inapplicable
-hosts are omitted. Local Cloudflare runtime checks count as Effect CI (local).
+or required action. Skipped, cancelled and neutral checks show a gray em dash
+(—), because they do not establish success or failure. Inapplicable hosts, and
+checks that didn't run on the commit, are omitted. Local Cloudflare runtime checks count as Effect CI (local).
 Hosted counts only recipe runs on the Effect CI
 host (`/hosted.json`, below), not GitHub checks. The page does not infer readiness
 from historical coverage ticks. Each snapshot reports evidence for one commit, not

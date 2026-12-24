@@ -5,19 +5,24 @@ import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import { checkNames, compatibility, environments, exampleFiles } from "../src/compatibility.mjs"
+import { root } from "../src/repository.mjs"
 import { forward, cellResult, complete, hostedConclusion, hostedResult, validateHosted, loadReadiness, readSnapshot, snapshotPath, validateSnapshot } from "../src/readiness.mjs"
 
 test("the built features page contains the completed snapshot without browser requests", async () => {
   const snapshot = await loadReadiness()
   const html = await readFile(new URL("../dist/examples/features/index.html", import.meta.url), "utf8")
-  assert.ok(html.includes(`/commit/${snapshot.sha}`))
-  assert.ok(html.includes(`${snapshot.total_count} completed checks`))
-  assert.ok(html.includes(`datetime="${snapshot.fetchedAt}"`))
+  const names = compatibility(await readFile(new URL("../../../examples/COVERAGE.md", import.meta.url), "utf8"), exampleFiles(root)).flatMap(group => group.rows)
+    .flatMap(row => environments.slice(0, 3).flatMap((environment, index) => row.cells[index] ? checkNames(row.recipe, environment) : []))
+  const ran = snapshot.check_runs.some(check => check.app.slug === "github-actions" && names.includes(check.name))
+  assert.equal(html.includes(`${snapshot.total_count} completed checks`), ran, "the commit is named only when an example ran on it")
+  assert.equal(html.includes(`datetime="${snapshot.fetchedAt}"`), ran)
+  assert.doesNotMatch(html, /not run on this commit/)
   const shell = html.match(/<details [^>]*data-recipe="system-package"[\s\S]*?<\/details>/)?.[0]
   assert.ok(shell.includes("Run shell commands"))
   const [summary, evidence] = shell.split("</summary>")
   assert.doesNotMatch(summary, /Hosted|Local|On GitHub Actions/)
-  for (const label of ["Local", "On GitHub Actions", "Hosted", "GitHub Actions"]) assert.ok(evidence.includes(label), label)
+  for (const label of ["Hosted", "GitHub Actions", "examples/system-package"]) assert.ok(evidence.includes(label), label)
   const hosted = JSON.parse(await readFile(new URL("../.cloudflare/state/hosted.json", import.meta.url), "utf8"))
   const run = hosted?.runs.find(run => run.recipe === "system-package")
   if (run?.conclusion === "success") assert.match(evidence, /<span title="[^"]*: success"[^>]*>\s*🟢 Hosted/, "a host run needs a login, so it is no link")
