@@ -6,13 +6,17 @@
 import { spawn } from "node:child_process"
 import { packageBuild } from "./machine-slots.ts"
 
+// TypeScript in Rust: the same errors as tsc, sooner. Only for checks without Effect's rules, which it doesn't have;
+// scripts/lint.test.ts fails if Oxlint ever picks it over the checker that has them.
+const tsrs = "packages/effect-ci/node_modules/.bin/tsrs"
+
 const tasks: ReadonlyArray<readonly [name: string, command: string]> = [
   ["types and lint", "pnpm run prepare && node scripts/lint.ts && node --test scripts/lint.test.ts"],
   // The publish runs these too. The CLI's compiles host files that lint.ts checks with the host's own types only.
-  ["published packages' types", "pnpm --filter @effect-ci/cli --filter @effect-ci/ci --filter @effect-ci/cloudflare-dynamic-worker check && node node_modules/typescript/bin/tsc -p packages/effect-ci/tsconfig.json --noEmit"],
+  ["published packages' types", ["cli", "ci", "cloudflare-dynamic-worker", "effect-ci"].map(name => `${tsrs} -p packages/${name}/tsconfig.json --noEmit`).join(" && ")],
   ["docs", "pnpm --filter @effect-ci/docs check"],
   ["effect-ci package", "cd packages/effect-ci && node build.ts && node --test package.test.ts"],
-  ["repo browser", "node node_modules/typescript/bin/tsc -p apps/effect-ci/repo-browser/tsconfig.json"],
+  ["repo browser", `${tsrs} -p apps/effect-ci/repo-browser/tsconfig.json`],
   // A standalone starter outside the workspace, so lint.ts skips it.
   ["vite-react-cloudflare", "node node_modules/typescript/bin/tsc -p examples/vite-react-cloudflare/tsconfig.json --noEmit"],
   ["demo", "pnpm --filter effect-ci-demo check"],
