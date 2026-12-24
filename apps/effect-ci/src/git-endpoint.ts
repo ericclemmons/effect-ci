@@ -17,6 +17,7 @@ import { answeredLines, noteLines, reusedLine, branchHead, queueRef, descends, d
 import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
+import { pushedParents } from "./pushed-commit.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
 import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
@@ -500,7 +501,7 @@ async function forwardPush(body: Uint8Array, given: GitHost & {
     })().catch(error => { results.set(ref, `could not follow it: ${String(error).slice(0, 120)}`); }));
     // The default branch: check first, then move it.
     const gates = gated.filter(update => !results.get(update.ref)).map(update => (async () => {
-      results.set(update.ref, await gate(context, update, progress, queued, by => { earlier = by; ran.reused(by.reused ?? []); }));
+      results.set(update.ref, await gate(context, update, pushedParents(pack, update.after), progress, queued, by => { earlier = by; ran.reused(by.reused ?? []); }));
     })().catch(error => { results.set(update.ref, isNotAnswering(error) ? notAnswering : `effect-ci could not check it: ${String(error).slice(0, 120)}`); }));
     tasks.push(...gates);
     if (gates.length) void Promise.all(gates).then(() => decided.abort());
@@ -584,11 +585,12 @@ export async function retryInternal<A>(call: () => Promise<A>, baseMs = 500, att
   }
 }
 
-async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate,
+async function gate(context: GitHost & { readonly repo: string; readonly defaultBranch: string }, update: RefUpdate, parents: ReturnType<typeof pushedParents>,
   progress: (line: string) => void, queued: () => void, answered: (by: AnsweredBy) => void): Promise<string | undefined> {
   const { repo, defaultBranch: branch } = context;
   const short = (value: string) => value.slice(0, 7);
-  if (update.before !== zero) {
+  // A commit right on top of the branch, as `ci merge` makes, says so itself.
+  if (update.before !== zero && !(await parents)?.includes(update.before)) {
     using artifacts = await answering("repository", () => context.environment.ARTIFACTS.get(repo), unused => unused[Symbol.dispose]?.());
     const refused = await (context.calls ?? untimed).time("worker", "descends", () => descends(artifacts, update.after, update.before)).then(on => on ? undefined : `not a fast-forward of ${branch}`,
       error => { if (error instanceof MissingObject) return unreadable(branch, error.what); throw error; });

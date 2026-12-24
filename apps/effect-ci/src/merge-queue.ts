@@ -86,6 +86,10 @@ export interface QueueDependencies {
   readonly pollTickMs?: number;
 }
 
+/** How long the branch may be where a push on its way found it. */
+const aheadMs = 10_000;
+/** The repository, opened for the move that comes next. */
+type Opened = Promise<Awaited<ReturnType<Artifacts["get"]>> | undefined>;
 type Built = { readonly built: string } | { readonly error: string } | { readonly conflict: string };
 
 export class BranchQueue implements MergeQueue {
@@ -97,6 +101,8 @@ export class BranchQueue implements MergeQueue {
   readonly #passed = new Set<string>();
   /** Where the repository is: the same for as long as it exists. */
   #remote: string | undefined;
+  /** Where the branch is, read while a push was on its way: for the queue's next look, and only while nothing moved it since. */
+  #ahead: { readonly at: number; readonly read: Promise<{ readonly remote: string; readonly head?: string | undefined } | undefined> } | undefined;
   /** Each time the state may have changed, and who waits for the next. */
   #changes = 0;
   readonly #waiting = new Set<() => void>();
@@ -136,8 +142,23 @@ export class BranchQueue implements MergeQueue {
 
   async #load(): Promise<QueueState> { return this.#state ??= await this.#store.load() ?? { entries: [], done: [] }; }
 
-  /** Loads the queue for a push that is on its way. */
-  wake(): Promise<void> { return this.#read(() => undefined); }
+  /** Loads the queue for a push that is on its way, and reads where the branch is. */
+  async wake(): Promise<void> {
+    const { environment, repo, branch } = this.#dependencies;
+    const ahead = this.#ahead = { at: Date.now(), read: repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`).catch(() => undefined) };
+    await Promise.all([this.#read(() => undefined), ahead.read]);
+  }
+
+  /** What `wake` read, once, for a queue in which nothing runs yet. An old answer costs a check on the wrong commit, never
+   * a landing: the move itself finds out whether the branch is still there. */
+  async #readAhead(state: QueueState) {
+    const ahead = this.#ahead;
+    this.#ahead = undefined;
+    if (!ahead || Date.now() - ahead.at > aheadMs || state.entries.some(entry => entry.runId)) return undefined;
+    const read = await ahead.read;
+    // No commit there may mean that it couldn't be read.
+    return read?.head ? read : undefined;
+  }
 
   /** A run's own word that it passed, before its instance reads complete. In memory: lost, the
    * queue asks for the instance's state as ever. */
@@ -189,13 +210,13 @@ export class BranchQueue implements MergeQueue {
   }
 
   /** `at`: what the pass before this one just read. The branch only moves from the head it is said to be at, so an old one moves nothing. */
-  async #advance(state: QueueState, at?: { readonly remote: string; readonly head: string }) {
+  async #advance(state: QueueState, at?: { readonly remote: string; readonly head: string; readonly opened?: Opened | undefined }) {
     const { environment, workflow, index, repo, branch, answered, later } = this.#dependencies;
     if (!state.entries.length) return;
     const [front] = state.entries;
     // One that passed lands on the commit it was checked on, or not at all: the move itself finds out whether the branch is still there.
     const passed = this.#remote && front?.onto && front.runId && (front.answered || this.#passed.has(front.runId)) ? { remote: this.#remote, head: front.onto } : undefined;
-    const known = at ?? passed ?? await repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`);
+    const known = at ?? passed ?? await this.#readAhead(state) ?? await repositoryAt(environment.ARTIFACTS, repo, `refs/heads/${branch}`);
     this.#remote = known.remote;
     let head = known.head ?? zero;
     // Candidate refs that have done their job, dropped before anyone hears the outcome.
@@ -236,7 +257,9 @@ export class BranchQueue implements MergeQueue {
         finish(entry, { error: "checks failed", runId: entry.runId });
         continue; // Whatever was stacked on it is rebuilt below.
       }
-      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls);
+      const moving = Date.now(), landed = await landGated(environment, index, repo, branch, head, entry.built!, this.#dependencies.calls, at?.opened);
+      // Read before this move ended: it says nothing about where the branch is now.
+      this.#ahead = undefined;
       if (landed === "moved") { head = await branchHead(environment, repo, branch); continue; }
       if (landed !== "ok") { finish(entry, { error: `storage refused the update: ${landed}` }); continue; }
       head = entry.built!;
@@ -253,7 +276,7 @@ export class BranchQueue implements MergeQueue {
     }
 
     // Stack: each entry on the one ahead of it. Only the front `depth` entries run.
-    let onto = head;
+    let onto = head, opened: Opened | undefined;
     for (const entry of [...state.entries].slice(0, this.#dependencies.depth ?? 8)) {
       if (entry.runId && entry.onto === onto) { onto = entry.built!; continue; }
       const stale = entry.built;
@@ -287,6 +310,8 @@ export class BranchQueue implements MergeQueue {
       }
       const asked = Date.now();
       if (index) await rebased(index, repo, entry.after, result.built);
+      // Only opened: the token that may move the branch is made once the pass was found.
+      if (answered && entry === state.entries[0]) opened = environment.ARTIFACTS.get(repo).catch(() => undefined);
       const run = await startQueueRun(environment, workflow, index, repo, branch, result.built, answered, known);
       if (!run) { entry.lines.push(`could not start the run of ${short(result.built)}; trying again`); break; }
       Object.assign(entry, { onto, built: result.built, runId: run.instanceId });
@@ -308,7 +333,9 @@ export class BranchQueue implements MergeQueue {
     }
     await Promise.all(cleanup);
     // Nothing to wait for: it lands now.
-    if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state, { remote: known.remote, head });
+    try {
+      if (state.entries[0]?.answered && state.entries[0].onto === head) await this.#advance(state, { remote: known.remote, head, opened });
+    } finally { void opened?.then(artifacts => artifacts?.[Symbol.dispose]?.()); }
   }
 
   /** Whether `entry` was pushed on top of `commit`, so brings it along. */

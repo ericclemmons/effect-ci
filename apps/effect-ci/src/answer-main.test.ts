@@ -325,6 +325,16 @@ for (const how of ["squash", "rebase", "merge"] as const) for (const readmeFirst
   assert.equal(start.answered?.why, "already passed on feature");
   assert.equal(created.length, runs);
 });
+test("a queued commit whose run is still going is followed: an answer that read ahead takes nothing", async () => {
+  const { commit, push, index, workflow, environment, answered, created } = host({ shared: true }), base = commit();
+  await push(base);
+  const again = commit({}, base), start = (answers?: Answered) => startQueueRun(environment, workflow, index, "app", "main", again, answers);
+  const made = await start();
+  assert.equal(made?.started, true);
+  const runs = created.length;
+  assert.deepEqual(await start(answered), { ...made, started: false }, "though an earlier run would answer it");
+  assert.deepEqual([created.length, await index.answeredBy(made!.instanceId)], [runs, undefined]);
+});
 test("a landed branch names the commit each check ran on, and says it once", async () => {
   const { commit, push, branch, index, workflow, environment, answered } = host({ shared: true, two: "smoke.txt" }), base = commit();
   await push(base);
