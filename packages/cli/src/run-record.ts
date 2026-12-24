@@ -11,6 +11,8 @@ import type { Timeline, TimelineRow, TimelineScript, Where } from "./profile.ts"
 export type StepWhy = Exclude<CIInternal.Why, { readonly reason: "no-earlier-pass" }>
   /** `no-earlier-pass`: a host knows of no pass it may reuse. */
   | { readonly reason: "first-run" | "failed-before" | "forced" | "no-earlier-pass" | "asks-approval" }
+  /** On a host, one file that came or went. */
+  | { readonly reason: "inputs-changed"; readonly files: ReadonlyArray<string>; readonly fileCount?: number; readonly is: "new" | "gone" }
   /** A newer commit stopped its last run, on commit `name`. */
   | { readonly reason: "superseded"; readonly name: string }
   /** Reused: no file changed since `commit`; it ran on this very commit; nothing it read changed; a person approved the same before. */

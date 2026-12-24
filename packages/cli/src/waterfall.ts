@@ -7,7 +7,7 @@ const cut = (text: string, width: number) => text.length > width ? `${text.slice
 export const whyText = (why: StepWhy | undefined): string | undefined => {
   if (!why) return undefined
   switch (why.reason) {
-    case "inputs-changed": return `${why.files[0]?.replace(`${homedir()}/`, "~/")} changed${(why.fileCount ?? 1) > 1 ? ` +${why.fileCount! - 1}` : ""}`
+    case "inputs-changed": return `${why.files[0]?.replace(`${homedir()}/`, "~/")} ${"is" in why ? `is ${why.is}` : "changed"}${(why.fileCount ?? 1) > 1 ? ` +${why.fileCount! - 1}` : ""}`
     case "dependency-ran": return `${why.step} gave it something else`
     case "setting-changed": return "from" in why ? `${why.name} ${why.from} → ${why.to}` : `${why.name} changed`
     case "waits-for": return `waits for ${why.step}`

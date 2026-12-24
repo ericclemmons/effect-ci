@@ -84,7 +84,7 @@ function useRefreshed<A extends { readonly status: Status }>(value: A | null | u
 }
 
 /** A commit's checks: undefined while loading, null when no run answers it. Unfinished runs refresh every 10 s. */
-function useCommitChecks(repo: string, hash: string) {
+export function useCommitChecks(repo: string, hash: string) {
   return useRefreshed(useSyncExternalStore(subscribe, () => known.get(key(repo, hash))), () => request(repo, hash), key(repo, hash));
 }
 

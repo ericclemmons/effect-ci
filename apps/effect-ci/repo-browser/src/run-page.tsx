@@ -1,6 +1,7 @@
 import { ArtifactsProvider, useCommit } from "@cloudflare/artifacts/react";
 import { useEffect, useState, type CSSProperties } from "react";
-import { runView, type RunView, type StepView } from "../../src/run-view";
+import { passedElsewhere, runView, type RunView, type StepView } from "../../src/run-view";
+import { useCommitChecks } from "./checks";
 import { useRunEvents, type RunEvents } from "./run-events";
 import { Question } from "./run-question";
 import { ago, duration } from "./time";
@@ -37,6 +38,12 @@ const Bolt = () => <svg className="run-bolt" viewBox="0 0 12 16" aria-hidden><pa
 function Bar({ from, total, start, end, kind }: { from: number; total: number; start: number; end: number; kind?: "failed" | "live" | "waiting" | "host" | undefined }) {
   const style: CSSProperties = { left: `${(start - from) / total * 100}%`, width: `max(3px, ${(end - start) / total * 100}%)` };
   return <span className="run-bar" data-kind={kind} style={style} />;
+}
+
+/** Main's own run doesn't repeat what passed already: those checks, and a link to their run. */
+function Before({ id, view, repo, commit }: { id: string; view: RunView; repo: string; commit: string }) {
+  const before = passedElsewhere(id, view, useCommitChecks(repo, commit) ?? undefined);
+  return before && <li className="run-row run-lead run-before"><span>{before.names}</span><a href={`/runs/${encodeURIComponent(before.run)}`}>✓ passed in their own run</a></li>;
 }
 
 function Step({ step, from, total, until, repo, open, toggle }: { step: StepView; from: number; total: number; until: number; repo: string | undefined; open: boolean; toggle: () => void }) {
@@ -142,6 +149,7 @@ export function Run({ id, namespace, events, missing, ahead }: { id: string; nam
             <div className="run-sum"><b>CI {duration(total)}</b><span>{[["ran", count("ran") + count("failed")], ["reused", count("reused")]].flatMap(([what, many]) => many ? [`${what} ${many}`] : []).join(" · ")}</span></div>
             <ol className="run-timeline" data-effect-ci="timeline">
               <li className="run-row run-axis" aria-hidden><span /><span className="run-track">{ticks(total).map(at => <i key={at} style={{ left: `${at * 100_000 / total}%` }}>{tick(at)}</i>)}</span><span /></li>
+              {repo && commit && id.startsWith("artifacts-landed-") && <Before {...{ id, view, repo, commit }} />}
               {view.lead && (
                 <li className="run-row run-lead">
                   <span>{view.lead.name}</span><span className="run-track"><Bar {...{ from, total, start: from, end: view.lead.end, kind: "host" }} /></span><span className="run-took">{duration(view.lead.end - from)}</span>

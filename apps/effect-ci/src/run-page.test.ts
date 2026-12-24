@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { checksRoute } from "./commit-checks.ts";
-import { runView, type RunEvent } from "./run-view.ts";
+import { passedElsewhere, runView, type RunEvent } from "./run-view.ts";
 
 const commit = "0ef2dfdb845cd1a2b3c4d5e6f708192a3b4c5d6e", started = 1_798_000_000_000;
 /** A run as its events say it: `lint` failed with `output`, `build` was reused. */
@@ -35,6 +35,13 @@ test("the page never says more than the run's events: a pass in the queue may no
   assert.deepEqual([going.state, going.live, runView("run-1", events, at).live], ["failed", true, false]);
   const ended = (nodes: ReadonlyArray<object>) => runView("run-1", [...events.slice(0, 2), { type: "workflow_completed", timestamp: at, output: { nodes } }], at);
   assert.deepEqual([ended([{ id: "lint", status: "errored" }]).title, ended([{ id: "lint", status: "errored", optional: true }]).title], ["lint failed", "Passed"]);
+});
+
+test("main's own run names the checks that passed in another run, and only those", () => {
+  const checks = { run: "artifacts-queue-app-1", status: "passed", checks: [{ name: "project workflow", status: "passed" }, { name: "lint", status: "passed" }, { name: "build", status: "passed" }, { name: "e2e", status: "skipped" }, { name: "deploy", status: "passed" }] } as const;
+  const steps = runView("run-1", failedRun("deploy", "main", []), started).steps.filter(step => step.id === "deploy"), id = "artifacts-landed-app-1";
+  assert.deepEqual(passedElsewhere(id, { steps }, checks), { run: "artifacts-queue-app-1", names: "lint and build" });
+  assert.deepEqual([passedElsewhere(id, { steps }, { ...checks, status: "failed" }), passedElsewhere(id, { steps }, { ...checks, run: id }), passedElsewhere("artifacts-queue-app-1", { steps }, checks), passedElsewhere(id, { steps }, undefined)], [undefined, undefined, undefined, undefined]);
 });
 
 test("the run page shows what a repository wrote as text, never as markup", async () => {
