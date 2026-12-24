@@ -46,7 +46,7 @@ ${code}`)
     const checks = "checks" in split ? (split as NextChecks).checks : undefined, { askedCheck } = checkCommands({ root: ".", reports: false, trusted: false })
     const variables = join(root, ".git/variables.json")
     const hosted = checks?.map((check) => {
-      const args = / run (.*?) --format/.exec(askedCheck(check).command)![1]!.match(/(?:'[^']*'|[^\s'])+/g)!.map((arg) => arg.replaceAll("'", ""))
+      const args = /.* run (.*?) --format/s.exec(askedCheck(check).command)![1]!.match(/(?:'[^']*'|[^\s'])+/g)!.map((arg) => arg.replaceAll("'", ""))
       rmSync(variables, { force: true })
       const { status, text } = node([cli, "run", ...args, "--force", "--format=text"], { ...host, EFFECT_CI_HOST_VARIABLES: variables })
       const reads = (() => { try { return JSON.parse(readFileSync(variables, "utf8")) as ReadonlyArray<string> } catch { return [] } })()
