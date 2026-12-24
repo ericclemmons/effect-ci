@@ -242,18 +242,20 @@ test("a real run says which step only checked out, forced or not", t => {
   mkdirSync(join(root, ".agents"))
   writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(new URL("../../ci/src/index.ts", import.meta.url).href)}
 import * as Effect from "effect/Effect"
+import { execFileSync } from "node:child_process"
 const code = CI.step("code", function* () { const w = yield* (yield* CI.Source).checkout(); yield* Effect.sleep(400); return w })
 export const asks = CI.step("asks", function* () { yield* Effect.sleep(400); return "an answer" })
-export const lint = CI.step("lint", function* () { yield* asks; yield* (yield* code).exec("echo ok") })
+export const more = CI.step("more", function* () { const w = yield* (yield* CI.Source).checkout(); execFileSync("sleep", ["0.4"]); return w })
+export const lint = CI.step("lint", function* () { yield* asks; yield* more; yield* (yield* code).exec("echo ok") })
 export default CI.on(["Push"], lint)\n`)
   for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]]) execFileSync("git", args, { cwd: root })
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|AI_AGENT|EFFECT_CI|FORCE_COLOR|NODE_)/.test(name)))
   const ci = (...args: ReadonlyArray<string>) => { const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("effect-ci.ts", import.meta.url)), ...args], { cwd: root, encoding: "utf8", env }); assert.equal(status, 0, stdout + stderr); return stdout }
   const text = ci("run", "--force", "--format=text")
-  // Both took 0.4 s and ran no command. One did something else than check out.
-  assert.match(text, /^✓ passed in .* ran 2$/m); assert.match(text, /^ {2}code +0\.[4-9] s/m)
+  // Each took 0.4 s and ran no command of the workspace. Only `code` did nothing but check out.
+  assert.match(text, /^✓ passed in .* ran 3$/m); assert.match(text, /^ {2}code +0\.[4-9] s/m)
   const profile = ci("profile", "--format=text")
-  assert.match(profile, /^lint ran: --force/m); assert.doesNotMatch(profile, /^code ran/m)
+  assert.match(profile, /^lint ran: --force, after asks, more$/m); assert.match(profile, /^more ran: --force, after asks$/m); assert.doesNotMatch(profile, /^code ran/m)
   for (const args of [["profile", "--format=json"], ["run", "--force", "--format=json"]]) {
     const { steps, longest } = JSON.parse(ci(...args)) as { steps: ReadonlyArray<{ id: string; checkout?: true }>; longest: string }
     assert.deepEqual(steps.filter(step => step.checkout).map(step => step.id), ["code"], args.join(" ")); assert.notEqual(longest, "code")

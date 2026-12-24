@@ -186,7 +186,9 @@ export const followRun = (command: string, forced: boolean) => {
           if (ok && !blocked) return []
           return [{ id: node.id, status: known?.started === undefined ? "skipped" : "cancelled", ...time, ...needs, ...(blocked ? { why: { reason: "waits-for", step: blocked } } : {}) }]
         }
-        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(node.onlyChecksOut ? { checkout: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...(notKept.has(node.id) ? { notKept: shown(notKept.get(node.id)!) } : {}), ...needs, ...(node.onlyChecksOut ? {} : whyOf(node.id)) }]
+        // One whose code ran a program itself did more.
+        const checkedOut = node.onlyChecksOut && !notKept.has(node.id)
+        return [{ id: node.id, ...asks(node), status: "ran", ...time, ...(silent && (time.durationMs ?? 0) < 250 ? { quiet: true } : {}), ...(checkedOut ? { checkout: true } : {}), ...(node.tasks?.reused ? { tasks: { reused: node.tasks.reused, total: node.tasks.total } } : {}), ...(notKept.has(node.id) ? { notKept: shown(notKept.get(node.id)!) } : {}), ...needs, ...(checkedOut ? {} : whyOf(node.id)) }]
       })
       function whyOf(step: string): { readonly why?: StepWhy } {
         const why = whys.get(step)
