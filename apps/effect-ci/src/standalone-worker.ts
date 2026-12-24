@@ -24,7 +24,7 @@ import { containersApiEnabled, containersToken, deployCredentialsEnabled, deploy
 import { issueHostReceipts, reuseNamespacesOf, signsReceipts, trustedEvidence, type ReceiptEnvironment } from "./check-receipts.ts";
 import { hostHome } from "./host-home.ts";
 import { commitCliVersion, planEvent, workflowManifest } from "./plan-manifest.ts";
-import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, repoBrowserPage } from "./repo-browser.ts";
+import { isAnswerRequest, isRepoBrowserRoute, isRunPageRequest, repoBrowser, runPage } from "./repo-browser.ts";
 import { checksRoute, markReplaced, markReused } from "./commit-checks.ts";
 import { ingestEvent, isEventsRoute, type EventRoutes } from "./event-ingest.ts";
 
@@ -314,7 +314,7 @@ async function route(request: Request, environment: Environment, context: Execut
       return projectCapabilities(verified, await ci.fetch(path === "/runs" && verified.method === "POST" ? await forcedRun(verified) : verified, { ...environment, ...auth }, context), artifactsCapability(environment));
     };
     // A browser opening a run gets the run page, behind Access; clients keep reading the JSON.
-    if (access && isRunPageRequest(request, path)) return repoBrowserPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person);
+    if (access && isRunPageRequest(request, path)) return runPage(environment.EFFECT_CI_ARTIFACTS_NAMESPACE ?? "", environment.EFFECT_CI_DETAILS_URL, (await accessIdentity(request, environment))?.person);
     // An answer to a run's question. The page's buttons are for a person. `ci approve` may also pass on a person's yes with
     // an agent's token, and the record says that: only a token Access signed names somebody, never a header.
     if (isAnswerRequest(request, path)) {
