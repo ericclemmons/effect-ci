@@ -522,7 +522,7 @@ ci ssh build -- npx tsc --noEmit
 - **Nothing in there counts:** no result, no cache, no deploy.
 - **No secrets:** `NPM_TOKEN isn't set here`. A check that uses some runs again only with `--yes`, because it uses them again.
 - **Never opened:** a check that deploys, has a `HOST_*` secret or waits for an approval.
-- **It needs Cloudflare's CLI,** signed in to the host's account: `npm i -g cf`, then `cf auth login`.
+- **It needs Cloudflare's CLI,** 1.0.0 or later, signed in to the host's account: `npm i -g cf`, then `cf auth login`.
 
 ### Approvals
 

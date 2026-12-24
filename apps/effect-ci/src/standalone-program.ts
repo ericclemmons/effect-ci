@@ -1311,7 +1311,7 @@ export function standaloneProgram(root: string, targets: ReadonlyArray<string> =
     return CI.step(check.stepId, function* () {
       return yield* Effect.ensuring(Effect.gen(function* () {
         const { workspace, first } = yield* installOf(options.checkout ?? (yield* checkout), ({ stderr }) => saw(check, installedBy(stderr)));
-        const { given: _, ...marks } = check;
+        const { given: _, work: _work, brings: _brings, ...marks } = check;
         const failed = yield* workspace.exec(goalsCommand([check.target], true, false, [], { ...marks, noReceipts: true }),
           { [CIInternal.grantedSecrets]: check.secrets, ...(first ? { [CIInternal.before]: first } : {}) }).pipe(Effect.as(undefined),
           Effect.catchIf((error): error is CI.CommandError => error instanceof CI.CommandError, error => Effect.succeed(error)));

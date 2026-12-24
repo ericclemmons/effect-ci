@@ -68,7 +68,7 @@ const accountsOf = (cf: NonNullable<SshDependencies["cf"]>) => Effect.gen(functi
   const version = yield* cf(["--version"], { capture: true })
   if (!version) return yield* no("ci ssh connects with Cloudflare's own CLI, which isn't here:\n  npm i -g cf\n  cf auth login")
   // Those before 1.0.0 connect only with SSH keys, and say "Unexpected server response: 400".
-  if (/^(?:0\.|1\.0\.0-)/m.test(version.stdout)) return yield* no(`ci ssh connects with Cloudflare's own CLI, and this one is too old (${version.stdout.trim()}):\n  npm i -g cf`)
+  if (/^(?:0\.|1\.0\.0-)/m.test(version.stdout)) return yield* no(`cf ${version.stdout.trim()} is too old: ci ssh needs 1.0.0 or later\n  npm i -g cf`)
   const ran = yield* cf(["auth", "whoami"], { capture: true })
   if (!ran) return yield* no("cf didn't start")
   const accounts = Option.getOrUndefined(Schema.decodeOption(Accounts)(ran.stdout))?.accounts ?? []

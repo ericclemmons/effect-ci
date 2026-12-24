@@ -9,7 +9,8 @@ import { sshCommand } from "./ssh.ts";
 import { standaloneProgram } from "./standalone-program.ts";
 import { image, run, worker, type Platform } from "./standalone-run.test-support.ts";
 
-const plan = (...nodes: ReadonlyArray<{ readonly id: string; readonly secrets?: ReadonlyArray<string>; readonly after?: ReadonlyArray<string>; readonly asks?: true }>) => () => JSON.stringify({ plan: { plan: {
+interface Node { readonly id: string; readonly secrets?: ReadonlyArray<string>; readonly after?: ReadonlyArray<string>; readonly asks?: true }
+const plan = (...nodes: ReadonlyArray<Node>) => () => JSON.stringify({ plan: { plan: {
   nodes: nodes.map(({ id, secrets = [], asks }) => ({ id, target: id, dependencies: [], after: [], secrets, ...(asks ? { approvals: [{ key: "ab".repeat(8) }] } : {}) })),
   next: { asked: nodes.map(({ id }) => id), passes: true, checks: nodes.map(({ id, after = [] }) => ({ id, after, runs: [id] })) } } } });
 const build = plan({ id: "build", after: ["lint"] }, { id: "lint" });
@@ -52,7 +53,7 @@ test("one that passes this time opens nothing", async () => {
 });
 
 test("what ships, asks a person, or uses secrets without a yes is refused before anything runs", async () => {
-  const cases: ReadonlyArray<readonly [string, Parameters<typeof plan>[0], object, RegExp]> = [
+  const cases: ReadonlyArray<readonly [string, Node, object, RegExp]> = [
     ["the deploy token", { id: "deploy", secrets: ["CLOUDFLARE_API_TOKEN"] }, { yes: true }, /^deploy ships: ci ssh doesn't open it$/],
     ["the host's own secrets", { id: "deploy", secrets: ["HOST_DEPLOY_TOKEN"] }, { yes: true }, /^deploy ships/],
     ["an approval", { id: "deploy", asks: true }, { yes: true }, /^deploy waits for an approval/],
@@ -107,7 +108,7 @@ test("a workflow with an image of its own asks for that image first, and refuses
 });
 
 test("a failed check says how to look inside, in its push's lines and in its JSON; one that ci ssh refuses doesn't", async () => {
-  const failed = async (node: Parameters<typeof plan>[0]) => {
+  const failed = async (node: Node) => {
     const { ends } = await run({ ref: "refs/heads/feature" }, { plan: plan(node), onLaunch: async ({ stepId }) => stepId === "project workflow" ? undefined : { exitCode: 1, stdout: "", stderr: "broken" } });
     const [name, end] = Object.entries(ends)[0]!, steps = new RunSteps();
     steps.saw("run", { type: "step_started", timestamp: 1, stepName: `start:"${node.id}"-1` });

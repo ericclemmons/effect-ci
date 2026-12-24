@@ -26,7 +26,7 @@ const look = async ({ runs = [[failed, open]], answers, cf = args => args[0] ===
       return new Response(new ReadableStream({ start: controller => { controller.enqueue(new TextEncoder().encode(events.map(event => `${JSON.stringify(event)}\n`).join(""))); if (!live) controller.close() } }))
     }) as unknown as typeof fetch }
   const result = await Effect.runPromise(ssh(deps, { check: "build", command, yes: false, capture: false, ...more }).pipe(Effect.result))
-  return { asked, connected, notes, ...(Result.isSuccess(result) ? { done: result.success } : { error: result.failure }) }
+  return { asked, connected, notes, done: Result.isSuccess(result) ? result.success : undefined, error: Result.isFailure(result) ? result.failure : undefined }
 }
 
 test("a check that fails again: the command runs in its machine, as typed, and its exit code is the result", async () => {
@@ -53,7 +53,7 @@ test("one that passes this time: nothing to open", async () => {
 })
 
 test("no cf, or no sign-in: it says what to type before anything runs", async () => {
-  for (const [ran, message] of [[undefined, /npm i -g cf/], [{ exitCode: 0, stdout: "1.0.0-rc.7\n", stderr: "" }, /too old \(1.0.0-rc.7\):\n {2}npm i -g cf/], [{ exitCode: 1, stdout: `{"authenticated":false}`, stderr: "" }, /cf auth login/], [{ exitCode: 1, stdout: "not signed in", stderr: "" }, /cf auth login/]] as const) {
+  for (const [ran, message] of [[undefined, /npm i -g cf/], [{ exitCode: 0, stdout: "1.0.0-rc.7\n", stderr: "" }, /^cf 1\.0\.0-rc\.7 is too old: ci ssh needs 1\.0\.0 or later\n {2}npm i -g cf$/], [{ exitCode: 1, stdout: `{"authenticated":false}`, stderr: "" }, /cf auth login/], [{ exitCode: 1, stdout: "not signed in", stderr: "" }, /cf auth login/]] as const) {
     const { error, asked } = await look({ cf: () => ran })
     assert.match(error!.message, message)
     assert.deepEqual(asked, [])
