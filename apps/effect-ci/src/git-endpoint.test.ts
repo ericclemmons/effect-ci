@@ -697,6 +697,20 @@ test("a commit its queue run checked, with nothing left for main, says so and na
   assert.deepEqual(progress.filter(line => line.includes("on main: ")).map(line => line.replace(/\(\d+\.\d s\)/, "(N s)")), ["effect-ci: ✓ 3333333 on main: already passed in the queue (N s)"]);
 });
 
+test("a commit whose queue run ran a check sums up main's own check answered on main too, and the ran one once", async t => {
+  const { created, push, answerWith, setEvents, tellCalls, restore } = host();
+  t.after(restore);
+  tellCalls();
+  // The queue's run runs lint; main's run is answered: lint by that run, deploy by an earlier pass.
+  setEvents(async (_id, cursor) => new Response(cursor === undefined ? `${JSON.stringify({ eventId: 1, type: "step_completed", timestamp: 1, stepName: `${checkEndStep("lint")}-1`, output: { check: "lint", result: "passed" } })}\n` : ""));
+  answerWith(async ({ queue }) => queue ? undefined : { run: "main-run", commit: base, reused: [{ check: "lint", commit: fresh, why: "already passed in the queue" }, { check: "deploy", commit: base, why: "inputs unchanged" }] });
+  const { progress } = await push("refs/heads/main", base, fresh);
+  assert.equal(created.length, 1);
+  assert.ok(progress.some(line => line.includes("⚡ deploy: reused from bbbbbbb: inputs unchanged")), progress.join("\n"));
+  const said = JSON.parse(progress.find(line => line.startsWith(`effect-ci: ${callsLine}`))!.slice(`effect-ci: ${callsLine}`.length));
+  assert.deepEqual(said.ran.steps.map(({ id, status }: { id: string; status: string }) => `${id} ${status}`), ["lint ran", "deploy reused"]);
+});
+
 test("a commit that passed on its branch lands saying that, not that nothing changed", async t => {
   const { push, answerWith, restore } = host();
   t.after(restore);
