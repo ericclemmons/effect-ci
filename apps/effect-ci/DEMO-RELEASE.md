@@ -146,8 +146,7 @@ All eleven build actions and nine commands completed once; all twelve native
 GitHub checks independently read back successful after release completion.
 
 The built-in browser observed the same Slack card
-[`1792078658.255589`](https://ryanflorencefanclub.slack.com/archives/C0C81FU4B5J/p1792078658255589)
-through build, graph review, each decision and Passed. Eric explicitly delegated
+`1792078658.255589` through build, graph review, each decision and Passed. Eric explicitly delegated
 these **owned-test** approvals: four actual normal Progress clicks sent signed
 Slack callbacks. Each resumed the matching Workflow wait and read its matching
 consumed private decision record before advancing. These were not fabricated

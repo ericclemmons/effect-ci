@@ -113,7 +113,8 @@ for the host, which it also pushes with) and `DOCS_CLOUDFLARE_API_TOKEN` (deploy
 Hosted evidence comes from the host, not from GitHub checks: main's tree is
 pushed once to the host's Git endpoint, and each recipe runs from
 `examples/<recipe>` through the host's project selection. A run that fails, times
-out or cannot start is red; a recipe without a run reads "not run".
+out or cannot start is red; a recipe without a run reads "not run". These results
+are no links: the host's run pages need a login.
 
 [Continuous deployment settings](./builds.json "source")
 

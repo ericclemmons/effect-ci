@@ -175,8 +175,8 @@ Codex owns these checks; they are not work to hand to the reviewer.
 token. A GET for the retained native run through the available Cloudflare
 connection returned 401 and reported that the source-pinned target account was
 not among its authorized accounts. No additional account access was requested.
-The [retained October 15 Slack card](https://ryanflorencefanclub.slack.com/archives/C0C81FU4B5J/p1792078658255589)
-opened at Slack sign-in, not at a verified current card. Browser visibility
+The retained October 15 Slack card opened at Slack sign-in, not at a
+verified current card. Browser visibility
 readback was false; the direct in-app opening fallback returned `queued`, not
 `opened`. Live card/callback, private consumed records and current allocation
 therefore remain unverified. Use an existing authorized session; do not broaden
