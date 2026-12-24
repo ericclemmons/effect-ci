@@ -430,15 +430,17 @@ const streamEvents = async (
           next = undefined
           if (event && !event.done) {
             last = event.value
-            if (/^workflow_(completed|errored|terminated)$/.test(last.type)) end = undefined
+            send(last)
+            // The run's own end.
+            if (/^workflow_(completed|errored|terminated)$/.test(last.type)) break
             quiet = end ? 1000 : 2000
-            return send(last)
+            return
           }
           if (end) send({ ...end, timestamp: last!.timestamp })
-          controller.close()
-          subscription[Symbol.dispose]()
-          return
+          break
         }
+        controller.close()
+        subscription[Symbol.dispose]()
       } catch (error) {
         controller.error(error)
         subscription[Symbol.dispose]()
