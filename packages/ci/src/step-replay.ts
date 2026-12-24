@@ -93,7 +93,8 @@ export const moduleGraph = (entry: string, root: string): string => {
 /** The text of a file and of every local file it imports. */
 export const moduleTexts = (entry: string, root: string): ReadonlyArray<string> => [...modules(entry, root).values()]
 
-const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
+/** A file and every local file it imports, by path from `root`, with its text. */
+export const modules = (entry: string, root: string): ReadonlyMap<string, string> => {
   const files = new Map<string, string>()
   const visit = (path: string) => {
     const key = relative(root, path)

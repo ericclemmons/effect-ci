@@ -104,7 +104,7 @@ ${on("function* () { const folder = yield* made; yield* reads.pipe(Effect.provid
 test("with nothing provided, each check's command is as before", { timeout: 120_000 }, (t) => {
   const command = (code: string) => project(t, code)("push").hosted!.map(({ args }) => args.join(" "))
   assert.deepEqual(command(on("() => CI.all([build, deploy])")), ["--step=build --loaded", "--step=deploy --loaded"])
-  assert.deepEqual(command(`export { build, deploy }\n${on("() => CI.all([build, deploy.pipe(Effect.retry({ times: 1 }), Effect.timeout(\"1 hour\"))])")}`), ["build", "deploy"])
+  assert.deepEqual(command(`export { build, deploy }\n${on("() => CI.all([build, deploy.pipe(Effect.uninterruptible, Effect.withSpan(\"ship\"))])")}`), ["build", "deploy"])
   // A layer inside a step's own work is there when the host runs the step.
   assert.deepEqual(command(`const inner = CI.step("inner", () => Effect.gen(function* () { yield* build; yield* say((yield* Name).name()) }).pipe(Effect.provideService(Name, { name: () => "in" })))\n${on("() => CI.all([build, inner])")}`), ["--step=inner --needs=build --loaded"])
 })

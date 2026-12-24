@@ -39,7 +39,7 @@ import { given as ownService, Given, givenSteps, startsBody } from "./given-serv
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
   exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
-  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
+  formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, LimitAroundStep, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
   memoryMib, containerMemoryName, undoVariable, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,
@@ -478,6 +478,8 @@ export interface RuntimeShape {
     readonly called: Set<string> }
   /** What is around the workflow's code, and what that provides to each step: where it is first asked for, and by which step each time. */
   readonly provided: { before: Services; readonly to: Map<string, Array<Provided>>; readonly looked: Map<string, Set<string>> }
+  /** The code runs a step again from outside it. The run fails with this, whatever the code makes of it. */
+  repeated?: LimitAroundStep
   /** The executor starts the steps' Containers itself. */
   readonly sizesContainers: boolean
   /** The size of each step's Container: the largest it was asked for with. `started`: a host started it. */
@@ -640,7 +642,8 @@ const gated = (gate: Gate, id: string, planned: Effect.Effect<unknown, unknown, 
   gate.reached.add(id)
   // Another CI.image is the host's to give: the step is planned in it later.
   return planned.pipe(Effect.catchIf((error) => error instanceof ImageRequiredError, () => Effect.undefined),
-    Effect.flatMap((value) => gate.failed.has(id) ? Effect.fail(checkFailed(gate, id)) : gate.blocked(id) ? Effect.andThen(Effect.sync(() => { gate.open = true }), Effect.interruptible(Effect.never)) : Effect.succeed(value)))
+    Effect.flatMap((value) => gate.failed.has(id) ? Effect.fail(checkFailed(gate, id)) : gate.blocked(id) ? Effect.andThen(Effect.sync(() => { gate.open = true }), Effect.interruptible(Effect.never).pipe(
+      Effect.onInterrupt(() => Effect.sync(() => { if (gate.passes && !gate.over) gate.limited.add(id) })))) : Effect.succeed(value)))
 })
 
 export interface ActionExecutionResult {
@@ -2479,6 +2482,10 @@ const runStep = <A>(
     const runtime = yield* Runtime, parent = yield* CurrentStep, gate = parent === "$workflow" ? yield* PlanGate : undefined
     // Asked for again by another evaluation of the same workflow, which makes a step in its body anew.
     if (gate && runtime.nodes.has(id)) return (yield* gated(gate, id, Cache.get(runtime.cache, id))) as A
+    // Effect says so to what it runs again. The first time counts: later on, it was asked for by what came of another try.
+    const again = parent === "$workflow" ? (yield* Effect.context<never>()).mapUnsafe.get(Schedule.CurrentMetadata.key) as Schedule.Metadata | undefined : undefined
+    // Not a failure: that one would be tried again.
+    if (again?.attempt === 0) return yield* Effect.die(runtime.repeated ??= new LimitAroundStep(`Step ${id} runs once, so Effect.retry or Effect.repeat around it can't run it again. Let the step try again: CI.step(${JSON.stringify(id)}, …, { retries: { limit: 2, delay: "1 second" } })`))
     registerDefinition(runtime, definition)
     const to = runtime.provided.to, given = (yield* StepServices).get(id)
     const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
@@ -4610,7 +4617,7 @@ const interpret = <A>(
     /** The plan's code failed after a step got no answer from the network. With one it may go on, so a run decides. */
     const blind = mode === "plan" && Exit.isFailure(evaluated) && runtime.guess.called.size > 0 && (Cause.hasFails(evaluated.cause) || Cause.hasDies(evaluated.cause)) &&
       !(Cause.squash(evaluated.cause) instanceof WorkflowPlanError || Cause.squash(evaluated.cause) instanceof ImageRequiredError)
-    const result = blind ? Exit.succeed(undefined as A) : evaluated
+    const result = runtime.repeated ? Exit.fail(runtime.repeated) : blind ? Exit.succeed(undefined as A) : evaluated
     /** The steps `from` asks for in this event, and those they ask for. */
     const below = (from: string, all = new Set<string>()): ReadonlySet<string> => {
       for (const demand of runtime.bodies.get(from) ?? []) if (demand.ask.live && !all.has(demand.id)) { all.add(demand.id); below(demand.id, all) }
@@ -4629,6 +4636,8 @@ const interpret = <A>(
         opens: (from, id, earlier) => installs.includes(id) || opens(from, id, earlier), runs: (id) => below(id) },
       (gate) => Effect.suspend(() => { workflowApprovals = 0; runningWorkflows++; return evaluate(settled(own.pipe(Effect.provideService(PlanGate, gate)), gate)) }).pipe(
         Effect.ensuring(Effect.sync(() => { runningWorkflows-- })))))
+    const late = found?.limited?.[0]
+    if (late !== undefined) return yield* Effect.fail(new LimitAroundStep(`ci.ts stops waiting for step ${late} after a time (Effect.timeout, or a race with a sleep), which a host can't do from outside the step. Make it the step's own: CI.step(${JSON.stringify(late)}, …, { timeout: "10 minutes" })`))
 
     /** `from` does nothing before it asks `id`, but install and ask others like it. */
     const asksFirst = (from: string, id: string, others: ReadonlyArray<string>): boolean => (runtime.bodies.get(from) ?? []).some(({ ask, behind, id: next }) => ask.live && !ask.conditions.length &&

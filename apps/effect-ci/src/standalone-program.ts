@@ -204,7 +204,7 @@ export const startDockerd = "[ -x /usr/sbin/dockerd ] || exit 0; /usr/bin/docker
  * mapping larger than RAM + swap, and a 4 GiB Container has ~3–4 GiB and no swap: oxlint with
  * JS plugins (Vite+ ≤ 1.9) maps 6 GiB per thread up front and panicked in oxc_allocator (#847).
  * ubuntu-latest passes it (16 GiB + 4 GiB swap). Pages are still charged when touched: a step
- * that really runs out is OOM-killed (137, the "set memory" hint), never refused an address. */
+ * that really runs out is OOM-killed (137, the hint to give more), never refused an address. */
 export const overcommitPath = "/proc/sys/vm/overcommit_memory"
 export const startOvercommit = `[ "$(cat ${overcommitPath} 2>/dev/null)" = 1 ] || echo 1 2>/dev/null > ${overcommitPath} || true`
 

@@ -1536,6 +1536,13 @@ export const main = async (
     // Before any step's code runs, also to find the step by its id.
     const brought = invocation.command === "run" && CIInternal.onHost() ? broughtStep(cacheRoot(root), CIInternal.startedWith()) : undefined
     const workflow = invocation.step === undefined ? selected : await stepWorkflow(selected, invocation.step, invocation.needs, invocation.loaded, workflowPath, configured)
+    // A host's plan finds a time limit around a step by running the workflow's code with each step held. Here only where the project's ci.ts may have one.
+    if (!CIInternal.onHost() && invocation.step === undefined && [...CIInternal.modules(workflowPath, root)].some(([path, text]) => !path.startsWith("..") && /\.\s*(timeout|race)\w*\s*\(|\{[^}]*\b(timeout|race)\w*[^}]*\}\s*from\s*["']effect/.test(text))) {
+      const planned = await Effect.runPromiseExit(CI.run(workflow, { ...configured, mode: "plan", output: "silent", onEvent: () => {}, onAttempt: () => {} }).pipe(
+        Effect.provideService(CIInternal.ChecksAsked, []), Effect.provideService(MinimumLogLevel, "None")))
+      const error = planned._tag === "Failure" ? Cause.squash(planned.cause) : undefined
+      if (error instanceof CIInternal.LimitAroundStep) throw error
+    }
     if (invocation.command === "run") CIInternal.ensureStateDirectory(root)
     if (invocation.command === "run" && !CIInternal.onHost()) {
       const { read, folders } = nodeFolders(cacheRoot(root), realpathSync(root)), request = nodeRequest(read, folders)

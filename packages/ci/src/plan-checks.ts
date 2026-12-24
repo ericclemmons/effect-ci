@@ -33,6 +33,8 @@ export interface PlanChecks {
   /** Every step the code asks for, those that need no Container of their own too. */
   readonly asked: ReadonlyArray<string>
   readonly checks: ReadonlyArray<PlanCheck>
+  /** Steps the code gives up on after a time. On a host each is a check of its own, and the code isn't there to stop it. */
+  readonly limited?: ReadonlyArray<string>
   /** The code passes once these checks do, though others failed. */
   readonly passes: boolean
   /** Failed checks the code looked at to decide: then what it asked for may not be what a run would. */
@@ -53,6 +55,11 @@ export interface Gate {
   readonly looked: Set<string>
   /** The code waits for a step that never ends. */
   open: boolean
+  /** Beside a step that never ended, the code slept: maybe its time limit. */
+  slept: boolean
+  /** Time passes though a step is open, to see which steps `limited` ends: those the code stopped waiting for. */
+  readonly passes: boolean
+  readonly limited: Set<string>
   /** Until when it runs. After that, nothing can be told of this workflow (`gaveUp`). */
   readonly deadline: number
   gaveUp: boolean
@@ -106,7 +113,7 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: Gate): Ef
   /** Sleeps that go on, the shortest first, once nothing else does: time passes only while no step is open. One beside an
    * open step may be its timeout, so it stays open too, and what comes after it waits for more, never for less. */
   const sleeps = new Set<{ readonly until: number; readonly wake: () => void }>()
-  let slept = 0
+  let slept = 0, woken = 0
   const clock = (real: Clock.Clock): Clock.Clock => ({
     currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe() + slept, currentTimeMillis: Effect.map(real.currentTimeMillis, (now) => now + slept),
     currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe() + nanos(slept), currentTimeNanos: Effect.map(real.currentTimeNanos, (now) => now + nanos(slept)),
@@ -120,7 +127,10 @@ export const settled = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: Gate): Ef
   const quiet = Effect.callback<undefined>((resume) => {
     let cancel = () => {}
     const quiet = () => {
-      const next = gate.open ? undefined : [...sleeps].filter(({ until }) => until < Infinity).sort((a, b) => a.until - b.until)[0]
+      const first = [...sleeps].filter(({ until }) => until < Infinity).sort((a, b) => a.until - b.until)[0]
+      if (gate.open && first) gate.slept = true
+      // A loop that sleeps never ends.
+      const next = gate.open && (!gate.passes || ++woken > 1000) ? undefined : first
       if (!next) return resume(Effect.undefined)
       sleeps.delete(next)
       slept = Math.max(slept, next.until)
@@ -165,17 +175,20 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   const failed = new Map(down.flatMap((check) => check.stuck ? [] : [[check.id, check] as const])), stuck = new Set(down.flatMap((check) => check.stuck ? [check.id] : []))
   const looked = new Set<string>()
   let gaveUp = false
-  const evaluate = Effect.fnUntraced(function* (blocked: (id: string) => boolean, also: ReadonlyArray<FailedCheck> = []) {
-    const gate: Gate = { blocked: (id) => stuck.has(id) || blocked(id), failed: new Map([...failed, ...also.map((check) => [check.id, check] as const)]), reached: new Set(), named: new Set(), looked: new Set(), open: false, deadline, gaveUp, over: false }
+  const limits = new Set<string>()
+  const evaluate: (blocked: (id: string) => boolean, also?: ReadonlyArray<FailedCheck>, passes?: boolean) => Effect.Effect<{ readonly passed: boolean | undefined; readonly reached: Set<string>; readonly looked: boolean; readonly slept: boolean }, never, R> = Effect.fnUntraced(function* (blocked, also = [], passes = false) {
+    const gate: Gate = { blocked: (id) => stuck.has(id) || blocked(id), failed: new Map([...failed, ...also.map((check) => [check.id, check] as const)]), reached: new Set(), named: new Set(), looked: new Set(), open: false, slept: false, passes, limited: limits, deadline, gaveUp, over: false }
     const passed = gaveUp ? undefined : yield* run(gate)
     gaveUp ||= gate.gaveUp
     if (!also.length) for (const id of gate.looked) looked.add(id)
-    return { passed, reached: gate.reached, looked: gate.looked.size > 0 }
+    return { passed, reached: gate.reached, looked: gate.looked.size > 0, slept: gate.slept }
   })
   const whole = yield* evaluate(() => false)
   const ids = [...whole.reached].filter((id) => !failed.has(id) && !stuck.has(id)), after = new Map<string, Set<string>>(ids.map((id) => [id, new Set()]))
   for (const id of ids) {
-    const { reached } = yield* evaluate((other) => other === id)
+    const { reached, slept } = yield* evaluate((other) => other === id)
+    // Only where the code passes by itself: one that fails interrupts what is beside it too, which is no time limit.
+    if (slept && whole.passed && !failed.size) yield* evaluate((other) => other === id, [], true)
     for (const other of ids) if (other !== id && !reached.has(other)) after.get(other)!.add(id)
   }
   // The proof: with only those passed, the code gets there. One it takes a race to reach waits for all it asked for before.
@@ -198,7 +211,7 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
   // way it may end is tried again, and has to ask for the same.
   let varies = whole.passed === undefined && !stuck.size
   for (const [reached, also] of twice) varies ||= !same([...reached], [...(yield* evaluate(() => false, also)).reached])
-  if (gaveUp || varies || ids.some((id) => loops(id))) return { checks: [], asked: [...whole.reached], passes: false, varies: true }
+  if (gaveUp || varies || ids.some((id) => loops(id))) return { checks: [], asked: [...whole.reached], ...(limits.size ? { limited: [...limits] } : {}), passes: false, varies: true }
   // A step that everything after it starts with, and that another check runs, needs no Container of its own.
   // One the code goes on without does: what comes next may not wait for it.
   // That one runs it too when it doesn't get to it, so nothing else may still have to come before.
@@ -221,7 +234,7 @@ const planOnce = <R>(down: ReadonlyArray<FailedCheck>, bodies: Bodies, run: (gat
     const needed = needs(id)
     return { id, after: nearest(id), runs: [id, ...bodies.runs(id)], ...(recovers.has(id) ? { recovers: recovers.get(id)! } : {}), ...(looks.has(id) ? { looks: true as const } : {}), ...(needed.length ? { needs: needed } : {}) }
   }),
-    asked: [...whole.reached], passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}) }
+    asked: [...whole.reached], ...(limits.size ? { limited: [...limits] } : {}), passes: whole.passed === true, ...(looked.size ? { looked: [...looked] } : {}) }
 })
 
 /** `plan` with each of `questions` as a check of its own, before the checks that ask it first. */
