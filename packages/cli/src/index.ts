@@ -679,7 +679,7 @@ const runMerge = async (input: ReadonlyArray<string>, cwd: string, detected: Out
   // An unpushed branch goes up with the merge, so the host has what lands.
   const unpushed = remote?.at(current) !== head
   // Each question to the host takes a second or more: it is asked for commits only when this clone lacks the one it needs.
-  const listed = remote?.at(into), here = listed !== undefined && gitOptional(root, "cat-file", "-e", `${listed}^{commit}`) !== undefined
+  const listed = remote?.at(into), here = listed !== undefined && gitOptional(root, "rev-parse", "--verify", "--quiet", `${listed}^{commit}`) !== undefined
   const base = here ? listed : remote && !listed ? undefined : gitFetch(root, target, `refs/heads/${into}`, env)
   if (base && gitOptional(root, "merge-base", "--is-ancestor", base, head) === undefined)
     throw new CliFailure("CI_BRANCH_MOVED", ExitCode.workflowFailure,
