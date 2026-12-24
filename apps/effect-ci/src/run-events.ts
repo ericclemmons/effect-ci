@@ -60,8 +60,6 @@ export interface PushApproval {
   /** The host's approval route: POST {"decision":"approved"|"rejected"}. */
   readonly url: string;
   readonly runUrl: string;
-  /** The run's page in Cloudflare's dashboard, where a person can answer too. */
-  readonly detailsUrl?: string;
 }
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined;
@@ -75,9 +73,8 @@ export const pushApprovalOf = (event: RunEvent, runUrl: string): PushApproval | 
   // The summary is optional: without one, the prompt shows the title alone.
   const summary = text(approval?.summary) ?? "";
   if (!approval || !requestId || !stepId || !title || !path || !/^runs\/[A-Za-z0-9_-]+\/approvals\/[^/]+$/.test(path)) return undefined;
-  const [approveLabel, rejectLabel, detailsUrl] = [approval.approveLabel, approval.rejectLabel, approval.detailsUrl].map(text);
+  const [approveLabel, rejectLabel] = [approval.approveLabel, approval.rejectLabel].map(text);
   return { requestId, stepId, title: title.replace(/[\r\n]+/g, " "), summary, ...(approveLabel ? { approveLabel } : {}),
-    ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl,
-    ...(detailsUrl ? { detailsUrl } : {}) };
+    ...(rejectLabel ? { rejectLabel } : {}), url: new URL(`/${path}`, runUrl).href, runUrl };
 };
 
