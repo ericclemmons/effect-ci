@@ -2,8 +2,8 @@ import * as CI from "effect-ci"
 
 import { build, deploy, lint } from "./ci.ts"
 
-// A notifier of your own: post when the run waits for you, and when it ends.
-const ntfy = CI.notifier("ntfy", async (event) => {
+// A notifier of your own: say when the run waits for you, and when it ends.
+const terminal = CI.notifier("terminal", async (event) => {
   const text = CI.RunEvent.$match(event, {
     Started: () => undefined,
     StepStarted: () => undefined,
@@ -13,9 +13,8 @@ const ntfy = CI.notifier("ntfy", async (event) => {
     Finished: ({ workflow, conclusion }) => `${workflow}: ${conclusion}`,
   })
 
-  if (text && process.env.NTFY_TOPIC) {
-    await fetch(`https://ntfy.sh/${process.env.NTFY_TOPIC}`, { method: "POST", body: text })
-  }
+  // Not stdout: agents read the run there, as JSON.
+  if (text) console.error(text)
 })
 
 export default CI.on({
@@ -23,4 +22,4 @@ export default CI.on({
     yield* CI.all([lint, build])
     yield* deploy.pipe(CI.when(CI.Condition.ref("refs/heads/main")))
   },
-}).pipe(CI.provide(ntfy))
+}).pipe(CI.provide(terminal))

@@ -109,22 +109,20 @@ export const handleApprovalLink = async (request: Request, options: {
   readonly actor?: (request: Request) => string | undefined
   readonly now?: number
 }): Promise<Response> => {
-  // Anyone holding the link may answer: let a web app (such as ntfy's) POST it.
-  const cors = { "access-control-allow-origin": "*" }
   const token = new URL(request.url).pathname.match(/\/approvals\/([^/]+)$/)?.[1]
   const check = token ? await readApprovalLink(options.secret, token, options.now) : { ok: false as const, reason: "invalid" as const }
   if (!check.ok) {
     return check.reason === "expired"
-      ? page(410, "This approval link expired", "<p>Answer from a newer notification, or where the run asks.</p>", cors)
-      : page(404, "This approval link is not valid", "", cors)
+      ? page(410, "This approval link expired", "<p>Answer from a newer notification, or where the run asks.</p>")
+      : page(404, "This approval link is not valid", "")
   }
   const { claims } = check
   const waiting = options.pending.get(claims.run, claims.requestId)
   if (!waiting) {
-    return page(410, "Already answered", "<p>This approval was already answered, or its run ended.</p>", cors)
+    return page(410, "Already answered", "<p>This approval was already answered, or its run ended.</p>")
   }
   if (waiting.key !== claims.key) {
-    return page(409, "The request changed", "<p>This link was sent for an earlier version of this approval.</p>", cors)
+    return page(409, "The request changed", "<p>This link was sent for an earlier version of this approval.</p>")
   }
   const label = claims.decision === "approved" ? waiting.approveLabel ?? "Approve" : waiting.rejectLabel ?? "Reject"
   if (request.method === "GET" || request.method === "HEAD") {
@@ -133,12 +131,12 @@ export const handleApprovalLink = async (request: Request, options: {
       `<form method="post"><button${claims.decision === "rejected" ? ` class="reject"` : ""}>${escape(label)}</button></form>`)
   }
   if (request.method !== "POST") {
-    return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST", ...cors } })
+    return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST" } })
   }
   const actor = options.actor?.(request)
   if (!options.pending.settle(claims.run, claims.requestId, { decision: claims.decision, ...(actor ? { actor } : {}) })) {
-    return page(410, "Already answered", "<p>This approval was already answered, or its run ended.</p>", cors)
+    return page(410, "Already answered", "<p>This approval was already answered, or its run ended.</p>")
   }
   return page(200, `${claims.decision === "approved" ? "Approved" : "Rejected"}: ${waiting.title}`,
-    `<p>${claims.decision === "approved" ? "The run continues." : "The run stops here."} You can close this page.</p>`, cors)
+    `<p>${claims.decision === "approved" ? "The run continues." : "The run stops here."} You can close this page.</p>`)
 }

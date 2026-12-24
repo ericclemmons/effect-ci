@@ -68,10 +68,12 @@ Slack may not notify anyone when a question comes up.
 
 ## Write your own notifier
 
-[`.agents/ntfy.ts`](./.agents/ntfy.ts "source")
+This one only prints to your terminal:
+
+[`.agents/terminal.ts`](./.agents/terminal.ts "source")
 
 ```sh
-NTFY_TOPIC=<your-topic> ci --workflow .agents/ntfy.ts run
+ci --workflow .agents/terminal.ts run
 ```
 
 [CI.Notifier](../../packages/ci/NOTIFIER.md)
