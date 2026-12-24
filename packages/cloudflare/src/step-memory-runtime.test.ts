@@ -6,13 +6,12 @@ import * as CI from "@effect-ci/ci";
 import * as CIInternal from "@effect-ci/ci/internal";
 
 test("a step's memory is clamped to 1–12 GiB, and anything but \"<n> GiB\" is refused", () => {
-  assert.equal(CIInternal.memoryMib(undefined), undefined);
   assert.equal(CIInternal.memoryMib("6 GiB"), 6144);
   assert.equal(CIInternal.memoryMib("1.5 GiB"), 1536);
   assert.equal(CIInternal.memoryMib("0.25 GiB"), 1024);
   assert.equal(CIInternal.memoryMib("64 GiB"), 12288);
   assert.throws(() => CIInternal.memoryMib("6GB" as never), /memory must look like "4 GiB"/);
-  assert.throws(() => CI.step("odd", function* () {}, { memory: "lots" as never }), /CI step odd memory must look like/);
+  assert.throws(() => CI.container({ memory: "lots" as never }), /memory must look like/);
 });
 
 // A host bills a Container's memory whether it uses it or not (COST-1): each step's own Container
@@ -33,7 +32,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
       const checkout=CI.step('checkout',function*(){const source=yield* CI.Source;return yield* source.checkout()});
       const definition=CI.workflow('sizes',function*(){
         yield* CI.step('lint',function*(){const ws=yield* checkout;yield* ws.exec('lint')});
-        yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.exec('test')},{memory:'6 GiB'});
+        yield* CI.step('test',function*(){const ws=yield* checkout;yield* ws.exec('test')}).pipe(Effect.provide(CI.container({memory:'6 GiB'})));
         yield* CI.step('oom',function*(){const ws=yield* checkout;yield* ws.exec('oom')});
       });
       export default{async fetch(){
@@ -81,7 +80,7 @@ test("each step's Container starts with the memory its step asks for, the run's 
     assert.ok(test.every(size => size.includes("step=test") || size.startsWith("run ")), JSON.stringify(sizes));
     assert.ok(sizes.filter(size => !size.endsWith(sized(6144))).every(size => size.endsWith(sized(4096))), JSON.stringify(sizes));
     // Killed (137): no silent retry; the failure says how to give the step more memory.
-    assert.match(failure ?? "", /4 GiB\) ran out of memory\. Set `memory` on the step: CI\.step\(\\?"oom\\?", …, \{ memory: \\?"8 GiB\\?" \}\)/s);
+    assert.match(failure ?? "", /4 GiB\) ran out of memory\. Give step oom more: \.pipe\(Effect\.provide\(CI\.container\(\{ memory: \\?"8 GiB\\?" \}\)\)\)/s);
   } finally {
     await runtime.dispose();
   }

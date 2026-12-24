@@ -9,9 +9,10 @@ import { isSdk } from "./sdk-loader.ts"
 const sdk = (specifier: string) => /^(effect-ci|@effect-ci\/[\w-]+)(\/|$)/.test(specifier) || (specifier.startsWith("file:") && isSdk(specifier))
 type Program = import("@babel/parser").ParseResult["program"]
 
-/** What of `Effect` only runs, orders or looks at steps. Anything else may set or provide something. */
+/** What of `Effect` only runs, orders or looks at steps. Anything else may set or provide something. What `provide` gets is looked at by
+ * itself: `CI.container` is no input of a step, and any `Layer` or `Context` is. */
 const orders = new Set(["all", "allSettled", "andThen", "as", "asVoid", "catch", "catchAll", "catchCause", "catchIf", "catchTag", "catchTags", "ensuring", "exit", "fail", "flatMap", "flatten", "fn", "forEach",
-  "gen", "ignore", "isEffect", "log", "logDebug", "logError", "logInfo", "logWarning", "map", "mapError", "match", "matchEffect", "onError", "option", "orDie", "orElse", "orElseSucceed", "race", "result", "retry", "suspend",
+  "gen", "ignore", "isEffect", "log", "logDebug", "logError", "logInfo", "logWarning", "map", "mapError", "match", "matchEffect", "onError", "option", "orDie", "orElse", "orElseSucceed", "provide", "race", "result", "retry", "suspend",
   "succeed", "sync", "tap", "tapError", "timeout", "uninterruptible", "validate", "void", "when", "zip", "zipRight"])
 const looks = new Set(["Array", "Cause", "Data", "Duration", "Exit", "Function", "Option", "Predicate", "Result", "Schedule", "String", "pipe"])
 /** Methods that give a value and change nothing. */

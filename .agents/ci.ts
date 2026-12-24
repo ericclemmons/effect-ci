@@ -1,4 +1,5 @@
 import * as CI from "@effect-ci/ci";
+import * as Effect from "effect/Effect";
 
 // App runtime deployments of the GitHub App enrollment. Test hosts in test/apps
 // and the copy-out tutorial in examples/walkthrough are not CD targets.
@@ -126,7 +127,7 @@ export const deployHost = CI.step("deploy host", function* () {
   ].join(" "));
   // The deploy builds the repository browser and bundles the Worker: in the default 4 GiB it peaked
   // at 3.99 GiB and the Container killed it (effect-ci-checks, 2026-12-21).
-}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" }, memory: "8 GiB" });
+}, { timeout: "30 minutes", retries: { limit: 0, delay: "1 second" } }).pipe(Effect.provide(CI.container({ memory: "8 GiB" })));
 
 const mainPush = CI.Condition.all(CI.Condition.event("Push"), CI.Condition.ref("refs/heads/main"));
 

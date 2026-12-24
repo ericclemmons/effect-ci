@@ -301,18 +301,18 @@ Background processes end with the check that started them, and an install's end 
 That is as many vCPUs as a public GitHub `ubuntu-latest` runner has. Their speed depends on the
 machine Cloudflare picks. Memory and disk are billed on what a container is given, used or not.
 
-A check that needs more asks for it on its step:
+A step that needs more gets another size provided, as any layer. Around `CI.all([…])` it is for each step in it:
 
 ```ts
 export const test = CI.step("test", function* () {
   const workspace = yield* install
   return yield* workspace.exec("pnpm test")
-}, { memory: "8 GiB" })
+}).pipe(Effect.provide(CI.container({ memory: "8 GiB" })))
 ```
 
-A check's container gets the most `memory` any step it runs asks for, from
-1 to 12 GiB. A command killed for memory (exit 137), or a container that dies
-without a result, fails the check with a message to set `memory`. The host does
+The innermost size counts, from 1 to 12 GiB. Steps that share a container get the largest. A size a host
+can't give, such as one ci.ts only comes to after a command, stops the step and says so. A command killed for memory (exit 137), or a container that dies
+without a result, fails the check with a message to give it more. The host does
 not retry it.
 
 `EFFECT_CI_INSTANCE_TYPE` replaces the default with a named size for every check:
