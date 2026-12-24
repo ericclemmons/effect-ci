@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { parseEnv } from "node:util"
-import { pushAnsweredOf, pushApprovalOf, type PushApproval } from "./approvals.ts"
+import { dropTyped, pushAnsweredOf, pushApprovalOf, type PushApproval } from "./approvals.ts"
 import { installGitCredentialHelper } from "./git-credential.ts"
 import { traceGit, type GitTrace } from "./git-trace.ts"
 import { callsHeader, callsLine, PushClock, type PushedChecks, type PushTimes } from "./push-times.ts"
@@ -233,8 +233,12 @@ const pushOnce = (root: string, target: HostRemote, refspecs: ReadonlyArray<stri
     const here: { readonly ends: AbortController; typed?: true; said?: string } = { ends: new AbortController() }
     const signal = AbortSignal.any([stop.signal, here.ends.signal])
     asking.set(approval.url, here)
-    answering = answering.then(() => signal.aborted ? undefined : onApproval(approval, signal, waited || shown > introduced, () => { here.typed = true }))
-      .catch(() => undefined).then(decision => {
+    answering = answering.then(async () => {
+      if (signal.aborted) return
+      const decision = await onApproval(approval, signal, waited || shown > introduced, () => { here.typed = true })
+      if (here.ends.signal.aborted && !here.typed && show && process.stdin.isTTY && process.stdout.isTTY) await dropTyped(stop.signal)
+      return decision
+    }).catch(() => undefined).then(decision => {
         unanswered--
         if (decision) return
         delete here.typed
