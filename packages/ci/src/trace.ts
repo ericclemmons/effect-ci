@@ -542,14 +542,14 @@ const toolFiles = (written: ReadonlySet<string>): (path: string) => boolean => {
   const npmCache = npmCacheFolder()
   const npmLogs = both(env.npm_config_logs_dir || env.NPM_CONFIG_LOGS_DIR || join(npmCache, "_logs"))
   const npmChecked = both(npmCache).map(folder => join(folder, "_update-notifier-last-checked"))
-  // npm writes its log beside older ones, then lists that folder to delete some.
-  const log = (path: string) => npmLogs.includes(dirname(path)) && npmLog.test(basename(path)) && written.has(path)
+  // npm writes its log beside older ones, then lists that folder to delete some, and looks at each of those first. It may
+  // end before it deleted one, and the next npm does. Only a run in which npm wrote its own log has any of this.
+  const log = (path: string) => npmLogs.includes(dirname(path)) && npmLog.test(basename(path))
   const logged = [...written].some(log)
   const rules = [
     ...named(tmpdir(), temporary),
     ...(env.NODE_COMPILE_CACHE ? named(env.NODE_COMPILE_CACHE, [new RegExp(`^(${compileCache})?$`)]) : []),
-    log,
-    (path: string) => logged && npmLogs.includes(path),
+    (path: string) => logged && (npmLogs.includes(path) || log(path)),
     // When npm last looked for a newer npm.
     (path: string) => npmChecked.includes(path),
   ]
