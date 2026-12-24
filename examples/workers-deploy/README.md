@@ -143,9 +143,9 @@ const release = CI.workflow("release", function* () {
 ```
 
 On your host each deploy gets its own Container. Keep both in the workflow, as
-above: two builds inside one step share a folder and can still mix. On your own
-machine they always share one, so deploy one at a time, and let the run use your
-token:
+above: two builds inside one step share a folder, and a deploy that would ship the
+other's files fails. On your own machine they always share one, so deploy one at a
+time, and let the run use your token:
 
 ```sh
 EFFECT_CI_ENV=CLOUDFLARE_API_TOKEN effect-ci run staging

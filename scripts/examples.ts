@@ -151,6 +151,9 @@ for (const tool of ["npm", "npx", "pnpm"]) {
   // A script that runs it where it lies: a shim (pnpm on a GitHub runner) finds its files next to itself.
   if (found) { writeFileSync(join(bin, tool), `#!/bin/sh\nexec '${found}' "$@"\n`); chmodSync(join(bin, tool), 0o755) }
 }
+// A host's CLI has a helper beside it, which looks at the checkout for it.
+writeFileSync(join(bin, "effect-ci"), "#!/bin/sh\nexit 1\n"); chmodSync(join(bin, "effect-ci"), 0o755)
+writeFileSync(join(bin, "folder-look-main.js"), `import(${JSON.stringify(new URL("../packages/ci/src/folder-look-main.ts", import.meta.url).href)})`)
 const clean = { HOME: home, PATH: [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter), TMPDIR: tmpdir(), CI: "true",
   // A host runs its own CLI, not the one the project installs.
   EFFECT_CI_NO_LOCAL: "1",
@@ -241,7 +244,7 @@ const runExample = async (name: string, example: Example): Promise<ReadonlyArray
           // On a Mac, pnpm runs macOS's xattr on what it puts in a new store, and nothing sees what that reads: this machine's store.
           .replaceAll(/ p?npm_config_store_dir=\S+/g, "")
         execFile("/bin/sh", ["-c", text], { cwd: directory, encoding: "utf8", maxBuffer: 1e9, timeout: 600_000, env: { ...clean, ...event, ...given, ...(Object.keys(given).length ? { EFFECT_CI_ENV: Object.keys(given).join(",") } : {}) } },
-          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : 0, stdout, stderr }))
+          (error, stdout, stderr) => resolve({ exitCode: error ? typeof error.code === "number" ? error.code : 1 : `${stdout}${stderr}`.includes(CIInternal.noHelper) ? 1 : 0, stdout, stderr }))
       })
       return { path, execute, readFile: async (file: string) => existsSync(path(root, file)) ? readFileSync(path(root, file), "utf8").replaceAll(workspace, "/workspace") : undefined }
     }

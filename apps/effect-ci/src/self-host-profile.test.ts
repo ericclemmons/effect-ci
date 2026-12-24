@@ -1533,9 +1533,11 @@ test("a run that waits for an approval asks it, whatever the workflow does with 
     ["looked at as a result", "const end = yield* Effect.exit(release); if (Exit.isFailure(end)) yield* notify", yes, released],
     ["tried again", "yield* release.pipe(Effect.retry({ times: 2 }))", yes, released],
     ["a step with retries", 'yield* CI.step("again", function* () { yield* release }, { retries: { limit: 2, delay: 0 } })', yes, released],
-    ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    // Both are in this one folder: the release keeps its turn while it waits, so nothing changes the files it ships.
+    ["beside another step", "yield* CI.all([release, slow]).pipe(Effect.catch(() => notify))", yes, ["shipped", "asked", "released", "slow", "slow too", "smoked"]],
     ["given up on", 'yield* release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify))', yes, released],
-    ["given up on, beside another step", 'yield* CI.all([release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify)), slowUntilThen])', yes, ["shipped", "slow", "slow too", "asked", "released", "smoked"]],
+    // A step's own command doesn't wait for a turn. It runs again with the step, after the answer.
+    ["given up on, beside a command", 'yield* CI.step("all", function* () { yield* CI.all([release.pipe(Effect.raceFirst(gaveUp), Effect.catch(() => notify)), untilThen]) })', yes, ["shipped", "slow", "asked", "released", "smoked"]],
     // Cleanup runs when the run stops to wait, and again at its end (packages/ci/APPROVAL.md).
     ["with cleanup", "yield* release.pipe(Effect.ensuring(Effect.ignore(cleanup)))", yes, ["shipped", "cleaned", "asked", "released", "cleaned", "smoked"]],
     ["a no ends the run", "yield* release.pipe(Effect.catch(() => notify))", no, ["shipped", "asked"]],
@@ -1554,7 +1556,7 @@ const step = (id: string, text: string) => CI.step(id, function* () { yield* run
 const notify = step("notify", "notified"), cleanup = CI.always(step("cleanup", "cleaned"))
 const tooSlow = step("too slow", "slow too")
 const slow = CI.step("slow", function* () { yield* run("sleep 1; echo slow >> ${log}"); yield* tooSlow })
-const slowUntilThen = CI.step("slow", function* () { yield* run("until [ -e ${log}.gave-up ]; do sleep 0.1; done; echo slow >> ${log}"); yield* tooSlow })
+const untilThen = run("grep -q slow ${log} || { until [ -e ${log}.gave-up ]; do sleep 0.1; done; echo slow >> ${log}; }")
 const asking = Deferred.makeUnsafe<void>()
 const approve = CI.step("approve", function* () { yield* Deferred.succeed(asking, undefined); yield* CI.approval({ title: "${title}" }) })
 // What Effect.timeout does, but counted from the question, and only before the answer: the release takes as long as it needs.
@@ -1774,4 +1776,30 @@ test("a run that goes on after the host was updated doesn't use the older versio
   const { commands, failure } = await runSandboxed({ planned: { plan: { plan: { nodes: [{ id: "deploy", target: "deploy" }] } } }, reads: [], dirs: [], goals: [] });
   assert.match(String(failure), /can't read the workflow's plan/);
   assert.deepEqual(commands, []);
+});
+test("a deploy after a question ships its own build, or the run fails: who wrote which file is kept while it waits", async () => {
+  for (const [name, body, right] of [
+    ["both built, then a question in the deploy", "yield* CI.all([A, B]); yield* deploy(A, true)", ["ran-app", "ran-web", "asked"]],
+    ["the question in the release", "yield* CI.all([A, B]); yield* CI.approval({ title: 'Ship?' }); yield* deploy(A, false)", ["ran-app", "ran-web", "asked"]],
+    ["the last build is the one it ships", "yield* CI.all([A, B]); yield* deploy(B, true)", ["ran-app", "ran-web", "asked", "ship:", "web"]],
+    ["the record is gone", "yield* A; yield* deploy(A, true)", ["ran-app", "asked"], true],
+  ] as const) {
+    const project = twoChecks(), log = join(project, "..", `effect-ci-question-${randomUUID()}`);
+    writeFileSync(log, "");
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+const build = (n: string) => CI.step("build-" + n, function* () { const w = yield* CI.workspace; return yield* w.exec("mkdir -p dist; echo " + n + " > dist/index.html; echo ran-" + n + " >> LOG") })
+const A = build("app"), B = build("web")
+const deploy = (of: any, asks: boolean) => CI.step("deploy", function* () { const w: any = yield* of; if (asks) yield* CI.approval({ title: "Ship?" }); yield* w.exec("echo ship: >> LOG; cat dist/index.html >> LOG") })
+export default CI.workflow("ci", function* () { yield* CI.step("release", function* () { ${body} }) })\n`.replaceAll("LOG", log));
+    try {
+      const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }), undefined, undefined, undefined, {}, undefined, undefined, () => {
+        appendFileSync(log, "asked\n");
+        if (name !== "the record is gone") return;
+        const kept = join(project, ".effect-ci/cache/passed-steps.json"), { files: _, ...rest } = JSON.parse(readFileSync(kept, "utf8"));
+        writeFileSync(kept, JSON.stringify(rest));
+      });
+      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), right, `${name}: ${String(failure)}`);
+      assert.equal(failure === undefined, right.at(-1) !== "asked", name);
+    } finally { rmSync(project, { recursive: true, force: true }); rmSync(log, { force: true }); }
+  }
 });

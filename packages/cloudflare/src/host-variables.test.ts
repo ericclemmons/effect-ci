@@ -2,11 +2,12 @@
 // check read. The real CLI runs each check and reports the names; the host hashes the values.
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import * as CIInternal from "@effect-ci/ci/internal"
 import * as Supersede from "@effect-ci/ci/supersede"
 import { traceBinary } from "@effect-ci/ci/trace"
 import { BranchState, installTracePath, reusedResult, runSuperseded, sealedVariables, traceLimit, type SupersedeRun } from "./branch-supersede.ts"
@@ -122,8 +123,11 @@ export default CI.workflow("w", function* () { yield* check })\n`)
 test("a host's step gets no undeclared variable, and a file a grandchild reads still runs the check again", { timeout: 180_000, skip: !traceBinary() ? "no tracer here" : process.platform === "linux" && spawnSync("cc", ["--version"]).error ? "no C compiler here" : false }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-step-environment-")))
   t.after(() => rmSync(base, { recursive: true, force: true }))
-  const root = join(base, "project"), home = join(base, "home"), fixed = process.platform === "linux"
-  mkdirSync(join(root, ".agents"), { recursive: true }); mkdirSync(home)
+  const root = join(base, "project"), home = join(base, "home"), cli = join(base, "cli"), fixed = process.platform === "linux"
+  mkdirSync(join(root, ".agents"), { recursive: true }); mkdirSync(home); mkdirSync(cli)
+  // The helper beside a host's CLI, which looks at the checkout for it.
+  writeFileSync(join(cli, "effect-ci"), "", { mode: 0o755 })
+  writeFileSync(join(cli, "folder-look-main.js"), `import(${JSON.stringify(new URL("../../ci/src/folder-look-main.ts", import.meta.url).href)})`)
   if (fixed) {
     writeFileSync(join(base, "read.c"), `#include <stdio.h>\nint main(int n, char **v) { FILE *f = fopen(v[1], "r"); int c; if (!f) return 1; while ((c = fgetc(f)) != EOF) putchar(c); return 0; }\n`)
     execFileSync("cc", ["-static", "-o", join(root, "static-read"), join(base, "read.c")])
@@ -159,7 +163,7 @@ export default CI.workflow("w", function* () { yield* check })\n`,
         executed++
         rmSync(join(root, ".effect-ci"), { recursive: true, force: true })
         const { status, stdout, stderr } = spawnSync("sh", ["-c", command.replaceAll(installTracePath, join(base, "no-install"))], { cwd: root, encoding: "utf8",
-          env: { PATH: process.env.PATH!, HOME: home, EFFECT_CI_HOST_WORKSPACE: "1", ...given, ...secrets, ...(secrets.TOKEN ? { EFFECT_CI_ENV: "TOKEN" } : { EFFECT_CI_ENV_UNSET: "TOKEN" }) } as unknown as NodeJS.ProcessEnv })
+          env: { PATH: `${cli}:${process.env.PATH}`, HOME: home, EFFECT_CI_HOST_WORKSPACE: "1", ...given, ...secrets, ...(secrets.TOKEN ? { EFFECT_CI_ENV: "TOKEN" } : { EFFECT_CI_ENV_UNSET: "TOKEN" }) } as unknown as NodeJS.ProcessEnv })
         return { exitCode: status ?? 1, stdout, stderr }
       },
       readFile: async path => existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined })
@@ -177,6 +181,70 @@ export default CI.workflow("w", function* () { yield* check })\n`,
   assert.equal((await push(last, { TOKEN: "made-up-token" })).ran, true, "an optional name somebody set")
   assert.equal((await push(last, { TOKEN: "made-up-token" })).ran, false)
   assert.equal((await push(last)).ran, true, "and took away")
+})
+
+// The host compares the files of steps that share a folder. The CLI's own look would make every file an input of the check.
+// EFFECT_CI_INSTALLED: the folder of the `effect-ci` command of an installed package (effect-ci's package.test.ts).
+const installedCli = process.env.EFFECT_CI_INSTALLED
+test("a check whose steps share a folder is reused after a change to a file none of them read", { timeout: 180_000, skip: !traceBinary() && "no tracer here" }, async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-shared-reuse-")))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const root = join(base, "project"), home = join(base, "home"), cli = installedCli ?? join(base, "cli")
+  for (const folder of [join(root, ".agents"), home, ...(installedCli ? [] : [cli])]) mkdirSync(folder, { recursive: true })
+  // The host's CLI in its Container, with the helper beside it.
+  if (!installedCli) writeFileSync(join(cli, "effect-ci"), "", { mode: 0o755 })
+  if (!installedCli) for (const [name, file] of [["check-reads-main", "./check-reads-main.ts"], ["folder-look-main", "../../ci/src/folder-look-main.ts"]] as const)
+    writeFileSync(join(cli, `${name}.js`), `import(${JSON.stringify(new URL(file, import.meta.url).href)})`)
+  for (const [path, text] of Object.entries({
+    "package.json": JSON.stringify({ name: "shared-reuse", private: true, type: "module" }), ".gitignore": ".effect-ci\ndist*\n", "input.txt": "one", "README.md": "one",
+    ".agents/ci.ts": `import * as CI from ${JSON.stringify(installedCli ? "effect-ci" : ci)}
+const step = (id: string, command: string) => CI.step(id, function* () { const w = yield* CI.workspace; return yield* w.exec(command) })
+const build = step("build", "cat input.txt > dist-build"), lint = step("lint", "echo linted > dist-lint")
+export const check = CI.step("check", function* () { yield* CI.all([build, lint]); yield* CI.step("deploy", function* () { const w = yield* build; yield* w.exec("cat dist-build") }) })
+export default CI.workflow("w", function* () { yield* check })\n` })) writeFileSync(join(root, path), text)
+  const git = (...args: ReadonlyArray<string>) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: root, encoding: "utf8" }).trim()
+  // Each check starts in a fresh checkout.
+  const commit = (path?: string) => { if (path) { git("clean", "-fdxq"); writeFileSync(join(root, path), `two ${path}`) } git("add", "-A"); git("commit", "-qm", "c"); return git("rev-parse", "HEAD") }
+  git("init", "-q", "-b", "main")
+  const state = new BranchState(storage().api)
+  let executed = 0, output = ""
+  const push = async (revision: string) => {
+    const before = executed
+    const result = await runSuperseded({ coordinator: Object.assign(state, { watch: async () => {}, unwatch: async () => {} }), branch: "main", protected: true, environment: "image", tracer: traceBinary()!,
+      changes: async (from, to) => Supersede.commitChanges(root, from, to), subscribe: async () => async () => {} }, {
+      stepId: "check", command: `${installedCli ? "effect-ci" : `${process.execPath} ${bin}`} run --format=text`, root, cwd: root, run: revision, commit: revision, interrupt: async () => {},
+      execute: async command => {
+        executed++
+        const { status, stdout, stderr } = spawnSync("sh", ["-c", command.replaceAll(installTracePath, join(base, "no-install"))], { cwd: root, encoding: "utf8",
+          env: { PATH: `${cli}:${process.env.PATH}`, HOME: home, TMPDIR: base, EFFECT_CI_HOST_WORKSPACE: "1" } as unknown as NodeJS.ProcessEnv })
+        return { exitCode: status ?? 1, stdout, stderr }
+      },
+      readFile: async path => existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined })
+    output = result.stdout + result.stderr
+    assert.equal(result.exitCode, 0, output)
+    return executed > before
+  }
+  assert.equal(await push(commit()), true)
+  assert.match(output, /lint/)
+  assert.ok(!output.includes(CIInternal.noHelper), output)
+  const said = async () => (await state.timeline()).join("\n")
+  assert.equal(await push(commit("README.md")), false, `an unrelated file\n${await said()}`)
+  assert.equal(await push(commit("new.txt")), false, `a new file\n${await said()}`)
+  assert.equal(await push(commit("input.txt")), true, "what the build read")
+  assert.deepEqual(readdirSync(base).filter(name => name.startsWith("tmp.")), [], "the helper's folder is gone")
+})
+test("a host's CLI without its helper says so", { timeout: 60_000, skip: !traceBinary() && "no tracer here" }, t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "effect-ci-no-helper-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, ".agents"))
+  writeFileSync(join(root, "package.json"), '{"name":"no-helper","private":true,"type":"module"}')
+  writeFileSync(join(root, ".agents/ci.ts"), `import * as CI from ${JSON.stringify(ci)}
+const step = (id: string) => CI.step(id, function* () { yield* (yield* CI.workspace).exec("true") })
+export default CI.workflow("w", function* () { yield* step("a"); yield* step("b") })\n`)
+  assert.equal(spawnSync("git", ["init", "-q", root]).status, 0)
+  const { stderr } = spawnSync(traceBinary()!, [join(root, "trace.json"), process.execPath, bin, "run", "--format=text"], { cwd: root, encoding: "utf8",
+    env: { PATH: process.env.PATH!, HOME: root, EFFECT_CI_HOST_WORKSPACE: "1", EFFECT_CI_TRACED: "1" } as unknown as NodeJS.ProcessEnv })
+  assert.ok(stderr.includes(CIInternal.noHelper), stderr)
 })
 
 // Live on 2026-12-22: reading back what a check and its install read took the Object over its 128 MB, at every check's end.
