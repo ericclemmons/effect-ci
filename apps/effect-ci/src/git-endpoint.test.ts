@@ -621,6 +621,45 @@ test("a queue that wakes for a push loads its entries once, in turn, and saves n
   assert.equal((await queue.poll(id, 0)).lines[0], "queued for main: first in line");
 });
 
+test("a queue that woke for a push reads once where the branch is, and a commit that got there since stays", async t => {
+  const { refs, created, queue, environment, commit, filesAt, holdRuns, restore } = host();
+  t.after(restore);
+  holdRuns();
+  const main = queue("walkthrough", "main") as BranchQueue, get = environment.ARTIFACTS.get.bind(environment.ARTIFACTS);
+  const checked = () => created.filter(id => id.includes("-queue-"));
+  let looks = 0;
+  environment.ARTIFACTS.get = (async (name: string) => {
+    const artifacts = await get(name);
+    return { ...artifacts, log: async (options: never) => { looks++; return artifacts.log(options); } };
+  }) as unknown as typeof environment.ARTIFACTS.get;
+  await main.wake();
+  looks = 0;
+  await main.enqueue({ before: base, after: fresh });
+  assert.equal(looks, 0);
+
+  // While the next push is on its way, two commits get there: one through the queue, one behind its back.
+  const second = commit(fresh, { "second.txt": 2 });
+  await main.wake();
+  main.passed(checked()[0]!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), fresh);
+  await main.enqueue({ before: fresh, after: second });
+  assert.equal(checked().length, 2, "checked once, on top of what landed");
+  main.passed(checked()[1]!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), second);
+  const late = commit(second, { "late.txt": 4 }), behind = commit(second, { "raw.txt": 3 });
+  await main.wake();
+  refs.set("refs/heads/main", behind);
+  const { id } = await main.enqueue({ before: second, after: late });
+  main.passed(checked().at(-1)!);
+  await main.tick(true);
+  assert.equal(refs.get("refs/heads/main"), behind, "the pass was for another base");
+  main.passed((await main.poll(id, 0)).runId!);
+  await main.tick(true);
+  assert.deepEqual(filesAt(refs.get("refs/heads/main")!).sort(), ["README.md", "fresh.txt", "late.txt", "raw.txt", "second.txt"]);
+});
+
 test("a commit that landed is answered before the queue's own ref of it is gone", async t => {
   const { push, answerWith, refs, left, leave, restore } = host();
   t.after(restore);

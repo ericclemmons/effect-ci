@@ -701,17 +701,17 @@ const plannedByPush = async (environment: Environment, pushed: GitHubCloudflare.
   const own = planned && !("refused" in planned) ? answerableChecks(planned.planned, event) : undefined;
   return own && { checks: own.checks.map(checkCommands({ root: ".", reports: true, trusted: true, event }).askedCheck), skipped: own.skipped };
 };
-/** A queued commit, or the branch it squashes, that passed on its branch: that run, not the one of what landed last. */
-const passedOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string, { run: first, commit, reused = [] }: AnsweredBy): Promise<AnsweredBy> => {
+/** The run of a queued commit, or of the branch it squashes, that passed on its branch: not the one of what landed last. */
+const passOnBranch = async (environment: Environment, exports: unknown, repo: string, revision: string): Promise<{ readonly run: string; readonly commit?: string; readonly why: string } | undefined> => {
   const workflow = effectCIWorkflow({ exports }) as unknown as Parameters<typeof runPhase>[0], pushed = await pushedRunsLike(environment, runIndex(exports), repo, revision).catch(() => undefined);
-  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, commit, why: `already passed on ${pushed!.branch}`, reused };
+  for (const run of [...pushed?.runs ?? []].reverse()) if (await runPhase(workflow, run).catch(() => undefined) === "passed") return { run, why: `already passed on ${pushed!.branch}` };
   // The branch's last push started no run: an earlier one of that branch answered it.
   for (const run of pushed?.runs ?? []) {
     const by = await runIndex(exports).answeredBy?.(run).catch(() => undefined);
-    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}`, reused };
+    if (by) return { run: by.run, commit: by.commit, why: `already passed on ${pushed!.branch}` };
   }
   // Its checks passed one by one, over more than one run.
-  return { run: first, commit, reused };
+  return undefined;
 };
 /** How long a Container that a push started waits for its run, and holds a slot: a run asks within a few seconds. */
 const aheadMs = 60_000;
@@ -727,7 +727,7 @@ const releaseCheck = async (exports: unknown, parameters: GitHubCloudflare.Workf
 };
 /** The green run that answers a push: no Workflow, Container or checkout. Any failure here only means a run.
  * When a run must decide, the Containers of the checks it starts with start beside it (`startAhead`). */
-export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog(), later?: (work: Promise<unknown>) => void): Answered => Object.assign(async ({ repository, ref, revision, queue }: Parameters<Answered>[0]): ReturnType<Answered> => {
+export const answered = (environment: Environment, exports: unknown, calls: Calls = new Cloudflare.SpanLog(), later?: (work: Promise<unknown>) => void): Answered => Object.assign(async ({ repository, ref, revision, queue }: Parameters<Answered>[0], wanted?: Promise<boolean>): ReturnType<Answered> => {
   const started = Date.now(), pushed: GitHubCloudflare.WorkflowParameters = { trigger: "remote", repository, ref, revision, ...(queue ? { queue } : {}) };
   try {
     const at = await keptBranch(environment, pushed), own = at && await calls.time("worker", "host.keptPlan", async () => imageStore(exports).keptPlan(at.repo, at.ref));
@@ -743,6 +743,9 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     // Every question below needs this, and the isolate remembers what it reads: beside the image's choice, not after it.
     // `later`: other requests may wait for the same read, so this push doesn't end before it does.
     if (timed.ARTIFACTS) { const early = Cloudflare.artifactsChanges(timed.ARTIFACTS, at.repo)(kept.commit, revision).catch(() => undefined); later?.(early); }
+    // As early: only a pusher's words need it.
+    const onBranch = queue && calls.time("worker", "the branch's pass", () => passOnBranch(timed, exports, at.repo, revision)).catch(() => undefined);
+    if (onBranch) later?.(onBranch);
     let asked: { readonly parameters: GitHubCloudflare.WorkflowParameters; readonly question: Awaited<ReturnType<typeof reuseQuestion>> } | undefined;
     const answers = new Map<string, Promise<Cloudflare.ReusedCheck | undefined>>();
     /** The checks another run is still at. This push's run waits for that one's result, so it starts nothing for them, and asks again. */
@@ -759,6 +762,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
       const dependencies = await calls.time("worker", "startDependencies", () => startDependencies(timed, exports, pushed, kept.root, image));
       const parameters = { ...pushed, ...(image ? { image: image.image, imageName: image.name } : {}), ...(dependencies.imageRef ? { imageRef: dependencies.imageRef } : {}), dependencies } as unknown as GitHubCloudflare.WorkflowParameters;
       const contents = await calls.time("worker", "identifyContents", () => identifyContents(environment, parameters, id));
+      // Asking may take a pass, and writes that down.
+      if (!await (wanted ?? true)) return undefined;
       const question = await reuseQuestion(timed, exports, { ...parameters, imageContents: contents } as unknown as GitHubCloudflare.WorkflowParameters, id, calls);
       asked = { parameters, question };
       return question && { changes: question.changes, ask: (check: AskedCommand) => ask(check) };
@@ -785,7 +790,8 @@ export const answered = (environment: Environment, exports: unknown, calls: Call
     if (by) await calls.time("worker", "host.setAnswered", async () => runIndex(exports).setAnswered!(id, by));
     // Each was asked above: its answer is there.
     const heard: AnsweredBy | undefined = by && { ...by, reused: (await Promise.all(asks.map(async check => { const pass = await ask(check); return pass ? [{ check: check.stepId, ...pass.reused }] : []; }))).flat() };
-    const answer = heard && question!.already() ? queue ? await passedOnBranch(environment, exports, at.repo, revision, heard) : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
+    const passed = heard && queue && question!.already() ? await onBranch ?? await passOnBranch(environment, exports, at.repo, revision) : undefined;
+    const answer = heard && question!.already() ? queue ? { ...passed ?? { run: heard.run }, commit: passed?.commit ?? heard.commit, reused: heard.reused ?? [] } : { run: heard.run, commit: heard.commit, why: passedInQueue, reused: heard.reused ?? [] } : heard;
     console.info("[phase] answer", { revision, run: by?.run, ms: Date.now() - started });
     if (answer) return answer;
     // Its run starts in the host's image, which asks for the other one: nothing said here is about that.
