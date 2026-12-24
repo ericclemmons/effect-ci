@@ -61,7 +61,7 @@ export const renderWaterfall = (run: Pick<EndedRun, "ok" | "totalMs" | "steps" |
   if (run.ok && !timed.length && !reused.length) return `✓ ${host?.commit ? from(host.commit, { reason: "commit-id-only" }) : host?.why ? host.why : host?.earlier ? "nothing they read changed" : host ? "passed" : "nothing to run"} · ${took}${about}`
 
   const over = timed.filter(step => step.status !== "running" && step.status !== "waiting" && !step.checkout), longest = over.reduce((a, b) => (b.durationMs ?? 0) > (a.durationMs ?? 0) ? b : a, over[0])
-  const counts = [["ran", over.length], ["still running", running.length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
+  const counts = [["ran", over.filter(step => !step.image).length], ["still running", running.filter(step => !step.image).length], ["reused", reused.length], ["not run", idle.length]].flatMap(([name, count]) => count ? [`${name} ${count}`] : []).join(" · ")
   const head = waiting.length ? `⏸ ${cut(waiting.map(nameOf).join(", "), 30)} waits for an answer · ${took}` : run.ok ? `✓ passed${host ? " · " : " in "}${took}` : host?.superseded && !failed.length ? `↷ superseded · ${took}` : `× ${failed.length ? `${cut(failed.map(nameOf).join(", "), 30)} ${failed.every(step => step.rejected) ? "rejected" : "failed"}` : "failed"}${host ? " · " : " in "}${took}`
   const lines = [`${run.ok ? head : orange(head)}${" ".repeat(Math.max(2, width - head.length - counts.length))}${grey(counts)}`, ""]
 

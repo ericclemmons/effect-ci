@@ -83,7 +83,7 @@ function Step({ step, from, total, until, repo, open, toggle }: { step: StepView
             </pre>
           )}
           {step.notes.map((note, index) => <p key={index} className="run-mute">⚠ {note}</p>)}
-          {status === "ran" && <p className="run-mute">A host keeps the output of failed steps only. To see this one's: <code>{step.command}</code></p>}
+          {status === "ran" && !step.image && <p className="run-mute">A host keeps the output of failed steps only. To see this one's: <code>{step.command}</code></p>}
           {status === "failed" && step.output && <p className="run-mute">Everything it prints: <code>{step.command}</code></p>}
           {(status === "reused" || status === "skipped") && <p className="run-mute">It didn't run here.</p>}
         </div>
@@ -116,7 +116,7 @@ export function Run({ id, namespace, events, missing, ahead, refresh }: { id: st
   const isOpen = (step: string) => Object.hasOwn(toggled, step) ? toggled[step]! : step === firstFailed;
   const from = view.start ?? 0, total = Math.max(1000, view.until - from), cloudflare = dashboard(id);
   const waiting = questions.find(({ answeredAt }) => answeredAt === undefined);
-  const count = (status: StepView["status"]) => steps.filter(step => step.status === status).length;
+  const count = (status: StepView["status"]) => steps.filter(step => step.status === status && !step.image).length;
   const landing = !view.queue ? "" : state === "failed" ? ", refused" : ", in its queue";
   return (
     <div className="run">

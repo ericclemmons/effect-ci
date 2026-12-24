@@ -1,5 +1,6 @@
 /** What each check of a host's run did and when, from the run's own events: for the end of a `ci push`, and `ci profile`.
  * Names and times only. The CLI loads it too, so it needs nothing of the host's. */
+import { ImageBuilds, imageStageOf, newImage, type ImageStage } from "./image-build.ts";
 
 /** One check, in ms on the host's clock. */
 export interface HostStep {
@@ -27,6 +28,8 @@ export interface HostStep {
   readonly waitsFor?: string;
   /** The host's words for why it was cancelled. */
   readonly why?: string;
+  /** No check: the host built the project's own image (image-build.ts). */
+  readonly image?: { readonly stages: ReadonlyArray<ImageStage> };
 }
 
 /** When the install in a check's launch ended, from the check's own result: its command began then. */
@@ -82,11 +85,16 @@ export class RunSteps {
   readonly #ended = new Set<string>();
   /** Each question's step. */
   readonly #questions = new Map<string, string>();
+  readonly #images = new Map<string, ImageBuilds>();
 
   follow(run: string): void { if (!this.#runs.includes(run)) this.#runs.push(run); }
 
   saw(run: string, { type, timestamp, stepName, output }: StepsEvent): void {
     this.follow(run);
+    const images = this.#images.get(run) ?? new ImageBuilds();
+    this.#images.set(run, images);
+    images.saw({ ...(type ? { type } : {}), ...(timestamp === undefined ? {} : { timestamp }), stepName });
+    if (imageStageOf(stepName)) return;
     // A question's wait, `approval:<question>-1`: answered, its step goes on, also before it says so itself.
     const [, question] = typeof stepName === "string" && /^approval:(?!request:)(.+?)(?: \(wait \d+\))?-\d+$/.exec(stepName) || [];
     const asks = question === undefined ? undefined : this.#steps.get(this.#questions.get(`${run} ${question}`) ?? "");
@@ -160,6 +168,10 @@ export class RunSteps {
       const { start, end, own, waitMs, ...what } = step as HostStep, known = steps.get(step.id);
       if (known && known.status !== "reused" && what.status !== "ran" && what.status !== "failed") continue;
       steps.set(step.id, what.status === "reused" || what.status === "skipped" || start === undefined ? what : { ...what, start, ...(end === undefined ? {} : { end }), ...(own === undefined ? {} : { own }), ...(waitMs ? { waitMs } : {}) });
+    }
+    for (const images of this.#images.values()) {
+      const build = images.take();
+      if (build) steps.set(` ${newImage}`, { id: newImage, status: build.status, start: build.start, ...(build.end === undefined ? {} : { end: build.end }), image: { stages: build.stages } });
     }
     return { runs: this.#runs, containers: this.#containers.size, steps: [...steps.values()].sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || 0) };
   }

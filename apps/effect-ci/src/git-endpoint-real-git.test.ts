@@ -8,6 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { hostUpdated } from "@effect-ci/ci/internal";
 import { artifactsRunId, landedRunId, queueRunId, type RunIndex } from "./artifacts-push.ts";
+import { newImage } from "./image-build.ts";
+import { imageRun } from "./image-build.test-support.ts";
 import { git, setup } from "./git-host.test-support.ts";
 
 test("real git: push to main through the host lands only green commits, with the reason on red", async t => {
@@ -670,6 +672,28 @@ test("after its answer, ci approve never asks that question again: neither when 
     if ("worksFor" in slow) assert.equal(status, 0, output);
     else assert.match(output, /Error \[CI_RUN_UNFINISHED\]: \w{7} on release hasn't ended yet/);
   }
+});
+
+test("a push whose run built the project's new image has it in its end, in ci profile and in its trace, by its stages", async t => {
+  const began = Date.now(), context = await setup({ calls: true, told: () => imageRun(began) }), { work, port, commit, run, close } = context;
+  t.after(close);
+  commit("first");
+  assert.equal((await run(work, ["push", `http://127.0.0.1:${port}/git/app.git`, "main"])).status, 0);
+  git(work, "remote", "add", "cloudflare", `http://127.0.0.1:${port}/git/app.git`);
+  git(work, "switch", "--quiet", "-c", "feature");
+  commit("second");
+  const { bin, env } = cli(context), ci = async (...args: string[]) => (await run(work, [bin, ...args], { command: cliNode, env: { ...env, COLUMNS: "80" } })).output;
+  const pushed = await ci("push", "--format=text");
+  assert.match(pushed, / ran 1\n\n {2}Build the new image {2}2 min 4 s .*█ {2}← longest\n {2}test +36\.5 s /);
+  const id = artifactsRunId("app", git(work, "rev-parse", "HEAD"));
+  const shown = await ci("profile", id, "--format=text");
+  assert.match(shown, /^ +6\.17 +5\.37 +Build the new image +exec +start a machine, check out [^]*^ +11\.55 +12\.22 +Build the new image +exec +build [^]*^ +23\.77 +16\.88 +Build the new image +exec +push [^]*^ +40\.65 +89\.25 +Build the new image +step\.do +wait until Cloudflare can start it /m);
+  const json = JSON.parse(await ci("profile", id, "--format=json"));
+  assert.deepEqual(json.steps.map((step: { id: string; image?: true; startMs: number; durationMs: number }) => [step.id, step.image, step.startMs, step.durationMs]), [[newImage, true, 6175, 123_725], ["test", undefined, 132_164, 36_455]]);
+  assert.deepEqual(json.steps[0].calls.map((call: { name: string; startMs: number; endMs: number }) => [call.name, call.startMs, call.endMs]),
+    [["start a machine, check out", 6175, 11549], ["build", 11549, 23767], ["push", 23767, 40651], ["wait until Cloudflare can start it", 40651, 129900]]);
+  const { spans } = JSON.parse(await ci("profile", id, "--format=otlp")).resourceSpans[0].scopeSpans[0], build = spans.find((span: { name: string }) => span.name === newImage);
+  assert.deepEqual(spans.filter((span: { parentSpanId?: string }) => span.parentSpanId === build.spanId).map((span: { name: string }) => span.name), ["start a machine, check out", "build", "push", "wait until Cloudflare can start it"]);
 });
 
 test("ci push ends with what its checks did, from the run's own events: the waterfall for a person, the same as JSON for an agent", async t => {
