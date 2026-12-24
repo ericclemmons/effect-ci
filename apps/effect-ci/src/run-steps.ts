@@ -14,7 +14,7 @@ export interface HostStep {
   /** How long it waited for a free Container. */
   readonly waitMs?: number;
   /** Why it ran, or was reused, where the host knows (packages/cloudflare/src/branch-supersede.ts `Because`). */
-  readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly name?: string; readonly from?: string; readonly to?: string };
+  readonly because?: { readonly reason: string; readonly files?: ReadonlyArray<string>; readonly is?: "new" | "gone"; readonly name?: string; readonly from?: string; readonly to?: string };
   /** Reused: the commit its pass ran on. */
   readonly commit?: string;
   /** Failed: the answer to its approval was no. */
@@ -46,9 +46,9 @@ export const reusedStep = (id: string, { commit, why = "" }: { readonly commit?:
 };
 
 /** Why a check ran, in a few words. */
-export const whyRan = ({ reason, files = [], name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
+export const whyRan = ({ reason, files = [], is, name, from, to }: NonNullable<HostStep["because"]>): string | undefined => {
   switch (reason) {
-    case "inputs-changed": return `${files.join(", ")} changed`;
+    case "inputs-changed": return `${files.join(", ")} ${is ? `is ${is}` : "changed"}`;
     case "setting-changed": return from ? `${name} ${from} → ${to}` : `${name} changed`;
     case "not-reusable": return `its earlier pass can't count: ${name}`;
     case "failed-before": return "it didn't pass before";

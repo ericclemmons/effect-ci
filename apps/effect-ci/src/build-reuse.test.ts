@@ -245,6 +245,24 @@ export default CI.on({ MergeQueue: build, Push: ({ branch }) => (branch === "mai
   });
 });
 
+test("a Container size is nothing a build is given: main deploys the branch's build", e2e, async t => {
+  const sized = (step: string) => `${step}.pipe(Effect.provide(CI.container({ memory: "8 GiB" })))`, ships = sh("node deploy.mjs");
+  for (const [what, body, workflow] of [
+    ["around both", `yield* build; ${ships}`, `{ MergeQueue: ${sized("build")}, Push: ({ branch }) => ${sized('(branch === "main" ? deploy : build)')} }`],
+    ["around the build in deploy", `yield* ${sized("build")}; ${ships}`, '{ MergeQueue: build, Push: ({ branch }) => (branch === "main" ? deploy : build) }'],
+    ["around deploy", `yield* build; ${ships}`, `{ MergeQueue: build, Push: ({ branch }) => (branch === "main" ? ${sized("deploy")} : build) }`],
+  ] as const) await t.test(what, async t => {
+    const { commit, push, land, printed } = host(t, { ".agents/ci.ts": `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const build = CI.step("build", function* () { ${sh("node build.mjs")} })
+const deploy = CI.step("deploy", function* () { ${body} })
+export default CI.on(${workflow})
+` });
+    assert.deepEqual(await push(commit({ "app.txt": "two" })), ["build"]);
+    assert.deepEqual(await land(commit()), [[], ["deploy two"]], printed());
+  });
+});
+
 test("a build that uses a variable deploy changes: it builds there", e2e, async t => {
   const reads = `function* () { fs.writeFileSync("stage.txt", settings.stage); ${sh("node build.mjs stage.txt")} }`;
   // Changed in deploy's own body, a Container of its own could miss it: then the workflow runs whole.

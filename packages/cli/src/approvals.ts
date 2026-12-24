@@ -3,6 +3,8 @@ import * as CIInternal from "@effect-ci/ci/internal"
 import * as Effect from "effect/Effect"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline/promises"
+import { Writable } from "node:stream"
+import { setTimeout as delay } from "node:timers/promises"
 import type { LocalApprovalLinks } from "./approval-links.ts"
 
 export const approvalEnvironmentName = CIInternal.approvalEnvironmentName
@@ -235,6 +237,15 @@ export async function promptApproval(
   }
 }
 
+/** Reads and drops what a person types for a moment. Their question was just answered elsewhere, and its prompt closed as
+ * they typed: a yes meant for it must never reach the next question, which asks in the same words. */
+export const dropTyped = async (signal: AbortSignal, ms = 2000): Promise<void> => {
+  if (signal.aborted) return
+  const rl = createInterface({ input: process.stdin, output: new Writable({ write: (_chunk, _encoding, done) => done() }), terminal: true })
+  rl.on("SIGINT", () => { rl.close(); process.kill(process.pid, "SIGINT") })
+  try { await delay(ms, undefined, { signal }).catch(() => {}) } finally { rl.close() }
+}
+
 /** A request the pushed run waits for, as the host's Git endpoint reports it. */
 export interface PushApproval extends PromptableApproval {
   readonly requestId: string
@@ -267,6 +278,16 @@ export const pushApprovalOf = (line: string): PushApproval | undefined => {
     ...(value.asked ? { asked: value.asked as CIInternal.Asked } : {}), ...(value.left === true ? { left: true } : {}) }
 }
 
+/** The host's line that a request was answered, and by whom when it was a yes. */
+export const pushAnsweredOf = (line: string): { readonly url: string; readonly said?: string } | undefined => {
+  if (!line.startsWith(CIInternal.pushAnsweredMarker)) return undefined
+  try {
+    const value: Record<string, unknown> = JSON.parse(line.slice(CIInternal.pushAnsweredMarker.length))
+    const url = optional(value.url), said = optional(value.said)
+    return url ? { url, ...(said ? { said } : {}) } : undefined
+  } catch { return undefined }
+}
+
 /** A pushed run's request and where to see and answer it, as the host's Git output shows them. */
 export const pushApprovalText = (approval: PushApproval): string =>
   `⏸ Approval requested: ${approval.title}\n${summaryLines(approval.summary)}` +
@@ -284,6 +305,8 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   readonly signal: AbortSignal
   /** Other output came after the lines that introduced it: name it again, with its run. */
   readonly waited?: boolean
+  /** Told as soon as the person typed an answer, before the host has it. */
+  readonly typed?: () => void
   readonly prompt?: (approval: PushApproval, signal: AbortSignal) => Promise<CI.ApprovalDecision | undefined>
   readonly fetch?: typeof fetch
 }): Promise<CI.ApprovalDecision | undefined> => {
@@ -300,6 +323,7 @@ export const answerPushApproval = async (approval: PushApproval, options: {
   const decision = await ask(approval, options.signal).catch(() => undefined)
   if (options.signal.aborted) return undefined
   if (!decision) { console.log("  Left waiting; answer it from the link above."); return undefined }
+  options.typed?.()
   const { ok, late, status } = await sendDecision(route, decision, options)
   console.log(ok ? `  ${decision === "approved" ? "Approved" : "Rejected"}.`
     : late ? `  ${late}`

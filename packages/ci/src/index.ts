@@ -9,6 +9,7 @@ import * as Cache from "effect/Cache"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import { dual } from "effect/Function"
 import * as Result from "effect/Result"
 import { coordinate, groupName, StepCanceled, type StepConcurrency, type StepCoordinator } from "./step-concurrency.ts"
@@ -37,10 +38,10 @@ import type { ApprovalLinks } from "./approval-links.ts"
 import { given as ownService, Given, givenSteps, startsBody } from "./given-services.ts"
 import { boundedCommandOutput, type CommandDiagnostics } from "./command-diagnostics.ts"
 import {
-  exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
+  exportNames, ChecksAsked, PlanLimit, StepReached, StepsAsked, StepServices, StepsNeeded, stepDefinitions, pipedSteps, loadedSteps, workflowDefinitions, workflowRoutes, workflowNotifiers, notifiersOf, approvalEnvironmentName, approvalRequestMarker, hostedApprovals, CommandCheckpointError, CommandExecutionError,
   formatCondition, formatPlan, dockerfileImageName, hostInstallName, ImageRequiredError, installsNothing, lockfileNames, matchesCondition, OwnLookup, packageCacheEnvironment, planGuesses, ReadStepsAhead, Brought, planRerun,
   ChangedVariable, StepCacheRoot, TraceBinary, tracerCannotStart, VitePlusAvailable, WorkflowModule, WorkflowPlanError, ApprovalReplay, type ApprovalReplayInput,
-  memoryMib, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
+  memoryMib, containerMemoryName, undoVariable, PrintsPlan, callsRead, placeholderNote, type CallScript, type CallTask, recordCall, recordNotKept, recordWhy, toolReused, type Why,
   noHelper,
 } from "./internal.ts"
 import * as StepReplay from "./step-replay.ts"
@@ -94,12 +95,6 @@ export interface WorkflowStepConfig {
    * "command" also gives each command the step's retries and timeout.
    */
   readonly checkpoint?: "step" | "command"
-  /**
-   * Memory this step needs where a host runs it in a Container of its own. The host's default
-   * (4 GiB on Cloudflare) fits most checks; a heavy one asks for more, a light one for less.
-   * A host bills provisioned memory, so ask for what the step uses. Locally it does nothing.
-   */
-  readonly memory?: `${number} GiB`
 }
 
 export type StepOptions = WorkflowStepConfig
@@ -276,6 +271,8 @@ export interface PlanNode {
   readonly sets?: string
   /** `CI.always`: it runs every time. */
   readonly always?: true
+  /** The size of its Container on a host (`CI.container`). Absent: the host's own. */
+  readonly container?: ContainerSize
   readonly options: InternalStepOptions
   /** Secret names required by the step. Values are never part of the plan. */
   readonly secrets: ReadonlyArray<string>
@@ -481,6 +478,10 @@ export interface RuntimeShape {
     readonly called: Set<string> }
   /** What is around the workflow's code, and what that provides to each step: where it is first asked for, and by which step each time. */
   readonly provided: { before: Services; readonly to: Map<string, Array<Provided>>; readonly looked: Map<string, Set<string>> }
+  /** The executor starts the steps' Containers itself. */
+  readonly sizesContainers: boolean
+  /** The size of each step's Container: the largest it was asked for with. `started`: a host started it. */
+  readonly sizes: { readonly asked: Map<string, ContainerSize>; readonly started: Map<string, ContainerSize | undefined>; undoing?: true }
   /** The fields of the event the workflow's own code used so far. */
   readonly usedByWorkflow: () => ReadonlyArray<string>
   readonly skip: (stepId: string, condition: Condition) => Effect.Effect<void>
@@ -2079,9 +2080,9 @@ export interface CommandExecutor {
    * omitted, Effect applies the policy around the complete action body.
    */
   readonly handlesStepOptions?: boolean
-  /** Told each step's options as its body starts, before it reads a file or runs a command:
-   * a host sizes the step's Container from them (`memory`). Called again on every replay. */
-  readonly prepareStep?: (stepId: string, options: StepOptions) => void
+  /** Told the size of each step's Container (`CI.container`) as its body starts, before it reads a file or runs a
+   * command. Undefined: the host's own. Called again on every replay. */
+  readonly prepareStep?: (stepId: string, container: ContainerSize | undefined) => void
   /** Whether it runs a request's `before` itself, in one go with the command. Else it gets that as a request of its own. */
   readonly runsBefore?: (stepId: string) => boolean
   readonly execute: (
@@ -2376,6 +2377,7 @@ const bodyToEffect = <A>(body: StepBody<A>): Effect.Effect<A, unknown, any> => {
 }
 
 const validateStepOptions = (id: string, options: StepOptions): void => {
+  if ("memory" in options) throw new Error(`CI step ${id}: memory is provided, not an option: .pipe(Effect.provide(CI.container({ memory: "8 GiB" })))`)
   if (options.retries) {
     if (!Number.isInteger(options.retries.limit) || options.retries.limit < 0) {
       throw new Error(`CI step ${id} retry limit must be a non-negative integer`)
@@ -2387,7 +2389,75 @@ const validateStepOptions = (id: string, options: StepOptions): void => {
   if (typeof options.timeout === "number" && options.timeout <= 0) {
     throw new Error(`CI step ${id} timeout must be greater than zero`)
   }
-  try { memoryMib(options.memory) } catch (error) { throw new Error(`CI step ${id} ${(error as Error).message}`) }
+}
+
+/** What a host starts a step's Container with. */
+export interface ContainerSize {
+  /** From 1 to 12 GiB. A host bills what it provides, used or not. */
+  readonly memory: `${number} GiB`
+}
+type Through = (self: unknown) => unknown
+/** What a step is piped through (`deploy.pipe(Effect.provide(…))`) is a new effect, which still runs it. It is noted, so `ci run` finds
+ * its export, and `CI.always` and the others take it too. */
+const pipes = <E extends object>(step: E): E => Object.defineProperty(step, "pipe", { value: (...through: ReadonlyArray<Through>) =>
+  through.reduce<{ readonly made: unknown; readonly by: ReadonlyArray<Through> | undefined }>(({ made, by }, next) => {
+    const then = next(made)
+    // `CI.always` around such a one noted it. Another that is known is a step, or `CI.when` around one.
+    if (Effect.isEffect(then) && pipedSteps.has(then)) return { made: then, by: pipedSteps.get(then)!.through }
+    if (!by || !Effect.isEffect(then) || then === made || actionIds.has(then)) return { made: then, by: stepDefinitions.has(then as object) ? [] : undefined }
+    pipedSteps.set(then, { step: stepDefinitions.has(made as object) ? made as object : pipedSteps.get(made as object)!.step, through: [...by, next] })
+    return { made: then, by: [...by, next] }
+  }, { made: step, by: [] }).made })
+/** The step `effect` is, or was piped from. */
+const stepOf = (effect: object): object => pipedSteps.get(effect)?.step ?? effect
+/** `changed` step, piped through what `effect` was. */
+const again = <E extends object>(effect: E, changed: E): E => {
+  const through = pipedSteps.get(effect)?.through
+  return through ? (changed as unknown as { readonly pipe: (...through: ReadonlyArray<Through>) => E }).pipe(...through) : changed
+}
+
+/** Undefined: the host's own size (4 GiB on Cloudflare). Also as a step's code starts: a step it asks for runs in its Container anyway,
+ * and has no size of its own from that. */
+const Container = Context.Reference<ContainerSize | undefined>("@effect-ci/Container", { defaultValue: () => undefined })
+
+const containerLayers = new WeakSet<object>()
+
+/** On a host, `size` counts only where the plan saw it: the Container of this check runs already. */
+const enough = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => {
+  const started = EventInputs.startedWith(), has = Number(started[containerMemoryName])
+  if (!size || !has || memoryMib(size.memory) <= has) return Effect.void
+  // Undone with too little memory is better than not undone. After a no, a host runs each undo by itself.
+  if (runtime.sizes.undoing || started[undoVariable] === "1") return Effect.logWarning(`Step ${id} asks for ${size.memory} and undoes what failed in a Container with ${has / 1024} GiB`)
+  return Effect.fail(new WorkflowPlanError(`Step ${id} asks for ${size.memory}, but its Container started with ${has / 1024} GiB: ci.ts only came to that size after a command, or by what one said. Put CI.container around the step the workflow asks for`))
+}
+
+/** Step `id` runs in a Container of this size at least: one runs it whoever asks for it. */
+const sized = (runtime: RuntimeShape, id: string, size: ContainerSize | undefined): Effect.Effect<void, WorkflowPlanError> => Effect.suspend(() => {
+  const { asked, started } = runtime.sizes, before = asked.get(id)
+  if (!size || (before && memoryMib(before.memory) >= memoryMib(size.memory))) return Effect.void
+  asked.set(id, size)
+  // A plan told a host. Where none did, the first one that asks for the step decided.
+  if (runtime.mode !== "execute" || !started.has(id)) return Effect.void
+  return runtime.sizesContainers ? Effect.fail(new WorkflowPlanError(`The Container of step ${id} started without its ${size.memory}. Provide CI.container where the step is first asked for`)) : enough(runtime, id, size)
+})
+
+/**
+ * The size of a step's Container on a host, provided as any layer: around a step or several.
+ *
+ *     test.pipe(Effect.provide(CI.container({ memory: "8 GiB" })))
+ *
+ * The innermost one counts. Steps that share a Container get the largest. Locally it does nothing.
+ */
+export const container = (size: ContainerSize): Layer.Layer<never> => {
+  memoryMib(size.memory)
+  // Built anew each time: inside a step's own code, it is that step's.
+  const layer = Layer.fresh(Layer.effect(Container, Effect.gen(function* () {
+    const runtime = yield* Effect.serviceOption(Runtime), inside = yield* Effect.serviceOption(CurrentStep)
+    if (runtime._tag === "Some" && inside._tag === "Some" && inside.value !== "$workflow") yield* Effect.orDie(sized(runtime.value, inside.value, size))
+    return size
+  })))
+  containerLayers.add(layer)
+  return layer
 }
 
 const runStep = <A>(
@@ -2411,6 +2481,7 @@ const runStep = <A>(
     const to = runtime.provided.to, given = (yield* StepServices).get(id)
     const services = isInstall(definition) ? new Map<string, unknown>() : given ?? servicesIn(yield* Effect.context<never>(), runtime.provided.before)
     to.set(id, [...to.get(id) ?? [], { parent, services }])
+    if (!isInstall(definition)) yield* sized(runtime, id, yield* Container)
     if (runtime.mode === "plan") {
       // The step itself: whether the workflow gates it or lets it fail is the workflow's.
       if (!(yield* Instead)) {
@@ -2572,7 +2643,7 @@ export const optional = <A, E, R>(
 ): Effect.Effect<A | undefined, E, R | Runtime> => {
   const name = envNames.get(effect as object)
   if (name !== undefined) return bindEnv(name, true) as unknown as Effect.Effect<undefined, E, R>
-  const stepId = actionIds.get(effect as object)
+  const stepId = actionIds.get(stepOf(effect))
   if (!stepId) throw new Error("CI.optional expects a CI action, a step or CI.env(\"NAME\")")
 
   const optionalEffect = Effect.gen(function* () {
@@ -2590,7 +2661,7 @@ export const optional = <A, E, R>(
     )
   })
   actionIds.set(optionalEffect as object, stepId)
-  const definition = actionDefinitions.get(effect as object)
+  const definition = actionDefinitions.get(stepOf(effect))
   if (definition) actionDefinitions.set(optionalEffect as object, definition)
   return optionalEffect
 }
@@ -2608,12 +2679,12 @@ export const when: {
   effect: Effect.Effect<A, E, R>,
   condition: Condition,
 ): Effect.Effect<A | undefined, E, R | Runtime | CurrentStep | WorkflowEvent> => {
-  const stepId = actionIds.get(effect as object)
-  if (!stepId) throw new Error("CI.when expects a CI action or step")
+  const stepId = actionIds.get(stepOf(effect))
+  if (!stepId) throw new Error("CI.when expects a CI action or step, or what a step was piped through (step.pipe(…))")
 
   const conditional = Effect.gen(function* () {
     const runtime = yield* Runtime
-    const definition = actionDefinitions.get(effect as object), parent = yield* CurrentStep
+    const definition = actionDefinitions.get(stepOf(effect)), parent = yield* CurrentStep
     // A plan runs the workflow's code again, which makes a step in its body anew.
     if (definition && !(parent === "$workflow" && runtime.nodes.has(stepId) && (yield* PlanGate))) registerDefinition(runtime, definition)
 
@@ -2641,7 +2712,7 @@ export const when: {
   })
 
   actionIds.set(conditional as object, stepId)
-  const definition = actionDefinitions.get(effect as object)
+  const definition = actionDefinitions.get(stepOf(effect))
   if (definition) actionDefinitions.set(conditional as object, definition)
   return conditional
 })
@@ -2769,7 +2840,7 @@ export const step = <A>(
   stepsMade.set(id, (stepsMade.get(id) ?? 0) + 1)
   if (!runningWorkflows) loadedSteps.set(id, loadedSteps.has(id) ? undefined : effect)
   stepDefinitions.set(effect, { id: id, definition: actionDefinitions.get(effect as object)! })
-  return effect
+  return pipes(effect)
 }
 
 /**
@@ -2780,14 +2851,14 @@ export const rollback: {
   (undo: Effect.Effect<unknown, unknown, any>): <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>) => Effect.Effect<A, unknown, Runtime | CurrentStep>
   <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep>
 } = dual(2, <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>, undo: Effect.Effect<unknown, unknown, any>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const definition = actionDefinitions.get(self as object)
-  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.rollback expects a CI step")
+  const piped = stepOf(self), definition = actionDefinitions.get(piped)
+  if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.rollback expects a CI step, or what a step was piped through (step.pipe(…))")
   const undoId = actionIds.get(undo as object)
   if (!undoId) throw new Error(`Rollback for ${definition.id} must be a CI step`)
   const effect = runStep<A>({ ...definition, rollback: { id: undoId, effect: undo } })
   loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
-  return effect
+  return again(self, pipes(effect))
 })
 
 /**
@@ -2796,12 +2867,12 @@ export const rollback: {
  * An always step gets no receipt, no Vite+ cache hit and no step replay.
  */
 export const always = <A>(self: Effect.Effect<A, unknown, Runtime | CurrentStep>): Effect.Effect<A, unknown, Runtime | CurrentStep> => {
-  const definition = actionDefinitions.get(self as object)
-  if (!definition || !stepDefinitions.has(self)) throw new Error("CI.always expects a CI step")
+  const piped = stepOf(self), definition = actionDefinitions.get(piped)
+  if (!definition || !stepDefinitions.has(piped)) throw new Error("CI.always expects a CI step, or what a step was piped through (step.pipe(…))")
   const effect = runStep<A>({ ...definition, always: true })
   loadedSteps.set(definition.id, undefined)
   stepDefinitions.set(effect, { id: definition.id, definition: actionDefinitions.get(effect as object)! })
-  return effect
+  return again(self, pipes(effect))
 }
 
 export const workflow = <A>(
@@ -2887,6 +2958,7 @@ const defineWorkflow = <A>(
  */
 export const provide = (...layers: ReadonlyArray<NotifierLayer>) =>
   <A>(self: Workflow<A>): Workflow<A> => {
+    if (layers.some((layer) => containerLayers.has(layer))) throw new Error("CI.provide gives a workflow its notifiers. A Container's size goes around steps: CI.all([test, build]).pipe(Effect.provide(CI.container({ memory: \"8 GiB\" })))")
     const provided = defineWorkflow(self.id, self.effect, [...notifiersOf(self), ...layers])
     // A `CI.on` workflow keeps its handled events.
     const routes = workflowRoutes.get(self)
@@ -3450,7 +3522,10 @@ const makeRuntime = (
           ? workspacePersistence.commit({ stepId: id, workflowId, workspace: value })
           : Effect.succeed(value)
         const body = Effect.suspend(() => {
-          if (mode === "execute") commandExecutor.prepareStep?.(id, definition.options)
+          if (mode === "execute") {
+            runtime.sizes.started.set(id, runtime.sizes.asked.get(id))
+            commandExecutor.prepareStep?.(id, runtime.sizes.asked.get(id))
+          }
           const effect = definition.body
           const leaf = Effect.gen(function* () {
             // The run asked it already: every check of the run goes on with that one answer.
@@ -3463,7 +3538,7 @@ const makeRuntime = (
             stepReads.delete(id)
             const read = (field: string) => runtime.readEvent(id, field)
             const looked = (key: string) => { runtime.provided.looked.set(id, (runtime.provided.looked.get(id) ?? new Set()).add(key)) }
-            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(startsBody(effect), () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
+            const watched = Effect.provideService(Effect.provideService(Effect.andThen(order.begins, notesLooked(startsBody(Effect.provideService(effect, Container, undefined)), () => runtime.provided.before, looked)), WorkflowEvent, EventInputs.watchEvent(event, read)),
               Source, comparedSource(runtime, id, yield* Source, read, () => { if (attempt) attempt.replay.uncached = true }))
             const value = yield* Effect.provideService(watched, StepEnvironment, {
               stepId: id, bindings: new Map(), declared: new Map(), supported: commandExecutor.supportsEnv === true,
@@ -3557,7 +3632,7 @@ const makeRuntime = (
               }),
             )
           : body
-        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return reusableBody })
+        const tracked = Effect.flatMap(Waiting, (waits) => { waits?.starts(id); return mode === "execute" ? Effect.andThen(enough(runtime, id, runtime.sizes.asked.get(id)), reusableBody) : reusableBody })
 
         const execution = mode === "execute" && definition.concurrency
           ? coordinator
@@ -3736,6 +3811,8 @@ const makeRuntime = (
       settleApprovals: Effect.suspend(() => Effect.forEach(approvals, approval => approval.did?.(approval, workAfter(approval)) ?? Effect.void, { discard: true })),
       guess,
       provided: { before: new Map(), to: new Map(), looked: new Map() },
+      sizesContainers: commandExecutor.prepareStep !== undefined,
+      sizes: { asked: new Map(), started: new Map() },
       usedByWorkflow: () => [...usedFields.get("$workflow") ?? []],
       receive: (stepId, from, value) => {
         if (mode === "execute") received.set(stepId, (received.get(stepId) ?? new Map()).set(from, value))
@@ -3821,6 +3898,7 @@ const makeRuntime = (
           ),
         ]
         const failures: Array<unknown> = []
+        runtime.sizes.undoing = true
 
         for (const rollback of rollbacks) {
           yield* runtime.registerRollback(
@@ -4317,6 +4395,7 @@ const toPlan = (
       ...(runtime.guess.unsure.has(node.id) ? { unsure: true as const } : {}),
       ...setBy(runtime.definitions.get(node.id)),
       ...(runtime.definitions.get(node.id)?.always ? { always: true as const } : {}),
+      ...(runtime.sizes.asked.has(node.id) ? { container: runtime.sizes.asked.get(node.id)! } : {}),
       options: runtime.definitions.get(node.id)?.options ?? {},
       secrets: [...node.secrets].sort(),
       ...(node.tasks ? { tasks: { ...node.tasks, otherCommands: node.otherCommands } } : {}),

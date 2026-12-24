@@ -505,7 +505,7 @@ const hostSecretValues: Record<string, string> = { LP_TOKEN: "lp-host-canary-9b1
 
 const runHost = async (project: string, program: ReturnType<typeof standaloneProgram>,
   exitCode: (stepId: string) => number | undefined = () => undefined,
-  prepareStep?: (stepId: string, options: CI.StepOptions) => void,
+  prepareStep?: CI.CommandExecutor["prepareStep"],
   stderr: (stepId: string) => string = () => "effect-ci: superseded\n", event: Readonly<Record<string, string>> = {},
   stdout: (stepId: string) => string = () => "", rerun?: CI.RunOptions["rerun"], onAsk?: (title: string) => void) => {
   let runCheckouts = 0;
@@ -823,17 +823,17 @@ test("the host frees each check's Container as soon as the check ends, passed or
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
-// COST-1: the host's Containers default to 4 GiB; a check whose step sets `memory` gets its own size.
+// COST-1: the host's Containers default to 4 GiB; a check with `CI.container` around its step gets its own size.
 test("a check's Container gets the memory its step asks for; the others keep the host default", async () => {
   const project = twoChecks();
   try {
     const ci = join(project, ".agents/ci.ts");
     writeFileSync(ci, readFileSync(ci, "utf8").replace(`return yield* workspace.exec("node check.mjs b")
 })`, `return yield* workspace.exec("node check.mjs b")
-}, { memory: "6 GiB" })`));
-    const prepared = new Map<string, CI.StepOptions["memory"]>();
+}).pipe(Effect.provide(CI.container({ memory: "6 GiB" })))`).replace(/^/, 'import * as Effect from "effect/Effect"\n'));
+    const prepared = new Map<string, string | undefined>();
     const { failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }),
-      undefined, (stepId, options) => { prepared.set(stepId, options.memory); });
+      undefined, (stepId, container) => { prepared.set(stepId, container?.memory); });
     assert.equal(failure, undefined, String(failure));
     assert.equal(prepared.get("check-b"), "6 GiB");
     assert.equal(prepared.get("check-a"), undefined);
@@ -1143,11 +1143,29 @@ test("a check that runs a CI.always step, its own or on its way, is marked: the 
 });
 
 test("a check asks for the most memory any step it runs asks for, prerequisites included", async () => {
-  const install = CI.step("install", running("install"), { memory: "2 GiB" });
-  const steps = { lint: CI.step("lint", running("lint", install)), test: CI.step("test", running("test", install), { memory: "6 GiB" }), docs: CI.step("docs", running("docs", install), { memory: "64 GiB" }) };
+  const sized = (memory: CI.ContainerSize["memory"]) => Effect.provide(CI.container({ memory }));
+  const install = CI.step("install", running("install")).pipe(sized("2 GiB"));
+  const steps = { lint: CI.step("lint", running("lint", install)), test: CI.step("test", running("test", install)).pipe(sized("6 GiB")), docs: CI.step("docs", running("docs", install)).pipe(sized("64 GiB")) };
   const checks = await checksOf(function* () { yield* CI.all(Object.values(steps)); }, steps);
   // lint inherits install's 2 GiB; docs is clamped to 12 GiB.
-  assert.deepEqual(checks?.map(check => [check.target, check.memory]), [["lint", "2 GiB"], ["test", "6 GiB"], ["docs", "12 GiB"]]);
+  assert.deepEqual(checks?.map(check => [check.target, check.container?.memory]), [["lint", "2 GiB"], ["test", "6 GiB"], ["docs", "12 GiB"]]);
+});
+
+test("a workflow that runs whole doesn't start with too little memory for one of its steps", async () => {
+  for (const [memory, runs] of [["8 GiB", false], ["4 GiB", true]] as const) {
+    const project = twoChecks();
+    writeFileSync(join(project, ".agents/ci.ts"), `import * as CI from "@effect-ci/ci"
+import * as Effect from "effect/Effect"
+const run = (command: string) => Effect.gen(function* () { const source = yield* CI.Source; return yield* (yield* source.checkout()).exec(command) })
+const test = CI.step("test", () => run("echo tested"))
+export default CI.on({ Push: () => CI.always(test.pipe(Effect.andThen(run("echo extra")), Effect.provide(CI.container({ memory: "${memory}" })))) })\n`);
+    try {
+      const { commands, failure } = await runHost(project, standaloneProgram(".", [], undefined, undefined, undefined, undefined, undefined, { containers: 20 }));
+      if (runs) assert.equal(failure, undefined);
+      else assert.match(String(failure), /no check ran: step test asks for 8 GiB, but/);
+      assert.equal(commands.some(({ command }) => command.includes("$r run")), runs);
+    } finally { rmSync(project, { recursive: true, force: true }); }
+  }
 });
 
 test("standalone rejects shell syntax and ambiguous goal lists before workspace execution", () => {

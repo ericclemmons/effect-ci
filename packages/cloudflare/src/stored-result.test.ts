@@ -132,3 +132,13 @@ test("a check that ships nothing tells its run, whether or not its branch can wr
   const outcome = await deploy("run2", "c2", { variables: {}, refuses: "branch.update" })
   assert.equal("exitCode" in outcome && outcome.exitCode, 0, JSON.stringify(outcome))
 })
+
+test("a check's CLI is told the memory its Container has, and no other command is", { timeout: 60_000 }, async t => {
+  const { deploy } = world(t), memory = 'echo "mib=$EFFECT_CI_CONTAINER_MIB"'
+  const outputs = []
+  for (const [run, command] of [["run1", `: EFFECT_CI_HOST_WORKSPACE=1 '$r run'; ${memory}`], ["run2", memory]] as const) {
+    const outcome = await deploy(run, "c2", { variables: {}, command })
+    outputs.push("stdout" in outcome ? outcome.stdout.trim() : JSON.stringify(outcome))
+  }
+  assert.deepEqual(outputs, ["mib=12288", "mib="])
+})

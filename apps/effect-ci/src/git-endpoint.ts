@@ -18,7 +18,7 @@ import { unreadable, type MergeQueue } from "./merge-queue.ts";
 import { answering, isNotAnswering, notAnswering } from "./answering.ts";
 import { MissingObject } from "./read-object.ts";
 import { errorLines, firstError, installChatter } from "./failure-lines.ts";
-import { checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
+import { answeredOf, checkEndOf, pushApprovalOf, type CheckEnd, type PushApproval, type RunEvent } from "./run-events.ts";
 import { RunSteps, whyRan } from "./run-steps.ts";
 import { callsHeader, callsLine, type Calls, type RequestCalls } from "./timed-calls.ts";
 
@@ -650,6 +650,8 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
   context.ran?.follow(instanceId);
   let cursor: number | undefined;
   const asked = new Set<string>();
+  /** The requests nobody answered yet, by id. */
+  const requests = new Map<string, PushApproval>();
   /** With `leave`: each step's last request, shown at the end if nobody answered it. */
   const open = new Map<string, PushApproval>();
   const askedOf = (approval: PushApproval): CIInternal.Asked => ({ commit: of.commit, ...(of.protected ? {} : { branch: of.branch }), code: CIInternal.questionCode(instanceId, approval.requestId) });
@@ -739,9 +741,17 @@ async function follow(context: GitHost, instanceId: string, progress: (line: str
           if (text.includes(CIInternal.tracerCannotStart)) { if (shown.has(CIInternal.tracerCannotStart)) continue; shown.add(CIInternal.tracerCannotStart); }
           progress(text);
         }
-        const approval = pushApprovalOf(event, context.runUrl(instanceId));
+        const approval = pushApprovalOf(event, context.runUrl(instanceId)), answered = answeredOf(event), request = answered && requests.get(answered.requestId);
+        if (request) {
+          requests.delete(request.requestId);
+          const said = answered.decision === "approved" ? CIInternal.answeredLine(request.title, answered.actor) : undefined;
+          // `ci push` closes its prompt, and says it unless its own terminal gave the answer.
+          if (context.tellCalls) progress(`${CIInternal.pushAnsweredMarker}${JSON.stringify({ url: request.url, ...(said ? { said } : {}) })}`);
+          else if (said) progress(said);
+        }
         if (approval && !asked.has(approval.requestId)) {
           asked.add(approval.requestId);
+          requests.set(approval.requestId, approval);
           if (leave) open.set(approval.stepId, approval);
           else for (const text of approvalLines(approval, askedOf(approval), context.tellCalls)) progress(text);
         }
@@ -865,7 +875,7 @@ const endLines = ({ check, result, optional, dependencies, why, commit, failure,
 export const approvalLines = (approval: PushApproval, asked?: CIInternal.Asked, asks = false): string[] => [
   `⏸ Approval requested: ${approval.title}`,
   ...approval.summary.split(/\r?\n|\r/).filter(line => line.trim()).map(line => `  ${line}`),
-  approval.detailsUrl ? `  View on Cloudflare: ${approval.detailsUrl}` : `  Run: ${approval.runUrl}`,
+  `  Run: ${approval.runUrl}`,
   ...(asks ? [`${CIInternal.pushApprovalMarker}${JSON.stringify({ ...approval, ...(asked ? { asked } : {}) })}`] : asked ? CIInternal.answerLines(asked).map(line => `  ${line}`) : []),
 ];
 

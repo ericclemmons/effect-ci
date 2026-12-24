@@ -48,6 +48,8 @@ export { type Answer, askedByCommand, foundAnswers, givenAnswer, givenVariable, 
 export { codeUsed, type CodeUse } from "./workflow-code.ts"
 export { givenSteps, startsBody } from "./given-services.ts"
 
+/** What came of piping a step (`deploy.pipe(Effect.provide(…))`), with that step and what it was piped through. */
+export const pipedSteps = new WeakMap<object, { readonly step: object; readonly through: ReadonlyArray<(self: unknown) => unknown> }>()
 /** Steps `CI.step` created, with their ids and what they do; `isStep` recognizes them. */
 export const stepDefinitions = new WeakMap<object, { readonly id: string; readonly definition: object }>()
 /** `inline`: the workflow makes it while it runs, so it may hold what an earlier step returned. */
@@ -73,6 +75,9 @@ export const checkExit = { own: 105, needed: 106, prerequisite: 107 } as const
 /** How long a host lets the workflow's code take to plan. */
 export const PlanLimit = Context.Reference<number>("@effect-ci/PlanLimit", { defaultValue: () => 60_000 })
 export const StepsNeeded = Context.Reference<{ readonly ids: ReadonlyArray<string>; readonly failed: () => void }>("@effect-ci/StepsNeeded", { defaultValue: () => ({ ids: [], failed: () => {} }) })
+/** The step an export pipes through something. */
+export const pipedStep = (value: unknown): Effect.Effect<unknown, unknown, any> | undefined =>
+  typeof value === "object" && value !== null ? pipedSteps.get(value)?.step as Effect.Effect<unknown, unknown, any> | undefined : undefined
 /** The export name of what a step does: `effect-ci run <name>` runs exactly that. */
 export const exportNames = new WeakMap<object, string>()
 /** Tells a plan which exports are steps (PlanNode.target). Never a workflow: one that ends in a step may skip or soften it. */
@@ -218,6 +223,10 @@ export const undoVariable = "EFFECT_CI_UNDO"
 /** The `git push` progress line a host writes when the pushed run waits for
  * approval; `effect-ci push` reads it to ask in the terminal. */
 export const pushApprovalMarker = "::effect-ci-push-approval::"
+/** The host's line that one of those was answered: its `url`, and what to say (`answeredLine`). */
+export const pushAnsweredMarker = "::effect-ci-push-answered::"
+/** A yes, and who gave it. A no needs no line: its step's own says `rejected by <who>`. */
+export const answeredLine = (title: string, actor: string): string => `Approved by ${actor}: ${title}`.replace(/[\r\n]+/g, " ")
 
 /** The one question a command answers: this request, of this run. Another run of the same commit may ask the same, or something else. */
 export const questionCode = (run: string, requestId: string): string => createHash("sha256").update(`${run}\n${requestId}`).digest("hex").slice(0, 6)
@@ -408,6 +417,8 @@ export const readVariables: Set<string> = ((globalThis as { [key: symbol]: unkno
 
 /** Where a host reads what ran inside its `ci run` and when (`recordCall`): set only by the host, for its own CLI. */
 export const callsName = "EFFECT_CI_CALLS"
+/** The memory the Container of a host's check started with, in MiB. The host only says it to its CLI: it is no input of a check. */
+export const containerMemoryName = "EFFECT_CI_CONTAINER_MIB"
 /** What a host's CLI says when it has to look at the checkout under its own trace (folder-look.ts). Tests fail on it. */
 export const noHelper = "effect-ci: folder-look-main.js is missing beside the CLI, so this check counts every file as read and runs again after any change. Install effect-ci again"
 /** Why a step ran instead of being reused, as the reuse decision itself found it: the first thing that differed. */
@@ -727,12 +738,11 @@ export const formatPlan = (plan: WorkflowPlan): string => {
   return lines.join("\n")
 }
 
-/** Smallest and largest `memory` a step may ask for, in MiB. */
+/** Smallest and largest memory a Container may be asked for with, in MiB. */
 export const memoryLimits = { min: 1024, max: 12288 } as const
 
-/** A step's `memory` in MiB, within `memoryLimits`; undefined when it asks for none. */
-export const memoryMib = (memory: `${number} GiB` | undefined): number | undefined => {
-  if (memory === undefined) return undefined
+/** `memory` in MiB, within `memoryLimits`. */
+export const memoryMib = (memory: `${number} GiB`): number => {
   const match = /^(\d+(?:\.\d+)?) GiB$/.exec(memory)
   if (!match) throw new Error(`memory must look like "4 GiB", not ${JSON.stringify(memory)}`)
   return Math.min(memoryLimits.max, Math.max(memoryLimits.min, Math.round(Number(match[1]) * 1024)))

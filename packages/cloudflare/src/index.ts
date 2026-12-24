@@ -234,7 +234,7 @@ interface WorkspaceContainerStub {
 
 /** A Container's size: a named instance type, or vCPU, memory and disk of its own (durable_object
  * scheduling only). https://developers.cloudflare.com/durable-objects/api/container/ */
-/** `instance` with the memory a step asked for (`CI.step(…, { memory })`), its vCPU and disk kept. */
+/** `instance` with the memory a step asked for (`CI.container`), its vCPU and disk kept. */
 export const withMemory = (instance: ContainerInstance, memoryMib: number): ContainerInstance => {
   const { vcpu, diskMb } = instanceSize(instance)
   return { vcpu, memoryMib, diskMb }
@@ -1145,7 +1145,9 @@ export class WorkspaceContainer extends DurableObject<WorkspaceContainerEnvironm
       return notes && text && !text.endsWith("\n") ? `${text}\n${notes}` : text + notes
     }
     const argv = [...this.processCommand(command, cwd, options)]
-    const execOptions = cwd || environment || options.user ? { ...(cwd ? { cwd } : {}), ...(environment ? { env: environment } : {}),
+    // The CLI stops a step that asks for more memory than its Container has.
+    const says = command.some(text => text.includes("EFFECT_CI_HOST_WORKSPACE=1") && text.includes("$r run")) ? { [CIInternal.containerMemoryName]: String(instanceMemoryMib(options.instance ?? defaultInstance)) } : undefined
+    const execOptions = cwd || environment || says || options.user ? { ...(cwd ? { cwd } : {}), ...(environment || says ? { env: { ...environment, ...says } } : {}),
       ...(options.user ? { user: options.user } : {}) } : undefined
     if (checkCapture) {
       this.checkCapture = undefined
@@ -2153,11 +2155,11 @@ const checkedOutFrom = ([revisionId, repository, revision, targetDirectory = def
   JSON.stringify([revisionId, repository, revision, targetDirectory, startedFrom(options)])
 
 /** The Container of a run's check before the run asks for it, as the run would start it. */
-export const checkAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, memory, keepMs }: {
+export const checkAhead = (binding: { getByName(name: string): unknown }, { workspaceId, repository, revision, stepId, container, size, keepMs }: {
   readonly workspaceId: string; readonly repository: string; readonly revision: string; readonly stepId: string
-  readonly container: WorkspaceContainerOptions; readonly memory?: CI.StepOptions["memory"]; readonly keepMs: number }) => {
+  readonly container: WorkspaceContainerOptions; readonly size?: CI.ContainerSize; readonly keepMs: number }) => {
   const object = binding.getByName(forkedWorkspaceName(workspaceId, stepId)) as WorkspaceContainerStub
-  const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, CIInternal.memoryMib(memory))
+  const id = `${runCheckoutId}${revision}`, options = containerWithMemory(container, size && CIInternal.memoryMib(size.memory))
   return {
     start: () => object.startAhead(id, repository, revision, options, keepMs),
     checkout: (token: string | undefined) => object.checkoutAhead(id, repository, revision, undefined, options, token),
@@ -2193,12 +2195,11 @@ export const makeRunner = (options: RunnerOptions): Runner => {
     return options.step.do(`file:${JSON.stringify([stepId, sequence, kind])}`, operation as () => Promise<any>) as Promise<A>
   }
   const executeCommand = makeCommandStepExecutor(options.step)
-  // Each step's own Container size: the run's, with the memory the step asked for (CI.step's
-  // `memory`). Known before the step reads a file or runs a command (`prepareStep`).
+  // Each step's own Container size: the run's, with the memory the step asked for (`CI.container`). Known before the step reads a file or runs a command (`prepareStep`).
   const stepMemory = new Map<string, number>()
   const memoryHint = (stepId: string) => {
     const mib = instanceMemoryMib(stepContainer(stepId)?.instance ?? defaultInstance)
-    return `The step's Container (${mib / 1024} GiB) ran out of memory. Set \`memory\` on the step: CI.step(${JSON.stringify(stepId)}, …, { memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })`
+    return `The step's Container (${mib / 1024} GiB) ran out of memory. Give step ${stepId} more: .pipe(Effect.provide(CI.container({ memory: "${Math.min(12, Math.ceil(mib / 1024) * 2)} GiB" })))`
   }
   /** A command killed for want of memory says how to give its step more. No retry: it would be killed again. */
   const killed = <R extends CI.CommandExecutionResult & { readonly outOfMemory?: true }>(stepId: string, result: R): R =>
@@ -2460,10 +2461,9 @@ export const makeRunner = (options: RunnerOptions): Runner => {
       handlesStepOptions: true,
       supportsEnv: true,
       runsBefore: stepId => !!options.checkEvents && !activeBodies.has(stepId),
-      prepareStep: (stepId, stepOptions) => {
-        const memory = CIInternal.memoryMib(stepOptions.memory)
-        if (memory === undefined) stepMemory.delete(stepId)
-        else stepMemory.set(stepId, memory)
+      prepareStep: (stepId, size) => {
+        if (size === undefined) stepMemory.delete(stepId)
+        else stepMemory.set(stepId, CIInternal.memoryMib(size.memory))
       },
       execute: ({ before, bindings, command, commandIndex, declared, onOutput, options: stepOptions, secrets = [], answers, shown, stepId, workspace }) => Effect.tryPromise({
         try: async () => {

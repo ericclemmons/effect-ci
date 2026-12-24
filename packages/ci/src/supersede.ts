@@ -47,6 +47,8 @@ export interface CommitChanges {
   readonly dirs: ReadonlySet<string>
   /** Those of `files` that are only a folder, that appeared or went. */
   readonly folders?: ReadonlySet<string>
+  /** Those of `files` that appeared or went: for people, never a decision. */
+  readonly came?: ReadonlyMap<string, "new" | "gone">
   /** What Git answers in a checkout of `to`. A question that isn't here counts as changed. */
   readonly answers?: GitAnswers
   /** The diff couldn't be read: anything may have changed. */
@@ -60,15 +62,16 @@ export type ChangedPath = readonly [status: string, path: string, folder?: "fold
 export const changesOf = (from: string, to: string, paths: Iterable<ChangedPath>): CommitChanges => {
   const files = new Set<string>()
   const dirs = new Set<string>()
-  const folders = new Set<string>(), others = new Set<string>()
+  const folders = new Set<string>(), others = new Set<string>(), came = new Map<string, "new" | "gone">()
   for (const [status, path, folder] of paths) {
     files.add(path)
+    if (status === "A" || status === "D") came.set(path, status === "A" ? "new" : "gone")
     ;(folder ? folders : others).add(path)
     // It changes its own folder's listing. A parent's only changes when the folder itself is new or gone.
     if (status !== "M") dirs.add(dirname(path) === "." ? "" : dirname(path))
   }
   for (const path of others) folders.delete(path)
-  return { from, to, files, dirs, folders }
+  return { from, to, files, dirs, folders, came }
 }
 
 export const commitChanges = (root: string, from: string, to: string): CommitChanges => {

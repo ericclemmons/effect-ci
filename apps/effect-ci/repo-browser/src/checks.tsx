@@ -135,10 +135,10 @@ function CommitDetails({ repo, hash }: { repo: string; hash: string }) {
 /** How the repository's newest run went, on any branch, and when it started. */
 function RepoStatus({ repo }: { repo: string }) {
   const run = useRefreshed(useSyncExternalStore(subscribe, () => latest.get(repo)), () => requestLatest(repo), repo);
-  if (!run) return null;
+  if (!run) return <span className="repo-run" />;
   return (
     <a href={`/runs/${encodeURIComponent(run.run)}`} title="Its last run" className="repo-run">
-      <span className="text-kumo-subtle">{ago(run.at)}</span> <StatusBadge status={run.status} />
+      <span className="text-kumo-subtle">{ago(run.at)}</span><StatusBadge status={run.status} />
     </a>
   );
 }
