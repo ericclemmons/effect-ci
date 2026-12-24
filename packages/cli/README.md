@@ -549,6 +549,10 @@ The push prints the command: the commit, and the one question it answers. So a l
 answers another question. `ci approve` alone answers nothing, and lists the command of each question
 that `HEAD` waits on.
 
+On your own host, the run's page at `/runs/<run>` asks the question too, with **Approve** and **Reject**, and then says who
+answered. Only a person counts there and for `ci approve`: somebody whose own sign-in Cloudflare Access verified. A service
+token, such as an agent's or a CI job's, may read the run but not answer it.
+
 Without the CLI, the link opens the run in Cloudflare's dashboard, on
 a phone too: send it the event it waits for, such as `approve-deploy-1f3a9c02`.
 No payload approves, `{"decision": "no"}` rejects, and anything else leaves it waiting.

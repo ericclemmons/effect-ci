@@ -50,10 +50,13 @@
   .run-question[data-open="false"] { border: 1px solid var(--line); }
   .run-question p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .run-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 36px; }
-  .run-answer button { border: 1.5px solid var(--ink); border-radius: 6px; padding: 5px 16px; font-weight: 600; cursor: pointer; }
+  .run-answer button { flex: none; border: 1.5px solid var(--ink); border-radius: 6px; padding: 5px 16px; font-weight: 600; cursor: pointer; }
   .run-answer button:first-child { background: var(--ink); color: var(--color-kumo-base); }
   .run-answer button:disabled { opacity: .5; cursor: default; }
   .run-question code { background: var(--color-kumo-tint); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; }
+  .run-answer:has(button) { flex-wrap: nowrap; }
+  .run-answer:has(button) .run-mute { min-width: 0; overflow-x: auto; white-space: nowrap; }
+  @media (max-width: 640px) { .run-answer:has(button) .run-mute { display: none; } }
 
   .run-error { margin-top: 20px; border: 1px solid var(--ink); border-left-width: 5px; border-radius: 8px; background: var(--color-kumo-base); padding: 12px 16px; }
   .run-error > div { overflow-wrap: anywhere; }
