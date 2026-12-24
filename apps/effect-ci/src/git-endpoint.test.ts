@@ -1186,7 +1186,7 @@ test("a request to storage waits only for what it needs, and its handle closes o
 
 test("the upload uses the token its own push just got: that pusher's, on that repository, once, and not for long", async t => {
   let made = 0, now = Date.now();
-  const used: Array<string | null> = [], real = { fetch: globalThis.fetch, now: Date.now };
+  const used: Array<string | null> = [], named: string[] = [], real = { fetch: globalThis.fetch, now: Date.now };
   t.after(() => { globalThis.fetch = real.fetch; Date.now = real.now; });
   Date.now = () => now;
   const ref = "refs/heads/feature", line = `ok ${ref}\n`;
@@ -1196,7 +1196,8 @@ test("the upload uses the token its own push just got: that pusher's, on that re
   }) as typeof fetch;
   const get = async () => ({ info: async () => ({ remote: "https://storage.invalid/app.git", defaultBranch: "main" }), createToken: async () => ({ plaintext: `token-${++made}` }), [Symbol.dispose]() {} });
   const ask = async (path: string, init: RequestInit, authorization = "Basic one", repo = "app") => (await gitEndpoint(new Request(`https://host.invalid/git/${repo}.git${path}`, { ...init, headers: { authorization, ...init.headers } }),
-    { environment: { ARTIFACTS: { get } as unknown as Artifacts }, workflow: {} as never, runUrl: id => id, events: async () => new Response(""), queue: () => { throw Error("no queue"); } })).arrayBuffer();
+    { environment: { ARTIFACTS: { get } as unknown as Artifacts }, workflow: {} as never, runUrl: id => id, events: async () => new Response(""), queue: () => { throw Error("no queue"); },
+      calls: { time: (_where: string, name: string, work: () => unknown) => { named.push(name); return work(); }, log() {} } as never })).arrayBuffer();
   const refs = (...of: string[]) => ask("/info/refs?service=git-receive-pack", {}, ...of);
   // Deletes a branch: nothing runs.
   const command = `${"a".repeat(40)} ${zero} ${ref}\0 report-status`, body = `${(command.length + 4).toString(16).padStart(4, "0")}${command}0000`;
@@ -1205,6 +1206,7 @@ test("the upload uses the token its own push just got: that pusher's, on that re
   await refs();
   assert.equal(await upload(), "Bearer token-1");
   assert.equal(await upload(), "Bearer token-2", "only once");
+  assert.equal(named.filter(name => name === "reused the push's token").length, 1, "the host's log says so");
   await refs();
   assert.equal(await upload(body.length, "Basic two"), "Bearer token-4", "another pusher");
   assert.equal(await upload(body.length, "Basic one", "other"), "Bearer token-5", "another repository");

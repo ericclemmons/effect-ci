@@ -311,6 +311,8 @@ async function answer(request: Request, host: GitHost): Promise<Response> {
     return { bytes, budget: startsRuns(parseReceivePack(bytes).updates).length ? (host.calls ?? untimed).time("worker", "refusedByBudget", () => refusedByBudget(host.index)) : undefined };
   }) : undefined;
   const known = pushes ? await takeOpened(request, repo) : undefined, asked = Date.now();
+  // Its line in the host's log says how often this helps.
+  if (known) await (host.calls ?? untimed).time("worker", "reused the push's token", async () => undefined);
   const [opened] = await Promise.all([known ?? existing(binding, repo, scope, seconds).catch(async (error: unknown) => {
     // Git shows no body of a push that fails, only what its report says.
     if (!upload || !isNotAnswering(error)) throw error;
